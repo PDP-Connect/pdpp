@@ -117,7 +117,7 @@ test("headline: every case passing still exits 2 while a MUST clause is partial,
   assert.ok(report.requirements.every((r) => r.outcome === "pass" || r.outcome === "not-tested"));
   // ...yet clause-level evidence is incomplete, so the headline must not claim completion.
   const incomplete = report.summary.incompleteMustClauses.map((c) => c.clauseId);
-  assert.ok(incomplete.includes("8.12-2"), "8.12-2 is acknowledged-partial and must block completion");
+  assert.ok(incomplete.includes("8.15-5"), "8.15-5 is acknowledged-partial and must block completion");
   assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(exitCodeFor(report), 2);
 });
@@ -229,7 +229,7 @@ test("a failing case surfaces as a failing clause with the case detail", () => {
     reportWith((id) => (id === "RS-7/expired-sync-cursor-reported-as-gone" ? "fail" : "pass")),
     SPEC
   );
-  const clause = out.must.find((e) => e.clauseId === "4.3-2");
+  const clause = out.must.find((e) => e.clauseId === "4.4-11");
   assert.equal(clause?.result, "fail");
   assert.match(clause?.reason ?? "", SYNTHETIC_FAILURE);
   assert.equal(out.summary.must.fail, out.must.filter((e) => e.result === "fail").length);

@@ -262,5 +262,9 @@ export function buildRequirementsReport(
 /** Reads spec-core.md from the repository this package lives in. */
 export function readSpecText(): string {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-  return readFileSync(join(repoRoot, SPEC_SOURCE.path), "utf8");
+  const text = readFileSync(join(repoRoot, SPEC_SOURCE.path), "utf8");
+  if (createHash("sha256").update(text).digest("hex") !== SPEC_SOURCE.sha256) {
+    throw new Error("Core fixture differs from the locked specification digest.");
+  }
+  return text;
 }
