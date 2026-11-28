@@ -185,8 +185,13 @@ test("buildParRequest preserves explicit details and their order without rebuild
     { type: "https://pdpp.dev/data-access", source: { id: "fixture-second" } },
   ];
   const input = { client_id: "fixture", authorization_details };
-  assert.deepEqual(buildParRequest(input), input);
-  assert.deepEqual(authorization_details.map(detail => detail.source.id), ["fixture-first", "fixture-second"]);
+  const result = buildParRequest(input);
+  assert.deepEqual(result, input);
+  const details = result.authorization_details;
+  assert.ok(Array.isArray(details));
+  assert.equal(details, authorization_details);
+  assert.equal(details[0], authorization_details[0]);
+  assert.deepEqual(details.map(detail => detail.source.id), ["fixture-first", "fixture-second"]);
 });
 
 test("buildParRequest takes explicit scenario before the legacy request context alias", () => {
