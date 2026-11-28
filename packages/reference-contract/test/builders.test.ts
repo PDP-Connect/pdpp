@@ -204,3 +204,16 @@ test("buildParRequest takes explicit scenario before the legacy request context 
     { client_id: "fixture", scenario_id: "legacy" }
   );
 });
+
+test("buildParRequest normalizes the scenario alias with explicit details", () => {
+  const authorization_details = [{ type: "https://pdpp.dev/data-access", source: { id: "fixture" } }];
+  const inherited = buildParRequest({ client_id: "fixture", authorization_details, request_context: "scn-1" });
+  assert.equal(inherited.scenario_id, "scn-1");
+  assert.equal(Object.hasOwn(inherited, "request_context"), false);
+  assert.equal(inherited.authorization_details, authorization_details);
+
+  const explicit = buildParRequest({ authorization_details, request_context: "scn-1", scenario_id: "scn-2" });
+  assert.equal(explicit.scenario_id, "scn-2");
+  assert.equal(Object.hasOwn(explicit, "request_context"), false);
+  assert.equal(explicit.authorization_details, authorization_details);
+});

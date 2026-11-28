@@ -162,8 +162,10 @@ function assertNoLegacySourceKeys(input: object): void {
 
 export function buildParRequest(input: ParRequestInput = {}): ObjectLike {
   assertNoLegacySourceKeys(input);
+  const { request_context: requestContext, scenario_id: explicitScenarioId, ...outer } = input;
+  const scenarioId = explicitScenarioId ?? (typeof requestContext === "string" ? requestContext : undefined);
   if (Array.isArray(input.authorization_details) && input.authorization_details.length) {
-    return { ...input };
+    return isPresent(scenarioId) ? { ...outer, scenario_id: scenarioId } : outer;
   }
 
   const detail = compactObject({
@@ -180,6 +182,6 @@ export function buildParRequest(input: ParRequestInput = {}): ObjectLike {
     authorization_details: Object.keys(detail).length > 1 ? [detail] : undefined,
     client_display: input.client_display,
     client_id: input.client_id,
-    scenario_id: input.scenario_id ?? (typeof input.request_context === "string" ? input.request_context : undefined),
+    scenario_id: scenarioId,
   });
 }
