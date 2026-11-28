@@ -12,6 +12,7 @@ import {
   formatConnectorNameForDisplay,
   isFallbackConnectionLabel,
   parseFieldRole,
+  streamDisplayLabel,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
 /**
@@ -2516,8 +2517,9 @@ function indexManifestStream(
   }
 ): void {
   const key = searchTimestampMetadataKey(connectorId, stream.name);
-  if (stream.display?.label) {
-    maps.streamDisplayLabels.set(key, stream.display.label);
+  const label = streamDisplayLabel(stream.name, stream.display ? { display: stream.display, name: stream.name } : undefined);
+  if (label !== stream.name) {
+    maps.streamDisplayLabels.set(key, label);
   }
   maps.timestampMetadata.set(key, {
     consent_time_field: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
@@ -2568,7 +2570,11 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<ManifestMetadata> {
+export async function buildManifestMetadata(
+  dataSource: {
+    listConnectorManifests: () => Promise<readonly { connector_id: string; connector_key?: string; streams?: unknown }[]>;
+  },
+): Promise<ManifestMetadata> {
   const maps = {
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { resolveStreamDisplayLabel } from "./explore-data-assembler.ts";
+import { buildManifestMetadata, resolveStreamDisplayLabel } from "./explore-data-assembler.ts";
 
 test("Stream display labels: timeline_points displays as human label, not protocol ID", () => {
   const streamDisplayLabels = new Map<string, string>([
@@ -29,4 +29,22 @@ test("Stream display labels: preserves protocol stream names when no label exist
   ]);
 
   assert.equal(resolveStreamDisplayLabel(streamDisplayLabels, "google-maps", "unknown_stream"), "unknown_stream");
+});
+
+test("Explore manifest indexing falls back for blank and missing labels and preserves real labels", async () => {
+  const listConnectorManifests = async () => [
+    {
+      connector_id: "https://registry.pdpp.dev/connectors/example",
+      connector_key: "example",
+      streams: [
+        { name: "blank_label", display: { label: "   " } },
+        { name: "orders", display: { label: "Orders" } },
+        { name: "no_label" },
+      ],
+    },
+  ];
+  const { streamDisplayLabels } = await buildManifestMetadata({ listConnectorManifests });
+  assert.equal(resolveStreamDisplayLabel(streamDisplayLabels, "example", "blank_label"), "blank_label");
+  assert.equal(resolveStreamDisplayLabel(streamDisplayLabels, "example", "orders"), "Orders");
+  assert.equal(resolveStreamDisplayLabel(streamDisplayLabels, "example", "no_label"), "no_label");
 });
