@@ -97,6 +97,7 @@ test("CountKindSchema closes the initial grade vocabulary", () => {
 test("CountMetaSchema accepts `none` without a value and `estimated`/`exact` with one", () => {
   const validate = compile(CountMetaSchema);
   assertValid(validate, { kind: "none" }, "none without value");
+  assertInvalid(validate, { kind: "none", value: 0 }, "none with a numeric value");
   assertValid(validate, { kind: "estimated", value: 1234 }, "estimated with value");
   assertValid(validate, { kind: "exact", value: 0 }, "exact zero");
   assertInvalid(validate, { kind: "estimated", value: -1 }, "negative count");
