@@ -1,7 +1,7 @@
 {
   "comment": "Case outcomes and MUST clause results expected from this target at its pinned commit. Regenerate with scripts/check-expectations.ts --update and review the diff: every changed line is a behaviour change.",
   "target": "pdpp-reference-implementation",
-  "specSha256": "80a38c963f777541ab10325e292291255c65df9211499b39e7f8eaf0083ad6b2",
+  "specSha256": "86f96f996c93f4595d34cc184c8c3f5a39f0492b6e4f5e27edf849cb98f5d053",
   "cases": {
     "AS-10/single-use-grant-consumed": "pass",
     "AS-12/view-within-declared-schema": "unsupported",
