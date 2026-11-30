@@ -27,7 +27,7 @@
 // always to move the address there — never to widen an allowlist.
 //
 // Scope: tracked, non-archive files only (git ls-files, excluding any path
-// segment literally named `archive`) — archived openspec history and this
+// segment literally named `archive`) — archived history and this
 // script's own definition are exempt so the check doesn't flag itself or
 // frozen historical record.
 //

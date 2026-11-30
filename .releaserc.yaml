@@ -10,7 +10,6 @@ preset: "conventionalcommits"
 # readable, this defined typed sections per Conventional Commit scope so
 # e.g. `feat(cli): ...` landed under "Features (@pdpp/cli)", with commits
 # that don't carry a recognised scope falling back to the generic sections.
-# See openspec/changes/publish-pdpp-local-collector/design.md §5.
 #
 # @pdpp/local-collector, @pdpp/cli, @pdpp/mcp-server, and @pdpp/read-core
 # have all since left this shared stream — local-collector when its package

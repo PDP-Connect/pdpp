@@ -211,9 +211,8 @@
       // useCallback — this override does not exempt those; none currently
       // exist (see grep above), so none are carved out here.
       //
-      // Exception ledger: openspec/changes/modernize-biome-policy-and-cleanup,
-      // section 1.3 ("adjudicate every active rule ... as defect, style,
-      // mismatch, or domain exception"). Owner: PDP-Connect app maintainers.
+      // Exception ledger: docs/biome-exception-ledger.jsonl.
+      // Owner: PDP-Connect app maintainers.
       // Scope: apps/site/src/**/*.tsx only. Invariant: no React.memo or
       // props-identity-sensitive consumer is introduced without first
       // narrowing or removing this override for the affected file(s).

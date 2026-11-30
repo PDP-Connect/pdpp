@@ -68,9 +68,7 @@ apps that keep their data on your own machine, see the
 The public site (`apps/site/`, in this repository) and the operator console
 (`apps/console/`, in `PDP-Connect/data-connect`) are downstream surfaces that
 explain and front the reference implementation; they are not the protocol
-boundary. The durable boundary between them lives in the
-`reference-surface-topology` capability spec
-([`openspec/specs/reference-surface-topology/spec.md`](openspec/specs/reference-surface-topology/spec.md)).
+boundary.
 
 ## Authority order
 
@@ -81,12 +79,9 @@ This repository uses a strict authority order:
    informative, illustrative, or superseded, as each file's status header
    states.
 2. **Code and tests** define what the reference implementation actually does.
-3. **OpenSpec** (`openspec/`) defines project-level architecture and change
-   planning.
 
 Public web spec pages are downstream copies of the root specs; `pnpm spec:check`
-enforces parity. OpenSpec is intentionally project-scoped and does not replace
-or compete with the normative specs.
+enforces parity.
 
 ## Participate
 
@@ -107,9 +102,9 @@ or compete with the normative specs.
 - **Maintainers:** [`MAINTAINERS.md`](MAINTAINERS.md) — active maintainers and
   their scopes. Root specification maintainers act as editors for the current
   draft.
-- **Changes:** non-trivial protocol, contract, or architecture changes are
-  proposed as OpenSpec changes before implementation. See
-  [`openspec/README.md`](openspec/README.md).
+- **Changes:** record protocol decisions in the existing spec documents and
+  `design-notes/`; explain implementation changes in the pull request. See
+  [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Code of Conduct:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — the
   Contributor Covenant, which all participants agree to uphold.
 - **Security:** [`SECURITY.md`](SECURITY.md) — how to report a vulnerability
@@ -127,11 +122,9 @@ implementation.
   listed in [`MAINTAINERS.md`](MAINTAINERS.md). For the root protocol
   specifications, active maintainers act as editors for the current draft.
   Maintainer changes are proposed through public pull request.
-- **Spec-first change process.** Non-trivial protocol, contract, or architecture
-  changes are written up as OpenSpec changes and reviewed **before**
-  implementation, so the rationale, tasks, and requirement deltas are auditable
-  by reviewers, forkers, and a standards body. See
-  [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`openspec/README.md`](openspec/README.md).
+- **Design decisions.** Record protocol decisions in the existing spec documents
+  and `design-notes/`; explain implementation changes in the pull request. See
+  [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Open participation.** All changes to the protocol text, the reference
   implementation, and the site go through public pull requests under the
   Developer Certificate of Origin (see [`CONTRIBUTING.md`](CONTRIBUTING.md)).

@@ -18,7 +18,7 @@
  * preserves the legacy field name and meaning rather than presenting it as a
  * portable / protocol-stable metric.
  *
- * Boundary rules (see openspec/changes/mount-ref-dataset-summary-operation):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Express, Next, SQLite, Postgres, a
  *   raw SQL handle, sandbox modules, `reference-implementation/server/records.js`,
  *   `reference-implementation/server/index.js`, or `process` / `process.env`.

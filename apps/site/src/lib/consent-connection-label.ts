@@ -5,9 +5,7 @@
  * Owner-meaningful consent-card connection labels.
  *
  * The public consent surface (`apps/site/src/components/sections/consent-card.tsx`)
- * renders `ConsentCardConnection.displayName` verbatim. Per
- *   openspec/changes/expose-connection-identity-on-public-read
- * the consent card SHALL NOT surface a storage placeholder (`legacy`,
+ * renders `ConsentCardConnection.displayName` verbatim. The consent card SHALL NOT surface a storage placeholder (`legacy`,
  * `default_account`, `legacy (pre-header)`), a connector registry URL, a
  * `local-device:` binding, or the bare connector type as the primary
  * connection label. When the owner has not given a connection a meaningful

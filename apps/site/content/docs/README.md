@@ -39,7 +39,6 @@ here rather than at the repo root because Core does not depend on them and a ser
 that omits them is still Core-conformant; the root `spec-*.md` set is reserved for
 the specs Core conformance is defined against.
 
-Any additional web-only spec needs an OpenSpec change before the file is added. The
-allowlist is ratified in
-`openspec/specs/reference-implementation-governance/spec.md` and enforced against
-`scripts/spec-check.ts` by `pnpm spec:check` — update all three together.
+Explain any additional web-only spec in the pull request. Update this list and the
+allowlist in `scripts/spec-check.ts` together; `pnpm spec:check` enforces which
+site-only extensions are permitted.

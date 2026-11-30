@@ -183,8 +183,7 @@ function parseCursorTrail(value: string | string[] | undefined): string[] {
  * Explore's whole connector-summary consumption is the `identity_inventory`
  * profile's pinned field set (Fable ruling §8, R8.1/R8.4: the facet pager,
  * exact-selection lookup, and peek path all read only identity + `streams`,
- * never a health/evidence/run/schedule/runtime field — see the sweep gate
- * grep in the OpenSpec scenario delta). `toConnectionFacet(identityRow)`
+ * never a health/evidence/run/schedule/runtime field). `toConnectionFacet(identityRow)`
  * is therefore already provably equal to what it would compute from a full
  * `ConnectorSummary`/`RefConnectorSummary` row for the same connection: both
  * carry identical values for every field this function reads.

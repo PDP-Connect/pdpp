@@ -4,7 +4,7 @@ Status: captured — deferred; not authorized for implementation
 Owner: RI owner
 Created: 2026-07-17
 Updated: 2026-07-17
-Related: `openspec/specs/reference-agent-access-workflow/spec.md`, `spec-core.md` §6–§7, `docs/agent-skills/pdpp-data-access/references/grant-design.md`
+Related: `spec-core.md` §6–§7, `docs/agent-skills/pdpp-data-access/references/grant-design.md`
 
 ## Question
 
@@ -76,7 +76,7 @@ Preserve these outcome constraints without selecting a mechanism yet:
 
 ## Promotion trigger
 
-Promote this note to an OpenSpec change only after both conditions hold:
+Consider implementing this design only after both conditions hold:
 
 1. A cited prior-art and interoperability study establishes the smallest
    standards-aligned authorization shape and its security/consent properties.

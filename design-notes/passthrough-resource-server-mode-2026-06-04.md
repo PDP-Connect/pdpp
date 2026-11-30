@@ -1,10 +1,10 @@
 # Passthrough Resource Server Mode
 
-Status: promoted — absorbed by `openspec/changes/define-source-backed-fulfillment/` under the ratified name **source-backed fulfillment**
+Status: design resolved under the name **source-backed fulfillment**
 Owner: RI owner
 Created: 2026-06-04
 Updated: 2026-07-09
-Related: `openspec/changes/define-source-backed-fulfillment/`, `docs/research/source-backed-fulfillment-prior-art-2026-07-09.md`, `design-notes/bulk-import-bootstrap-2026-06-04.md`, `design-notes/connector-public-listing-honesty-2026-05-15.md`, `design-notes/source-authority-vs-schema-identity-2026-04-30.md`, `design-notes/broad-storage-abstraction-2026-04-24.md`
+Related: `docs/research/source-backed-fulfillment-prior-art-2026-07-09.md`, `design-notes/bulk-import-bootstrap-2026-06-04.md`, `design-notes/connector-public-listing-honesty-2026-05-15.md`, `design-notes/source-authority-vs-schema-identity-2026-04-30.md`, `design-notes/broad-storage-abstraction-2026-04-24.md`
 
 ## Question
 
@@ -36,7 +36,7 @@ Treat passthrough as a resource-server fulfillment mode with explicit capability
 
 ## Resolution (2026-07-09)
 
-Architecture mode ran; each open question below now has a decision, recorded normatively in `openspec/changes/define-source-backed-fulfillment/` (design.md carries the full rationale; the spec delta carries the requirements). Summary:
+The design review resolved each open question below. Summary:
 
 - **Name.** "Passthrough" is retired for this feature: it collides with the MCP token-passthrough security anti-pattern, ~30 unrelated code usages, and the separate "bulk-import/passthrough drain" idea. The feature is **source-backed fulfillment**; per-response provenance is `origin: live | cache` (absence = retained).
 - **Partial support / mixed fulfillment.** Capability and policy are split: the manifest declares only static adapter capability per stream (`fulfillment.source_backed` object with eligibility constraints and a `query` subset of the stream's overall surface), and connection configuration selects the active posture per stream (`retained` default, `source_backed` only where capability is declared). Mixed connections are the normal case — the pilot itself mixes retained `messages` with source-backed `message_bodies` (attachment bytes/blob fulfillment explicitly deferred). Clients never see a mode enum; they see the active posture's effective query capability via connection-scoped discovery, freshness, provenance, and structured failure. V1 restricts `source_backed` to eligible `append_only` streams because Core Tier-1 `changes_since` on `mutable_state` requires projection-scoped local version history; the mutable case is deferred with a named path (projection-hash ledger).
@@ -59,10 +59,10 @@ These were unresolved when captured (2026-06-04) and are now answered above; kep
 
 ## Promotion Trigger
 
-Promote to OpenSpec when implementing any connection mode that serves records by live upstream API/PDPP delegation rather than retained local records, or when connector manifests need to declare passthrough capability subsets.
+Revisit this design when implementing any connection mode that serves records by live upstream API/PDPP delegation rather than retained local records, or when connector manifests need to declare passthrough capability subsets.
 
 ## Decision Log
 
 - 2026-06-04: Captured as a future feature. Do not implement in the ChatGPT slow-catch-up tranche.
 - 2026-06-04: Added explicit Open Questions (partial support, query/filter capability gaps, storage/indexing, provenance, agent understanding of incomplete support) and linked related notes, to make the note useful for later architecture mode. Still non-normative; no spec change.
-- 2026-07-09: Promotion trigger met deliberately in architecture mode. Renamed to **source-backed fulfillment** (see Resolution for the collision rationale), all five open questions answered, and the design promoted as `openspec/changes/define-source-backed-fulfillment/` with the prior-art corpus at `docs/research/source-backed-fulfillment-prior-art-2026-07-09.md`. V1 boundary: append-only streams, cooperative API/credential upstreams only (browser polyfills excluded), grant enforcement local, no Core change. Delegated enforcement to an upstream PDPP server remains explicitly out of scope, as in the original leaning.
+- 2026-07-09: Promotion trigger met deliberately in architecture mode. Renamed to **source-backed fulfillment** (see Resolution for the collision rationale), all five open questions answered, with the prior-art corpus at `docs/research/source-backed-fulfillment-prior-art-2026-07-09.md`. V1 boundary: append-only streams, cooperative API/credential upstreams only (browser polyfills excluded), grant enforcement local, no Core change. Delegated enforcement to an upstream PDPP server remains explicitly out of scope, as in the original leaning.

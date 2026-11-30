@@ -21,7 +21,7 @@ intentionally, not a side effect of a commit type.
 
 Packages such as `@opendatalabs/remote-surface` (formerly `@pdpp/remote-surface`),
 `@pdpp/polyfill-connectors`, `@pdpp/reference-contract`, and `@pdpp/brand` remain
-private unless a future OpenSpec change explicitly makes them publishable.
+private unless a future pull request explicitly makes them publishable.
 
 ## Versioning
 
@@ -156,7 +156,7 @@ semantic-release workflow must trigger on pushes to `main`.
 
 Before adding or unprivatizing a public package:
 
-- Add or update an OpenSpec change that names the package, binary/export
+- Explain in the pull request the package, binary/export
   contract, versioning model, and why it belongs on npm.
 - Decide whether the package joins the shared semantic-release train. Today,
   the default answer is yes.
@@ -166,8 +166,7 @@ Before adding or unprivatizing a public package:
   creation before trusted publisher setup.
 - Configure npm trusted publishing for
   `PDP-Connect/pdpp/.github/workflows/semantic-release.yml` for that exact package.
-- Run `pnpm release:local`, the package's `verify` script, and
-  `openspec validate <change> --strict`.
+- Run `pnpm release:local` and the package's `verify` script.
 
 `pnpm release:signoff` adds Semantic Release's non-mutating dry run after the
 local policy check.
@@ -203,5 +202,5 @@ phrasing. Before the owner declares it:
 - Re-enable npm provenance when the source repository is public and trusted
   publishing is verified for every public package.
 - Keep repository/package versions distinct from PDPP protocol versions.
-- Land the major bump through an OpenSpec-backed release-readiness change (a
+- Land the major bump through a release-readiness pull request (a
   deliberate breaking-change commit), not an incidental `feat!:`.

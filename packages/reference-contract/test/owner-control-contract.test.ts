@@ -6,8 +6,7 @@ import test from "node:test";
 
 import { hasResponseSchema, validateResponse } from "../src/index.ts";
 
-// Contract coverage for the owner-agent control surface schema additions made
-// in openspec/changes/add-owner-agent-control-surface:
+// Contract coverage for the owner-agent control surface:
 //
 //   - every `owner_connection` row carries a `supported_actions` array of typed
 //     control actions (task 2.2 / design.md #5);

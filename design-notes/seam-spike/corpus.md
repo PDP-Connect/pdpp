@@ -463,8 +463,6 @@ and fails if either execution or validation fails.
 Required commands are:
 
 ```bash
-openspec validate harden-pdpp-authorization-and-0-1-migration --strict
-openspec validate --all --strict
 pnpm --filter pdpp-reference-implementation test:seam:pr89 -- --backend postgresql
 pnpm --filter pdpp-reference-implementation test:seam:pr89:receipt
 pnpm --filter pdpp-reference-implementation test -- test/source-kind-resolution-oracle.test.ts test/as-operations.test.ts

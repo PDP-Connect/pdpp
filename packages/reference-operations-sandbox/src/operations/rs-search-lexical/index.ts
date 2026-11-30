@@ -12,7 +12,7 @@
  * auth, request id / trace id, instrumentation events, response writing, and
  * the host-shaped `url` envelope field.
  *
- * Boundary rules (see openspec/changes/mount-rs-search-lexical-operation):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, sandbox modules, the native
  *   `server/search.js` helper module, or `process` / `process.env`.
@@ -46,8 +46,7 @@
  *     a `formatRecordUrl` capability;
  *   - list-envelope shape (`object: 'list'`, `has_more`, `next_cursor?`,
  *     `data[]`, `meta`); hosts add the host-shaped `url` field. `meta` always
- *     carries `count` / `count_accuracy` / `recall` recall disclosure (see
- *     openspec/changes/disclose-lexical-recall-windows) plus optional
+ *     carries `count` / `count_accuracy` / `recall` recall disclosure plus optional
  *     structured `warnings[]`;
  *   - `disclosure.served` data block.
  */
@@ -344,9 +343,6 @@ export interface SearchLexicalDependencies {
    * round-robin merge fans across bindings rather than picking a single
    * binding per connector.
    *
-   * Spec: openspec/changes/expose-connection-identity-on-public-read/
-   *       specs/reference-implementation-architecture/spec.md
-   *       (#"Multi-connection list and search reads SHALL fan in by default")
    */
   listOwnerVisibleBindings?: () => Promise<SearchLexicalOwnerBinding[]> | SearchLexicalOwnerBinding[];
   /**
@@ -462,9 +458,6 @@ export interface SearchLexicalResultItem {
  * `deprecated_alias_used` code is emitted whenever the request reached the
  * operation via the deprecated `connector_instance_id` query alias.
  *
- * Spec: openspec/changes/canonicalize-public-read-contract/specs/
- *       reference-implementation-architecture/spec.md
- *       (#"Public read warnings SHALL be structured")
  */
 export interface SearchLexicalWarning {
   code: string;
@@ -562,8 +555,7 @@ function isInvalidQueryError(err: unknown): boolean {
 
 // `connection_id` is the canonical public connection identifier;
 // `connector_instance_id` is the deprecated wire alias accepted during the
-// migration window defined by
-// `openspec/changes/expose-connection-identity-on-public-read`. Both are
+// migration window. Both are
 // optional filters. When both are present they MUST carry the same value
 // (alias-conflict validation runs after the allowlist check).
 const ALLOWED_PARAMS: ReadonlySet<string> = new Set([

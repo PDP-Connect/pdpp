@@ -54,8 +54,9 @@ column may be unnecessary if existing manifest-generation or deployment
 evidence can express the invariant without conflating every release with a
 repair.
 
-Before implementation, compare the minimum viable evidence shapes and promote
-the chosen lifecycle into OpenSpec. The acceptance oracle must include
+Before implementation, compare the minimum viable evidence shapes and record
+the chosen lifecycle in the existing spec documents and design notes. The
+acceptance oracle must include
 SQLite/Postgres parity, permanent-terminal exclusion, one-shot concurrency,
 re-quarantine after another bounded failure, and health remaining incomplete
 until item-level recovery.

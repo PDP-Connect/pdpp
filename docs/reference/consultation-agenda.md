@@ -461,9 +461,8 @@ This consultation is conducted in the open. Responses may take any of the
 following forms:
 
 - **A pull request against this repository.** Protocol changes are proposed
-  through public pull requests; non-trivial protocol, reference-contract, or
-  architecture changes are tracked with an OpenSpec change so reviewers can
-  audit the rationale, tasks, and requirement deltas before implementation
+  through public pull requests; protocol decisions belong in the existing spec
+  documents and design notes, and implementation changes are explained in the PR
   ([spec-core §11](https://www.pdpp.dev/docs/spec-core)).
 - **An issue or discussion thread** referencing the agenda item by number or
   title.

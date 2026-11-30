@@ -155,8 +155,7 @@ test("introspection contract declares confidential caller authentication failure
 // `expand_capabilities` target-naming contract. Each entry SHALL carry both
 // `target_stream` (the related child stream) and `child_parent_key_field` (the
 // field on the child holding the parent's key). Pinned via getStreamMetadata's
-// declared 200 response schema. See
-//   openspec/changes/add-record-relationship-navigation/.
+// declared 200 response schema.
 
 interface ExpandCapabilityEntry {
   cardinality: string;

@@ -189,8 +189,7 @@ export const BATCH_CONSENT_STAGED_ENTRY_WARNING_THRESHOLD = 6;
 
 // Canonical public/operator/LLM-facing connection identity. `connection_id`
 // is the canonical field name; `connector_instance_id` is supported as a
-// deprecated wire alias during the migration window defined by
-// `openspec/changes/expose-connection-identity-on-public-read`. Both fields
+// deprecated wire alias during the migration window. Both fields
 // carry the same opaque value when emitted on response envelopes; clients
 // SHOULD prefer `connection_id` and the operator-meaningful `display_name`.
 const ConnectionIdSchema = {
@@ -347,8 +346,7 @@ const ListRecordsQuerySchema = {
 };
 
 // Calendar `date_trunc` granularity set for `group_by_time`. Calendar-aware
-// (weeks start Monday); see
-//   openspec/changes/add-aggregate-time-buckets-and-distinct
+// (weeks start Monday).
 const AGGREGATE_GRANULARITIES = ["minute", "hour", "day", "week", "month", "quarter", "year"];
 
 const AggregateQuerySchema = {
@@ -610,8 +608,7 @@ const ServerCapabilitiesSchema = {
 
 // Discovery hints describe the canonical first-call shapes a caller needs
 // after reading the protected-resource metadata document. The block is
-// derived from runtime state so it cannot drift from live behavior. See:
-//   openspec/changes/polish-reference-api-discovery-seams/specs/reference-implementation-architecture/spec.md
+// derived from runtime state so it cannot drift from live behavior.
 const ProtectedResourceDiscoveryHintsSchema = {
   additionalProperties: false,
   properties: {
@@ -676,15 +673,13 @@ const ProtectedResourceAgentDiscoverySchema = {
 // NOT a PDPP Core requirement: it names the owner-level REST automation
 // profile and the surfaces a trusted local owner agent needs for onboarding
 // and ongoing sync, and it states that `/mcp` is not the owner-agent
-// transport. See:
-//   openspec/changes/add-trusted-owner-agent-onboarding/specs/reference-implementation-architecture/spec.md
+// transport.
 // Advisory owner-agent control-surface discovery hint carried inside the
 // onboarding block. Names the bearer-authed control entrypoint and the action
 // families this build supports vs. defers to owner mediation / leaves
 // unsupported. Reference-only vocabulary; not promoted to PDPP Core. The live
 // `GET /v1/owner/control` capability document is projected from the same builder
-// so discovery and the document agree. See
-// openspec/changes/add-owner-agent-control-surface.
+// so discovery and the document agree.
 const ProtectedResourceOwnerAgentControlActionSchema = {
   additionalProperties: false,
   properties: {
@@ -812,8 +807,7 @@ const ProtectedResourceMetadataSchema = {
 };
 
 // Cold-start discovery index. Unauthenticated `GET /` on AS and RS returns
-// a tiny pointer at the next hop. See:
-//   openspec/changes/polish-reference-api-discovery-seams
+// a tiny pointer at the next hop.
 const DiscoveryIndexResponseSchema = {
   additionalProperties: false,
   properties: {
@@ -1463,9 +1457,7 @@ const RecordsListResponseSchema = {
     // (`total` + logical `earliest_at`/`latest_at`), and structured
     // `warnings`. Declared explicitly so the additive `meta.window` shape is
     // part of the published contract rather than riding unvalidated on
-    // `additionalProperties: true`. Spec:
-    //   openspec/changes/complete-explorer-slvp-ideal/specs/
-    //   reference-implementation-architecture/spec.md.
+    // `additionalProperties: true`.
     meta: MetaSchema,
     next_changes_since: { type: "string" },
     url: { type: "string" },
@@ -1486,8 +1478,7 @@ const AggregationResponseSchema = {
     granularity: { enum: [...AGGREGATE_GRANULARITIES, null], type: ["string", "null"] },
     group_by: { type: ["string", "null"] },
     // Additive time-bucket fields. `null` for non-time aggregations so
-    // existing payloads stay compatible. See:
-    //   openspec/changes/add-aggregate-time-buckets-and-distinct
+    // existing payloads stay compatible.
     group_by_time: { type: ["string", "null"] },
     groups: {
       items: {
@@ -1507,8 +1498,7 @@ const AggregationResponseSchema = {
     // Sum of counts for groups/buckets truncated by `limit`. Emitted whenever
     // a grouped response is returned (zero when all groups fit; present but 0
     // is explicit confirmation that no records were dropped). Omitted for
-    // ungrouped aggregations. See:
-    //   openspec/changes/add-aggregate-other-rollup
+    // ungrouped aggregations.
     other_count: { minimum: 0, type: "integer" },
     stream: { type: "string" },
     time_zone: { type: ["string", "null"] },
@@ -1728,8 +1718,7 @@ const StreamMetadataResponseSchema = {
             group_by: { items: { type: "string" }, type: "array" },
             // Declared date/date-time fields the stream supports for
             // `group_by_time` calendar bucketing, and declared scalar fields
-            // it supports for `count_distinct`. See:
-            //   openspec/changes/add-aggregate-time-buckets-and-distinct
+            // it supports for `count_distinct`.
             group_by_time: { items: { type: "string" }, type: "array" },
             max: { items: { type: "string" }, type: "array" },
             min: { items: { type: "string" }, type: "array" },
@@ -1896,9 +1885,7 @@ const OAuthFlowErrors = {
 // (discoverable via `pdpp_provider_connect_capabilities` /
 // `capabilities.event_subscriptions`) letting an active client subscribe its
 // callback URL to CloudEvents-shaped, Standard-Webhooks-signed delivery of
-// record changes scoped to its grant. See:
-//   openspec/specs/reference-implementation-architecture/spec.md
-//   openspec/changes/archive/2026-05-28-add-client-event-subscription-management
+// record changes scoped to its grant.
 const EventSubscriptionStatusSchema = {
   enum: ["pending_verification", "active", "disabled", "disabled_failure", "disabled_revoked", "deleted"],
   type: "string",
@@ -2489,11 +2476,9 @@ export const publicManifests = [
       // additionalProperties: false locks the v1 param allowlist at the schema
       // layer in addition to the runtime check in search.js. connector_id is
       // intentionally NOT in the allowlist — owner-mode search is
-      // cross-connector with no public connector-scope param. See:
-      //   openspec/changes/add-lexical-retrieval-extension/specs/lexical-retrieval/spec.md
+      // cross-connector with no public connector-scope param.
       // `connection_id` (and the deprecated `connector_instance_id` alias)
-      // are additive optional filters under
-      //   openspec/changes/expose-connection-identity-on-public-read.
+      // are additive optional filters.
       // Omitted, results fan in across all connections the grant authorizes
       // for each named stream; each hit carries `connection_id` for
       // attribution.

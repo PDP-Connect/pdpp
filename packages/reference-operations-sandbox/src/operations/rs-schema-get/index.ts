@@ -12,7 +12,7 @@
  * connector-item shapes from different sources (manifest + grant + freshness
  * vs deterministic demo data).
  *
- * Boundary rules (see openspec/changes/mount-rs-schema-get-operation):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, or `process.env`.
  * - Manifest, grant-visibility, registered-connector enumeration, freshness,

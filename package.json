@@ -22,8 +22,6 @@
     "ci:signoff": "node --import tsx scripts/ci-mode.ts signoff",
     "generated-artifacts:check": "node --import tsx scripts/check-generated-artifacts.ts",
     "generated-artifacts:write": "node --import tsx scripts/check-generated-artifacts.ts --write",
-    "openspec:archive-check": "node --import tsx scripts/openspec-archive-check.ts",
-    "openspec:archive-check:test": "pnpm test:scratch -- node --test --import tsx scripts/openspec-archive-check.test.ts",
     "public-tree:hygiene-check": "node --import tsx scripts/check-public-tree-hygiene.ts",
     "public-tree:hygiene-check:test": "pnpm test:scratch -- node --test --import tsx scripts/check-public-tree-hygiene.test.ts",
     "read-surface:smoke": "pnpm test:scratch -- node --import tsx scripts/read-surface-smoke.ts",

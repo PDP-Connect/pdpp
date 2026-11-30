@@ -9,7 +9,7 @@ name: test-accounting
 # `--suite all` run (which would spawn every suite's real tests; that full
 # gate runs in workspace-tests.yml).
 #
-# Path-scoped like spec-check.yml/openspec-archive-check.yml: this only
+# Path-scoped like spec-check.yml: this only
 # needs to run when the accounting scripts or the manifest itself change.
 
 on:

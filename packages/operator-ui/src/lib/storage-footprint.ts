@@ -17,9 +17,6 @@
 //     explicit unmeasured state (`—` + note), never a fabricated `0`.
 //   - The relation composition is labeled approximate; the relations do not
 //     sum to `physical_bytes`.
-//
-// Spec: openspec/changes/surface-database-physical-footprint/specs/
-//       reference-implementation-architecture/spec.md
 
 import type { DatasetSummary, DatasetSummaryProjectionMetadata, DeploymentDiagnostics } from "./ref-client.ts";
 

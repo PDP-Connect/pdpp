@@ -144,8 +144,7 @@ export interface ConnectorManifest {
 
 /**
  * One result from the lexical retrieval extension's GET /v1/search.
- * Mirrors the public contract at:
- *   openspec/changes/add-lexical-retrieval-extension/specs/lexical-retrieval/spec.md
+ * Mirrors the public contract in apps/site/content/docs/spec-ext-lexical-search.md.
  *
  * `connector_id` is required on every result so owner-mode hydration knows
  * which per-connector scope to read under. `record_url` and `snippet` are
@@ -176,8 +175,7 @@ export interface SearchResultHit {
 }
 
 /**
- * Recall accuracy of a lexical count, per the `disclose-lexical-recall-windows`
- * OpenSpec. `exact`: `count` is the true total. `lower_bound`: more matches may
+ * Recall accuracy of a lexical count. `exact`: `count` is the true total. `lower_bound`: more matches may
  * exist beyond the ranked candidate window. `not_counted`: no count computed.
  */
 export type SearchCountAccuracy = "exact" | "lower_bound" | "not_counted";

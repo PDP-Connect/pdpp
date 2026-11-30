@@ -48,16 +48,12 @@ const nextConfig = {
   // /self-host/coverage, the well-known agent-skill catalog, and /llms-full.txt
   // 500 on Vercel because the markdown they read is absent.
   outputFileTracingIncludes: {
-    "/llms-full.txt": ["../../docs/agent-skills/**/*.md", "../../openspec/README.md", "../../pnpm-workspace.yaml"],
-    "/llms.txt": ["../../docs/agent-skills/**/*.md", "../../openspec/README.md", "../../pnpm-workspace.yaml"],
+    "/llms-full.txt": ["../../docs/agent-skills/**/*.md", "../../CONTRIBUTING.md", "../../pnpm-workspace.yaml"],
+    "/llms.txt": ["../../docs/agent-skills/**/*.md", "../../CONTRIBUTING.md", "../../pnpm-workspace.yaml"],
     // resolveRepoRoot() looks for a directory containing both
-    // pnpm-workspace.yaml and openspec/, so a stub openspec marker is needed
+    // pnpm-workspace.yaml and CONTRIBUTING.md, so both markers are needed
     // even for routes that only read docs/agent-skills.
-    "/well-known/skills/**": [
-      "../../docs/agent-skills/**/*.md",
-      "../../openspec/README.md",
-      "../../pnpm-workspace.yaml",
-    ],
+    "/well-known/skills/**": ["../../docs/agent-skills/**/*.md", "../../CONTRIBUTING.md", "../../pnpm-workspace.yaml"],
   },
   outputFileTracingRoot: path.join(__dirname, "../.."),
   reactStrictMode: true,

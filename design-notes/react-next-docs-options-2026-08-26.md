@@ -34,7 +34,7 @@ Do not migrate to Nextra. It is a lateral move. Do not lead with Docusaurus unle
 
 ## Promotion trigger
 
-Open an OpenSpec change only after a framework is selected for a multi-step public-site migration. The change must name the target app boundary, canonical content projection, URL and legacy Agent Skill compatibility, sandbox extraction, and migration acceptance checks.
+After selecting a framework for a multi-step public-site migration, explain in the pull request the target app boundary, canonical content projection, URL and legacy Agent Skill compatibility, sandbox extraction, and migration acceptance checks.
 
 ## Sources
 

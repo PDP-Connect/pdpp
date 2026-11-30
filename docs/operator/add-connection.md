@@ -139,5 +139,3 @@ connector-specific form knowledge.
   instance these connections live on.
 - [`docs/operator/local-collector-runbook.md`](local-collector-runbook.md) —
   the device-enrollment + collector run path for Claude Code / Codex.
-- `openspec/changes/complete-self-service-connection-onboarding/` — the change
-  that defines the shared setup engine these surfaces consume.
