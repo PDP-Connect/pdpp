@@ -15,7 +15,7 @@ import createPreset from "conventional-changelog-conventionalcommits";
 // contract we guarantee. This test exercises the same `presetConfig.types`
 // block that `.releaserc.yaml` feeds into `@semantic-release/release-notes-generator`,
 // so any drift between the lockstep config in YAML and the contract this test
-// asserts surfaces immediately. See openspec/changes/publish-pdpp-local-collector/design.md §5.
+// asserts surfaces immediately.
 //
 // @pdpp/local-collector no longer publishes from this repo (its package
 // moved to data-connect, and publishing responsibility moved with it), but

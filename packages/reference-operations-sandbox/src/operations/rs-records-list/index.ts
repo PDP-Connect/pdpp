@@ -12,7 +12,7 @@
  * events, response writing, blob-ref URL decoration site (it remains a
  * dependency-shaped capability), and the host-shaped `url` envelope field.
  *
- * Boundary rules (see openspec/changes/mount-rs-record-read-operations):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, sandbox modules, or `process` /
  *   `process.env`.

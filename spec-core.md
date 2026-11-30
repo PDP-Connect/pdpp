@@ -2897,7 +2897,7 @@ PDPP capabilities beyond this specification (for example, search or aggregation 
 
 ### Specification governance
 
-PDPP protocol changes are proposed through public repository pull requests. In this repository, non-trivial protocol, reference contract, or architecture changes are tracked with OpenSpec before implementation so reviewers can audit the rationale, tasks, and requirement deltas.
+PDPP protocol changes are proposed through public repository pull requests. Protocol-level decisions are recorded in the existing spec documents and design notes; implementation changes are explained in the pull request.
 
 Current active editors and maintainers are listed in `MAINTAINERS.md`. This repository uses a three-license split: PDPP protocol specification text (all root `spec-*.md` files and their mirrored site pages) is made available under the Community Specification License 1.0 (SPDX: Community-Spec-1.0; see `LICENSE-specs`); software packages, examples, and generated artifacts use Apache-2.0 (see `LICENSE`) unless a narrower file-local notice says otherwise; and user-facing documentation prose outside the specification uses CC BY 4.0 (see `LICENSE-docs`).
 

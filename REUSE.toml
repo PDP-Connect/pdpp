@@ -11,7 +11,7 @@ SPDX-License-Identifier = "Apache-2.0"
 # User-facing documentation prose, excluding the protocol specification blocks
 # below, is available under CC BY 4.0.
 [[annotations]]
-path = ["docs/**", "openspec/**/*.md", "**/*.md", "**/*.mdx", "design-notes/**", "*.md", "LICENSE-docs"]
+path = ["docs/**", "**/*.md", "**/*.mdx", "design-notes/**", "*.md", "LICENSE-docs"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "The PDP-Connect Contributors"
 SPDX-License-Identifier = "CC-BY-4.0"

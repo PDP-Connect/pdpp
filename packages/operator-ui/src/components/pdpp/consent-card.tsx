@@ -66,8 +66,7 @@ export interface ConsentCardConnection {
    * Owner-meaningful label. Never `"legacy"`, `"legacy (pre-header)"`,
    * `"default_account"`, or any raw storage placeholder; callers SHOULD
    * fall back to `<Connector> · account N` when the owner has not
-   * renamed the connection. See:
-   *   openspec/changes/expose-connection-identity-on-public-read
+   * renamed the connection.
    */
   displayName: string;
   /** Stable canonical `connection_id` for telemetry / dedupe; not rendered. */

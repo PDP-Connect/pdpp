@@ -53,7 +53,7 @@ credential is **not** a reason grants persist, and is not a v0.1 capability.
 For `single_use` grants: once consumed, all issued tokens expired, and no further access
 possible, enforcement no longer needs the artifact. v0.1 does not say whether the consumed
 grant is deleted or retained as a record. This is where the audit-vs-minimization tradeoff
-actually arises. Should be resolved in an OpenSpec change (state "post-consumption
+actually arises. Should be resolved in the existing spec documents or design notes (state "post-consumption
 retention is local policy," or prescribe a rule).
 
 ## References

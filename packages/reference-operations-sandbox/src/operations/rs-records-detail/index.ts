@@ -13,7 +13,7 @@
  * instrumentation events, response writing, and blob-ref URL decoration
  * (which remains a dependency-shaped capability).
  *
- * Boundary rules (see openspec/changes/mount-rs-record-read-operations):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, sandbox modules, or `process` /
  *   `process.env`.

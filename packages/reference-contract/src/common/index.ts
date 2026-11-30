@@ -207,5 +207,4 @@ export const PaginationQuerySchema: JsonSchema = {
 // Canonical public read contract primitives — envelope, warnings, counts,
 // and shared read-input parameters. Lives in ./canonical.ts to keep the
 // legacy helpers in this file undisturbed during the migration window.
-// See openspec/changes/canonicalize-public-read-contract/.
 export * from "./canonical.ts";

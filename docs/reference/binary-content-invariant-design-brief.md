@@ -16,7 +16,7 @@ PDPP (Personal Data Polyfill Protocol) is a reference implementation of an OAuth
 - A **reference implementation** at `reference-implementation/` (Node.js, SQLite or Postgres backend, ~30 tables).
 - A **connector package** at `packages/polyfill-connectors/` (TypeScript, currently 11 connectors: codex, claude_code, github, gmail, slack, chatgpt, reddit, amazon, chase, usaa, ynab).
 - A **Next.js dashboard** at `apps/web/`.
-- A normative **spec** at `openspec/specs/`.
+- Protocol specifications in the root `spec-*.md` documents, with rationale in `design-notes/`.
 
 A "connector" is an adapter that captures structured records from a data source (an email, a Slack message, a Codex session, a bank transaction) and emits them into PDPP's stream storage. Each connector is a TypeScript module that:
 

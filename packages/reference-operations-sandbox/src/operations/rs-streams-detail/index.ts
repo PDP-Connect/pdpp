@@ -12,7 +12,7 @@
  * native and sandbox emit different `field_capabilities` / `expand_capabilities`
  * shapes today.
  *
- * Boundary rules (see openspec/changes/mount-rs-stream-detail-operation):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, or `process.env`.
  * - Manifest, grant-visibility, and metadata-assembly capabilities are passed

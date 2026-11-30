@@ -6,7 +6,7 @@
 - Evidence: a cold `/specification` request took 164.5 seconds; 146.8 seconds was route compilation and the first dynamic MDX load added 19.9 seconds. A concurrent `next build` and `next dev` also wrote the same `.next` directory and left the dev server unresponsive.
 - Decision: development and verification use separate Next and Fumadocs output trees. The one-worker default applies only to production. Webpack remains the supported dev bundler because Turbopack returns HTTP 500 on `/specification` when resolving Satteri's computed WASI binding.
 - Evidence: isolated Webpack `/specification` returned HTTP 200 cold in 46.8s and after verification in 1.7s. During the production-build phase it remained available (HTTP 200 in 21.3s), although verification still causes heavy machine contention. The full site verification passed: 240 tests, Ultracite/generated-artifact checks, typecheck, and production build.
-- Unresolved: strict OpenSpec CLI validation is unavailable because the CLI is not installed. Test-accounting inventory also refuses to run in a dirty worktree by policy; the new test is covered by the existing `apps/site/scripts/*.test.ts` manifest glob.
+- Unresolved: Test-accounting inventory refuses to run in a dirty worktree by policy; the new test is covered by the existing `apps/site/scripts/*.test.ts` manifest glob.
 - Next: review and commit this recorded change; a separate performance change should reduce the specification route's Shiki/Mermaid/Fumadocs graph rather than weakening build stability.
 
 ## 2026-09-08 — Specification compiler graph experiments

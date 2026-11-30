@@ -227,4 +227,4 @@ The most trustworthy description of the live system remains:
 
 1. root PDPP specs for protocol semantics
 2. Code and tests under `reference-implementation/` in `PDP-Connect/data-connect` for current behavior
-3. OpenSpec change/spec artifacts for project-level planning and boundaries
+3. Existing spec documents and `design-notes/` for design rationale

@@ -1,6 +1,6 @@
 # Surfacing a shrinking upstream disclosure window
 
-**Status:** intake. Not an OpenSpec change; no requirement is proposed yet.
+**Status:** intake. No requirement is proposed yet.
 **Date:** 2026-08-17
 
 ## The observation that prompted this

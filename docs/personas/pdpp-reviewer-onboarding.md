@@ -134,14 +134,11 @@ These are not cleanup tasks and they are not dismissed. They are simply not the 
 - `packages/pdpp-brand/` — shared design tokens and chrome. Files: `base.css`, `app.css`, `docs.css`, `chrome.js`.
 - `reference-implementation/` — the real implementation. `reference-implementation/server/{auth,db,records,index}.js`, `reference-implementation/runtime/index.js`, `reference-implementation/fixtures/seed-manifests/{github,spotify,reddit}.json`, `reference-implementation/connectors/`. This is the reference the owner wants implementers to read.
 - `docs/` — working documents. `docs/personas/` holds persona documents and `docs/research/` holds durable research outputs.
-- `openspec/` — durable project architecture and change-planning layer for the reference implementation. Use this for current implementation-boundary and execution decisions.
 
 **Steering files — load these before acting:**
 
 - `docs/personas/standards-editor-reviewer.md` — the authority on your persona.
 - `docs/research/attribution-split-prior-art.md` — the authority on whether the trust model is novel and what the failure modes of prior attempts are.
-- `openspec/specs/reference-implementation-governance/spec.md` — governance boundary for how OpenSpec, root specs, and code/tests relate.
-- `openspec/specs/reference-implementation-architecture/spec.md` — durable architecture and boundary rules for the reference implementation.
 
 ---
 
@@ -164,7 +161,7 @@ These are load-bearing and the owner does not want them reopened. Ground your wo
 2. Load `docs/personas/standards-editor-reviewer.md` and adopt the persona.
 3. Load `docs/research/attribution-split-prior-art.md` so you know what is and is not novel.
 4. Read `spec-core.md` end to end. This is the artifact under review. Do not skim. Mark places where the enforcement-status distinction is ambiguous.
-5. Use `openspec/` for the current project-level architecture and change context.
+5. Use the existing spec documents and `design-notes/` for design context.
 6. Look at `reference-implementation/server/records.js` specifically — the `queryRecords` function and its `changes_since` path — to see the confirmed projection-leak bug in context.
 7. Only then, engage the owner. When you do, lead with framing, not mechanics.
 8. Once framing is stable enough, help translate it into concrete spec deltas. Good next moves include field-table labeling, consent-surface requirements, revocation-vs-erasure text, and conformance tightening around `changes_since`.

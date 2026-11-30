@@ -4,8 +4,7 @@
 // Canonical public read contract primitives.
 //
 // These schemas back the canonical envelope, warnings vocabulary, count
-// grading, and shared read-input parameters defined in
-//   openspec/changes/canonicalize-public-read-contract/
+// grading, and shared read-input parameters.
 //
 // They are additive groundwork: existing public manifests continue to use
 // their bespoke envelopes (RecordsListResponseSchema, search hit shapes,
@@ -118,10 +117,6 @@ export const CountMetaSchema: JsonSchema = {
 // corpus before pagination; they are present together or both omitted (an
 // empty corpus, an undeclared `consent_time_field`, or an all-unparseable
 // corpus yields `total` with no timestamps).
-//
-// Spec: openspec/changes/complete-explorer-slvp-ideal/specs/
-//       reference-implementation-architecture/spec.md
-//       (#"The record-list read MAY expose bounded window aggregate metadata").
 export const WindowMetaSchema: JsonSchema = {
   $id: "pdpp/canonical/WindowMeta",
   additionalProperties: false,
@@ -137,7 +132,7 @@ export const WindowMetaSchema: JsonSchema = {
 // ----- Envelope: warnings -----
 
 // The initial structured warning code set. Closed by design: new codes
-// require an OpenSpec change so clients can rely on stable signals for
+// require review in the pull request so clients can rely on stable signals for
 // non-fatal lossiness instead of prose pattern matching.
 export const WarningCodeSchema: JsonSchema = {
   $id: "pdpp/canonical/WarningCode",
@@ -259,8 +254,7 @@ export const CanonicalSchemaEnvelopeSchema = (dataSchema: JsonSchema): JsonSchem
 // Canonical search envelope. Distinguished from the generic list envelope
 // only by the `object: "search"` discriminator; hits remain list-like with
 // `has_more` and `links.next`. Server-side search modes that do not support
-// cursor pagination MUST advertise that limitation through `/v1/schema`
-// (see openspec/changes/canonicalize-public-read-contract).
+// cursor pagination MUST advertise that limitation through `/v1/schema`.
 export const CanonicalSearchEnvelopeSchema = (hitSchema: JsonSchema): JsonSchema => ({
   additionalProperties: false,
   properties: {

@@ -4,7 +4,7 @@ Status: captured
 Owner: Tim
 Created: 2026-08-07
 Related: spec-core Grant semantics; derived subset streams aside (non-normative);
-spec-deferred predicate scoping; openspec change harden-pdpp-authorization-and-0-1-migration
+spec-deferred predicate scoping
 (critical-extension and seam-spike gates); inbox/8-7-26-chatgpt-convo.txt
 
 ## Question

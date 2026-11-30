@@ -1,6 +1,6 @@
 # PDPP Docs Voice and Framing Guide
 
-Audience: every agent or contributor writing docs, READMEs, design notes, OpenSpec artifacts, marketing/site copy, dashboard text, or release notes for this repo.
+Audience: every agent or contributor writing docs, READMEs, design notes, marketing/site copy, dashboard text, or release notes for this repo.
 
 Goal: keep PDPP's framing honest, precise, and consistent across normative spec, reference implementation, demo/operator surfaces, and roadmap. Past drafts have drifted into owner-voice, hosted-service promises, and cybersecurity-flavored prose. This page is the durable rulebook so we stop relitigating tone in PRs.
 
@@ -31,8 +31,6 @@ Different artifacts have different voice contracts. Mixing them is the single mo
 | Artifact | Voice | Tense / mood | Allowed claims |
 |---|---|---|---|
 | `spec-*.md` at repo root | **Standards prose**. Third-person, structural. RFC 2119 keywords (`MUST`, `SHALL`, `SHOULD`, `MAY`). | Present, prescriptive. | Protocol obligations, interfaces, conformance. No deployment details, no roadmap. |
-| `openspec/specs/**/spec.md` | **Capability spec**. Normative for the reference implementation. `SHALL` / `SHALL NOT` per requirement, with `WHEN` / `THEN` scenarios. | Present, prescriptive. | Reference-implementation behavior. Not protocol semantics. |
-| `openspec/changes/<name>/proposal.md` / `design.md` / `tasks.md` | **Project planning**. Terse. State the change, the rationale, the tradeoff. | Present, declarative. | Why a change exists, what it modifies, acceptance checks. |
 | `design-notes/**` | **Requirements discovery**. Question → context → stakes → current leaning → promotion trigger. Not normative. | Mixed. State status (`captured`, `decided`, `superseded`). | Open questions, prior art, decisions not yet promoted. |
 | `docs/**` (this folder) | **Contributor / reviewer guides**. Durable explainers, playbooks, audits, research syntheses. | Mixed. | Explain reality. Cite specs and code. Label aspiration. |
 | `README.md`, `reference-implementation/README.md`, package READMEs | **Operator-facing**. Describe what the artifact *does today*, with a quick-start that works. | Imperative for instructions, present for descriptions. | Current behavior of the code at this commit. |
@@ -45,14 +43,11 @@ A common failure: writing dashboard tooltip text in the voice of a hosted SaaS (
 
 ## 3. Surface taxonomy (what each one is, and is not)
 
-`openspec/specs/reference-surface-topology/spec.md` defines this taxonomy normatively. Copy must respect it.
-
 - **`spec-*.md` (repo root)** — *the protocol*. Cite by section number, never paraphrase as if it were settled best practice when it is draft.
 - **`/docs/**` on the site** — protocol documentation. Never shows live owner state.
 - **`/reference/**`** — public explainer of the reference implementation, including a coverage matrix. Use it to show *what the reference proves today*. It is not the protocol; it is one realization of it.
 - **`/sandbox/**`** — mock-backed pedagogical dashboard with deterministic fictional data. Always label specimens as such. Never collects real credentials.
 - **clean owner routes (`/`, `/sources`, `/syncs`, `/audit`, `/explore`, `/grants`, `/connect`, `/schedules`, and clean deployment/admin nouns)** — the live owner/operator control plane. Owner-authed. Talk to the operator, not "the user of a service." Removed `/dashboard/**` paths are not compatibility routes; generated owner links use the clean routes directly.
-- **`/planning/**`** — OpenSpec viewer. Project planning, not protocol authority.
 
 When writing, never let `/sandbox` copy sound like the owner control plane ("Your data has been collected"), and never let owner-console copy sound like `/docs` ("PDPP enforces field projection").
 
@@ -67,7 +62,7 @@ When writing, never let `/sandbox` copy sound like the owner control plane ("You
 | "PDPP secures your data." / "PDPP protects you from breaches." | Cybersecurity framing. PDPP is a consent/disclosure protocol, not an InfoSec product. | "PDPP makes it possible to grant a specific, scoped, revocable view of personal data instead of broad account access." |
 | "Sign in with PDPP." | Implies hosted identity. PDPP isn't an IdP. | "Authorize the client to access your data via a PDPP grant on your personal server." |
 | "Our hosted PDPP service…" | We don't operate a hosted service for end users. The reference is forkable and self-hostable. | "A public reference deployment (for example `pdpp.example.com`) runs the open-source reference image for inspection. Operators self-host their own instances." |
-| "PDPP will support …" / "We're building …" | Pulls roadmap into the protocol. | If it's a draft requirement, cite the OpenSpec change. If it's aspirational, label it `Roadmap` or `Aspirational` explicitly. |
+| "PDPP will support …" / "We're building …" | Pulls roadmap into the protocol. | If it's a draft requirement, cite the existing spec document or design note. If it's aspirational, label it `Roadmap` or `Aspirational` explicitly. |
 | "OAuth scopes are insecure." | False, and picks a fight. | "Standard OAuth scopes are too broad for continuous, real-time portability. PDPP profiles RFC 9396 to express field-, stream-, and time-scoped grants." |
 | "Trustless / blockchain-secured grants." | Chris Riley (DTI) explicitly rejected this framing. Vana's Web3 angle should not lead. | "Grants are immutable consent artifacts that any conformant resource server can enforce." |
 | "We use AI to extract your data." | Connectors are deterministic runtimes, not LLM agents. | "Connectors are bounded programs that emit RECORD/STATE/DONE messages under the Collection Profile." |
@@ -151,10 +146,10 @@ PDPP is a Linux Foundation Decentralized Trust (LFDT) Labs project, informed by 
 
 ## 9. Aspiration, roadmap, and "future work"
 
-The spec, reference, and OpenSpec change folders all contain forward-looking statements. Keep them distinguishable.
+The spec documents, reference, and design notes all contain forward-looking statements. Keep them distinguishable.
 
 - **Spec roadmap** — anything not in v0.1 is either a `TODO for v0.2` marker in the spec or a deferred design note. Don't pull v0.2 features into v0.1 prose.
-- **Reference roadmap** — open OpenSpec changes describe what's *being proposed*. Until they're archived, do not write docs as if the change is done.
+- **Reference roadmap** — design notes describe what's *being proposed*. Until the code and tests demonstrate it, do not write docs as if the change is done.
 - **Aspirational copy on the site** — if a section describes something the reference does not yet do, label it (`Roadmap`, `Aspirational`, `Not yet implemented`). An April 2026 audit of `/reference` flagged exactly this drift; do not repeat it.
 - **Demo specimens** — anything served from `/sandbox` is deterministic fictional data. Label it visually and in copy.
 
@@ -185,10 +180,10 @@ Run this checklist before merging any non-trivial docs change.
 3. Did I claim hosted-service semantics PDPP does not provide ("sign up", "we sync", "our service")?
 4. Are connector claims qualified with maturity / coverage state, or am I implying everything works?
 5. Did I use cybersecurity vocabulary when I should have used consent/disclosure/portability vocabulary?
-6. Are aspirational statements labeled as such, with a pointer to the OpenSpec change or the spec TODO that owns them?
+6. Are aspirational statements labeled as such, with a pointer to the design note or the spec TODO that owns them?
 7. Did I respect the surface taxonomy — protocol vs. reference vs. sandbox vs. operator dashboard?
 8. Did I invent terminology that the spec or `concept-inventory.md` already names? If yes, switch to the established noun.
-9. If I touched protocol semantics, did I write an OpenSpec change instead of editing `spec-*.md` directly?
+9. If I touched protocol semantics, did I update the relevant existing spec documents and design notes?
 10. Did I keep Vana/OpenDataLabs/DTI framing scoped to positioning docs, not protocol prose?
 
 If you can answer all of these, ship it. If not, fix the doc, not the checklist.
@@ -197,8 +192,7 @@ If you can answer all of these, ship it. If not, fix the doc, not the checklist.
 
 ## Related
 
-- [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — repo-wide contribution rules and OpenSpec usage.
+- [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — repo-wide contribution rules.
 - [`spec-core.md`](../../spec-core.md) — normative protocol.
 - [`spec-collection-profile.md`](../../spec-collection-profile.md) — companion Collection Profile.
 - [`docs/reference/concept-inventory.md`](concept-inventory.md) — canonical concept names.
-- [`openspec/specs/reference-surface-topology/spec.md`](../../openspec/specs/reference-surface-topology/spec.md) — normative taxonomy of public surfaces.

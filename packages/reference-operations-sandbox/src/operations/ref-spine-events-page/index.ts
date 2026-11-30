@@ -34,7 +34,7 @@
  * This is reference/operator surface, not PDPP protocol. Clients must
  * not depend on the response shape.
  *
- * Boundary rules (see openspec/changes/mount-ref-spine-operations):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Express, Next, SQLite,
  *   Postgres, a raw SQL handle, sandbox modules,
  *   `reference-implementation/server/*` route or auth modules, or
@@ -131,10 +131,7 @@ const KIND_TO_ID_KEY = {
  * the live `device_code` as their `object_id` and `request.submitted`
  * carries `user_code` in `data`. All of these are bearer-equivalent
  * and MUST be stripped before any operator-console read leaves the
- * reference. The schema-level fix is tracked in
- * `openspec/changes/harden-reference-auth-surfaces/design-notes/
- * spine-token-id-storage-2026-04-27.md`; this projection is the
- * read-time guarantee shipped today.
+ * reference. This projection is the read-time guarantee shipped today.
  */
 const REDACTED_OBJECT_ID_LITERAL_BY_TYPE: Record<string, string> = {
   owner_device_auth: "<redacted-device-code>",

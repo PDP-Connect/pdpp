@@ -26,7 +26,7 @@
  *   `owner_polyfill_requires_source_kind_connector` hint is added only when the
  *   server is NOT in native single-source mode.
  *
- * Boundary rules (see openspec/changes/complete-reference-operation-refactor):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Express, Next, SQLite,
  *   Postgres, a raw SQL handle, sandbox modules, the records module,
  *   `server/index.js`, `server/metadata.ts` (host wire-shape builder),
@@ -114,9 +114,6 @@ export interface RsProtectedResourceMetadataDependencies {
    * gates this on whether the routes are mounted and on any caller
    * override.
    *
-   * Spec:
-   *   openspec/changes/add-client-event-subscriptions/specs/
-   *   reference-implementation-architecture/spec.md
    */
   resolveClientEventSubscriptionsCapability: () => RsProtectedResourceMetadataClientEventSubscriptionsCapability | null;
   /**

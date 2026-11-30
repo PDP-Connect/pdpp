@@ -6,9 +6,7 @@ operator console surfaces them, and how to verify end-to-end delivery against
 a local test receiver before pointing a real client at the deployment.
 
 This is a reference-implementation operator guide. The protocol semantics live
-in the spec and in `packages/mcp-server/README.md`; the operator console
-surface is documented in
-`openspec/changes/add-mcp-event-subscription-client-tools/specs/reference-implementation-architecture/spec.md`.
+in the spec and in `packages/mcp-server/README.md`.
 
 ## What event subscriptions are
 
@@ -201,9 +199,7 @@ flow.
 Client-side subscription management lives on the MCP adapter, not the CLI.
 Trusted owner-agent subscription management lives in the local owner agent's
 REST workflow.
-The decision rationale is recorded in
-`openspec/changes/add-mcp-event-subscription-client-tools/design.md` §3:
-subscription management is naturally driven from the agent (MCP) or from the
+Subscription management is naturally driven from the agent (MCP) or from the
 client application code that owns the callback receiver, not from a
 human-typed terminal.
 
@@ -254,7 +250,3 @@ human-typed terminal.
   manages subscriptions from a grant-scoped client.
 - [data-connect self-host quickstart](https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md) — fresh-operator path. The receiver
   script is one of the first things to point at a new deployment.
-- `openspec/changes/add-mcp-event-subscription-client-tools/` — the OpenSpec
-  change that landed the MCP tool parity.
-- `openspec/changes/add-client-event-subscription-management/` (archived) —
-  the OpenSpec change that landed the REST surface, console, and CLI.

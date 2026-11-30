@@ -570,7 +570,7 @@ const OwnerConnectorTemplateListResponseSchema = {
 // The catalog is honest by construction: unsupported/owner-mediated families
 // are named with a typed `status` and reason rather than silently omitted. Its
 // action items use `OwnerControlActionSchema` (defined above, before
-// `OwnerConnectionSchema`). See openspec/changes/add-owner-agent-control-surface.
+// `OwnerConnectionSchema`).
 const OwnerControlSurfaceResponseSchema = {
   additionalProperties: false,
   properties: {
@@ -642,8 +642,7 @@ const OwnerConnectionDiagnosticsHealthSchema = {
   type: "object",
 };
 
-// Owner-only recovery-admission diagnostics (OpenSpec
-// `add-connector-neutral-recovery-governor`, tasks 2.6/2.7). Derived from the
+// Owner-only recovery-admission diagnostics. Derived from the
 // connection's durable `connector_detail_gaps` rows: `admission` re-derives the
 // connector-neutral recovery admission decision (counts/classes/timing, and a
 // top-line `why_not_now` when nothing is admissible now), and `stall` is the
@@ -704,8 +703,7 @@ const OwnerConnectionDiagnosticsRecoverySchema = {
 // classification, and the rendered verdict / required-action projection shared
 // with the console. It carries NO device-exporter subsystem state and NO
 // sibling-connection state, which is the boundary that lets it ship under the
-// owner-bearer adapter where device-rooted diagnostics cannot. See
-// openspec/changes/add-owner-agent-control-surface.
+// owner-bearer adapter where device-rooted diagnostics cannot.
 const OwnerConnectionDiagnosticsSchema = {
   additionalProperties: false,
   properties: {
@@ -1916,9 +1914,7 @@ const DeviceTerminalRunCommitResponseSchema = {
 };
 
 // Operator oversight for client event subscriptions. These /_ref routes never
-// return the subscription's signing secret. See:
-//   openspec/specs/reference-implementation-architecture/spec.md
-//   openspec/changes/archive/2026-05-28-add-client-event-subscription-management
+// return the subscription's signing secret.
 const EventSubscriptionStatusSchema = {
   enum: ["pending_verification", "active", "disabled", "disabled_failure", "disabled_revoked", "deleted"],
   type: "string",

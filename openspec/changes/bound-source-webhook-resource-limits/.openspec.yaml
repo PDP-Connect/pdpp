@@ -1,3 +1,0 @@
-schema: spec-driven
-created: 2026-08-11
-goal: Protect low-memory reference hosts while preserving source webhook semantics.

@@ -19,7 +19,7 @@ Each file captures one durable stance, not bare Q&A. Format:
 - **Status** — settled, or an open design fork.
 
 Positions cite evidence in `docs/research/`; they do not restate it. Spec *gaps* a
-position surfaces belong in OpenSpec change proposals, not here.
+position surfaces belong in spec documents, design notes, or implementation pull requests, not here.
 
 ## Positions
 

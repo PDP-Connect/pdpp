@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { resolveRepoRoot } from "@/lib/openspec/filesystem.ts";
+import { resolveRepoRoot } from "@/lib/documents/filesystem.ts";
 import { pdppCliConnectCommand, pdppCliTokenCompletionUnavailable } from "@/lib/pdpp-cli-command.ts";
 
 const DATA_ACCESS_SKILL_NAME = "pdpp-data-access";

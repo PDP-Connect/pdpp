@@ -39,12 +39,9 @@ contract changes, test expectations, and pull-request conventions.
   1. Root PDPP specs (`spec-*.md`) define normative protocol semantics.
   2. Code and tests define what the current reference implementation actually
      does.
-  3. OpenSpec (`openspec/`) defines project-level architecture and change
-     planning.
 
   Public web spec pages are downstream copies of the root specs; `pnpm
-  spec:check` enforces parity. OpenSpec is project-scoped and does not replace
-  or compete with the normative PDPP specs.
+  spec:check` enforces parity.
 - **Mind the voice.** Before writing or editing prose in any spec, design note,
   README, site copy, operator/dashboard string, or release note, read
   [`docs/reference/voice-and-framing.md`](docs/reference/voice-and-framing.md). It keeps
@@ -85,110 +82,11 @@ commit trailer for you (`.github/hooks/prepare-commit-msg`). It is
 vendor-neutral and sits alongside your DCO sign-off. We review contributions on
 whether they are good, not how they were made.
 
-## Spec-first workflow (OpenSpec)
+## Design decisions
 
-This repo is spec-driven. When you are asked to design, plan, refactor, or
-introduce a non-trivial feature, write it as an OpenSpec change **before**
-writing code, and keep the two in lockstep afterward.
-
-Read [`openspec/README.md`](openspec/README.md) before non-trivial planning
-work — it is the local rulebook for the OpenSpec lifecycle, closeout, and the
-design-note intake lane.
-
-### When OpenSpec applies
-
-Write a change proposal when any of these are true:
-
-- You are introducing a new capability, new dependency, or new architectural
-  boundary.
-- You are changing a durable contract (schemas, wire formats, endpoints, grant
-  shapes, manifest fields).
-- You are modifying behavior a reviewer (standards body, a forker, a future
-  you) should be able to audit after the fact.
-- The request asks you to "write it up," "propose," "plan," "design," or "spec
-  it out."
-
-In one line: **OpenSpec is for design and contract decisions** — the choices a
-future reviewer, forker, or standards body must be able to audit.
-
-Do **not** open a change for work that carries no durable design decision:
-
-- Typos, comment edits, formatting, or a one-line bug fix.
-- A localized refactor or test tweak that preserves behavior and touches no
-  contract.
-- Dependency bumps, lockfile churn, or CI/tooling config with no protocol
-  impact.
-- Anything you could describe as "just fix it" without needing to explain a
-  tradeoff.
-
-For those, skip OpenSpec and just do the work — a stray proposal for a minor fix
-is noise that dilutes the changes that actually record a decision.
-
-### Shape of a change
-
-Changes live under `openspec/changes/<change-name>/`:
-
-- **`proposal.md`** — short. `## Why`, `## What Changes`, `## Capabilities`
-  (Modified / Added / Removed), `## Impact`. State facts, no novel prose.
-- **`design.md`** — rationale, alternatives considered, what is and isn't in
-  scope, acceptance checks. This is where you *show* the thinking.
-- **`tasks.md`** — numbered sections with checkbox items, each small enough for
-  one commit. Include an "Acceptance checks" section with reproducible steps.
-- **`specs/<capability>/spec.md`** — the capability-spec **delta**, using
-  `## ADDED Requirements`, `## MODIFIED Requirements`, `## REMOVED
-  Requirements`. Every Requirement needs at least one `#### Scenario:` with
-  `**WHEN** / **THEN**` phrasing. Requirements are normative (`SHALL`, `SHALL
-  NOT`); scenarios are evidence. Do not put task lists in spec files.
-
-Capability names mirror existing folders under `openspec/specs/`. Prefer
-updating an existing capability over minting a new one. If you are proposing
-multiple loosely related things, split them into separate changes.
-
-### Validating a change
-
-Always run before handing back:
-
-```bash
-openspec validate <change-name> --strict
-```
-
-A valid change is the minimum bar; an invalid change is not ready for review.
-
-### Changing the protocol
-
-If you change the protocol or a durable contract, update
-`openspec/specs/<capability>/spec.md` via a proper delta. Drive-by edits to
-capability spec files are not OK. When a change is fully implemented and
-accepted, its Requirement deltas fold into the durable `specs/<cap>/spec.md`
-and the change folder moves to `openspec/changes/archive/` — don't archive
-work yourself unless asked.
-
-### Closeout, and where post-merge steps live
-
-A change's `tasks.md` is for **implementation** work a contributor can finish
-and tick as it lands — code, tests, spec deltas. It is **not** an issue tracker.
-Post-merge steps that are not part of the change's implementation — a live
-production deploy, an acceptance pass, a migration to run against real data — do
-**not** belong as open checkboxes in `tasks.md`. Those boxes rarely get ticked
-(they depend on a deployment, not the merge), so they leave the change
-pseudo-active forever and the folder rots. Record such residual work in the
-**issue tracker** and, per `openspec/README.md`'s closeout checklist, note it as
-a residual risk in the change — then let the change be archived. A `✓ Complete`
-change should not stay active more than one merge cycle just because a live
-follow-up step is outstanding.
-
-To catch changes that have effectively landed but are still sitting active, run:
-
-```bash
-pnpm openspec:archive-check
-```
-
-It lists changes under `openspec/changes/` that look archive-due — all
-implementation tasks done, or the code they reference already exists on `main`.
-It's a **non-blocking reminder** (also wired as a pre-push warning and a
-report-only CI job), not a gate: folding a change's spec deltas into
-`openspec/specs/` and archiving it is a maintainer step, so the check never
-fails a build or a push.
+Record protocol-level decisions in the existing root `spec-*.md` documents and
+`design-notes/`. Explain implementation changes in the pull request. Keep the
+relevant specifications and code consistent.
 
 ## Building and testing
 
@@ -259,18 +157,15 @@ authority.
 ## Pull request conventions
 
 - **Branch and PR.** All changes to protocol text, the reference
-  implementation, and the site go through public pull requests. Non-trivial
-  protocol, reference-contract, or architecture changes are tracked with an
-  OpenSpec change before implementation.
+  implementation, and the site go through public pull requests.
 - **Conventional Commits.** Commit messages follow
   [Conventional Commits](https://www.conventionalcommits.org/). `fix:` creates
   a patch release and `feat:` creates a minor release; commits that do not
   follow the format do not release. Breaking-change markers are reserved for
   the intentional 1.0 milestone. See
   [`docs/reference/package-release-policy.md`](docs/reference/package-release-policy.md).
-- **Keep specs and code in lockstep.** If your PR implements an OpenSpec
-  change, the change artifacts and the code should land together and stay
-  consistent.
+- **Keep specs and code in lockstep.** Update the relevant specifications
+  alongside code that changes their contracts.
 - **CI and merge gate.** Every pull request into `main` must pass the required CI checks. Pull requests into an integration branch (for example `testeng/integration`) do not trigger the pull-request workflows, including the test gate; they are gated by the local oracle (the changed suites through `pnpm test-accounting:check` or the accounting authority) and an independent review, and CI runs on the batch pull request into `main`. To run one workflow on such a branch, use `gh workflow run <workflow>.yml --ref <branch>`.
   Before pushing, run the focused tests and signoff gates required for the
   changed behavior; run `pnpm spec:check` when root or public spec parity is in
@@ -319,6 +214,5 @@ stewardship model, and [`GOVERNANCE.md`](GOVERNANCE.md) for the programme.
 
 ## If you are unsure
 
-Ask whether a piece of work is change-worthy before inventing scope. "I'd draft
-this as an OpenSpec change `add-X` — yes?" is a one-line question that saves a
-rewrite.
+Ask which existing spec document or design note owns a protocol decision before
+inventing scope. Explain implementation tradeoffs in the pull request.

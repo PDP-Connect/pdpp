@@ -5,9 +5,7 @@
  * storage-footprint render-model — unit coverage for the operator console's
  * database-footprint comparison.
  *
- * Pins the must-hold display properties from:
- *   openspec/changes/surface-database-physical-footprint/
- *     specs/reference-implementation-architecture/spec.md
+ * Pins the storage-footprint display properties:
  *
  * 1. The physical footprint and the logical retained payload are rendered as
  *    two SEPARATE labeled numbers — never aliased, summed, or replaced.

@@ -3,7 +3,7 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { stripLeadingDocumentTitle } from "@/lib/openspec/parse.ts";
+import { stripLeadingDocumentTitle } from "@/lib/documents/parse.ts";
 import { cn } from "@/lib/utils.ts";
 import "./prose-page.css";
 

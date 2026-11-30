@@ -1,6 +1,6 @@
 # Maintainers
 
-PDPP uses public pull requests for changes to the protocol text, reference implementation, and site. Non-trivial protocol, reference contract, or architecture changes are tracked with OpenSpec before implementation.
+PDPP uses public pull requests for changes to the protocol text, reference implementation, and site. Protocol decisions belong in the existing spec documents and design notes; implementation changes are explained in the pull request.
 
 Active maintainers:
 

@@ -10,7 +10,7 @@
  * route mount this operation; differences in transport, authentication,
  * pagination, and freshness shape live in the host adapters.
  *
- * Boundary rules (see openspec/changes/mount-rs-streams-list-operation):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Next, SQLite, Postgres, a raw SQL
  *   handle, a generic repository, or `process.env`.
  * - Stream summary capabilities are passed in as `dependencies`. Hosts wire
@@ -31,8 +31,7 @@ export interface StreamSummary {
    * by host adapters from the storage binding; omitted only when the
    * deployment cannot resolve a single connection for the (stream, actor)
    * pair — in which case multi-connection deployments SHALL emit one
-   * entry per (stream, connection_id). Owned by:
-   *   openspec/changes/expose-connection-identity-on-public-read
+   * entry per (stream, connection_id).
    */
   connection_id?: string;
   /**

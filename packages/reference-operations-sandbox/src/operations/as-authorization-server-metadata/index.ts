@@ -11,7 +11,7 @@
  * canonical AS metadata document via the existing
  * `buildAuthorizationServerMetadata` capability.
  *
- * Boundary rules (see openspec/changes/complete-reference-operation-refactor):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Express, Next, SQLite, Postgres,
  *   raw SQL handles, server-internal route/auth modules, sandbox modules, or
  *   `process` / `process.env`.

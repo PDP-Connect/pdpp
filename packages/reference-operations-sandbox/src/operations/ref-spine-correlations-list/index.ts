@@ -16,7 +16,7 @@
  * This is reference/operator surface, not PDPP protocol. Clients must
  * not depend on the response shape.
  *
- * Boundary rules (see openspec/changes/mount-ref-spine-operations):
+ * Boundary rules:
  * - This module SHALL NOT import Fastify, Express, Next, SQLite,
  *   Postgres, a raw SQL handle, sandbox modules,
  *   `reference-implementation/server/*` route or auth modules, or

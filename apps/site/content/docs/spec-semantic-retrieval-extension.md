@@ -270,4 +270,3 @@ Explicit non-goals for this tranche:
 
 - [Extension Profile: Lexical Search](./spec-ext-lexical-search): the stable public retrieval floor.
 - [Resource Server Interface (Core Section 8)](/docs/spec-core#resource-server-interface) — core record-listing contract.
-- The canonical approved spec at `openspec/changes/add-semantic-retrieval-experimental-extension/specs/semantic-retrieval/spec.md`.
