@@ -811,24 +811,41 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const evidence = [
-        {
-          request: { method: "POST", url: "token endpoint", headers: {} },
-          response: { status: 200, headers: { ...headers }, body: "" },
-        },
-      ];
-
       // Case-insensitive on the VALUE too: RFC 9111 directives are
       // case-insensitive, and a server sending `No-Store` is conforming. The
       // suite must not report a spelling preference as a spec violation.
       const cacheControl = headers["cache-control"] ?? "";
       const pragma = headers.pragma ?? "";
+      const noStore = cacheControl.toLowerCase().includes("no-store");
+      const noCache = pragma.toLowerCase().includes("no-cache");
+      // Only record the facts this check asserts. Token endpoint headers may
+      // carry credentials, including in unrelated or malformed header values.
+      const evidence = [
+        {
+          request: { method: "POST", url: "token endpoint", headers: {} },
+          response: {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({
+              cacheControlPresent: cacheControl !== "",
+              pragmaPresent: pragma !== "",
+              noStore,
+              noCache,
+            }),
+          },
+        },
+      ];
+      // Cache-Control and Pragma values are not credentials and a developer
+      // debugging this failure needs them, so echo them, bounded so a malformed
+      // value cannot dump a long blob into the report.
+      const received = (value: string) =>
+        value === "" ? "no header" : `"${value.length > 120 ? `${value.slice(0, 120)}…` : value}"`;
       const missing: string[] = [];
-      if (!cacheControl.toLowerCase().includes("no-store")) {
-        missing.push(`Cache-Control: no-store (got ${cacheControl === "" ? "no header" : `"${cacheControl}"`})`);
+      if (!noStore) {
+        missing.push(`Cache-Control: no-store (got ${received(cacheControl)})`);
       }
-      if (!pragma.toLowerCase().includes("no-cache")) {
-        missing.push(`Pragma: no-cache (got ${pragma === "" ? "no header" : `"${pragma}"`})`);
+      if (!noCache) {
+        missing.push(`Pragma: no-cache (got ${received(pragma)})`);
       }
       if (missing.length > 0) {
         return fail(
@@ -889,7 +906,16 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const evidence = [
         {
           request: { method: "POST", url: "token endpoint", headers: {} },
-          response: { status: 200, headers: {}, body: JSON.stringify(grant.tokenResponseBody) },
+          // Never capture the redeemed body: access, refresh and ID tokens
+          // (and extension credentials) are unrelated to this assertion.
+          response: {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({
+              authorizationDetailsPresent: tokenDetails !== undefined,
+              authorizationDetailsCount: Array.isArray(tokenDetails) ? tokenDetails.length : 0,
+            }),
+          },
         },
       ];
       if (!Array.isArray(tokenDetails) || tokenDetails.length === 0) {
