@@ -3,7 +3,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveSourceDisplayNameFallback, formatConnectorNameForDisplay, formatSourceWithConnectionForDisplay, isFallbackConnectionLabel } from "./connector-display.ts";
+import {
+  deriveSourceDisplayNameFallback,
+  formatConnectorNameForDisplay,
+  formatSourceWithConnectionForDisplay,
+  isFallbackConnectionLabel,
+} from "./connector-display.ts";
 import { streamDisplayLabel } from "./stream-display.ts";
 
 test("absent display name is a fallback", () => {
@@ -133,17 +138,13 @@ test("source display uses connector fallback and trims optional connection conte
 test("non-connector source display keeps its type and plain identity", () => {
   assert.equal(
     formatSourceWithConnectionForDisplay({ connector_id: "gmail", id: " fixture-id ", kind: " dataset " }),
-    "dataset:fixture-id",
+    "dataset:fixture-id"
   );
 });
 
-
 test("owner labels take precedence over manifest names; blank labels do not", () => {
   const connector = { connectorId: "gmail", name: "Fixture Mail" };
-  assert.equal(
-    formatConnectorNameForDisplay({ ...connector, displayName: "  Shared inbox  " }),
-    "Shared inbox",
-  );
+  assert.equal(formatConnectorNameForDisplay({ ...connector, displayName: "  Shared inbox  " }), "Shared inbox");
   assert.equal(formatConnectorNameForDisplay({ ...connector, displayName: "   " }), "Fixture Mail");
 });
 

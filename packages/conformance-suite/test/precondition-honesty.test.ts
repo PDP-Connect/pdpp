@@ -27,6 +27,7 @@ const REVOKE_STEP = /revoke/iu;
 const STATUS_401 = /401/u;
 const BODY_EXCERPT = /revoke-denied-by-stub/u;
 const TIME_CONSTRAINT_STEP = /without the requested time_constraint/u;
+const PROBE_UNAVAILABLE_DETAIL = /appliesWhen.*capability probe unavailable/u;
 
 const STREAM: SeededStream = {
   cursorField: "updated_at",
@@ -191,12 +192,15 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
   const result = await runCase(broken, context);
   assert.equal(result.caseId, broken.caseId);
   assert.equal(result.outcome, "skip");
-  assert.match(result.detail ?? "", /appliesWhen.*capability probe unavailable/u);
+  assert.match(result.detail ?? "", PROBE_UNAVAILABLE_DETAIL);
 
   const results = await runCases([broken, next], context);
   assert.deepEqual(
     results.map(({ caseId, outcome }) => [caseId, outcome]),
-    [[broken.caseId, "skip"], [next.caseId, "pass"]]
+    [
+      [broken.caseId, "skip"],
+      [next.caseId, "pass"],
+    ]
   );
   const unsupported = await runCase({ ...broken, appliesWhen: () => false }, context);
   assert.equal(unsupported.outcome, "unsupported");

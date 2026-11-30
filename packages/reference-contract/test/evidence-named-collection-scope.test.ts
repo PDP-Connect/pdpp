@@ -11,6 +11,7 @@ import {
 } from "../src/evidence/index.ts";
 
 const NOW = "2026-08-09T00:00:00.000Z";
+const INVALID_NOW_MESSAGE = /\bnow\b.*not-a-date/u;
 
 test("recent history with no day count defaults to DEFAULT_RECENT_HISTORY_DAYS", () => {
   const scope = resolveNamedCollectionScope({ kind: "recent" }, NOW);
@@ -29,7 +30,7 @@ test("a non-positive explicit day count falls back to the default rather than pr
 });
 
 test("recent history names an invalid injected now clock", () => {
-  assert.throws(() => resolveNamedCollectionScope({ kind: "recent" }, "not-a-date"), /\bnow\b.*not-a-date/u);
+  assert.throws(() => resolveNamedCollectionScope({ kind: "recent" }, "not-a-date"), INVALID_NOW_MESSAGE);
 });
 
 test("all history resolves to null (unscoped), not an empty object", () => {

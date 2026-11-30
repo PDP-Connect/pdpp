@@ -92,7 +92,13 @@ export const CountKindSchema: JsonSchema = {
 export const CountMetaSchema: JsonSchema = {
   $id: "pdpp/canonical/CountMeta",
   additionalProperties: false,
-  allOf: [{ if: { properties: { kind: { const: "none" } }, required: ["kind"] }, then: { not: { required: ["value"] } } }],
+  allOf: [
+    {
+      if: { properties: { kind: { const: "none" } }, required: ["kind"] },
+      // biome-ignore lint/suspicious/noThenProperty: JSON Schema `then` keyword
+      then: { not: { required: ["value"] } },
+    },
+  ],
   properties: {
     kind: CountKindSchema,
     // The field remains optional for counted grades, and absent for `none`.

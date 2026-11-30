@@ -2517,7 +2517,10 @@ function indexManifestStream(
   }
 ): void {
   const key = searchTimestampMetadataKey(connectorId, stream.name);
-  const label = streamDisplayLabel(stream.name, stream.display ? { display: stream.display, name: stream.name } : undefined);
+  const label = streamDisplayLabel(
+    stream.name,
+    stream.display ? { display: stream.display, name: stream.name } : undefined
+  );
   if (label !== stream.name) {
     maps.streamDisplayLabels.set(key, label);
   }
@@ -2570,11 +2573,9 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-export async function buildManifestMetadata(
-  dataSource: {
-    listConnectorManifests: () => Promise<readonly { connector_id: string; connector_key?: string; streams?: unknown }[]>;
-  },
-): Promise<ManifestMetadata> {
+export async function buildManifestMetadata(dataSource: {
+  listConnectorManifests: () => Promise<readonly { connector_id: string; connector_key?: string; streams?: unknown }[]>;
+}): Promise<ManifestMetadata> {
   const maps = {
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),

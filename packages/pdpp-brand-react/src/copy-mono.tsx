@@ -52,7 +52,9 @@ export function CopyMono({ text, copyValue, className, feedbackMs = DEFAULT_FEED
     } catch {
       return; // The identifier stays visible; no success feedback on refusal.
     }
-    if (started !== generation.current) return;
+    if (started !== generation.current) {
+      return;
+    }
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), feedbackMs);
