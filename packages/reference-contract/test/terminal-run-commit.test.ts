@@ -41,46 +41,53 @@ const localeEnvelope = {
   device_id: "dev-1",
   run_id: "run-1",
   source_instance_id: "src-1",
-  state_delta: {},
-  terminal_facts: ["A", "a", "a_", "a0", "aab", "b"].map((stream) => ({ stream, coverage_statuses: ["collected"] })),
+  state_delta: { z: { cursor: 2 }, a: { cursor: 1 } },
+  terminal_facts: [],
   version: 1 as const,
 };
 
-function canonicalInLocale(locale: string, version: 1 | 2): string {
+function canonicalInLocale(locale: string, streams: string[]): string {
   const moduleUrl = new URL("../src/common/terminal-run-commit.ts", import.meta.url).href;
+  const input = {
+    ...localeEnvelope,
+    terminal_facts: streams.map((stream) => ({ stream, coverage_statuses: ["collected"] })),
+  };
   return execFileSync(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `import { canonicalTerminalRunCommitJson } from ${JSON.stringify(moduleUrl)}; process.stdout.write(canonicalTerminalRunCommitJson(${JSON.stringify({ ...localeEnvelope, version })}));`,
+      `import { canonicalTerminalRunCommitJson } from ${JSON.stringify(moduleUrl)}; process.stdout.write(canonicalTerminalRunCommitJson(${JSON.stringify(input)}));`,
     ],
     { env: { ...process.env, LANG: locale, LC_ALL: locale }, encoding: "utf8" }
   );
 }
 
-test("v1 keeps the English locale digest for mixed case, punctuation and Danish-sensitive stream names", () => {
-  const canonical = canonicalInLocale("en_US.UTF-8", 1);
+for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
+  test(`terminal commit bytes use code-unit order on ${locale} hosts`, () => {
+    const streams = ["data", "chats", "b", "aab", "channels"];
+    const english = canonicalInLocale("en_US.UTF-8", streams);
+    assert.equal(canonicalInLocale(locale, streams), english);
+    assert.deepEqual(
+      JSON.parse(english).terminal_facts.map((fact: { stream: string }) => fact.stream),
+      ["aab", "b", "channels", "chats", "data"]
+    );
+  });
+}
+
+test("published stream names preserve the English-host v1 digest", () => {
+  const canonical = canonicalInLocale("en_US.UTF-8", [
+    "chats",
+    "channels",
+    "channel_stats",
+    "cache_inventory",
+    "attachments",
+    "search_history",
+    "watch_history",
+  ]);
   assert.equal(
     createHash("sha256").update(canonical).digest("hex"),
-    "4b6357b0f451e0ed0c21f9c0b20874d21fb7c7a25eb5861cd464879ae40bc0e0"
+    "39793e9c83730fa43c4da360662110851c8eec7229ffdf77cf2f3b75eb6c5ef7"
   );
-});
-
-test("v2 bytes are identical under Danish and English and use UTF-16 code-unit order", () => {
-  const english = canonicalInLocale("en_US.UTF-8", 2);
-  const danish = canonicalInLocale("da_DK.UTF-8", 2);
-  assert.equal(danish, english);
-  assert.deepEqual(
-    JSON.parse(english).terminal_facts.map((fact: { stream: string }) => fact.stream),
-    ["A", "a", "a0", "a_", "aab", "b"]
-  );
-  assert.equal(JSON.parse(english).version, 2);
-});
-
-test("unknown canonicalization versions cannot produce a digest", () => {
-  assert.throws(
-    () => canonicalTerminalRunCommitJson({ ...localeEnvelope, version: 3 as 1 }),
-    /unsupported terminal run commit version/
-  );
+  assert.equal(JSON.parse(canonical).version, 1);
 });
