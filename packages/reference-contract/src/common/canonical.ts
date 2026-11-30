@@ -92,12 +92,16 @@ export const CountKindSchema: JsonSchema = {
 export const CountMetaSchema: JsonSchema = {
   $id: "pdpp/canonical/CountMeta",
   additionalProperties: false,
+  allOf: [
+    {
+      if: { properties: { kind: { const: "none" } }, required: ["kind"] },
+      // biome-ignore lint/suspicious/noThenProperty: JSON Schema `then` keyword
+      then: { not: { required: ["value"] } },
+    },
+  ],
   properties: {
     kind: CountKindSchema,
-    // `value` is only meaningful when `kind` is `estimated` or `exact`. Servers
-    // MAY omit it when `kind` is `none`. We keep the property optional rather
-    // than tying it to `kind` via a oneOf so AJV stays cheap; runtime layer
-    // is responsible for emitting them consistently.
+    // The field remains optional for counted grades, and absent for `none`.
     value: { minimum: 0, type: "integer" },
   },
   required: ["kind"],

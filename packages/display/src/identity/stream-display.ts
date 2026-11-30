@@ -21,7 +21,8 @@ export interface StreamManifestEntry {
 }
 
 export function streamDisplayLabel(streamName: string, streamDecl: StreamManifestEntry | undefined): string {
-  return streamDecl?.display?.label ?? streamName;
+  const label = streamDecl?.display?.label;
+  return label?.trim() ? label : streamName;
 }
 
 export function streamDisplayDetail(streamDecl: StreamManifestEntry | undefined): string | undefined {
