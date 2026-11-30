@@ -835,12 +835,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           },
         },
       ];
+      // Cache-Control and Pragma values are not credentials and a developer
+      // debugging this failure needs them, so echo them, bounded so a malformed
+      // value cannot dump a long blob into the report.
+      const received = (value: string) =>
+        value === "" ? "no header" : `"${value.length > 120 ? `${value.slice(0, 120)}…` : value}"`;
       const missing: string[] = [];
       if (!noStore) {
-        missing.push("Cache-Control: no-store");
+        missing.push(`Cache-Control: no-store (got ${received(cacheControl)})`);
       }
       if (!noCache) {
-        missing.push("Pragma: no-cache");
+        missing.push(`Pragma: no-cache (got ${received(pragma)})`);
       }
       if (missing.length > 0) {
         return fail(

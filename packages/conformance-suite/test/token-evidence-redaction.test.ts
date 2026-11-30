@@ -14,10 +14,12 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
 class CredentialResponseAdapter extends ReferenceTargetAdapter {
   private readonly mismatch: boolean;
+  private readonly cacheControl: string | undefined;
 
-  constructor(mismatch: boolean) {
+  constructor(mismatch: boolean, cacheControl?: string) {
     super();
     this.mismatch = mismatch;
+    this.cacheControl = cacheControl;
   }
 
   override async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
@@ -34,7 +36,7 @@ class CredentialResponseAdapter extends ReferenceTargetAdapter {
         ...(this.mismatch ? { authorization_details: [{ streams: [{ name: "other", fields: ["id"] }] }] } : {}),
       },
       tokenResponseHeaders: {
-        "cache-control": this.mismatch ? "public" : "no-store",
+        "cache-control": this.cacheControl ?? (this.mismatch ? "public" : "no-store"),
         pragma: this.mismatch ? "cache" : "no-cache",
         Authorization: "Bearer SENTINEL-H",
         "Set-Cookie": "session=SENTINEL-H",
@@ -61,4 +63,28 @@ describe("token credentials never enter serialized conformance reports", () => {
       });
     }
   }
+});
+
+describe("cache header failures show the received values", () => {
+  const caseId = "AS-9/token-response-forbids-caching";
+  const detailFor = async (adapter: CredentialResponseAdapter) => {
+    const conformanceCase = ALL_CASES.find((c) => c.caseId === caseId);
+    assert.ok(conformanceCase);
+    const report = await runSuite(adapter, [conformanceCase]);
+    const result = report.requirements.flatMap((r) => r.cases).find((c) => c.caseId === caseId);
+    assert.equal(result?.outcome, "fail");
+    return result?.detail ?? "";
+  };
+
+  it("includes the received Cache-Control and Pragma values", async () => {
+    const detail = await detailFor(new CredentialResponseAdapter(true));
+    assert.ok(detail.includes(`Cache-Control: no-store (got "public")`), detail);
+    assert.ok(detail.includes(`Pragma: no-cache (got "cache")`), detail);
+  });
+
+  it("truncates a long received value to 120 characters", async () => {
+    const detail = await detailFor(new CredentialResponseAdapter(true, "x".repeat(500)));
+    assert.ok(detail.includes(`"${"x".repeat(120)}…"`), detail);
+    assert.equal(detail.includes("x".repeat(121)), false);
+  });
 });
