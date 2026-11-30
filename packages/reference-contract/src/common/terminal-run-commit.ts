@@ -48,7 +48,12 @@ export function canonicalTerminalRunCommitEnvelope(input: TerminalRunCommitEnvel
         ...(typeof fact.scoped === "boolean" ? { scoped: fact.scoped } : {}),
         stream: fact.stream,
       }))
-      .sort((left, right) => (left.stream < right.stream ? -1 : left.stream > right.stream ? 1 : 0)),
+      .sort((left, right) => {
+        if (left.stream < right.stream) {
+          return -1;
+        }
+        return left.stream > right.stream ? 1 : 0;
+      }),
     version: 1,
   });
 }
@@ -65,6 +70,7 @@ function canonicalValue(value: unknown): unknown {
     return value.map(canonicalValue);
   }
   const canonical: Record<string, unknown> = {};
+  // biome-ignore lint/suspicious/useArraySortCompare: String keys intentionally use UTF-16 code-unit order.
   for (const key of Object.keys(value).sort()) {
     const item = (value as Record<string, unknown>)[key];
     if (item !== undefined) {
