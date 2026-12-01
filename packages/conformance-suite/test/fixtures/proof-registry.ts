@@ -889,6 +889,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: reverses delta order or rejects an ordinary key-only delete",
   },
   {
+    caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
+    proof:
+      "oracle-discrimination.test.ts: omits the scope-exit tombstone, tombstones the always-outside key, or substitutes an instance",
+  },
+  {
     caseId: "4.4-7/unavailable-history-refuses-the-original-checkpoint",
     proof: "oracle-discrimination.test.ts: silently resets an unavailable horizon",
   },

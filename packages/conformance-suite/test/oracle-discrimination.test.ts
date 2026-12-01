@@ -2219,6 +2219,111 @@ describe("ordinary disposable Section 4 operator cases", () => {
     assert.equal(occupied.outcome, "skip", occupied.detail ?? "");
   });
 
+  it("requires witnessed mutable window exits and the exact client tombstone", async () => {
+    const caseId = "RS-7/consent-time-update-outside-window-emits-tombstone";
+    const clientToken = "client-window-fixture";
+    const from = "2026-01-01T00:00:00Z";
+    const envelope = (id: string) => ({ object: "record", id, stream, instance_id: instance });
+    const tombstone = (id: string) => ({ ...envelope(id), deleted: true });
+    for (const [variant, expected] of [
+      ["clean", "pass"],
+      ["deletions-only", "fail"],
+      ["always-outside-tombstone", "fail"],
+      ["wrong-instance", "fail"],
+      ["duplicate-tombstone", "fail"],
+      ["owner-removal-reason", "fail"],
+      ["uncommitted-edit", "skip"],
+      ["incomplete-delta", "skip"],
+      ["no-grant-capture", "skip"],
+    ] as const) {
+      const stored = new Map<string, FixtureRecordWrite>();
+      let resumed = false;
+      const fixture: RecordOperatorFixture = {
+        stream,
+        instanceId: instance,
+        ownerToken,
+        issueTimeBoundGrant: (request) => {
+          assert.deepEqual(request.timeConstraint, { field: "event_at", from });
+          return Promise.resolve({
+            accessToken: clientToken,
+            grantId: "window-grant",
+            streams: request.streams,
+            ...(variant !== "no-grant-capture" && {
+              rawGrant: {
+                grant_id: "window-grant",
+                streams: [
+                  {
+                    name: stream,
+                    instance_ids: [instance],
+                    time_constraint: { field: "event_at", type: "date-time", since: from },
+                  },
+                ],
+              },
+            }),
+          });
+        },
+        write: (record) => {
+          assert.equal(record.stream, stream);
+          assert.equal(record.op, undefined);
+          assert.equal(record.key, record.data.id);
+          const id = String(record.key);
+          if (variant !== "uncommitted-edit" || !stored.has(id)) {
+            stored.set(id, record);
+          }
+          return Promise.resolve("accepted");
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each variant owns its mutable records and wire captures.
+      const result = await runWireFixture(
+        caseId,
+        (url, bearer) => {
+          if (bearer === `Bearer ${ownerToken}`) {
+            const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+            const record = stored.get(id);
+            return record && { ...envelope(id), emitted_at: record.emitted_at, data: record.data };
+          }
+          if (bearer !== `Bearer ${clientToken}`) {
+            return;
+          }
+          assert.ok(url.pathname.endsWith(`/streams/${stream}/records`));
+          const checkpoint = url.searchParams.get("changes_since");
+          const visible = [...stored].filter(([, record]) => String(record.data.event_at) >= from);
+          if (checkpoint === "beginning") {
+            return {
+              has_more: false,
+              data: visible.map(([id, record]) => ({ ...envelope(id), data: record.data })),
+              next_changes_since: "opening",
+            };
+          }
+          assert.equal(checkpoint, "opening");
+          assert.deepEqual(visible, []);
+          assert.equal(stored.size, 2);
+          resumed = true;
+          const left = tombstone("leaving");
+          const data = {
+            clean: [left],
+            "deletions-only": [],
+            "always-outside-tombstone": [left, tombstone("outside")],
+            "wrong-instance": [{ ...left, instance_id: "other-instance" }],
+            "duplicate-tombstone": [left, left],
+            "owner-removal-reason": [{ ...left, removal: "left_query" }],
+            "incomplete-delta": [],
+          };
+          if (variant === "uncommitted-edit" || variant === "no-grant-capture") {
+            assert.fail("The fixture must establish the grant and both stored edits before resuming.");
+          }
+          return { has_more: variant === "incomplete-delta", data: data[variant], next_changes_since: "later" };
+        },
+        { recordOperatorFixture: (semantics) => Promise.resolve(semantics === "mutable_state" ? fixture : null) }
+      );
+      assert.equal(result.outcome, expected, `${variant}: ${result.detail ?? ""}`);
+      assert.equal(resumed, variant !== "uncommitted-edit" && variant !== "no-grant-capture");
+      if (variant === "no-grant-capture") {
+        assert.equal(stored.size, 0);
+      }
+    }
+  });
+
   it("distinguishes the owner warning and the optional and required outcomes", async () => {
     const disclosureCase = "4.3-5/owner-review-explains-envelope-identity-outside-fields";
     const choiceCase = "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream";

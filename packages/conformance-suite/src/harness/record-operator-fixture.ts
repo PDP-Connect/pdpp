@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { GrantRequest, IssuedGrant } from "./adapter.ts";
+
 export type FixtureSemantics = "append_only" | "mutable_state";
 
 export interface FixtureRecordWrite {
@@ -21,6 +23,12 @@ export interface RecordOperatorFixture {
   /** Independently measured durable record versions and change events, if exposed by the deployment. */
   readonly history?: (id: string) => Promise<{ readonly versions: number; readonly events: number } | null>;
   readonly instanceId: string;
+  /**
+   * Issue an ordinary client grant confined to this disposable instance. Supply
+   * only for a mutable stream that declares event_at as its date-time consent
+   * field. Return the actual captured approval grant as rawGrant.
+   */
+  readonly issueTimeBoundGrant?: (request: GrantRequest) => Promise<IssuedGrant | null>;
   readonly ownerQuery?: Readonly<Record<string, string>>;
   readonly ownerToken: string;
   /** Remove the old horizon's record history through a controlled fixture operation without changing the token or grant. */

@@ -458,13 +458,14 @@ const SECTION_4: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
+      "RS-7/consent-time-update-outside-window-emits-tombstone",
       "RS-7/tombstone-envelope-survives-sparse-fields",
       "RS-20/time-window-tombstones-only-for-visible-records",
       "RS-20/append_only-delta-compares-horizons-in-key-order",
       "RS-20/mutable_state-delta-compares-horizons-in-key-order",
     ],
     gapNote:
-      "Uses both stream semantics to check a key visible at the original horizon and a later committed deletion.",
+      "Checks committed deletion on both stream semantics and a witnessed mutable consent-time edit that moves a record outside a client grant. Other ways of leaving a query remain unobserved.",
   },
   {
     clauseId: "4.4-5",
@@ -479,11 +480,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "RS-20/time-window-tombstones-only-for-visible-records",
+      "RS-7/consent-time-update-outside-window-emits-tombstone",
       "RS-20/append_only-delta-compares-horizons-in-key-order",
       "RS-20/mutable_state-delta-compares-horizons-in-key-order",
     ],
     gapNote:
-      "Includes both an always-out-of-window deletion and a key inserted and deleted between horizons on append-only and mutable streams.",
+      "Checks a never-visible record edited outside the window, an always-out-of-window deletion, and a key inserted and deleted between horizons.",
   },
   {
     clauseId: "4.4-6",

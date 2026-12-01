@@ -570,6 +570,7 @@
     "RS-6/order-mismatched-cursor-rejected": "skip",
     "RS-6/ungranted-stream-error-classification": "skip",
     "RS-7/changes-since-accepted-on-multi-instance-grant": "skip",
+    "RS-7/consent-time-update-outside-window-emits-tombstone": "skip",
     "RS-7/deletion-surfaces-as-a-tombstone": "skip",
     "RS-7/expired-sync-cursor-reported-as-gone": "skip",
     "RS-7/owner-sync-eligibility-follows-session-fields-and-view": "skip",

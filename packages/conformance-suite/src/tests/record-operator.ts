@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type {
@@ -11,6 +12,7 @@ import type {
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
@@ -235,7 +237,97 @@ async function checkVisibility(context: CaseContext, semantics: FixtureSemantics
   return pass(evidence);
 }
 
+async function checkTimeWindowExit(context: CaseContext) {
+  const fixture = await context.adapter.recordOperatorFixture?.("mutable_state");
+  if (!fixture?.issueTimeBoundGrant) {
+    return skip("Requires a fresh mutable producer fixture with an ordinary time-bounded client grant.");
+  }
+  const { stream, instanceId, issueTimeBoundGrant } = fixture;
+  const leaving = sample(stream, "leaving");
+  const outside = sample(stream, "outside", "2025-12-31T00:00:00Z");
+  const timeConstraint = { field: "event_at", from: "2026-01-01T00:00:00Z" };
+  const grant = await arrange("issue the fixture's time-bounded client grant", () =>
+    issueTimeBoundGrant({ streams: [{ name: stream, fields: ["id", "label", "event_at"] }], timeConstraint })
+  );
+  const streams = object(grant?.rawGrant)?.streams;
+  const scope = Array.isArray(streams) && streams.length === 1 ? object(streams[0]) : undefined;
+  if (
+    !grant ||
+    grant.accessToken === fixture.ownerToken ||
+    !isDeepStrictEqual(scope?.instance_ids, [instanceId]) ||
+    scope?.resources !== undefined ||
+    !frozenWindowMatches(grant.rawGrant, grant.grantId, stream, "date-time", timeConstraint)
+  ) {
+    return skip("The captured client grant did not bind the fixture instance and its frozen consent-time constraint.");
+  }
+
+  const { detail } = ownerReads(context, fixture);
+  const endpoint = context.path(`/streams/${encodeURIComponent(stream)}/records`);
+  const sync = (checkpoint: string) =>
+    requestCore(context.adapter.baseUrl, endpoint, {
+      token: grant.accessToken,
+      query: { changes_since: checkpoint, limit: "100" },
+    });
+  const evidence: Evidence[] = [];
+  const witness = async (record: FixtureRecordWrite) => {
+    if ((await arrange("write the disposable mutable record", () => fixture.write(record))) !== "accepted") {
+      return false;
+    }
+    const readback = await arrange("read the written version as the fixture owner", () => detail(String(record.key)));
+    evidence.push(readback.evidence);
+    return matchesStored(readback, fixture, record);
+  };
+  if (!((await witness(leaving)) && (await witness(outside)))) {
+    return skip("The owner did not observe both seeded record versions.");
+  }
+  const initial = await arrange("capture the opening client sync", () => sync("beginning"));
+  evidence.push(initial.evidence);
+  const baseline = terminal(initial);
+  if (!baseline) {
+    return skip("The opening client sync did not capture a complete horizon.");
+  }
+  const identity = { object: "record", id: leaving.key, instance_id: instanceId, stream };
+  const [visible] = baseline.records;
+  if (
+    baseline.records.length !== 1 ||
+    !visible ||
+    !Object.entries(identity).every(([key, value]) => visible[key] === value) ||
+    visible.deleted === true ||
+    !object(visible.data)
+  ) {
+    return fail("The opening client sync did not contain only the known in-window record.", evidence);
+  }
+
+  const move = (record: FixtureRecordWrite) => ({
+    ...record,
+    emitted_at: RETRY_EMISSION,
+    data: { ...record.data, event_at: "2025-12-30T00:00:00Z" },
+  });
+  if (!((await witness(move(leaving))) && (await witness(move(outside))))) {
+    return skip("The owner did not observe both records still stored at their updated consent times.");
+  }
+  const resumed = await arrange("capture the resumed client sync", () => sync(baseline.checkpoint));
+  evidence.push(resumed.evidence);
+  const delta = terminal(resumed);
+  if (!delta) {
+    return skip("The resumed client sync did not capture a complete horizon.");
+  }
+  return isDeepStrictEqual(delta.records, [{ ...identity, deleted: true }])
+    ? pass(evidence)
+    : fail(
+        "The delta must contain exactly the known record's client tombstone and omit the always-outside record.",
+        evidence
+      );
+}
+
 export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
+    requirementId: "RS-7",
+    observation: { kind: "adapter-observed" },
+    assertion: "A mutable consent-time edit that moves a record out of the grant window emits one client tombstone.",
+    run: checkTimeWindowExit,
+  },
   {
     caseId: "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key",
     requirementId: "RS-30",
