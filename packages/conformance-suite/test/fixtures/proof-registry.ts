@@ -821,6 +821,10 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "RS-7/beginning-sync-returns-known-visible-records",
+    proof: "incremental-sync-applicability.test.ts: RS-8 ordinary sync reports page two falsely claims to be terminal",
+  },
+  {
     caseId: "RS-33/list-orders-exact-instants",
     proof: "record-list-order.test.ts: a millisecond tie uses key order too early",
   },
