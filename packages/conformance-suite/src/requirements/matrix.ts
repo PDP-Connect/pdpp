@@ -9954,9 +9954,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "a client-token list uses a frozen sort_field",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-33/list-sort-order-across-instances"],
+    caseIds: ["RS-33/list-sort-order-across-instances", "RS-33/list-orders-exact-instants"],
     gapNote:
-      "Observes chronological ordering for seeded values when the fixture has a frozen sort field. The oracle uses Date.parse. It does not establish strict RFC 3339 validity or exact-instant extrema, and the fixture does not require absent, null and malformed values.",
+      "An ascending client list distinguishes sub-millisecond instants and ties across different offsets. The fixtures do not require calendar dates, temporal extrema, or a comparison containing every absent, null and invalid variant.",
   },
   {
     clauseId: "8.12-32",
@@ -9968,9 +9968,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a record list or sync compares instance IDs or canonical keys",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["RS-33/list-orders-exact-instants"],
     gapNote:
-      "Core specifies the comparator without an RFC keyword. No case requires values that distinguish code-point order from code-unit or locale order.",
+      "An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved.",
   },
   {
     clauseId: "8.12-33",

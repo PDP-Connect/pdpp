@@ -36,20 +36,21 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **759**.
+Clauses enumerated: **771**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **695** |
-| With an AS, RS or client case | **618** |
+| Total | **703** |
+| With an AS, RS or client case | **621** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
 | Without a case · deployment-review | **34** |
 | Without a case · mixed-evidence | **1** |
+| Without a case · executable-coverage | **5** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **472** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **477** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,20 +59,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 193 | 24 | 163 | 6 |
-| client | 118 | 29 | 84 | 5 |
+| resource-server | 200 | 22 | 168 | 10 |
+| client | 119 | 29 | 84 | 6 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 695 |
-| MAY | 23 |
+| MUST | 703 |
+| MAY | 27 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 210 |
+| resource-server | 221 |
 | authorization-server | 392 |
-| client | 138 |
+| client | 139 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
 | registry-maintainer | 2 |
@@ -84,11 +85,11 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 378 |
+| black-box-http | 389 |
 | adapter-observed | 150 |
 | review-only | 85 |
 | declaration-static | 23 |
-| client-capture | 121 |
+| client-capture | 122 |
 | artifact-static | 2 |
 
 ## Clauses by Section 9 item
@@ -1026,10 +1027,10 @@ Implements the query endpoints defined in Section 8: list streams, get stream me
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `8.8-1` | 2071 | MUST | black-box-http | `RS-1/list-streams-envelope` | Checks the list representation. Record counts and both token scopes are unobserved. | [core-rs-operations](#core-rs-operations) |
-| `8.12-20` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | The cases check ascending reads with a frozen temporal field, including differing offsets, sub-millisecond precision, and ties, and default descending instance/key order when the field is absent. Coverage depends on fixture availability. Temporal extrema and null/invalid variants beyond seeded records are unobserved. | [sorting-freeze](#sorting-freeze) |
+| `8.12-20` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | Ascending reads cover a frozen temporal field, differing offsets, sub-millisecond precision and ties. The no-field fixture covers default descending instance and key order. The opposite direction in each branch, temporal extremes and changing the declaration's cursor field after issuance remain unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-21` | 2223 | MUST | black-box-http | `RS-1/owner-sparse-fields-keep-required-fields` | Checks one sparse owner list projection relative to a baseline. Other read surfaces and field values are unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | Checks explicit page limits across two instances. The default limit remains unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
-| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read`<br>`RS-1/compound-primary-key-canonically-encoded` | Checks one listed identity, a nonexistent key on the same instance and an encoded compound key. The fixture does not exhaust canonical key encodings. | [record-key-wire](#record-key-wire) |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 | `8.15-5` | 2366 | MUST | black-box-http | `RS-1/get-blob-bytes`<br>`RS-1/blob-range-support-is-advertised` | Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is asserted only when a Range request demonstrably returns the exact stored bytes in a 206; a target that ignores Range is unsupported, and one without retained raw bytes is skipped. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
@@ -1085,7 +1086,7 @@ Returns structured errors as defined in Section 8 (unified error table).
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, and adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 | `8.16-8` | 2413 | MUST | black-box-http | `RS-6/malformed-cursor-rejected`<br>`RS-6/cursor-not-accepted-as-changes-since`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/sync-checkpoint-binds-grant-and-requested-fields`<br>`RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order` | Checks malformed page cursor, token-space mismatch and exact errors for ordinary context changes on fresh page cursors and sync checkpoints. Other malformed or unrecognized tokens, owner scope within one subject, and advanced query contexts remain unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.16-9` | 2422 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-6/ungranted-stream-error-classification` | Checks status, type and code for separate stream grants on detail reads. Additional structured error members remain unobserved. | [resource-access-errors](#resource-access-errors) |
 
@@ -1101,6 +1102,7 @@ Supports incremental sync via `changes_since` on every stream, starting from `be
 | `4.4-11` | 321 | MUST | black-box-http | `RS-7/expired-sync-cursor-reported-as-gone` | — | — |
 | `8.12-14` | 2251 | MUST | black-box-http | `RS-7/sync-eligibility-computed-on-the-authorized-projection`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields`<br>`RS-7/owner-sync-eligibility-follows-session-fields-and-view` | Client cases distinguish a change outside the frozen grant from a change inside it but outside the sparse response. The owner case observes scoped sessions using fields and a resolved view on a writable disposable record. Combined changes and other owner scopes are unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
+| `8.12-28` | 2255 | MUST | black-box-http | — | RS-7 requires returning withheld records. The deletion cases observe only the original session. The next session's tombstone or current record after reinsertion, including an unchanged projection, is unobserved. | [sync-visibility](#sync-visibility) |
 
 ### RS-8 (resource-server, MUST)
 
@@ -1122,9 +1124,10 @@ Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_
 | `8.12-2` | 2221 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared` | Exercises an exact filter on a schema field, an exact filter on an absent field, an unknown operator and one range operator declared for a seeded stream. Other fields, operators and combinations remain unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-3` | 2222 | MUST | black-box-http | `RS-9/client-token-view-rejected`<br>`RS-9/owner-view-and-fields-are-mutually-exclusive` | Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400, the error type and invalid_request code after each selector alone serves records. Other selector pairs remain unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-5` | 2224 | MUST | black-box-http | `RS-9/client-token-expand-rejected` | — | — |
-| `8.12-6` | 2224 | MUST | black-box-http | `RS-9/client-token-expand-limit-rejected` | — | — |
-| `8.12-10` | 2234 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared` | Checks status and code for the variants listed at 8.12-2. Whether metadata was consulted before the refusal requires separate implementation evidence. | [list-parameter-envelope](#list-parameter-envelope) |
-| `8.12-11` | 2239 | MUST | black-box-http | `RS-9/client-token-expand-rejected` | — | — |
+| `8.12-6` | 2225 | MUST | black-box-http | `RS-9/client-token-expand-limit-rejected` | — | — |
+| `8.12-10` | 2234 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared` | Checks status and code for the variants listed at 8.12-2. Whether metadata was consulted before the refusal requires separate implementation evidence. | [client-list-parameter-refusal](#client-list-parameter-refusal) |
+| `8.12-11` | 2239 | MUST | black-box-http | `RS-9/client-token-expand-rejected`<br>`RS-9/client-token-expand-limit-rejected` | The expand[] case checks HTTP 400. The expand_limit case also checks invalid_request. Neither observes whether current metadata was consulted before rejection. | [client-list-parameter-refusal](#client-list-parameter-refusal) |
+| `8.12-34` | 2234 | MAY | black-box-http | — | — | — |
 
 ### RS-10 (resource-server, MUST)
 
@@ -1132,9 +1135,9 @@ Rejects unknown query parameters and unsupported query shapes with 400 instead o
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.12-6` | 2224 | MUST | black-box-http | `RS-9/client-token-expand-limit-rejected` | — | — |
+| `8.12-6` | 2225 | MUST | black-box-http | `RS-9/client-token-expand-limit-rejected` | — | — |
 | `8.12-8` | 2230 | MUST | black-box-http | `RS-10/unknown-parameter-rejected`<br>`RS-10/unsupported-bracketed-shape-rejected`<br>`RS-10/owner-filter-unknown-field-rejected`<br>`RS-10/owner-expand-undeclared-relation-rejected`<br>`RS-10/malformed-limit-rejected` | — | — |
-| `8.12-9` | 2232 | MUST | black-box-http | `RS-10/oversized-limit-clamped-with-warning` | — | — |
+| `8.12-9` | 2232 | MUST | black-box-http | `RS-10/oversized-limit-clamped-with-warning` | Checks HTTP 200 with a limit_clamped warning. Other non-fatal warnings and their status are unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 
 ### RS-11 (resource-server, MUST)
 
@@ -1143,6 +1146,7 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.7-2` | 1473 | MUST | black-box-http | `RS-11/unsupported-grant-schema-version-rejected`<br>`RS-11/separated-grant-major-is-independent-of-request-contract` | Checks one unsupported major version in separated introspection independently of the HTTP contract version. | [independent-versions](#independent-versions) |
+| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.17-1` | 2438 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
 | `8.17-2` | 2440 | MUST | adapter-observed | Profile publisher: `companion-core-contract` | The separate publisher check compares in-scope projection and outside-grant denial with direct Core controls under one frozen grant. Other Core operations, contracts and bindings require their own evidence. | [versioned-enforcement](#versioned-enforcement) |
 | `8.17-3` | 2442 | MUST | black-box-http | `RS-11/implicit-and-explicit-contract-preserve-granted-projection`<br>`CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Captures individual response header lines and the trailer section for two ordinary RS list reads. The client cases require the received PDPP-Version value to equal 0.1 exactly, which refuses a request that repeated the field because the HTTP server joins repeated lines. Client request trailers are not observed: list reads carry no body. Other response forms and routes remain unobserved. | [http-version-selection](#http-version-selection) |
@@ -1252,9 +1256,13 @@ Binds each page cursor and `changes_since` token to its grant, or owner subject 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-3` | 294 | MUST | black-box-http | `RS-21/page-cursors-reveal-no-seeded-key-time-or-value` | Reads first- and second-page cursors of an ordinary list and of a changes_since session for seeded keys, field values and instants in standard decodings only. Client-token cursors, other orderings and encrypted or hashed encodings of a position remain a review item for the implementation's cursor construction. | [opaque-tokens](#opaque-tokens) |
-| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, and adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
-| `8.12-15` | 2253 | MUST | black-box-http | `RS-21/sync-checkpoint-binds-grant-and-requested-fields`<br>`RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order` | Varies client grant or owner subject, stream, fields, owner view selection, and order one at a time. Changes to the same subject's effective scope, a named view's resolved fields under an unchanged view name, and owner filters are unobserved. | [page-and-sync-context](#page-and-sync-context) |
-| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-15` | 2253 | MUST | black-box-http | `RS-21/sync-checkpoint-binds-grant-and-requested-fields`<br>`RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order` | Varies client grant or owner subject, stream, fields, owner view selection, order, and a supported owner exact filter one at a time. Same-subject effective scope, other filter changes and a change of HTTP contract are unobserved. See 8.12-25 for changes to a named view's resolved field set. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-25` | 2253 | MUST | black-box-http | — | Core specifies this binding without an RFC keyword. RS-21 requires context binding and rejection. Changing the fields behind the same view name while retaining the same checkpoint is unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-27` | 2261 | MUST | black-box-http | — | RS-21 requires this rejection. The existing client-token expansion refusals use ordinary lists. The sync refusals for both parameters and both token kinds are unobserved. | [sync-expansion-refusal](#sync-expansion-refusal) |
+| `8.12-30` | 2245 | MUST | black-box-http | `RS-20/append_only-delta-compares-horizons-in-key-order`<br>`RS-20/mutable_state-delta-compares-horizons-in-key-order` | Checks the descending order of one live record and one tombstone in a single owner instance for each stream semantics. Client tokens, cross-instance ordering, ascending order and witnesses that distinguish key order from temporal order are unobserved. | [sorting-freeze](#sorting-freeze) |
+| `8.12-32` | 2245 | MUST | black-box-http | `RS-33/list-orders-exact-instants` | An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.16-8` | 2413 | MUST | black-box-http | `RS-6/malformed-cursor-rejected`<br>`RS-6/cursor-not-accepted-as-changes-since`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/sync-checkpoint-binds-grant-and-requested-fields`<br>`RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order` | Checks malformed page cursor, token-space mismatch and exact errors for ordinary context changes on fresh page cursors and sync checkpoints. Other malformed or unrecognized tokens, owner scope within one subject, and advanced query contexts remain unobserved. | [page-and-sync-context](#page-and-sync-context) |
 
 ### RS-22 (resource-server, MUST)
@@ -1379,7 +1387,9 @@ For a client list read whose grant omits the declared date `cursor_field`, uses 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `5.6-1` | 868 | MUST | declaration-static | Source: `separately-declared-time-members` | The Source check covers the separate declaration members. Source validation does not establish how an AS or RS uses them. AS sort-field issuance is observed under 5.3-4. | [consent-time-declaration](#consent-time-declaration) |
-| `8.12-20` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | The cases check ascending reads with a frozen temporal field, including differing offsets, sub-millisecond precision, and ties, and default descending instance/key order when the field is absent. Coverage depends on fixture availability. Temporal extrema and null/invalid variants beyond seeded records are unobserved. | [sorting-freeze](#sorting-freeze) |
+| `8.12-20` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | Ascending reads cover a frozen temporal field, differing offsets, sub-millisecond precision and ties. The no-field fixture covers default descending instance and key order. The opposite direction in each branch, temporal extremes and changing the declaration's cursor field after issuance remain unobserved. | [sorting-freeze](#sorting-freeze) |
+| `8.12-31` | 2245 | MUST | black-box-http | `RS-33/list-sort-order-across-instances`<br>`RS-33/list-orders-exact-instants` | An ascending client list distinguishes sub-millisecond instants and ties across different offsets. The fixtures do not require calendar dates, temporal extrema, or a comparison containing every absent, null and invalid variant. | [sorting-freeze](#sorting-freeze) |
+| `8.12-32` | 2245 | MUST | black-box-http | `RS-33/list-orders-exact-instants` | An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved. | [sorting-freeze](#sorting-freeze) |
 
 ### CL-1 (client, MUST)
 
@@ -1406,7 +1416,7 @@ Treats `cursor` and `changes_since` tokens as opaque and from distinct token spa
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-13` | 323 | MUST | client-capture | `CL-3/changes-since-does-not-reuse-next-cursor` | — | — |
 | `8.12-1` | 2219 | MUST | client-capture | `CL-3/forwards-cursors-as-opaque-values` | — | — |
-| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, and adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 
 ### CL-4 (client, MUST)
 
@@ -1836,6 +1846,7 @@ Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, in
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `8.5-7` | 2050 | MUST | client-capture | `CL-32/version-looking-query-base-does-not-select-the-http-contract` | Observes the PDPP-Version value on reads under two version-looking published bases against a plain base. Other version-looking forms (query parameters, host labels) and a client with no PDPP-Version header at all are compared only for equality. | [protected-resource-discovery](#protected-resource-discovery) |
+| `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 | `8.17-6` | 2444 | MUST | client-capture | `CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Observes an ordinary list read, an initial sync request, and its continuation. Other operations are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
 | `8.17-15` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Observes missing, mismatched, and duplicate version confirmation on list reads and sync responses. Other Core operations are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
 | `8.17-16` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Checks whether version confirmation failures produce a protocol failure on list reads and whether sync rejects the response and preserves the stored copy. Other response consumers are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
@@ -2029,8 +2040,13 @@ reports.
 | `8.5-6` | 2050 | MUST | client-capture | `8.5-6/metadata-is-obtained-without-version-negotiation` | Observes discovery when the metadata response carries no PDPP-Version header or an unrelated one, against a matching-header control. Discovery through a 401 challenge's resource_metadata parameter and whether the application sends PDPP-Version on the metadata request remain unobserved. | [protected-resource-discovery](#protected-resource-discovery) |
 | `8.10-10` | 2193 | MAY | black-box-http | — | No case observes the optional failure timestamp under owner scope. | — |
 | `8.12-4` | 2223 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read`<br>`RS-9/owner-view-and-fields-are-mutually-exclusive` | Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved. | [record-fields](#record-fields) |
-| `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion of a record that is reinserted unchanged (the next-session tombstone) are not exercised here. | [sync-visibility](#sync-visibility) |
+| `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
+| `8.12-24` | 2232 | MAY | black-box-http | — | — | — |
+| `8.12-26` | 2253 | MUST | client-capture | — | Core states the restart without an RFC keyword. The clause binds the client's response to the rejection. A new beginning session after this rejection is unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-29` | 2245 | MUST | black-box-http | — | Core states this ordering without an RFC keyword. The sort case exercises client grants. | [sorting-freeze](#sorting-freeze) |
+| `8.12-33` | 2228 | MAY | black-box-http | — | — | — |
+| `8.12-35` | 2239 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |
 | `8.13-5` | 2336 | MAY | black-box-http | `RS-23/owner-single-instance-read-allows-omitted-selector`<br>`RS-23/client-single-instance-read-allows-omitted-selector` | — | — |
 | `8.13-6` | 2336 | MUST | black-box-http | — | The fan-in cases select another covered instance for a key absent there. Neither case selects an instance outside the owner scope or the grant. | [record-detail-authorization](#record-detail-authorization) |
@@ -2263,11 +2279,11 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** For each stream semantics, take a baseline horizon over two eligible records and one ineligible record. Change eligibility, update a hidden-only value and delete an already-ineligible record separately. Force pagination, add/delete records after page 1, then repeat with unavailable old history.
+**Setup.** For each stream semantics, take a baseline horizon over two eligible records and one ineligible record. Change eligibility, update a hidden-only value and delete an already-ineligible record separately. Force pagination, add a new record after page 1, and delete a not-yet-served record after page 1. Test leaving the record deleted and reinserting it with an unchanged projection before the original session ends. Open the next session under the same authorization and query. Repeat with client and owner tokens and exercise unavailable old history.
 
 **Controls.** Keep an unchanged run and a visible value change as controls. Compare empty terminal sessions before and after hidden-only changes.
 
-**Observe.** Save each page, tombstone, continuation, status and token relation. Record visibility independently at both horizons and whether the original horizon remains available.
+**Observe.** Save each page, tombstone, continuation, status and token relation. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.
 
 **Applicability evidence.** Record stream semantics, grant or owner filter, history retention and the timestamps at which mutations occur relative to page 1.
 
@@ -2279,6 +2295,7 @@ own evidence record and leaves the automated result unchanged.
 - [`4.4-7` (line 315)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server (the condition the clause states holds)
 - [`8.12-14` (line 2251)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (the target supports `changes_since`)
 - [`8.12-17` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+- [`8.12-28` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a sync session withheld a record after deletion and the same query context remains authorized)
 
 ### opaque-tokens
 
@@ -2512,15 +2529,19 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Issue grants with and without a granted date or date-time cursor field. Seed timestamp ties and records in multiple instances, then change current cursor_field after issuance.
+**Setup.** Issue grants with and without a granted date or date-time cursor field, then change current cursor_field after issuance. Seed ties, equivalent offsets, precision boundaries, absent, null and invalid values, and instance IDs and canonical keys whose code-point order differs from code-unit or locale order.
 
-**Controls.** Use unchanged pair of grants and both sort directions. Include an ungranted cursor field.
+**Controls.** Keep the original declaration in a control run. Include an ungranted cursor field and records whose temporal order differs from key order.
 
-**Observe.** Capture issued sort_field and record ordering in ordinary reads, including tie-break order, before and after metadata change.
+**Observe.** Capture the issued sort_field and list order in both directions for client and owner tokens before and after metadata changes. Separately capture the order of mixed records and tombstones in sync for both token kinds.
 
 **Applicability evidence.** Archive the declaration revision and which eligible cursor field each grant included at approval.
 
 - [`8.12-20` (line 2245)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+- [`8.12-29` (line 2245)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (an owner-token list uses a current cursor field)
+- [`8.12-30` (line 2245)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a changes_since session returns records or tombstones)
+- [`8.12-31` (line 2245)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a client-token list uses a frozen sort_field)
+- [`8.12-32` (line 2245)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a record list or sync compares instance IDs or canonical keys)
 
 ### source-selection-support
 
@@ -4418,34 +4439,67 @@ own evidence record and leaves the automated result unchanged.
 
 **Setup.** Seed more than 100 eligible records. Exercise owner/client lists with documented filters, fields, view, expansion, unknown query shape and unsupported capabilities. Vary default, maximum and invalid limits. Force a nonfatal warning.
 
-**Controls.** Prove a supported owner query works and a plain client list returns data. Replay otherwise identical warnings changing only message text.
+**Controls.** Prove a supported owner query works and a plain client list returns data. Compare warned and unwarned list responses.
 
-**Observe.** Capture request syntax, access to current metadata, response status/codes, declared query powers, record count and required fields, and warning behavior.
+**Observe.** Capture request syntax, response status and codes, declared query powers, record count and required fields, and warning behavior.
 
 **Applicability evidence.** Inventory supported advanced capabilities and token kinds. Include each authorization role named in the clause when collecting evidence.
 
 - [`8.12-2` (line 2221)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-3` (line 2222)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-7` (line 2228)](../../packages/conformance-suite/spec/spec-core.md#list-records) — source-declaration (the target supports advanced query capability)
-- [`8.12-10` (line 2234)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+- [`8.12-9` (line 2232)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-21` (line 2223)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-22` (line 2218)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+
+### client-list-parameter-refusal
+
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
+
+**Setup.** Prepare a client grant and streams with declared and undeclared query fields, range operators and expansion relations. Request exact and range filters, expand[] and expand_limit[...] on ordinary lists.
+
+**Controls.** Read the same stream with the same token and no prohibited parameters.
+
+**Observe.** Capture HTTP 400 and invalid_request for each prohibited request.
+
+**Review.** Use a server trace to establish that rejection precedes any current declaration or serving metadata lookup.
+
+**Applicability evidence.** Record the token kind and the declarations in place for each read.
+
+- [`8.12-10` (line 2234)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+- [`8.12-11` (line 2239)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+
+### sync-expansion-refusal
+
+**Method.** executable-coverage. **Profile scope.** Core 0.1.
+
+**Setup.** Send changes_since requests with expand[] or expand_limit[...] independently under client and owner tokens.
+
+**Controls.** Sync without expansion under each token. Where supported, also verify declared expansion on an ordinary owner list.
+
+**Observe.** Capture HTTP 400 and invalid_request for each parameter and token kind.
+
+**Applicability evidence.** Record the credential kinds and the query parameters used in each request.
+
+- [`8.12-27` (line 2261)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a changes_since request contains expand[] or expand_limit[...])
 
 ### page-and-sync-context
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. To extend the evidence, use distinct effective scopes for one owner, a changed resolved view, owner filters or expansion where permitted, or another supported HTTP contract.
+**Setup.** Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, change the resolved fields while retaining the same owner view name, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.
 
-**Controls.** Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued. For client-role evidence, observe a client deliberately restart a changed query without the previous cursor.
+**Controls.** Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued.
 
-**Observe.** Capture the exact context and structured error status, code and type on a fresh token used with a changed context.
+**Observe.** Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change and start a new beginning session after a resolved-view mismatch.
 
 **Applicability evidence.** Archive effective contexts and show the original page and horizon tokens identify working sessions.
 
 - [`8.12-12` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server, client
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
+- [`8.12-25` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (an owner sync session uses a named view whose resolved field set changes)
+- [`8.12-26` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client (the client syncs a named owner view and its resolved field set changes)
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
 
 ### single-record-instance
