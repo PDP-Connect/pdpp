@@ -20,8 +20,13 @@
 // inspecting the outcome the runner actually produces.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { assessClause } from "../src/report/requirements.ts";
+import { clauseById } from "../src/requirements/matrix.ts";
 import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import type { StreamFixture } from "../src/targets/reference-server.ts";
 import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
@@ -131,3 +136,109 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
   );
   assert.deepEqual(outcomes, ["skip", "skip", "skip"]);
 });
+
+// Core §4.4 requires the resume field to be absent until the terminal page.
+// The existing first-page defect cannot detect a walk that misses page two.
+// This loopback server serves the same pages in both runs, with one field
+// added on page two in the defective run. A null value still exposes the field.
+for (const [scenario, pageCount, outcome, observedPages] of [
+  ["complete three-page walk", 3, "pass", 3],
+  ["premature field on page two of three", 3, "fail", 2],
+  ["walk exceeds the continuation budget", 52, "skip", 51],
+  ["no non-terminal page", 1, "skip", 1],
+  ["terminal page omits the checkpoint", 3, "skip", 3],
+  ["continuation is refused", 3, "skip", 2],
+] as const) {
+  it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
+    const stream: SeededStream = {
+      name: "events",
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: pageCount,
+      semantics: "append_only",
+    };
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://fixture.invalid");
+      const cursor = url.searchParams.get("cursor");
+      const page = cursor === null ? 1 : Number(cursor.slice("page-".length));
+      url.searchParams.sort();
+      const expectedQuery = page === 1 ? "changes_since=beginning&limit=1" : `cursor=page-${page}&limit=1`;
+      response.setHeader("PDPP-Version", "0.1");
+      response.setHeader("Content-Type", "application/json");
+      if (
+        request.method !== "GET" ||
+        url.pathname !== "/v1/streams/events/records" ||
+        request.headers.authorization !== "Bearer fixture-grant" ||
+        url.searchParams.toString() !== expectedQuery ||
+        !Number.isInteger(page) ||
+        page < 1 ||
+        page > pageCount
+      ) {
+        response.writeHead(400).end(JSON.stringify({ error: { code: "invalid_request" } }));
+        return;
+      }
+      if (page === 2 && scenario === "continuation is refused") {
+        response.writeHead(400).end(JSON.stringify({ error: { code: "invalid_cursor" } }));
+        return;
+      }
+      const hasMore = page < pageCount;
+      const id = `event-${String(pageCount - page + 1).padStart(2, "0")}`;
+      response.end(
+        JSON.stringify({
+          object: "list",
+          url: url.pathname,
+          data: [{ object: "record", stream: stream.name, instance_id: "fixture-instance", id, data: { id } }],
+          freshness: [{ instance_id: "fixture-instance", last_success_at: null }],
+          has_more: hasMore,
+          ...(hasMore && { next_cursor: `page-${page + 1}` }),
+          ...(!hasMore && scenario !== "terminal page omits the checkpoint" && { next_changes_since: "checkpoint" }),
+          ...(page === 2 && scenario === "premature field on page two of three" && { next_changes_since: null }),
+        })
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter: TargetAdapter = {
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      targetId: "rs-8-sync-fixture",
+      targetVersion: "1",
+      roles: ["resource-server"],
+      capabilities: {
+        blobs: false,
+        incrementalSync: true,
+        ownerTokens: false,
+        refreshTokens: false,
+        selfExport: false,
+        separatedDeployment: false,
+        singleUseGrants: false,
+        views: false,
+      },
+      setup: () => Promise.resolve({ streams: [stream] }),
+      teardown: () => Promise.resolve(),
+      ownerToken: () => Promise.resolve(null),
+      revokeGrant: () => Promise.resolve(),
+      issueGrant: () =>
+        Promise.resolve({
+          accessToken: "fixture-grant",
+          grantId: "fixture-grant-id",
+          streams: [{ name: stream.name, fields: stream.fields }],
+        }),
+    };
+    const result = await runCase(caseById("RS-8/no-sync-token-before-terminal-page"), makeContext(adapter, [stream]));
+    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.equal(result.evidence?.length, observedPages);
+    const clause = clauseById("4.4-15");
+    assert.ok(clause);
+    assert.equal(
+      assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
+      outcome
+    );
+    if (outcome === "fail") {
+      assert.ok(result.detail?.includes("page 2"), result.detail ?? "");
+      assert.equal(new URL(result.evidence?.at(-1)?.request.url ?? "").searchParams.get("cursor"), "page-2");
+    }
+  });
+}

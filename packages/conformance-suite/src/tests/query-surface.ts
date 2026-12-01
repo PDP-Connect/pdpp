@@ -15,7 +15,8 @@
 // through `TargetCapabilities` or through what its stream metadata declares. A
 // requirement is never reported against a target that does not claim the feature.
 
-import { errorBody, requestCore } from "../harness/http.ts";
+import { PreconditionFailed } from "../harness/adapter.ts";
+import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -47,6 +48,21 @@ function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
 }
 
+function isSyncList(body: ListBody | undefined): body is ListBody & Required<Pick<ListBody, "data" | "has_more">> {
+  return body !== undefined && typeof body.has_more === "boolean" && Array.isArray(body.data);
+}
+
+function isPresentToken(token: unknown): token is string {
+  return typeof token === "string" && token.length > 0;
+}
+
+function prematureSyncToken(body: ListBody, page: number): string | undefined {
+  if (Object.hasOwn(body, "next_changes_since")) {
+    return `Non-terminal synchronization page ${page} exposed next_changes_since.`;
+  }
+  return undefined;
+}
+
 /**
  * Follow a sync session's `next_cursor` to its terminal page, collecting the
  * record ids the later pages delivered and the resume token the session ends
@@ -55,7 +71,8 @@ function asList(json: unknown): ListBody | undefined {
  * Extracted from the 8.9-14 case so that case reads as its three steps — open,
  * write, drain — rather than interleaving pagination bookkeeping with the
  * assertion. `evidence` is appended in place because every page fetched is part
- * of the record, including the ones that prove nothing.
+ * of the record. An optional non-terminal check reports a violation separately
+ * from a walk that the caller could not complete.
  */
 async function drainSyncSession(options: {
   adapter: Parameters<ConformanceCase["run"]>[0]["adapter"];
@@ -64,8 +81,9 @@ async function drainSyncSession(options: {
   cursor: string;
   limit?: string;
   evidence: Evidence[];
-}): Promise<{ redelivered: Set<string>; terminalToken?: string } | { fail: string }> {
-  const { adapter, recordsPath, token, evidence, limit } = options;
+  checkNonTerminal?: (body: ListBody, page: number) => string | undefined;
+}): Promise<{ redelivered: Set<string>; terminalToken: string | undefined } | { fail: string; violatedCheck?: true }> {
+  const { adapter, recordsPath, token, evidence, limit, checkNonTerminal } = options;
   const redelivered = new Set<string>();
   const followed = new Set<string>();
   let { cursor } = options;
@@ -87,19 +105,23 @@ async function drainSyncSession(options: {
       return { fail: `Following next_cursor within a changes_since session returned ${next.status}.` };
     }
     const body = asList(next.json);
-    if (!body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
+    if (!isSyncList(body)) {
       return { fail: "A continuation did not carry a list with data and has_more." };
     }
+    const violation = body.has_more && checkNonTerminal?.(body, hop + 2);
+    if (violation) {
+      return { fail: violation, violatedCheck: true };
+    }
     for (const record of body.data) {
-      if (record.id !== undefined) {
-        redelivered.add(record.id);
+      const id = object(record)?.id;
+      if (typeof id === "string") {
+        redelivered.add(id);
       }
     }
     if (!body.has_more) {
-      const terminalToken = body.next_changes_since;
-      return terminalToken === undefined ? { redelivered } : { redelivered, terminalToken };
+      return { redelivered, terminalToken: body.next_changes_since };
     }
-    if (!body.next_cursor) {
+    if (!isPresentToken(body.next_cursor)) {
       return { fail: "A non-terminal synchronization page did not carry next_cursor." };
     }
     cursor = body.next_cursor;
@@ -900,7 +922,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       const body = asList(response.json);
-      if (!body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
+      if (!isSyncList(body)) {
         return fail("The synchronization response did not carry a list with data and has_more.", evidence);
       }
       let terminalToken = body.next_changes_since;
@@ -914,7 +936,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         }
         ({ terminalToken } = drained);
       }
-      if (typeof terminalToken !== "string" || terminalToken.length === 0) {
+      if (!isPresentToken(terminalToken)) {
         return fail(
           "The terminal page of a changes_since response carried no next_changes_since. Section 9 RS item 8 requires it on every terminal page; without it a client cannot resume and must full-resync each session.",
           evidence
@@ -926,30 +948,63 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-8/no-sync-token-before-terminal-page",
     requirementId: "RS-8",
-    assertion: "The first non-terminal page of a synchronization session contains no next_changes_since.",
+    assertion: "Every non-terminal page in a complete synchronization walk omits next_changes_since.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await requestCore(
-        adapter.baseUrl,
-        path(`/streams/${encodeURIComponent(got.stream.name)}/records`),
-        {
-          token: got.grant.accessToken,
+      const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
+      const token = got.grant.accessToken;
+      const evidence: Evidence[] = [];
+      const incomplete = (detail: string): CaseVerdict => ({ outcome: "skip", detail, evidence });
+      try {
+        const response = await requestCore(adapter.baseUrl, recordsPath, {
+          token,
           query: { changes_since: "beginning", limit: "1" },
+        });
+        evidence.push(response.evidence);
+        const body = asList(response.json);
+        if (response.status !== 200 || !isSyncList(body)) {
+          return incomplete("Opening the synchronization session did not return a valid list page.");
         }
-      );
-      const body = asList(response.json);
-      if (response.status !== 200 || !body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
-        return fail("Opening the synchronization session did not return a valid list page.", [response.evidence]);
+        if (!body.has_more) {
+          return incomplete("No non-terminal synchronization page was returned at limit 1.");
+        }
+        const violation = prematureSyncToken(body, 1);
+        if (violation) {
+          return fail(violation, evidence);
+        }
+        const cursor = body.next_cursor;
+        if (!isPresentToken(cursor)) {
+          return incomplete("The opening synchronization page did not carry a usable next_cursor.");
+        }
+        const drained = await drainSyncSession({
+          adapter,
+          recordsPath,
+          token,
+          cursor,
+          limit: "1",
+          evidence,
+          checkNonTerminal: prematureSyncToken,
+        });
+        if ("fail" in drained) {
+          return drained.violatedCheck ? fail(drained.fail, evidence) : incomplete(drained.fail);
+        }
+        const { terminalToken } = drained;
+        if (!isPresentToken(terminalToken)) {
+          return incomplete("The terminal page did not supply the expected checkpoint control.");
+        }
+        return pass(evidence);
+      } catch (error) {
+        if (error instanceof CoreContractUnavailable) {
+          evidence.push(error.evidence);
+        }
+        if (error instanceof PreconditionFailed) {
+          return incomplete(error.message);
+        }
+        throw error;
       }
-      if (!body.has_more) {
-        return skip("No non-terminal synchronization page was returned at limit 1.");
-      }
-      return Object.hasOwn(body, "next_changes_since")
-        ? fail("The non-terminal page exposed a resume token before delivering the session.", [response.evidence])
-        : pass([response.evidence]);
     },
   },
 

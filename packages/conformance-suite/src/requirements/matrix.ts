@@ -618,9 +618,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
     caseIds: ["RS-8/no-sync-token-before-terminal-page"],
-    gapNote: "Observes the first non-terminal page. Later non-terminal pages are unobserved.",
   },
   {
     clauseId: "4.4-16",
