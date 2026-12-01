@@ -32,6 +32,9 @@ export interface InstructionRecord {
 }
 
 export interface InstructionRecordProbe {
-  /** Read the durable record for one instruction. Null when the client keeps none for it. */
+  /**
+   * Read the durable record for one instruction. Null when the client keeps none for it.
+   * Omit the probe if the adapter cannot read its timestamps at millisecond precision.
+   */
   readonly read: (instructionId: string) => Promise<InstructionRecord | null>;
 }

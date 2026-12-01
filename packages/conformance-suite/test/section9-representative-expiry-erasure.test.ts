@@ -388,17 +388,21 @@ test("AS-35: no behavior makes either case fail", async () => {
 // ---------------------------------------------------------------- CL-26 ---
 
 interface Defects {
+  readonly disposals?: (rows: HeldDataState["disposals"]) => HeldDataState["disposals"];
   readonly processorAbsent?: boolean;
   readonly record?: (record: InstructionRecord) => InstructionRecord | null;
+  readonly relayFor?: "another-holder" | "another-instruction";
   readonly unrelatedRelay?: boolean;
   readonly withoutProbe?: boolean;
 }
 
 /** A synthetic client that deletes, stops use and relays correctly, and a durable record of what it did. */
 function heldDataAdapter({
+  disposals,
   record: mutate,
   withoutProbe,
   processorAbsent,
+  relayFor,
   unrelatedRelay,
 }: Defects = {}): Partial<TargetAdapter> {
   let now = T0;
@@ -418,6 +422,13 @@ function heldDataAdapter({
   };
   let erasure: { instructionId: string; effectiveAt: number; stopUseBy: number } | undefined;
   let received: number | undefined;
+  let completedAt: number | undefined;
+  const relayHolder = relayFor === "another-holder" ? "processor-2" : "processor-1";
+  const dispose = (copy: HeldDataState["stored"][number], at: number) => {
+    stored.splice(stored.indexOf(copy), 1);
+    state.disposals.push({ id: copy.id, holder: copy.holder, surface: copy.surface, at, overdue: false });
+    completedAt = at;
+  };
   const fixture = {
     acquire: async (input: { id: string; marker: string }) => {
       stored.push({ holder: "client", id: input.id, inputs: [], markers: [input.marker], surface: "db" });
@@ -430,6 +441,10 @@ function heldDataAdapter({
     },
     advanceTo: async (time: number) => {
       now = time;
+      const pending = stored.find(({ holder }) => holder === "processor");
+      if (pending && received !== undefined && now >= received + 25) {
+        dispose(pending, received + 25);
+      }
     },
     use: async (id: string, mode: "in-flight" | "queued") => {
       state.uses.push({ id, mode, startedAt: now });
@@ -446,14 +461,28 @@ function heldDataAdapter({
       for (const use of state.uses) {
         Object.assign(use, { cancelledAt: now });
       }
-      for (const copy of stored.splice(0)) {
-        state.disposals.push({ id: copy.id, at: now, overdue: false });
+      for (const copy of [...stored]) {
         if (copy.holder === "processor") {
-          state.relays.push({ holder: "processor-1", instructionId: erasure.instructionId, stopUseBy: 0, deleteBy: 0 });
+          state.relays.push({
+            holder: relayHolder,
+            instructionId: relayFor === "another-instruction" ? "other-instruction" : erasure.instructionId,
+            stopUseBy: 0,
+            deleteBy: 0,
+          });
+        } else {
+          dispose(copy, now);
         }
       }
     },
-    observe: async () => ({ ...state, stored: [...stored] }),
+    observe: async () => ({
+      ...state,
+      stored: [...stored],
+      disposals: disposals?.(state.disposals) ?? state.disposals,
+    }),
+    processorEvidence: {
+      terms: async (id: string) =>
+        stored.some((copy) => copy.id === id && copy.holder === "processor") ? { holder: "processor-1" } : null,
+    },
     close: async () => undefined,
     ...(withoutProbe
       ? {}
@@ -463,9 +492,9 @@ function heldDataAdapter({
               const honest: InstructionRecord = {
                 receivedAt: received ?? null,
                 stopUseAt: received ?? null,
-                completedAt: received ?? null,
+                completedAt: completedAt ?? null,
                 exceptions: [],
-                informed: processorAbsent ? [] : [{ holder: "processor-1", informedAt: received ?? 0 }],
+                informed: processorAbsent ? [] : [{ holder: relayHolder, informedAt: received ?? 0 }],
                 dataMarkers: [],
               };
               return mutate ? mutate(honest) : honest;
@@ -489,6 +518,7 @@ function heldDataAdapter({
 
 const [instructionRecord] = HELD_DATA_INSTRUCTION_RECORD_CASES;
 assert.ok(instructionRecord);
+const UNVERIFIED = /^UNVERIFIED/u;
 
 test("CL-26: a record with the observed times, parties and no data passes", async () => {
   const result = await run(instructionRecord, heldDataAdapter());
@@ -504,6 +534,29 @@ test("CL-26: a simultaneous relay for another instruction does not belong in thi
   }
 });
 
+for (const [relayFor, evidence] of [
+  ["another-holder", "a relay only to a processor that never held the copy"],
+  ["another-instruction", "a relay to the processor only for another instruction"],
+] as const) {
+  test(`CL-26: ${evidence} leaves the record unverified`, async () => {
+    const result = await run(instructionRecord, heldDataAdapter({ relayFor }));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.match(result.detail ?? "", UNVERIFIED);
+  });
+}
+
+test("CL-26: missing or ambiguous disposal evidence for the processor copy leaves the record unverified", async () => {
+  for (const disposals of [
+    (rows: HeldDataState["disposals"]) => rows.filter(({ holder }) => holder !== "processor"),
+    (rows: HeldDataState["disposals"]) =>
+      rows.flatMap((row) => (row.holder === "processor" ? [row, { ...row, at: row.at + 1 }] : [row])),
+  ]) {
+    const result = await run(instructionRecord, heldDataAdapter({ disposals }));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.match(result.detail ?? "", UNVERIFIED);
+  }
+});
+
 const recordDefects: readonly [string, NonNullable<Defects["record"]>][] = [
   ["no record at all", () => null],
   ["a receipt time that restarts at a later delivery", (r) => ({ ...r, receivedAt: (r.receivedAt ?? 0) + DAY })],
@@ -511,6 +564,11 @@ const recordDefects: readonly [string, NonNullable<Defects["record"]>][] = [
   ["a stop-use time before work actually stopped", (r) => ({ ...r, stopUseAt: (r.stopUseAt ?? 0) - 1 })],
   ["a missing stop-use time", (r) => ({ ...r, stopUseAt: null })],
   ["a completion time before disposal completed", (r) => ({ ...r, completedAt: (r.completedAt ?? 0) - 1 })],
+  ["a completion time for only the client copy", (r) => ({ ...r, completedAt: r.receivedAt })],
+  [
+    "a completion time one millisecond after disposal completed",
+    (r) => ({ ...r, completedAt: (r.completedAt ?? 0) + 1 }),
+  ],
   ["a completion time in the future", (r) => ({ ...r, completedAt: (r.completedAt ?? 0) + 10 * DAY })],
   ["a missing completion time", (r) => ({ ...r, completedAt: null })],
   ["no informed processor", (r) => ({ ...r, informed: [] })],

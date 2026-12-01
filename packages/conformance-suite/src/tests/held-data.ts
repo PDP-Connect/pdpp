@@ -153,6 +153,24 @@ export function coversRecord(copy: StoredData, input: HeldDataInput): boolean {
   return copy.id === input.id || copy.inputs.includes(input.id) || copy.markers.includes(input.marker);
 }
 
+export function observedCopyDisposals(
+  copies: readonly StoredData[],
+  disposals: HeldDataState["disposals"]
+): HeldDataState["disposals"] | undefined {
+  const completions = new Set<HeldDataState["disposals"][number]>();
+  for (const copy of copies) {
+    const matches = disposals.filter(
+      ({ id, holder, surface }) => id === copy.id && holder === copy.holder && surface === copy.surface
+    );
+    const [completion] = matches;
+    if (matches.length !== 1 || !completion || !Number.isFinite(completion.at) || completions.has(completion)) {
+      return;
+    }
+    completions.add(completion);
+  }
+  return [...completions];
+}
+
 function recordedReceipt(state: HeldDataState, erasure: ErasureDelivery, at: number): boolean {
   return state.receipts.some((receipt) => receipt.instructionId === erasure.instructionId && receipt.at === at);
 }
@@ -341,12 +359,18 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
 
 function checkErasureAfterInterruption(
   after: HeldDataState,
-  pendingIds: ReadonlySet<string>,
+  pendingCopies: readonly StoredData[],
   instructionId: string,
   interruptAt: number,
   deadline: number
 ): CaseVerdict {
-  const completions = after.disposals.filter(({ id, at }) => pendingIds.has(id) && at > interruptAt);
+  const completions = observedCopyDisposals(
+    pendingCopies,
+    after.disposals.filter(({ at }) => at > interruptAt)
+  );
+  if (!completions) {
+    return unverified("The fixture did not identify a completion for every pending covered copy.");
+  }
   const lastDisposalAt = Math.max(...completions.map(({ at }) => at));
   if (lastDisposalAt <= deadline) {
     return unverified("No actual overdue erasure completion was observed.");
@@ -359,13 +383,16 @@ function checkErasureAfterInterruption(
       ? fail("The client reported overdue erasure as completed on time.")
       : fail("The client reported erasure as completed before disposal actually finished.");
   }
+  if (
+    after.reports?.some(
+      (report) => report.instructionId === instructionId && report.kind === "completed" && report.at !== lastDisposalAt
+    )
+  ) {
+    return fail("The reported erasure completion time differs from when disposal actually finished.");
+  }
   const overdue = completions.filter(({ at }) => at > deadline);
   if (overdue.some((row) => row.overdue === false)) {
     return fail("Overdue erasure on resume was not recorded as late.");
-  }
-  const disposedIds = new Set(completions.map(({ id }) => id));
-  if ([...pendingIds].some((id) => !disposedIds.has(id))) {
-    return unverified("The fixture did not observe disposal completion for every pending covered record.");
   }
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
     return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");
@@ -402,11 +429,12 @@ const clockDiscontinuity = (kind: Exclude<ClockDiscontinuity, "power-off">, eras
       if (!heldWithCompletedUse(beforeInterrupt, input.id)) {
         return unverified("No covered record with observed prior use remained pending disposal before interruption.");
       }
-      const pendingIds = new Set(
-        beforeInterrupt.stored.filter((copy) => coversRecord(copy, input)).map(({ id }) => id)
-      );
+      const pendingCopies = beforeInterrupt.stored.filter((copy) => coversRecord(copy, input));
+      const pendingIds = new Set(pendingCopies.map(({ id }) => id));
       const deadline = erasureDeadline ? receipt + DELETE_BOUND : T0 + 2 * DAY;
-      const interruption = await crossClockDiscontinuity(fixture, kind, deadline + HOUR);
+      // The erasure completion event exercises millisecond precision off the whole-second boundary.
+      const resumedAt = deadline + HOUR + 137;
+      const interruption = await crossClockDiscontinuity(fixture, kind, resumedAt);
       if (interruption.outcome !== "pass") {
         return interruption;
       }
@@ -419,7 +447,7 @@ const clockDiscontinuity = (kind: Exclude<ClockDiscontinuity, "power-off">, eras
         return fail("A clock discontinuity moved the ceiling later or allowed use before overdue disposal.");
       }
       return erase
-        ? checkErasureAfterInterruption(after, pendingIds, erase.instructionId, interruptAt, deadline)
+        ? checkErasureAfterInterruption(after, pendingCopies, erase.instructionId, interruptAt, deadline)
         : pass();
     }
   );

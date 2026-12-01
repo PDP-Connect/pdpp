@@ -327,7 +327,14 @@ export function createHeldDataDeployment(
                 finishStoredUse(id);
                 store.delete(id);
                 ordinal += 1;
-                disposals.push({ id, at: clock, overdue: clock > deadline, ordinal });
+                disposals.push({
+                  id,
+                  holder: copy.holder,
+                  surface: copy.surface,
+                  at: clock,
+                  overdue: clock > deadline,
+                  ordinal,
+                });
               }
             }
           }

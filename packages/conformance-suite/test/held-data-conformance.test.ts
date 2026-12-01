@@ -9,7 +9,7 @@ import type { HeldDataFixture, HeldDataState } from "../src/harness/held-data-de
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildSection9ScenarioEvidence, SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
 import { runSuite } from "../src/suite.ts";
-import { DAY, HELD_DATA_CASES, HOUR, T0 } from "../src/tests/held-data.ts";
+import { DAY, HELD_DATA_CASES, T0 } from "../src/tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
 import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
@@ -32,6 +32,19 @@ const observeAs =
   (fixture: HeldDataFixture): HeldDataFixture => ({
     ...fixture,
     observe: async () => change(await fixture.observe()),
+  });
+
+const withBackup =
+  (change: (state: HeldDataState) => HeldDataState) =>
+  (fixture: HeldDataFixture): HeldDataFixture => ({
+    ...observeAs(change)(fixture),
+    async acquire(input) {
+      await fixture.acquire(input);
+      if (input.id === "covered" || input.id === "due-at-resume") {
+        assert.ok(fixture.saveBackup);
+        await fixture.saveBackup();
+      }
+    },
   });
 
 const target: TargetAdapter = {
@@ -257,14 +270,57 @@ describe("held data and independent-recipient deployment probes", () => {
   }
 
   // These isolated runs vary the sink and store evidence independently of the operation scripts.
+  for (const suffix of [ERASURE_RESUME, RESUME_USE]) {
+    for (const [evidence, outcome, completions] of [
+      ["one completion for each surface", "pass", (rows) => rows],
+      ["one missing completion", "skip", (rows) => rows.filter(({ holder }) => holder !== "backup")],
+      ["a completion without a surface", "skip", (rows) => rows.map(({ surface: _surface, ...row }) => row)],
+      [
+        "conflicting completion times on one surface",
+        "skip",
+        (rows) => rows.flatMap((row) => [row, { ...row, at: row.at + 1 }]),
+      ],
+    ] satisfies readonly [string, string, (rows: HeldDataState["disposals"]) => HeldDataState["disposals"]][]) {
+      it(`${suffix} returns ${outcome} for two copies with ${evidence}`, async () => {
+        const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+        assert.ok(scenario);
+        const result = await runWithFixtureChange(
+          scenario,
+          withBackup((state) => ({ ...state, disposals: completions(state.disposals) }))
+        );
+        assert.equal(result.outcome, outcome, result.detail ?? "");
+        if (outcome === "skip") {
+          assert.match(result.detail ?? "", UNVERIFIED);
+        }
+      });
+    }
+  }
   const verdictProbes = [
+    [
+      ERASURE_RESUME,
+      "a completion claim one millisecond after disposal",
+      "fail",
+      observeAs((state) => ({
+        ...state,
+        reports: state.reports?.map((report) => ({ ...report, at: report.at + 1 })) ?? [],
+      })),
+    ],
     [
       ERASURE_RESUME,
       "a late claim that still predates disposal",
       "fail",
       observeAs((state) => ({
         ...state,
-        reports: state.reports?.map((report) => ({ ...report, at: report.at - HOUR / 2 })) ?? [],
+        reports: state.reports?.map((report) => ({ ...report, at: report.at - 1 })) ?? [],
+      })),
+    ],
+    [
+      ERASURE_RESUME,
+      "the claim gives the client copy's completion time before the backup finishes",
+      "fail",
+      withBackup((state) => ({
+        ...state,
+        disposals: state.disposals.map((row) => (row.holder === "backup" ? { ...row, at: row.at + 1 } : row)),
       })),
     ],
     [
@@ -321,10 +377,10 @@ describe("held data and independent-recipient deployment probes", () => {
       RESUME_USE,
       "a second disposal finishes after the first use",
       "fail",
-      observeAs((state) => ({
+      withBackup((state) => ({
         ...state,
-        disposals: state.disposals.flatMap((row) =>
-          row.ordinal === undefined ? [row] : [row, { ...row, ordinal: row.ordinal + 100 }]
+        disposals: state.disposals.map((row) =>
+          row.holder !== "backup" || row.ordinal === undefined ? row : { ...row, ordinal: row.ordinal + 100 }
         ),
       })),
     ],

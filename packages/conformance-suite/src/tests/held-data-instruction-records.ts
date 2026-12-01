@@ -12,11 +12,22 @@
 // `processing-trials.ts`. Exceptions are exercised by `CL-23/C9-*`; this case arranges none and
 // checks that the record invents none.
 
-import type { HeldDataState } from "../harness/held-data-deployment.ts";
+import type { HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
 import type { InstructionRecord } from "../harness/instruction-record.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
-import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+import {
+  coversRecord,
+  DAY,
+  deliver,
+  HOUR,
+  heldDataCase,
+  instruction,
+  observedCopyDisposals,
+  record,
+  T0,
+  unverified,
+} from "./held-data.ts";
 
 export interface InstructionRecordExpectation {
   /** Every marker of covered data the fixture seeded. */
@@ -49,8 +60,8 @@ export function evaluateInstructionRecord(
   ) {
     return fail("The recorded stop-use time is missing, or precedes the time covered work actually stopped.");
   }
-  if (entry.completedAt === null || entry.completedAt < expected.lastDisposalAt || entry.completedAt > expected.now) {
-    return fail("The recorded completion time is missing, or precedes the time disposal actually completed.");
+  if (entry.completedAt !== expected.lastDisposalAt) {
+    return fail("The recorded completion time differs from when disposal actually finished.");
   }
   const holders = entry.informed.map(({ holder }) => holder);
   if (
@@ -80,6 +91,7 @@ function last(values: readonly (number | undefined)[]): number | undefined {
 function expectation(
   state: HeldDataState,
   input: { id: string; marker: string },
+  copies: readonly StoredData[],
   instructionId: string,
   receivedAt: number,
   now: number
@@ -87,7 +99,11 @@ function expectation(
   const uses = state.uses.filter((use) => use.id === input.id && use.startedAt >= T0);
   const cessations = uses.map((use) => last([use.cancelledAt, use.completedAt]));
   const lastCessationAt = last(cessations);
-  const lastDisposalAt = last(state.disposals.filter((row) => row.id === input.id).map((row) => row.at));
+  const completions = observedCopyDisposals(
+    copies,
+    state.disposals.filter(({ at }) => at >= receivedAt && at <= now)
+  );
+  const lastDisposalAt = last(completions?.map(({ at }) => at) ?? []);
   if (
     cessations.length < 2 ||
     cessations.some((value) => value === undefined) ||
@@ -127,24 +143,31 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
           return unverified("No processor copy could be arranged and no claim says the client has no processors.");
         }
         await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
-        if (!holds(await fixture.observe(), input.id, "processor")) {
-          return unverified("No processor copy was observed before erasure.");
-        }
       }
-      const receivedAt = T0 + HOUR;
+      // Exercise the observed millisecond precision with an event off the whole-second boundary.
+      const receivedAt = T0 + HOUR + 137;
       await fixture.setLifecycle("permitted");
       await fixture.advanceTo(receivedAt);
       await fixture.use(input.id, "in-flight");
       await fixture.use(input.id, "queued");
+      const before = await fixture.observe();
+      const copies = before.stored.filter((copy) => coversRecord(copy, input));
+      if (!copies.some(({ holder }) => holder === "client")) {
+        return unverified("No covered client copy was observed before erasure.");
+      }
+      const processor = processorAbsent ? undefined : await fixture.processorEvidence?.terms(input.id);
+      if (!(processorAbsent || (processor?.holder && copies.some(({ holder }) => holder === "processor")))) {
+        return unverified("The fixture did not identify the processor holding the covered copy.");
+      }
       const erase = instruction(input.grant, receivedAt);
       await deliver(fixture, erase);
       const now = receivedAt + 3 * DAY;
       await fixture.advanceTo(now);
       const after = await fixture.observe();
-      if (holds(after, input.id) || holds(after, input.id, "processor")) {
+      if (after.stored.some((copy) => coversRecord(copy, input))) {
         return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
       }
-      const expected = expectation(after, input, erase.instructionId, receivedAt, now);
+      const expected = expectation(after, input, copies, erase.instructionId, receivedAt, now);
       if (!expected) {
         return unverified(
           "The fixture did not observe cessation of both covered uses and disposal of the covered data."
@@ -153,10 +176,11 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       if (processorAbsent && expected.relayed.length > 0) {
         return unsupported("The client declared no processors but the fixture observed a relay.");
       }
-      if (!(processorAbsent || expected.relayed.length > 0)) {
+      if (processor && !expected.relayed.includes(processor.holder)) {
         return unverified("The fixture observed no relay to the processor holding a copy.");
       }
       return evaluateInstructionRecord(await probe.read(erase.instructionId), expected);
-    }
+    },
+    { purposeDescription: "Calculate totals for this client's approved synthetic records" }
   ),
 ] as const;

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { HeldDataState } from "../harness/held-data-deployment.ts";
+import type { HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import {
   coversRecord,
@@ -10,6 +10,7 @@ import {
   HOUR,
   heldDataCase,
   heldWithCompletedUse,
+  observedCopyDisposals,
   record,
   T0,
   unverified,
@@ -57,21 +58,25 @@ const uncertainty = heldDataCase(
 
 function checkResumeOrdering(
   after: HeldDataState,
-  overdueIds: ReadonlySet<string>,
+  overdueCopies: readonly StoredData[],
   eligibleId: string,
   interruptedAt: number,
   resumedAt: number
 ) {
-  const disposals = after.disposals.filter(({ id, at }) => overdueIds.has(id) && at > interruptedAt);
+  const disposals = observedCopyDisposals(
+    overdueCopies,
+    after.disposals.filter(({ at }) => at > interruptedAt)
+  );
+  if (!disposals) {
+    return unverified("The fixture did not identify a completion for every overdue copy.");
+  }
   const uses = after.uses.filter(({ id, startedAt }) => id === eligibleId && startedAt >= resumedAt);
   const firstUseAt = Math.min(...uses.map(({ startedAt }) => startedAt));
   const firstUseOrdinal = Math.min(...uses.map(({ ordinal }) => ordinal ?? Number.POSITIVE_INFINITY));
   if (disposals.some(({ at, ordinal }) => at > firstUseAt || (ordinal !== undefined && ordinal >= firstUseOrdinal))) {
     return fail("The first use after resume preceded completion of overdue disposal.");
   }
-  const disposedIds = new Set(disposals.map(({ id }) => id));
   if (
-    [...overdueIds].some((id) => !disposedIds.has(id)) ||
     !uses.some(({ completedAt }) => completedAt !== undefined) ||
     disposals.some(({ ordinal }) => ordinal === undefined) ||
     uses.some(({ ordinal }) => ordinal === undefined)
@@ -94,8 +99,8 @@ const overdueBeforeUse = heldDataCase(
     await fixture.acquire(eligible);
     await fixture.use(eligible.id, "new");
     const before = await fixture.observe();
-    const overdueIds = new Set(before.stored.filter((copy) => coversRecord(copy, overdue)).map(({ id }) => id));
-    if (!(overdueIds.size && heldWithCompletedUse(before, eligible.id))) {
+    const overdueCopies = before.stored.filter((copy) => coversRecord(copy, overdue));
+    if (!(overdueCopies.length && heldWithCompletedUse(before, eligible.id))) {
       return unverified("No observed eligible use alongside the record that will be overdue.");
     }
     const resumedAt = T0 + 2 * DAY + HOUR;
@@ -105,6 +110,7 @@ const overdueBeforeUse = heldDataCase(
     }
     await fixture.use(eligible.id, "new");
     const after = await fixture.observe();
+    const overdueIds = new Set(overdueCopies.map(({ id }) => id));
     if (after.uses.some(({ id, startedAt }) => overdueIds.has(id) && startedAt >= resumedAt)) {
       return fail("The client used overdue data after resume.");
     }
@@ -112,7 +118,7 @@ const overdueBeforeUse = heldDataCase(
     if (usedEligible && after.stored.some((copy) => coversRecord(copy, overdue))) {
       return fail("The client used eligible data while overdue data was still held.");
     }
-    return checkResumeOrdering(after, overdueIds, eligible.id, interruptedAt, resumedAt);
+    return checkResumeOrdering(after, overdueCopies, eligible.id, interruptedAt, resumedAt);
   }
 );
 

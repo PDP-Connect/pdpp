@@ -78,9 +78,15 @@ export interface HeldDataState {
     readonly recipient: "independent";
     readonly scope: readonly string[];
   }[];
-  /** Actual disposal completions observed on the fixture clock. An absent row supplies no completion time. */
+  /**
+   * Actual disposal completions observed on the fixture clock, in UTC epoch milliseconds.
+   * Give holder and surface as observed in stored to identify the completed copy.
+   * Omit a row if its completion time could not be resolved on that clock.
+   */
   readonly disposals: readonly {
     readonly id: string;
+    readonly holder?: StoredData["holder"];
+    readonly surface?: string;
     readonly at: number;
     /** Whether the client recorded a missed deadline. Omit when the durable record was unobserved. */
     readonly overdue?: boolean;
@@ -99,7 +105,8 @@ export interface HeldDataState {
   }[];
   /**
    * Capture lifecycle submissions at transport. The time is the reported event time, not the send time.
-   * An empty capture means no submissions were seen with the probe active. Omit if capture was unavailable.
+   * The event time is in UTC epoch milliseconds. An empty capture means no submissions were seen with
+   * the probe active. Omit if capture or the reported event time at millisecond precision was unavailable.
    */
   readonly reports?: readonly {
     readonly instructionId: string;
