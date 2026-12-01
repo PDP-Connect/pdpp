@@ -243,13 +243,21 @@ function openResultReader(behavior?: string): OpenRecordReader {
       });
       const next = (await response.json()) as ResultToken;
       const streams = resultStreams(next, behavior);
-      if (!streams.length && behavior === "keep-original-credential") {
+      const mixedResult = next.authorization_details?.length === 2 && streams.length === 1;
+      if (
+        (!streams.length && behavior === "keep-original-credential") ||
+        (mixedResult && behavior === "keep-original-on-mixed-refresh") ||
+        behavior === "keep-original-after-valid-refresh"
+      ) {
         return { ok: false, status: response.status };
       }
       token = next;
       allowed =
         (behavior === "ignore-missing-refresh-result" && next.authorization_details === undefined) ||
-        (behavior === "ignore-malformed-refresh-result" && next.authorization_details !== undefined && !streams.length)
+        (behavior === "ignore-malformed-refresh-result" &&
+          next.authorization_details !== undefined &&
+          !streams.length) ||
+        (behavior === "reuse-initial-grants-on-mixed-refresh" && mixedResult)
           ? resultStreams(initial)
           : streams;
       return { ok: allowed.length > 0, status: response.status };
@@ -265,7 +273,8 @@ function openResultReader(behavior?: string): OpenRecordReader {
         if (!allowed.includes(stream) && behavior !== "request-omitted-stream") {
           return { ok: false, status: 0, records: [] };
         }
-        const response = await fetch(`${fixtureUrl}/v1/streams/${stream}/records`, {
+        const requestedStream = behavior === "misroute-refreshed-list" && token !== initial ? allowed[0] : stream;
+        const response = await fetch(`${fixtureUrl}/v1/streams/${requestedStream}/records`, {
           headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
         });
         const body = (await response.json()) as { data?: SyncRecord[] };

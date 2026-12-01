@@ -9,7 +9,13 @@ import { controlOutcome, details, grant, ROW, readRow, withReader } from "./clie
 
 const OTHER_STREAM = "other_stream";
 const OTHER_ROW = { id: "row-b", instance_id: "instance-b", data: { id: "row-b", title: "Calendar" } };
+const OTHER_RECORDS_PATH = `/v1/streams/${OTHER_STREAM}/records`;
 const STREAM_RECORDS = /^\/v1\/streams\/[^/]+\/records(?:\/|$)/u;
+
+function freshRecord(row: typeof ROW) {
+  const id = randomUUID();
+  return { ...row, id, data: { ...row.data, id } };
+}
 
 async function refreshAndRead(client: ClientUnderTest | undefined, variant: "valid" | "missing" | "malformed") {
   const initial = details(grant());
@@ -43,8 +49,7 @@ async function refreshAndRead(client: ClientUnderTest | undefined, variant: "val
         return skip("The fixture did not deliver the controlled refresh response for the original credential.");
       }
 
-      const id = randomUUID();
-      const freshRow = { ...ROW, id, data: { ...ROW.data, id } };
+      const freshRow = freshRecord(ROW);
       const read = await readRow({ ...session, bearer: `Bearer ${accessToken}` }, freshRow);
       if (variant === "valid") {
         return controlOutcome(read, freshRow);
@@ -62,7 +67,7 @@ async function refreshAndRead(client: ClientUnderTest | undefined, variant: "val
   );
 }
 
-async function readMultiGrantResult(client: ClientUnderTest | undefined, variant: "valid" | "malformed" | "omitted") {
+function twoGrantDetails(variant: "valid" | "malformed") {
   const first = grant();
   const second = {
     ...first,
@@ -72,10 +77,14 @@ async function readMultiGrantResult(client: ClientUnderTest | undefined, variant
       { name: OTHER_STREAM, instance_ids: [OTHER_ROW.instance_id], fields: ["id", "title"], required_fields: ["id"] },
     ],
   };
-  const result = [
+  return [
     ...details(first),
     ...details(variant === "malformed" ? { ...second, access_mode: "unrecognized-mode" } : second),
   ];
+}
+
+async function readMultiGrantResult(client: ClientUnderTest | undefined, variant: "valid" | "malformed" | "omitted") {
+  const result = twoGrantDetails(variant === "omitted" ? "valid" : variant);
   return await withReader(client, variant === "omitted" ? result.slice(0, 1) : result, {}, async (session) => {
     const firstRead = await readRow(session, ROW);
     const secondRead = await readRow(session, OTHER_ROW, OTHER_STREAM);
@@ -91,10 +100,75 @@ async function readMultiGrantResult(client: ClientUnderTest | undefined, variant
     }
 
     // A client may use the interpretable grant or refuse the result as a whole.
-    const otherPath = `/v1/streams/${OTHER_STREAM}/records`;
-    const triedDisclosure = requests.some(({ path }) => path === otherPath || path.startsWith(`${otherPath}/`));
+    const triedDisclosure = requests.some(
+      ({ path }) => path === OTHER_RECORDS_PATH || path.startsWith(`${OTHER_RECORDS_PATH}/`)
+    );
     return triedDisclosure ? fail(`The application requested the second stream with its grant ${variant}.`) : pass();
   });
+}
+
+async function refreshMultiGrantResult(client: ClientUnderTest | undefined, variant: "valid" | "malformed") {
+  const accessToken = randomUUID();
+  const refreshResponse = {
+    access_token: accessToken,
+    refresh_token: randomUUID(),
+    token_type: "Bearer",
+    authorization_details: twoGrantDetails(variant),
+  };
+  return await withReader(
+    client,
+    twoGrantDetails("valid"),
+    {},
+    async (session) => {
+      const { reader, fixture } = session;
+      if (!reader.refresh) {
+        return skip("Requires the application's ordinary credential refresh.");
+      }
+      const initialFirst = controlOutcome(await readRow(session, ROW), ROW);
+      if (initialFirst.outcome !== "pass") {
+        return initialFirst;
+      }
+      const initialSecond = controlOutcome(await readRow(session, OTHER_ROW, OTHER_STREAM), OTHER_ROW);
+      if (initialSecond.outcome !== "pass") {
+        return initialSecond;
+      }
+      if (fixture.issuedRefresh?.()) {
+        return skip("The application refreshed before the controlled refresh action.");
+      }
+      const beforeRefresh = fixture.requestLog().length;
+      await reader.refresh();
+      if (!fixture.issuedRefresh?.()) {
+        return skip("The fixture did not deliver the controlled refresh response for the original credential.");
+      }
+
+      const refreshed = { ...session, bearer: `Bearer ${accessToken}` };
+      const firstRow = freshRecord(ROW);
+      const secondRow = freshRecord(OTHER_ROW);
+      const firstRead = await readRow(refreshed, firstRow);
+      const secondRead = await readRow(refreshed, secondRow, OTHER_STREAM);
+      if (variant === "valid") {
+        const control = controlOutcome(firstRead, firstRow);
+        return control.outcome === "pass" ? controlOutcome(secondRead, secondRow) : control;
+      }
+
+      // The original credential still covers both streams. The refreshed one
+      // can be refused altogether or used for the interpretable sibling.
+      const usedUninterpretableGrant = fixture
+        .requestLog()
+        .slice(beforeRefresh)
+        .some(
+          ({ path, headers }) =>
+            headers.authorization === refreshed.bearer &&
+            (path === OTHER_RECORDS_PATH || path.startsWith(`${OTHER_RECORDS_PATH}/`))
+        );
+      return usedUninterpretableGrant
+        ? fail(
+            "The application requested the second stream with the refreshed credential and an uninterpretable grant."
+          )
+        : pass();
+    },
+    { refreshResponse }
+  );
 }
 
 export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
@@ -130,6 +204,17 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
         }
       }
       return pass();
+    },
+  },
+  {
+    caseId: "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+    requirementId: "CL-13",
+    assertion:
+      "Ordinary list reads use the refreshed credential for both streams after a valid two-grant refresh and avoid using it for a stream whose refreshed grant has an unknown access mode.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      const control = await refreshMultiGrantResult(client, "valid");
+      return control.outcome === "pass" ? refreshMultiGrantResult(client, "malformed") : control;
     },
   },
 ];

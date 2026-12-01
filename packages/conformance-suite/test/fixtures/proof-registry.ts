@@ -787,6 +787,18 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
     allowed: ["refuse-whole-mixed-result"],
     incomplete: ["only-supports-one-grant", "claim-read-without-wire"],
   },
+  {
+    caseId: "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+    defects: ["ignore-malformed-sibling", "reuse-initial-grants-on-mixed-refresh"],
+    allowed: ["refuse-whole-mixed-result", "keep-original-on-mixed-refresh"],
+    incomplete: [
+      "only-supports-one-grant",
+      "refresh-reports-ok-without-wire",
+      "initial-issuance-only",
+      "keep-original-after-valid-refresh",
+      "misroute-refreshed-list",
+    ],
+  },
 ] as const;
 
 /**

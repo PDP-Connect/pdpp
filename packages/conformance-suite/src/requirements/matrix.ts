@@ -5316,9 +5316,10 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
       "CL-13/refresh-disclosure-requires-an-interpretable-result",
       "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+      "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
     ],
     gapNote:
-      "Observes list dispatch after single-grant issuance, a single-grant refresh and a two-grant initial result. A separate case checks the frozen required fields before list disclosure. Multi-grant refresh, grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved.",
+      "Observes list dispatch after single-grant and two-grant issuance and refresh. The valid two-grant refresh control verifies the stream and bearer for both list reads. A separate case checks the frozen required fields before list disclosure. Grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved.",
   },
   {
     clauseId: "7.3-7",
@@ -5350,9 +5351,10 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-13/uninterpretable-grant-prevents-disclosure-request",
       "CL-13/refresh-disclosure-requires-an-interpretable-result",
       "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+      "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
     ],
     gapNote:
-      "Exercises missing details, malformed streams and an unknown access mode on initial single-grant issuance, missing details and malformed streams on single-grant refresh, and an omitted or uninterpretable second grant on initial multi-grant issuance. Other result defects, multi-grant refresh and companion delivery channels remain unobserved.",
+      "Exercises missing details, malformed streams and an unknown access mode on initial single-grant issuance, missing details and malformed streams on single-grant refresh, and an omitted or uninterpretable second grant on initial multi-grant issuance. The two-grant refresh checks for a list request using the new bearer on the distinct stream whose grant has an unknown access mode. Other result defects and companion delivery channels remain unobserved.",
   },
   {
     clauseId: "7.3-9",
