@@ -268,16 +268,27 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "record-detail-authorization",
-    clauseIds: ["8.13-6", "8.13-7"],
+    clauseIds: ["8.13-6"],
     method: "deployment-review",
     setup:
-      "Review single-record instance authorization and expansion with owner and client scopes that each exclude a known instance.",
+      "Review single-record instance authorization with owner and client scopes that each exclude a known instance.",
+    controls: "Establish that a credential covering the excluded instance can see its record.",
+    observe: "Verify 404 not_found for the excluded instance.",
+    applicabilityEvidence: "Record how the deployment establishes owner and grant instance scope.",
+  },
+  {
+    id: "client-record-detail-expansion-refusal",
+    clauseIds: ["8.13-7"],
+    method: "mixed-evidence",
+    setup:
+      "Use sanitized Core 0.1 client detail captures for a known visible record. Keep the credential, record, selector, metadata and authorization stable while adding one expand[] value.",
     controls:
-      "Establish that a credential covering the excluded instance can see its record. Use an ordinary detail read and a declared expandable relationship as expansion controls.",
-    observe:
-      "Verify 404 not_found for the excluded instance, owner expansion of the declared relationship and client detail refusal before declaration lookup.",
+      "Show an ordinary detail read of the requested record under the same client credential. Evaluate it even on deployments without owner expansion.",
+    observe: "Check for HTTP 400 invalid_request as defined in §8.12.",
     applicabilityEvidence:
-      "Record how the deployment establishes owner and grant instance scope and which owner relationships support expansion.",
+      "Record the client credential kind and stable alias, the complete detail URL and the Core version. For the optional owner branch (8.13-7a), separately record the declared relation and a same-credential ordinary owner detail and expanded list showing the parent and one related record.",
+    review:
+      "Verify in a lookup trace that the client request was refused before current SourceDeclaration or serving metadata was consulted. Wire captures alone leave lookup order open.",
   },
   {
     id: "owner-record-delete",

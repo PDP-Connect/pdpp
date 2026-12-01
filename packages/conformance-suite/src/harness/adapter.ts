@@ -22,6 +22,7 @@ import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
 import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
@@ -49,6 +50,8 @@ import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
 export interface PassiveOperatorEvidence {
+  /** Core 8.13-7 and 8.13-7a: sanitized detail reads comparing one expand[] input per credential. */
+  readonly detailExpansion?: DetailExpansionTranscript;
   /** Core 10.3-1: one controlled corrupted-grant trial from an archived storage and read audit. */
   readonly grantIntegrity?: GrantIntegrityEvidence;
   /** Core 3.0-1: a live passthrough read, its upstream grant and complete upstream log. */

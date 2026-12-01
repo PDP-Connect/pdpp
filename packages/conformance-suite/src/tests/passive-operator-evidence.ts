@@ -9,12 +9,14 @@
 //  - live upstream scope (Core 3.0-1): `harness/live-upstream-scope.ts`
 //  - sync expansion refusal (Core 8.12-27): `harness/sync-expansion-transcript.ts`
 //  - withheld record continuation (Core 8.12-28): `harness/withheld-record-evidence.ts`
+//  - detail expansion (Core 8.13-7 and 8.13-7a): `harness/detail-expansion-transcript.ts`
 //  - grant integrity trial (Core 10.3-1): `harness/grant-integrity-audit.ts`
 //
 // A case never passes on missing, unusable or incomplete records. The AS and RS
 // cases for one clause are separate, so each role earns its own result.
 
 import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
+import { evaluateClientDetailExpansion, evaluateOwnerDetailExpansion } from "../harness/detail-expansion-transcript.ts";
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerViewSync } from "../harness/owner-view-sync-evidence.ts";
@@ -74,6 +76,20 @@ function passiveCase<S extends Section>(
 }
 
 export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
+  passiveCase(
+    { clauseId: "8.13-7" },
+    "recorded-client-detail-expansion-refusal",
+    "A recorded Core client detail request that adds one expand[] to a working ordinary detail read returns HTTP 400 invalid_request.",
+    "detailExpansion",
+    evaluateClientDetailExpansion
+  ),
+  passiveCase(
+    { clauseId: "8.13-7a" },
+    "recorded-owner-detail-expansion",
+    "Where a working ordinary owner list expands a relation for the same parent and credential, the recorded owner detail expands that relation and returns the observed related record.",
+    "detailExpansion",
+    evaluateOwnerDetailExpansion
+  ),
   passiveCase(
     { requirementId: "RS-21" },
     "recorded-sync-expansion-refusals",

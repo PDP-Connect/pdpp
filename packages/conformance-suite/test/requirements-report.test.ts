@@ -424,6 +424,22 @@ test("owner view checkpoint rejection gives no credit to the client restart clau
   assert.ok(restart.reason?.includes("subsequent changes_since=beginning"));
 });
 
+test("detail expansion reports the client obligation independently of the owner permission", () => {
+  const report = reportWith(() => "pass");
+  const out = buildRequirementsReport(report, SPEC);
+  const client = out.must.find(({ clauseId }) => clauseId === "8.13-7");
+  assert.equal(client?.text, "client-token requests reject it in v0.1 before declaration lookup.");
+  assert.equal(client?.specAnchor, "#get-a-single-record");
+  assert.deepEqual(client?.role, ["resource-server"]);
+  assert.equal(client?.result, "partial");
+  assert.ok(client?.gapNote?.includes("lookup order"));
+  assert.equal(
+    out.must.some(({ clauseId }) => clauseId === "8.13-7a"),
+    false
+  );
+  assert.equal(report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "8.13-7")?.result, "partial");
+});
+
 test("per-clause results distinguish an unclaimed role from missing proof within a claimed role", () => {
   const report = buildReport({ suite: SUITE, target: { ...target, roles: ["resource-server"] }, run, cases: [] });
   const clauses = buildRequirementsReport(report, SPEC);

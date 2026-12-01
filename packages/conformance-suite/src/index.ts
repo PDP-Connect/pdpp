@@ -37,6 +37,10 @@ export type {
   IsolatedRecordReader,
   OpenRecordReader,
 } from "./harness/client-record-reader.ts";
+export type {
+  DetailExpansionTranscript,
+  RecordedDetailExpansionExchange,
+} from "./harness/detail-expansion-transcript.ts";
 export type { GrantIntegrityEvidence } from "./harness/grant-integrity-audit.ts";
 export type {
   DisclosureCapture,

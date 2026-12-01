@@ -36,6 +36,9 @@ import {
   SIGNED_TOKEN_STATUS_CONTRACT,
 } from "../src/harness/signed-token-status.ts";
 import type { WithheldRecordCapture } from "../src/harness/withheld-record-evidence.ts";
+import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
+import { buildReport } from "../src/report/result.ts";
+import { clauseById } from "../src/requirements/matrix.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
@@ -976,6 +979,111 @@ it("still checks sync when optional ordinary owner expansion is unsupported", as
   assert.deepEqual(result.observation, { kind: "adapter-observed" });
 });
 
+const CLIENT_DETAIL_CASE = "8.13-7/recorded-client-detail-expansion-refusal";
+const OWNER_DETAIL_CASE = "8.13-7a/recorded-owner-detail-expansion";
+const DETAIL_LIST = "https://rs.example/v1/streams/parents/records";
+const DETAIL_PATH = `${DETAIL_LIST}/parent%2F1?instance_id=instance-alias`;
+const EXPAND_CHILDREN = "expand%5B%5D=children";
+const PARENT = { object: "record", id: "parent/1", stream: "parents", instance_id: "instance-alias", data: {} };
+const CHILD = { object: "record", id: "child-alias", stream: "children", instance_id: "instance-alias", data: {} };
+
+function detailExpansionTranscript() {
+  const exchange = (credentialKind: "client" | "owner", url: string, status: number, body: unknown) => ({
+    request: { url, credentialKind, credentialAlias: `${credentialKind}-alias`, method: "GET", version: "0.1" },
+    response: { status, body: JSON.stringify(body), version: "0.1" },
+  });
+  const parentWithChild = { ...PARENT, expanded: { children: [CHILD] } };
+  return {
+    client: {
+      plain: exchange("client", DETAIL_PATH, 200, PARENT),
+      expanded: exchange("client", `${DETAIL_PATH}&${EXPAND_CHILDREN}`, 400, INVALID_REQUEST),
+    },
+    owner: {
+      plain: exchange("owner", DETAIL_PATH, 200, PARENT),
+      expanded: exchange("owner", `${DETAIL_PATH}&${EXPAND_CHILDREN}`, 200, parentWithChild),
+      expandedList: exchange("owner", `${DETAIL_LIST}?${EXPAND_CHILDREN}`, 200, {
+        object: "list",
+        has_more: false,
+        data: [parentWithChild],
+      }),
+    },
+  };
+}
+
+async function detailReport(detailExpansion: NonNullable<PassiveOperatorEvidence["detailExpansion"]>) {
+  const adapter = target({ detailExpansion });
+  const cases = await Promise.all(
+    PASSIVE_OPERATOR_EVIDENCE_CASES.filter(({ caseId }) =>
+      [CLIENT_DETAIL_CASE, OWNER_DETAIL_CASE].includes(caseId)
+    ).map((scenario) => runCase(scenario, makeContext(adapter, [])))
+  );
+  const report = buildReport({
+    suite: { name: "detail expansion", version: "0" },
+    target: { id: "inert", version: "0", baseUrl: "https://rs.example", roles: ["resource-server"] },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:00Z", timestampsFixed: true },
+    cases,
+  });
+  const requirement = clauseById("8.13-7");
+  assert.ok(requirement);
+  const [clause] = buildRequirementsReport(report, readSpecText(), [requirement]).must;
+  assert.ok(clause);
+  assert.deepEqual(
+    clause.cases.map(({ caseId }) => caseId),
+    [CLIENT_DETAIL_CASE]
+  );
+  return { client: clause, owner: report.clauseCases.find(({ caseId }) => caseId === OWNER_DETAIL_CASE), report };
+}
+
+it("keeps the mandatory detail finding partial or failed when owner expansion is unsupported", async () => {
+  const trace = detailExpansionTranscript();
+  trace.owner.expanded.response = { status: 400, body: JSON.stringify(INVALID_EXPAND), version: "0.1" };
+  trace.owner.expandedList.response = { ...trace.owner.expanded.response };
+  const refused = await detailReport(trace);
+  assert.equal(refused.client.result, "partial");
+  assert.equal(refused.owner?.outcome, "skip");
+  assert.equal(refused.client.applicableByRole[0]?.evidenceProcedureId, "client-record-detail-expansion-refusal");
+
+  trace.client.expanded.response.body = JSON.stringify(INVALID_EXPAND);
+  const wrongError = await detailReport(trace);
+  assert.equal(wrongError.client.result, "fail");
+
+  trace.client.expanded.response = { ...trace.client.plain.response };
+  const accepted = await detailReport(trace);
+  assert.equal(accepted.client.result, "fail");
+  assert.deepEqual(accepted.report.summary.failedMustClauses, ["8.13-7"]);
+  assert.equal(accepted.owner?.outcome, "skip");
+});
+
+it("keeps owner observations separate from client detail attribution", async () => {
+  const trace = detailExpansionTranscript();
+  const ownerOnly = await detailReport({ owner: trace.owner });
+  assert.equal(ownerOnly.owner?.outcome, "pass");
+  assert.equal(ownerOnly.client.result, "skip");
+
+  trace.owner.expanded.response = { ...trace.owner.plain.response };
+  const ignored = await detailReport(trace);
+  assert.equal(ignored.owner?.outcome, "fail");
+  assert.equal(ignored.client.result, "partial");
+  assert.deepEqual(ignored.report.summary.failedMustClauses, []);
+
+  trace.owner.expandedList.request.credentialAlias = "other-owner";
+  const unrelatedList = await detailReport(trace);
+  assert.equal(unrelatedList.owner?.outcome, "skip");
+  assert.equal(unrelatedList.client.result, "partial");
+});
+
+it("leaves client refusal open when its ordinary control or its request comparison is unusable", async () => {
+  const trace = detailExpansionTranscript();
+  trace.client.plain.response.body = JSON.stringify({ ...PARENT, id: "wrong-record" });
+  const wrongParent = await detailReport({ client: trace.client });
+  assert.equal(wrongParent.client.result, "skip");
+
+  trace.client.plain.response.body = JSON.stringify(PARENT);
+  trace.client.expanded.request.credentialAlias = "other-client";
+  const wrongCredential = await detailReport({ client: trace.client });
+  assert.equal(wrongCredential.client.result, "skip");
+});
+
 it("passes each registered case on complete records and skips on none", async () => {
   const passing = await outcomes({
     signedTokenStatus: signed(),
@@ -984,6 +1092,7 @@ it("passes each registered case on complete records and skips on none", async ()
     syncExpansion: syncTranscript(),
     withheldRecord: { deleted: withheldCapture(false), reinserted: withheldCapture(true) },
     ownerViewSync: ownerViewSync(),
+    detailExpansion: detailExpansionTranscript(),
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
     assert.equal(outcome, "pass", `${caseId}: ${detail}`);
