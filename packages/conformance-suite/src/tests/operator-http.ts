@@ -7,7 +7,8 @@ import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
-import { RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
+import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, skip } from "../harness/runner.ts";
 import { normalizeGrant } from "./authorization-server.ts";
@@ -79,6 +80,135 @@ function reusable(exchange: OperatorRead): boolean {
 function recordEnvelope(read: OperatorRead) {
   const body = object(read.response.body);
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
+}
+
+const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
+const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
+
+function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListSort"]>): boolean {
+  const { currentDeclaration: current, priorDeclaration: prior, instances, owner, client } = fixture;
+  const scope = owner?.scope;
+  if (
+    !(current?.sourceId && current.stream && current.version && prior?.version && scope && client) ||
+    current.version === prior.version ||
+    prior.sourceId !== current.sourceId ||
+    prior.stream !== current.stream ||
+    current.cursorField !== "current_at" ||
+    prior.cursorField !== "prior_at" ||
+    !isDeepStrictEqual(current.primaryKey, ["id"]) ||
+    scope.sourceId !== current.sourceId ||
+    scope.stream !== current.stream ||
+    instances?.length !== 2 ||
+    !instances.every((pair) => pair?.owner && pair.client) ||
+    compareCodePoints(instances[0].owner, instances[1].owner) >= 0 ||
+    instances[0].client === instances[1].client ||
+    !Array.isArray(scope.instanceIds) ||
+    scope.instanceIds.length !== 2 ||
+    !instances.every(({ owner: handle }) => scope.instanceIds.includes(handle))
+  ) {
+    return false;
+  }
+  const grant = object(client.grant);
+  if (
+    !grant ||
+    grantSchemaViolations(grant).length ||
+    object(grant.source)?.id !== current.sourceId ||
+    object(grant.source_declaration)?.version !== prior.version
+  ) {
+    return false;
+  }
+  const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
+  return (
+    !!member &&
+    !extra &&
+    member.name === current.stream &&
+    member.sort_field === prior.cursorField &&
+    member.resources === undefined &&
+    member.time_constraint === undefined &&
+    member.instance_ids.length === 2 &&
+    instances.every(({ client: handle }) => member.instance_ids.includes(handle))
+  );
+}
+
+function matchesSortPage(
+  read: OperatorRead,
+  stream: string,
+  handles: readonly string[],
+  order: readonly (keyof typeof OWNER_LIST_SORT_WITNESSES)[]
+): boolean {
+  const page = recordEnvelope(read);
+  if (!confirmed(read) || page?.has_more !== false || (page.data as unknown[]).length !== order.length) {
+    return false;
+  }
+  return (
+    rows(page)?.every((row, index) => {
+      const key = order[index];
+      return (
+        key !== undefined &&
+        row.object === "record" &&
+        row.stream === stream &&
+        row.deleted !== true &&
+        row.id === key &&
+        row.instance_id === handles[OWNER_LIST_SORT_WITNESSES[key].instance]
+      );
+    }) ?? false
+  );
+}
+
+function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
+  if (
+    !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
+  ) {
+    return skip(
+      "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+    );
+  }
+  const {
+    owner,
+    client,
+    instances,
+    currentDeclaration: { stream },
+  } = fixture;
+  const queries = [
+    [owner.asc, "asc"],
+    [owner.desc, "desc"],
+    [client.asc, "asc"],
+  ] as const;
+  if (
+    !queries.every(
+      ([read, order]) =>
+        read.stream === stream &&
+        (read.requestedVersion ?? CORE_HTTP_VERSION) === CORE_HTTP_VERSION &&
+        isDeepStrictEqual(read.query, { limit: OWNER_SORT_LIMIT, order })
+    )
+  ) {
+    return skip("Requires ordinary bounded Core list captures in both owner directions and ascending client order.");
+  }
+  if (
+    !matchesSortPage(
+      client.asc,
+      stream,
+      instances.map(({ client: handle }) => handle),
+      ["b", "f", "e", "c", "a", "d"]
+    )
+  ) {
+    return skip("The positive control did not return all six records in the historical client sort order.");
+  }
+  const ownerHandles = instances.map(({ owner: handle }) => handle);
+  if (recordEnvelope(owner.asc)?.has_more || recordEnvelope(owner.desc)?.has_more) {
+    return skip("The bounded owner capture does not establish a complete list in both directions.");
+  }
+  // d has the earlier current date. a, b and c tie on the later date. e and f have no value to sort.
+  if (!matchesSortPage(owner.asc, stream, ownerHandles, ["d", "b", "c", "a", "e", "f"])) {
+    return fail(
+      "The ascending owner list did not return the seeded records in current cursor-field order with null and absent values last."
+    );
+  }
+  return matchesSortPage(owner.desc, stream, ownerHandles, ["a", "c", "b", "d", "f", "e"])
+    ? pass()
+    : fail(
+        "The descending owner list did not return the seeded records in current cursor-field order with null and absent values last."
+      );
 }
 
 function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {
@@ -249,6 +379,17 @@ function comparePageFreshness({
 }
 
 export const OPERATOR_HTTP_CASES = [
+  {
+    caseId: OWNER_SORT_CASE,
+    clauseId: "8.12-29",
+    observation: { kind: "adapter-observed" },
+    assertion:
+      "After a declaration change, the owner list sorts by the current cursor field and keeps null and absent values last in both directions.",
+    async run({ adapter }) {
+      const fixture = await arrange("operatorHttpFixture", async () => adapter.operatorHttpFixture?.());
+      return fixture ? ownerListSort(fixture) : skip("Requires passive captures from operatorHttpFixture.");
+    },
+  } satisfies ConformanceCase,
   operatorCase(
     "RS-22",
     "ordinary-date-time-window-selects-exact-record-list-membership",

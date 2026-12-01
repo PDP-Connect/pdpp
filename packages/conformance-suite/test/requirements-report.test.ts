@@ -384,10 +384,10 @@ test("existing list and sync cases leave the unobserved §8.12 variants incomple
     SPEC
   );
   const byId = new Map(out.must.map((entry) => [entry.clauseId, entry]));
-  for (const id of ["8.12-9", "8.12-11", "8.12-17", "8.12-20", "8.12-23", "8.12-30", "8.12-31", "8.12-32"]) {
+  for (const id of ["8.12-9", "8.12-11", "8.12-17", "8.12-20", "8.12-23", "8.12-29", "8.12-30", "8.12-31", "8.12-32"]) {
     assert.equal(byId.get(id)?.result, "partial", id);
   }
-  for (const id of ["8.12-25", "8.12-26", "8.12-27", "8.12-28", "8.12-29"]) {
+  for (const id of ["8.12-25", "8.12-26", "8.12-27", "8.12-28"]) {
     assert.equal(byId.get(id)?.result, "not-tested", id);
     assert.deepEqual(byId.get(id)?.cases, [], id);
   }

@@ -9939,9 +9939,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "Owner-token list reads use the current `cursor_field` when present, followed by `instance_id` and primary key. [...] Null or absent sort-field values sort after present values.",
     specAnchor: "#list-records",
     applicability: "an owner-token list uses a current cursor field",
-    observable: "black-box-http",
-    caseIds: [],
-    gapNote: "Core states this ordering without an RFC keyword. The sort case exercises client grants.",
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["8.12-29/owner-list-uses-current-cursor-field"],
+    gapNote:
+      "Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved.",
   },
   {
     clauseId: "8.12-30",

@@ -41,6 +41,57 @@ interface RecordListCapture {
   readonly stream: string;
 }
 
+/** Seed these six records across two instances. Declare id as the key and both sort fields as dates, with current_at nullable and optional. */
+export const OWNER_LIST_SORT_WITNESSES = {
+  a: { instance: 1, prior_at: "2026-01-05", current_at: "2026-02-02" },
+  b: { instance: 0, prior_at: "2026-01-01", current_at: "2026-02-02" },
+  c: { instance: 0, prior_at: "2026-01-04", current_at: "2026-02-02" },
+  d: { instance: 1, prior_at: "2026-01-06", current_at: "2026-02-01" },
+  e: { instance: 0, prior_at: "2026-01-03", current_at: null },
+  f: { instance: 1, prior_at: "2026-01-02" },
+} as const;
+
+interface OwnerSortRead extends OperatorRead {
+  /** Stream from the request path. */
+  readonly stream: string;
+}
+
+interface OwnerListSortCapture {
+  readonly client: {
+    /** The original issued grant for the credential used by this captured read. */
+    readonly grant: unknown;
+    readonly asc: OwnerSortRead;
+  };
+  /** Current accepted declaration facts, obtained from serving configuration independently of the lists. */
+  readonly currentDeclaration: {
+    readonly sourceId: string;
+    readonly version: string;
+    readonly stream: string;
+    readonly cursorField: string;
+    readonly primaryKey: readonly string[];
+  };
+  /** Independently provisioned handle pairs for instances 0 and 1, ordered by owner handle. */
+  readonly instances: readonly [
+    { readonly owner: string; readonly client: string },
+    { readonly owner: string; readonly client: string },
+  ];
+  readonly owner: {
+    /** Effective scope of the owner credential used in both captures, from provisioning or authorization evidence. */
+    readonly scope: { readonly sourceId: string; readonly stream: string; readonly instanceIds: readonly string[] };
+    readonly asc: OwnerSortRead;
+    readonly desc: OwnerSortRead;
+  };
+  /** Prior accepted declaration of the same source and stream, from before the cursor field changed. */
+  readonly priorDeclaration: {
+    readonly sourceId: string;
+    readonly version: string;
+    readonly stream: string;
+    readonly cursorField: string;
+  };
+  /** Order-independent inventory from seed or storage evidence, with canonical keys a through f. */
+  readonly seededRecords: unknown;
+}
+
 export interface OperatorHttpFixture {
   /**
    * A supported public browser origin, chosen from the fixture configuration.
@@ -119,6 +170,8 @@ export interface OperatorHttpFixture {
     readonly otherBody: unknown;
     readonly coreRows: readonly unknown[];
   };
+  /** Three passive Core list captures of the same six synthetic records after the declaration changed, with no intervening writes. */
+  readonly ownerListSort?: OwnerListSortCapture;
   /** Both reads use the same ordinary grant and projection. Expected rows are from independent seed and approval records. */
   readonly projection?: {
     readonly explicit: OperatorRead;

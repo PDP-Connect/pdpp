@@ -15,6 +15,7 @@ import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
 const LIST = { object: "list", data: ROWS, has_more: false };
 const TIME_WINDOW_CASE = "ordinary-date-time-window-selects-exact-record-list-membership";
+const OWNER_SORT_CASE = "owner-list-uses-current-cursor-field";
 const FRESHNESS_PAGE_CASE = "freshness-covers-instances-absent-from-record-pages";
 const COLLECTED = { instance_id: "instance-a", last_success_at: "2026-01-01T02:00:00Z" };
 const NEVER_COLLECTED = { instance_id: "instance-b", last_success_at: null };
@@ -444,6 +445,136 @@ it("RS-25 does not credit freshness when the populated page includes an unrelate
   assert.equal(result.outcome, "skip", result.detail ?? "");
 });
 
+it("distinguishes current owner order from frozen client order using passive bounded list captures", async () => {
+  const seededRecords = {
+    a: { instance: 1, prior_at: "2026-01-05", current_at: "2026-02-02" },
+    b: { instance: 0, prior_at: "2026-01-01", current_at: "2026-02-02" },
+    c: { instance: 0, prior_at: "2026-01-04", current_at: "2026-02-02" },
+    d: { instance: 1, prior_at: "2026-01-06", current_at: "2026-02-01" },
+    e: { instance: 0, prior_at: "2026-01-03", current_at: null },
+    f: { instance: 1, prior_at: "2026-01-02" },
+  } as const;
+  const instances = [
+    { owner: "a-owner", client: "z-client" },
+    { owner: "b-owner", client: "a-client" },
+  ] as const;
+  const read = (kind: "owner" | "client", order: "asc" | "desc", ids: readonly (keyof typeof seededRecords)[]) => ({
+    ...observed({
+      ...LIST,
+      data: ids.map((id) => {
+        const { instance, ...data } = seededRecords[id];
+        return { object: "record", stream: "items", id, instance_id: instances[instance][kind], data: { id, ...data } };
+      }),
+    }),
+    stream: "items",
+    query: { order, limit: "6" },
+  });
+  const priorDeclaration = {
+    sourceId: GRANT.source.id,
+    stream: "items",
+    version: "declaration-v7",
+    cursorField: "prior_at",
+  };
+  const currentDeclaration = {
+    ...priorDeclaration,
+    version: "declaration-v8",
+    cursorField: "current_at",
+    primaryKey: ["id"],
+  };
+  const grant = {
+    ...GRANT,
+    streams: [
+      {
+        ...GRANT.streams[0],
+        sort_field: "prior_at",
+        fields: ["id", "prior_at", "current_at"],
+        instance_ids: ["a-client", "z-client"],
+      },
+    ],
+  };
+  const owner = {
+    scope: { sourceId: GRANT.source.id, stream: "items", instanceIds: ["a-owner", "b-owner"] },
+    asc: read("owner", "asc", ["d", "b", "c", "a", "e", "f"]),
+    desc: read("owner", "desc", ["a", "c", "b", "d", "f", "e"]),
+  };
+  const client = { grant, asc: read("client", "asc", ["b", "f", "e", "c", "a", "d"]) };
+  const capture = { currentDeclaration, priorDeclaration, seededRecords, instances, owner, client };
+  const candidate = caseFor(OWNER_SORT_CASE);
+  for (const [label, evidence, outcome] of [
+    ["both current orders and historical control", capture, "pass"],
+    [
+      "owner uses historical field",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["b", "f", "e", "c", "a", "d"]) } },
+      "fail",
+    ],
+    [
+      "owner sorts by keys alone",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["b", "c", "e", "a", "d", "f"]) } },
+      "fail",
+    ],
+    [
+      "key before instance in a tie",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["d", "a", "b", "c", "e", "f"]) } },
+      "fail",
+    ],
+    [
+      "primary key tie is reversed",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["d", "c", "b", "a", "e", "f"]) } },
+      "fail",
+    ],
+    [
+      "owner ignores descending",
+      { ...capture, owner: { ...owner, desc: { ...owner.asc, query: owner.desc.query } } },
+      "fail",
+    ],
+    [
+      "null comes before dates",
+      { ...capture, owner: { ...owner, desc: read("owner", "desc", ["e", "a", "c", "b", "d", "f"]) } },
+      "fail",
+    ],
+    [
+      "absent comes before dates",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["f", "d", "b", "c", "a", "e"]) } },
+      "fail",
+    ],
+    [
+      "historical client uses current sort",
+      { ...capture, client: { ...client, asc: read("client", "asc", ["d", "b", "c", "a", "e", "f"]) } },
+      "skip",
+    ],
+    ["missing current revision", { ...capture, currentDeclaration: { ...currentDeclaration, version: "" } }, "skip"],
+    [
+      "unconfirmed cursor field",
+      { ...capture, currentDeclaration: { ...currentDeclaration, cursorField: "prior_at" } },
+      "skip",
+    ],
+    [
+      "mismatched effective owner scope",
+      { ...capture, owner: { ...owner, scope: { ...owner.scope, instanceIds: ["a-owner"] } } },
+      "skip",
+    ],
+    ["mismatched historical grant", { ...capture, client: { ...client, grant: GRANT } }, "skip"],
+    ["no independent seed", { ...capture, seededRecords: undefined }, "skip"],
+    ["unbounded query", { ...capture, owner: { ...owner, desc: { ...owner.desc, query: { order: "desc" } } } }, "skip"],
+    [
+      "partial owner page",
+      {
+        ...capture,
+        owner: {
+          ...owner,
+          asc: { ...owner.asc, response: { ...owner.asc.response, body: { ...LIST, has_more: true } } },
+        },
+      },
+      "skip",
+    ],
+    ["no captures", undefined, "skip"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
+    const result = await runCase(candidate, makeContext(adapterWith(evidence ? { ownerListSort: evidence } : {}), []));
+    assert.equal(result.outcome, outcome, `${label}: ${result.detail ?? ""}`);
+  }
+});
+
 const FRESHNESS_PAGE_DEPARTURES = [
   ["omits the never-collected handle on a populated page", "populated", [COLLECTED]],
   ["omits the never-collected handle on an empty page", "empty", [COLLECTED]],
@@ -744,6 +875,6 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
 it("the proof fixtures account for every operator HTTP case", () => {
   assert.deepEqual(
     new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
-    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS), TIME_WINDOW_CASE])
+    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS), TIME_WINDOW_CASE, OWNER_SORT_CASE])
   );
 });
