@@ -259,6 +259,7 @@
     "AS-2/dotted-nested-field-refused": "skip",
     "AS-2/duplicate-stream-name-refused": "skip",
     "AS-2/nonexistent-field-refused": "skip",
+    "AS-2/time-range-refused-where-only-a-cursor-field-is-declared": "skip",
     "AS-2/time-range-without-consent-time-field-refused": "skip",
     "AS-2/undeclared-field-refused": "skip",
     "AS-2/undeclared-stream-refused": "skip",

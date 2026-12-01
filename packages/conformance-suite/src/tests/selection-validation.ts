@@ -636,4 +636,55 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       return pass(evidence);
     },
   },
+  {
+    caseId: "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    requirementId: "AS-2",
+    assertion:
+      "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
+    async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+      }
+      const cursorOnly = streams.find((s) => s.cursorField !== undefined && s.consentTimeField === undefined);
+      const capable = streams.find((s) => s.consentTimeField !== undefined && s.consentTimeFieldFormat !== undefined);
+      if (!(cursorOnly && capable)) {
+        return skip("Requires a cursor-only stream and a consent-time stream with a known format for the control.");
+      }
+      const ordinary = await adapter.submitSelection?.({ streams: [{ name: cursorOnly.name, fields: ["*"] }] });
+      if (!ordinary || ordinary.status < 200 || ordinary.status >= 400 || ordinary.errorCode !== undefined) {
+        return skip("The cursor-only stream could not be selected without time_range.");
+      }
+
+      const timeRange = {
+        since: capable.consentTimeFieldFormat === "date" ? "2026-01-01" : "2026-01-01T00:00:00Z",
+      };
+      const control = await adapter.submitSelection?.({
+        streams: [{ name: capable.name, fields: ["*"] }],
+        timeRange,
+      });
+      if (!control || control.status < 200 || control.status >= 400 || control.errorCode !== undefined) {
+        return skip("The time_range control did not succeed on the stream that declares consent_time_field.");
+      }
+
+      const outcome = await adapter.submitSelection?.({
+        streams: [{ name: cursorOnly.name, fields: ["*"] }],
+        timeRange,
+      });
+      if (!outcome) {
+        return skip(NO_HOOK);
+      }
+      const evidence = [
+        outcomeEvidence(`selection: ordinary selection on ${cursorOnly.name} (control)`, ordinary),
+        outcomeEvidence(`selection: time_range on ${capable.name} (control)`, control),
+        outcomeEvidence(`selection: time_range on ${cursorOnly.name} (cursor_field only)`, outcome),
+      ];
+      if (outcome.status < 400 || outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+        return fail(
+          `Expected ${SELECTION_ERROR} for time_range on '${cursorOnly.name}', which declares cursor_field '${cursorOnly.cursorField}' without consent_time_field. Observed HTTP ${outcome.status} (${outcome.errorCode ?? "no error code"}).`,
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
 ];

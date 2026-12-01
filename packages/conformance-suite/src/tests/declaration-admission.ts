@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { DeclarationOutcome } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { CaseScope } from "../report/result.ts";
 
@@ -20,7 +20,10 @@ const schema = {
     title: { type: "string" },
     checkout_day: { type: ["string", "null"], format: "date" },
     updated_at: { type: "string", format: "date-time" },
-    details: { type: "object", properties: { edition: { type: "string" } } },
+    details: {
+      type: "object",
+      properties: { edition: { type: "string" }, checked_out_at: { type: "string", format: "date-time" } },
+    },
   },
   required: ["id", "title"],
 };
@@ -71,11 +74,19 @@ function hasDecision(outcome: DeclarationOutcome | null): outcome is Declaration
   return outcome.accepted ? status >= 200 && status < 300 : status >= 400 && status < 500;
 }
 
+function controlFailure(outcome: DeclarationOutcome | null, description: string): CaseVerdict | null {
+  if (!hasDecision(outcome)) {
+    return skip(`Could not observe a declaration admission decision for ${description}.`);
+  }
+  return outcome.accepted ? null : fail(`The target refused the valid declaration with ${description}.`);
+}
+
 function rejectsDeclaration(
   scope: CaseScope,
   suffix: string,
   assertion: string,
-  invalid: Readonly<Record<string, Change>>
+  invalid: Readonly<Record<string, Change>>,
+  valid: Readonly<Record<string, Change>> = {}
 ): ConformanceCase {
   return {
     ...scope,
@@ -85,12 +96,13 @@ function rejectsDeclaration(
       if (!adapter.submitDeclarationDocument) {
         return skip("Requires an admission surface that submits the exact Core declaration document.");
       }
-      const control = await adapter.submitDeclarationDocument(declaration(randomUUID()));
-      if (!hasDecision(control)) {
-        return skip("Could not observe admission of the valid declaration under the arranged authority.");
-      }
-      if (!control.accepted) {
-        return fail("The target refused the valid declaration under its accepted authority.");
+      for (const [description, change] of Object.entries({ "the baseline fixture": declaration, ...valid })) {
+        // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
+        const response = await adapter.submitDeclarationDocument(change(randomUUID()));
+        const verdict = controlFailure(response, description);
+        if (verdict) {
+          return verdict;
+        }
       }
       for (const [description, change] of Object.entries(invalid)) {
         const revision = randomUUID();
@@ -164,6 +176,19 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
       "a non-schema array items rule": editSchema({
         properties: { ...schema.properties, tags: { type: "array", items: "string" } },
       }),
+      "an unknown property type": editSchema({
+        properties: { ...schema.properties, title: { type: "pdpp_conformance_not_a_type" } },
+      }),
+      // Keep root properties intact so key and field checks cannot explain the refusal.
+      "an array as nested properties": editSchema({
+        properties: { ...schema.properties, details: { ...schema.properties.details, properties: ["edition"] } },
+      }),
+      "a scalar nested required rule": editSchema({
+        properties: { ...schema.properties, details: { ...schema.properties.details, required: "edition" } },
+      }),
+      "a negative minLength": editSchema({
+        properties: { ...schema.properties, title: { type: "string", minLength: -1 } },
+      }),
     }
   ),
   rejectsDeclaration(
@@ -185,13 +210,22 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
   rejectsDeclaration(
     { requirementId: "AS-27" },
     "nonstring-consent-time-field-refused",
-    "Accepts nullable dates and refuses consent-time fields whose schemas admit numeric values.",
+    "Accepts nullable dates and date-times. Refuses nested consent-time fields, format time, and fields that admit numeric values.",
     {
       "an epoch integer carrying a date annotation": editSchema({
         properties: { ...schema.properties, checkout_day: { type: "integer", format: "date" } },
       }),
       "a date-annotated string or integer union": editSchema({
         properties: { ...schema.properties, checkout_day: { type: ["string", "integer"], format: "date" } },
+      }),
+      "a consent_time_field with format time": editSchema({
+        properties: { ...schema.properties, checkout_day: { type: "string", format: "time" } },
+      }),
+      "a consent_time_field naming a nested date-time": editBooks({ consent_time_field: "details.checked_out_at" }),
+    },
+    {
+      "a nullable date-time consent_time_field": editSchema({
+        properties: { ...schema.properties, checkout_day: { type: ["string", "null"], format: "date-time" } },
       }),
     }
   ),

@@ -613,6 +613,27 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
   }
 });
 
+test("AS consent-time admission fails when only the nullable date-time control is refused", async () => {
+  const admissionCase = DECLARATION_ADMISSION_CASES.find(
+    ({ caseId }) => caseId === "AS-27/nonstring-consent-time-field-refused"
+  );
+  assert.ok(admissionCase);
+  const adapter = new ReferenceTargetAdapter();
+  const submittedFormats: string[] = [];
+  adapter.submitDeclarationDocument = (document) => {
+    const time = (
+      document as { streams: { schema: { properties: { checkout_day: { type: unknown; format: string } } } }[] }
+    ).streams[0]?.schema.properties.checkout_day;
+    assert.deepEqual(time?.type, ["string", "null"]);
+    submittedFormats.push(time.format);
+    return Promise.resolve(time.format === "date" ? { status: 200, accepted: true } : { status: 400, accepted: false });
+  };
+  const result = await runCase(admissionCase, makeContext(adapter, []));
+  assert.deepEqual(submittedFormats, ["date", "date-time"]);
+  assert.equal(result.outcome, "fail");
+  assert.equal(result.detail, "The target refused the valid declaration with a nullable date-time consent_time_field.");
+});
+
 test("Source declaration checks both simple and compound key components and duplicate stream names", () => {
   const declaration = sourceDeclaration();
   const [books, loans] = declaration.streams;

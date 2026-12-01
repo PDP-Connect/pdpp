@@ -1556,9 +1556,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "the adapter established owner-independent public source capabilities",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-2/time-range-without-consent-time-field-refused"],
+    caseIds: [
+      "AS-2/time-range-without-consent-time-field-refused",
+      "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    ],
     gapNote:
-      "Checks public temporal capability only. Private declaration eligibility is deferred until authenticated review.",
+      "Checks public temporal capability, including a stream that declares only cursor_field. Other selection parameters and private declaration eligibility are unobserved here.",
   },
   {
     clauseId: "5.3-8",
@@ -1573,7 +1576,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-16/embedded-schema-remote-reference-refused", "5.3-8/invalid-embedded-schema-refused"],
     gapNote:
-      "AS admission covers the dialect, two metaschema failures and one nonlocal $ref. The AS's handling of nonlocal $dynamicRef and other schema positions is unobserved. The Source runner checks its pinned declaration separately.",
+      "AS admission samples the dialect, six metaschema violations, and one nonlocal $ref. Other metaschema violations, nonlocal $dynamicRef, and other schema positions for references are unobserved. The Source runner checks its pinned declaration separately.",
   },
   {
     clauseId: "5.3-9",
@@ -1799,7 +1802,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-16/consent-time-field-not-declared-in-schema-refused", "AS-27/nonstring-consent-time-field-refused"],
     gapNote:
-      "Covers an undeclared field, an unsupported format, and numeric types with a date annotation. Type and format interactions through schema applicators are unobserved.",
+      "Covers undeclared and nested fields, absent format and format time, and numeric types with a date annotation. Accepts nullable date and date-time controls. Type and format interactions through schema applicators are unobserved.",
   },
   {
     clauseId: "5.6-4",
@@ -3429,9 +3432,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "the adapter established owner-independent public source capabilities",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-2/time-range-without-consent-time-field-refused"],
+    caseIds: [
+      "AS-2/time-range-without-consent-time-field-refused",
+      "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    ],
     gapNote:
-      "Checks public temporal capability only. An otherwise valid request against a privately accepted declaration must defer to owner review and may not be rejected publicly for this reason.",
+      "Checks public temporal capability, including a stream that declares only cursor_field. An otherwise valid request against a privately accepted declaration must defer to owner review and may not be rejected publicly for this reason.",
   },
   {
     clauseId: "6.11-15",

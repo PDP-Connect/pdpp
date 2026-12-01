@@ -9,7 +9,9 @@ import { isDeepStrictEqual } from "node:util";
 import type {
   AuthorizationPrivacyArchive,
   AuthorizationReviewEvent,
+  SeededStream,
   SelectionOutcome,
+  SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -34,6 +36,7 @@ import {
   PERCENT_LITERAL_RESOURCE,
   SELECTION_RESOLUTION_CASES,
 } from "../src/tests/selection-resolution.ts";
+import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
@@ -499,6 +502,50 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
     assert.equal(blanket.outcome, "fail", blanket.detail ?? "");
   });
 }
+
+it("cursor-only selection uses a selectable stream and a valid bounded control before checking refusal", async () => {
+  const testCase =
+    SELECTION_VALIDATION_CASES.find(
+      ({ caseId }) => caseId === "AS-2/time-range-refused-where-only-a-cursor-field-is-declared"
+    ) ?? assert.fail("Missing the cursor-only selection case");
+  const base = {
+    fields: ["id", "observed_at"],
+    primaryKey: ["id"],
+    recordCount: 1,
+    semantics: "append_only",
+  } as const;
+  const untimed = { ...base, name: "untimed" };
+  const cursorOnly = { ...base, name: "cursor_only", cursorField: "observed_at" };
+  const temporal = {
+    ...base,
+    name: "consent_time",
+    consentTimeField: "observed_at",
+    consentTimeFieldFormat: "date",
+  } as const;
+  const expected = [
+    { streams: [{ name: cursorOnly.name, fields: ["*"] }] },
+    { streams: [{ name: temporal.name, fields: ["*"] }], timeRange: { since: "2026-01-01" } },
+    { streams: [{ name: cursorOnly.name, fields: ["*"] }], timeRange: { since: "2026-01-01" } },
+  ];
+
+  async function replay(seeded: readonly SeededStream[], responses: readonly SelectionOutcome[]) {
+    const requests: SelectionRequest[] = [];
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.submitSelection = async (request) => {
+      requests.push(request);
+      return responses[requests.length - 1] ?? null;
+    };
+    const { outcome } = await runCase(testCase, makeContext(adapter, seeded));
+    return { outcome, requests };
+  }
+
+  const streams = [untimed, cursorOnly, temporal];
+  assert.deepEqual(await replay(streams, [STAGED, STAGED, INVALID]), { outcome: "pass", requests: expected });
+  assert.deepEqual(await replay(streams, [STAGED, STAGED, STAGED]), { outcome: "fail", requests: expected });
+  assert.deepEqual(await replay(streams, [STAGED, INVALID]), { outcome: "skip", requests: expected.slice(0, 2) });
+  assert.deepEqual(await replay(streams, [INVALID]), { outcome: "skip", requests: expected.slice(0, 1) });
+  assert.deepEqual(await replay([untimed, temporal], []), { outcome: "skip", requests: [] });
+});
 
 const DEFECTS: Readonly<Record<string, string>> = {
   "unrepresented-owner-condition-is-not-a-core-term": "claim-owner-condition",

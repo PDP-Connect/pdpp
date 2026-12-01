@@ -997,6 +997,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof:
       "source-suite.test.ts: accepts each declared invalid mutation independently, no exact hook, and transport failure",
   })),
+  {
+    caseId: "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    proof: "selection-conformance.test.ts: captured cursor-only requests and acceptance of time_range via cursor_field",
+  },
   ...SEPARATED_INTROSPECTION_CASES.map(({ caseId }) => ({
     caseId,
     proof: "separated-introspection.test.ts: independent observations and mutated target outcomes",
