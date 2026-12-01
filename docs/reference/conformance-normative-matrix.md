@@ -41,16 +41,16 @@ Clauses enumerated: **772**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **704** |
-| With an AS, RS or client case | **622** |
+| With an AS, RS or client case | **623** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
 | Without a case · deployment-review | **34** |
 | Without a case · mixed-evidence | **1** |
-| Without a case · executable-coverage | **5** |
+| Without a case · executable-coverage | **4** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **479** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **480** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 201 | 21 | 170 | 10 |
+| resource-server | 201 | 21 | 171 | 9 |
 | client | 119 | 29 | 84 | 6 |
 
 | Level | Clauses |
@@ -85,8 +85,8 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 390 |
-| adapter-observed | 150 |
+| black-box-http | 389 |
+| adapter-observed | 151 |
 | review-only | 85 |
 | declaration-static | 23 |
 | client-capture | 122 |
@@ -2045,7 +2045,7 @@ reports.
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.12-24` | 2232 | MAY | black-box-http | — | — | — |
 | `8.12-26` | 2253 | MUST | client-capture | — | Core states the restart without an RFC keyword. The clause binds the client's response to the rejection. A new beginning session after this rejection is unobserved. | [page-and-sync-context](#page-and-sync-context) |
-| `8.12-29` | 2245 | MUST | black-box-http | — | Core states this ordering without an RFC keyword. The sort case exercises client grants. | [sorting-freeze](#sorting-freeze) |
+| `8.12-29` | 2245 | MUST | adapter-observed | `8.12-29/owner-list-uses-current-cursor-field` | Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-33` | 2228 | MAY | black-box-http | — | — | — |
 | `8.12-35` | 2239 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |

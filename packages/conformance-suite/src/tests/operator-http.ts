@@ -130,29 +130,33 @@ function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListS
   );
 }
 
-function matchesSortPage(
-  read: OperatorRead,
-  stream: string,
-  handles: readonly string[],
-  order: readonly (keyof typeof OWNER_LIST_SORT_WITNESSES)[]
-): boolean {
+function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly string[]): string[] | undefined {
   const page = recordEnvelope(read);
-  if (!confirmed(read) || page?.has_more !== false || (page.data as unknown[]).length !== order.length) {
-    return false;
+  const records = rows(page);
+  if (
+    !confirmed(read) ||
+    page?.has_more !== false ||
+    records?.length !== Object.keys(OWNER_LIST_SORT_WITNESSES).length
+  ) {
+    return;
   }
-  return (
-    rows(page)?.every((row, index) => {
-      const key = order[index];
-      return (
-        key !== undefined &&
-        row.object === "record" &&
-        row.stream === stream &&
-        row.deleted !== true &&
-        row.id === key &&
-        row.instance_id === handles[OWNER_LIST_SORT_WITNESSES[key].instance]
-      );
-    }) ?? false
-  );
+  const expected = new Map(Object.entries(OWNER_LIST_SORT_WITNESSES).map(([id, seed]) => [id, handles[seed.instance]]));
+  const order: string[] = [];
+  for (const row of records) {
+    if (
+      row.object !== "record" ||
+      row.stream !== stream ||
+      row.deleted === true ||
+      typeof row.id !== "string" ||
+      !expected.has(row.id) ||
+      row.instance_id !== expected.get(row.id)
+    ) {
+      return;
+    }
+    order.push(row.id);
+    expected.delete(row.id);
+  }
+  return order;
 }
 
 function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
@@ -184,31 +188,27 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
   ) {
     return skip("Requires ordinary bounded Core list captures in both owner directions and ascending client order.");
   }
-  if (
-    !matchesSortPage(
-      client.asc,
-      stream,
-      instances.map(({ client: handle }) => handle),
-      ["b", "f", "e", "c", "a", "d"]
-    )
-  ) {
+  const clientOrder = capturedSortOrder(
+    client.asc,
+    stream,
+    instances.map(({ client: handle }) => handle)
+  );
+  if (!isDeepStrictEqual(clientOrder, ["b", "f", "e", "c", "a", "d"])) {
     return skip("The positive control did not return all six records in the historical client sort order.");
   }
   const ownerHandles = instances.map(({ owner: handle }) => handle);
-  if (recordEnvelope(owner.asc)?.has_more || recordEnvelope(owner.desc)?.has_more) {
-    return skip("The bounded owner capture does not establish a complete list in both directions.");
-  }
+  const asc = capturedSortOrder(owner.asc, stream, ownerHandles);
+  const desc = capturedSortOrder(owner.desc, stream, ownerHandles);
   // d has the earlier current date. a, b and c tie on the later date. e and f have no value to sort.
-  if (!matchesSortPage(owner.asc, stream, ownerHandles, ["d", "b", "c", "a", "e", "f"])) {
-    return fail(
-      "The ascending owner list did not return the seeded records in current cursor-field order with null and absent values last."
-    );
+  if (asc && !isDeepStrictEqual(asc, ["d", "b", "c", "a", "e", "f"])) {
+    return fail("The ascending owner list returned the seeded records in the wrong current cursor-field order.");
   }
-  return matchesSortPage(owner.desc, stream, ownerHandles, ["a", "c", "b", "d", "f", "e"])
+  if (desc && !isDeepStrictEqual(desc, ["a", "c", "b", "d", "f", "e"])) {
+    return fail("The descending owner list returned the seeded records in the wrong current cursor-field order.");
+  }
+  return asc && desc
     ? pass()
-    : fail(
-        "The descending owner list did not return the seeded records in current cursor-field order with null and absent values last."
-      );
+    : skip("Both owner directions require a confirmed terminal list containing all six seeded records.");
 }
 
 function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {

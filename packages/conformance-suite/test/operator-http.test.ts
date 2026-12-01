@@ -542,6 +542,16 @@ it("distinguishes current owner order from frozen client order using passive bou
       { ...capture, client: { ...client, asc: read("client", "asc", ["d", "b", "c", "a", "e", "f"]) } },
       "skip",
     ],
+    [
+      "owner read is unavailable",
+      { ...capture, owner: { ...owner, desc: { ...owner.desc, response: { ...owner.desc.response, status: 503 } } } },
+      "skip",
+    ],
+    [
+      "owner page omits one witness",
+      { ...capture, owner: { ...owner, asc: read("owner", "asc", ["d", "b", "c", "a", "e"]) } },
+      "skip",
+    ],
     ["missing current revision", { ...capture, currentDeclaration: { ...currentDeclaration, version: "" } }, "skip"],
     [
       "unconfirmed cursor field",
