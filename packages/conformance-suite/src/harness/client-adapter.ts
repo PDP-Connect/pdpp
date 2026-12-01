@@ -48,7 +48,11 @@ export interface ClientRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly method: string;
   readonly path: string;
+  /** URI issued in the response to this captured PAR submission. */
+  readonly pushedRequestUri?: string;
   readonly query: Readonly<Record<string, string>>;
+  /** Query as received, retaining repeated parameters. */
+  readonly queryString?: string;
 }
 
 export interface ClientActionResult {
@@ -381,13 +385,15 @@ async function startFixture(
       return;
     }
     const body = await readBody(request);
-    requests.push({
+    const captured = {
       ...(body === undefined ? {} : { body }),
       headers: requestHeaders(request),
       method: request.method ?? "GET",
       path: url.pathname,
       query: queryValues(url),
-    });
+      queryString: url.search,
+    };
+    const captureIndex = requests.push(captured) - 1;
 
     if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
       response.setHeader("Cache-Control", "no-store");
@@ -425,7 +431,11 @@ async function startFixture(
       writeJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (authorize.handle(request.method ?? "GET", url, body, response)) {
+    const handled = authorize.handle(captured.method, url, body, response);
+    if (handled) {
+      if (handled.pushedRequestUri) {
+        requests[captureIndex] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+      }
       return;
     }
 

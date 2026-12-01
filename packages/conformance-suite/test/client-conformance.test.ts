@@ -165,10 +165,20 @@ function overOtherShape(base: ClientUnderTest, via: "par" | "form", tamper: bool
 async function runOverOtherShape(via: "par" | "form", tamper: boolean) {
   const base = await createPdppClientUnderTest();
   try {
-    return await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
+    const verdict = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
       ...makeContext(new ReferenceTargetAdapter(), []),
       client: overOtherShape(base, via, tamper),
     });
+    if (via === "par" && !tamper) {
+      const log = base.fixture.requestLog();
+      const receipts = log.filter(({ path }) => path === "/par").map(({ pushedRequestUri }) => pushedRequestUri);
+      const references = log
+        .filter(({ path }) => path === "/authorize")
+        .map(({ queryString }) => new URLSearchParams(queryString).get("request_uri"));
+      assert.ok(receipts.length > 0 && receipts.every((uri) => uri));
+      assert.deepEqual(receipts, references);
+    }
+    return verdict;
   } finally {
     await base.fixture.close();
   }

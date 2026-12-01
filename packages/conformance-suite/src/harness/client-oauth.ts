@@ -91,7 +91,12 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
   const codes = new Map<string, URLSearchParams>();
   const issued: { selection: Detail; accessToken: string }[] = [];
   let metadataOverride: { detailTypes?: readonly string[] | null; extra?: Readonly<Record<string, unknown>> } = {};
-  function authorize(incoming: URLSearchParams, redirectUri: string, url: URL, response: ServerResponse) {
+  function authorize(
+    incoming: URLSearchParams,
+    redirectUri: string,
+    url: URL,
+    response: ServerResponse
+  ): string | undefined {
     const uri = incoming.get("request_uri");
     const pending = uri ? pushed.get(uri) : undefined;
     const params = uri ? pending?.params : incoming;
@@ -114,6 +119,7 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
       const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
       pushed.set(requestUri, { params, expiresAt: Date.now() + 60_000 });
       json(response, 201, { request_uri: requestUri, expires_in: 60 });
+      return requestUri;
     } else {
       if (uri) {
         pushed.delete(uri);
@@ -128,6 +134,7 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
       response.writeHead(302, { Location: destination.href });
       response.end();
     }
+    return undefined;
   }
   function redeem(form: URLSearchParams, redirectUri: string, response: ServerResponse) {
     const code = form.get("code") ?? "";
@@ -206,13 +213,13 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
       (url.pathname === "/authorize" && ["GET", "POST"].includes(method)) ||
       (url.pathname === "/par" && method === "POST")
     ) {
-      authorize(method === "GET" ? url.searchParams : form, redirectUri, url, response);
+      return { pushedRequestUri: authorize(method === "GET" ? url.searchParams : form, redirectUri, url, response) };
     } else if (method === "POST" && url.pathname === "/token") {
       redeem(form, redirectUri, response);
     } else {
-      return false;
+      return;
     }
-    return true;
+    return {};
   };
   return {
     configureMetadata: (override: typeof metadataOverride) => {

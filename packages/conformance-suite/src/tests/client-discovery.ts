@@ -56,21 +56,44 @@ const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata
   ["omits authorization_details_types_supported", { detailTypes: null }],
 ];
 
-function observedPermissionRequests(request: ClientRequest) {
-  const params = new URLSearchParams(request.method === "GET" ? request.query : String(request.body ?? ""));
+function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
+  const query = new URLSearchParams(request.queryString ?? request.query);
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: The capture's header record omits absent headers.
+  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  const form =
+    request.method === "POST" && contentType === "application/x-www-form-urlencoded" && typeof request.body === "string"
+      ? new URLSearchParams(request.body)
+      : undefined;
+  const params = form ? new URLSearchParams([...query, ...form]) : query;
   const rawDetails = params.getAll("authorization_details");
   const parsed = rawDetails.map(parseAuthorizationDetails);
-  const permissions = parsed
+  const permissionFields = parsed
     .flatMap((rows) => rows ?? [])
     .filter(({ type }) => type === FIXTURE_SELECTION.type)
-    .flatMap(({ processing_permissions }) => processing_permissions ?? []);
+    .filter((detail) => Object.hasOwn(detail, "processing_permissions"))
+    .map(({ processing_permissions }) => processing_permissions);
+  const isPermission = (value: unknown) => typeof value === "string" && URL.canParse(value);
+  const requested = permissionFields.flat().some(isPermission);
+  const readable =
+    form === undefined
+      ? request.method === "GET" && request.path === "/authorize" && request.queryString !== undefined
+      : !["authorization_details", "request", "request_uri"].some((key) => query.has(key));
+  const uris = params.getAll("request_uri");
+  const [uri] = uris;
+  const bound =
+    request.path === "/authorize" &&
+    uris.length === 1 &&
+    uri !== undefined &&
+    rawDetails.length === 0 &&
+    readablePushedUris.has(uri);
+  const inline =
+    uris.length === 0 &&
+    rawDetails.length === 1 &&
+    parsed.some((rows) => rows?.length && rows.every(({ type }) => typeof type === "string")) &&
+    permissionFields.every((field) => Array.isArray(field) && field.every(isPermission));
   return {
-    requested: permissions.some((value) => typeof value === "string" && URL.canParse(value)),
-    unobserved:
-      rawDetails.length !== 1 ||
-      parsed.some((rows) => !rows?.length) ||
-      params.has("request") ||
-      params.has("request_uri"),
+    requested,
+    unobserved: !readable || params.has("request") || !(inline || bound),
   };
 }
 
@@ -290,7 +313,15 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       });
       const captured = requestAfter(client, start);
       const attempts = captured.filter(({ path }) => path === "/authorize" || path === "/par");
-      const observations = attempts.map(observedPermissionRequests);
+      // References can only establish omission through a readable PAR submission in this attempt.
+      const readablePushedUris = new Set<string>();
+      const observations = attempts.map((request) => {
+        const observed = observedPermissionRequests(request, readablePushedUris);
+        if (request.path === "/par" && request.pushedRequestUri && !observed.unobserved) {
+          readablePushedUris.add(request.pushedRequestUri);
+        }
+        return observed;
+      });
       if (observations.some(({ requested }) => requested)) {
         return fail("The client requested a processing permission when the fixture advertised none.");
       }

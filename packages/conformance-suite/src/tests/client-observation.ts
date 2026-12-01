@@ -19,7 +19,7 @@ export function selectionAttempts(client: ClientUnderTest, start: number) {
     }
     const params =
       request.method === "GET"
-        ? new URLSearchParams(request.query)
+        ? new URLSearchParams(request.queryString ?? request.query)
         : new URLSearchParams(typeof request.body === "string" ? request.body : "");
     const detail = requestedDetail(params);
     const source = detail?.source as { id?: string } | undefined;

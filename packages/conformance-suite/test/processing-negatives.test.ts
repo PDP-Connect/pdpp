@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -106,6 +107,102 @@ test("unadvertised client permission requests are checked independently of any p
     } finally {
       await base.fixture.close();
     }
+  }
+});
+
+test("processing permission verdicts require complete authorization captures", async (t) => {
+  const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-18/unadvertised-permission-not-requested");
+  assert.ok(scenario);
+  const context = makeContext({} as TargetAdapter, []);
+  const ordinary = JSON.stringify([FIXTURE_SELECTION]);
+  const withPermission = JSON.stringify([{ ...FIXTURE_SELECTION, processing_permissions: [unregistered] }]);
+  const capturedGet = (path: string, entries: [string, string][] = []) => ({
+    headers: {},
+    method: "GET",
+    path,
+    query: Object.fromEntries(entries),
+    queryString: new URLSearchParams(entries).toString(),
+  });
+  const direct = (...details: string[]) =>
+    capturedGet(
+      "/authorize",
+      details.map((value) => ["authorization_details", value])
+    );
+  const boundUri = "urn:fixture:pushed";
+  const pushed = {
+    body: new URLSearchParams({ authorization_details: ordinary }).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    method: "POST",
+    path: "/par",
+    pushedRequestUri: boundUri,
+    query: {},
+    queryString: "",
+  };
+  const reference = (...uris: string[]) =>
+    capturedGet(
+      "/authorize",
+      uris.map((uri) => ["request_uri", uri])
+    );
+  const pushedWith = (value: string) => ({
+    ...pushed,
+    body: new URLSearchParams({ authorization_details: value }).toString(),
+  });
+  const { queryString: _queryString, ...lossyDirect } = direct(ordinary);
+  const unused = () => {
+    throw new Error("This case only authorizes.");
+  };
+  for (const [label, captures, expected] of [
+    ["readable direct request", [direct(ordinary)], "pass"],
+    ["direct request with only a collapsed query", [lossyDirect], "skip"],
+    ["repeated details with permission first", [direct(withPermission, ordinary)], "fail"],
+    ["repeated details without a visible permission", [direct(ordinary, ordinary)], "skip"],
+    ["malformed details among readable attempts", [direct(ordinary), direct("{")], "skip"],
+    ["permission among unreadable attempts", [direct("{"), direct(withPermission)], "fail"],
+    ["readable pushed request with a matching reference", [pushed, reference(boundUri)], "pass"],
+    ["matched PAR with unreadable details", [pushedWith("{"), reference(boundUri)], "skip"],
+    ["matched PAR with a visible permission", [pushedWith(withPermission), reference(boundUri)], "fail"],
+    ["mixed direct and pushed requests", [direct(ordinary), pushed, reference(boundUri)], "pass"],
+    ["reference before its receipt", [reference(boundUri), pushed], "skip"],
+    ["unbound reference alongside a bound one", [pushed, reference(boundUri), reference("urn:fixture:other")], "skip"],
+    ["ambiguous references", [pushed, reference(boundUri, boundUri)], "skip"],
+    [
+      "reference with opaque request object",
+      [
+        pushed,
+        capturedGet("/authorize", [
+          ["request_uri", boundUri],
+          ["request", "opaque"],
+        ]),
+      ],
+      "skip",
+    ],
+  ] as const) {
+    await t.test(label, async () => {
+      const log: ClientRequest[] = [];
+      const grants: { selection: typeof FIXTURE_SELECTION; accessToken: string }[] = [];
+      const client: ClientUnderTest = {
+        fixture: {
+          close: () => Promise.resolve(),
+          configure: unused,
+          configureAuthorizationServer: () => undefined,
+          issuedAuthorizations: () => grants,
+          requestLog: () => log,
+          url: "https://fixture.invalid",
+        },
+        readPage: unused,
+        syncAgain: unused,
+        syncOnce: unused,
+        authorize(selection) {
+          log.push(capturedGet("/.well-known/oauth-authorization-server"));
+          const trial = Object.hasOwn(selection, "processing_permissions");
+          log.push(...(trial ? captures : [direct(ordinary)]));
+          grants.push({ selection: FIXTURE_SELECTION, accessToken: "fixture-token" });
+          return Promise.resolve({ ok: true, status: 200 });
+        },
+      };
+      const result = await runCase(scenario, { ...context, client });
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    });
   }
 });
 
