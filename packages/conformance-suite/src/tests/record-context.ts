@@ -47,6 +47,7 @@ interface Variant {
   readonly label: string;
   readonly path?: string;
   readonly query?: Query;
+  readonly requiresOwnCursor?: true;
   readonly token?: string;
 }
 
@@ -142,8 +143,9 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
     const fresh = await read(adapter, caller, { limit: "1" }, walk);
     const freshRows = rows(fresh.json);
     const own = nextCursor(fresh);
-    if (fresh.status !== 200 || !freshRows || (!own && object(fresh.json)?.has_more !== false)) {
-      walk.missing.push(`${variant.label} (the changed context could not be read without a cursor: ${fresh.status})`);
+    const terminalAllowed = !variant.requiresOwnCursor && object(fresh.json)?.has_more === false;
+    if (fresh.status !== 200 || !freshRows || !(own || terminalAllowed)) {
+      walk.missing.push(`${variant.label} (the changed context did not open a usable page: ${fresh.status})`);
       continue;
     }
     if (own) {
@@ -384,6 +386,78 @@ function declaredRows(stream: SeededStream): (row: Row) => boolean {
   return (row) => row.stream === stream.name && declared.has(identity(row));
 }
 
+/** Pick a declared string field and a value that includes some and excludes other fixture identities. */
+function narrowingFilter(fields: readonly string[], visible: readonly Row[], minimum: number) {
+  const distinct = new Set(visible.map(identity));
+  for (const field of fields) {
+    if (!field || field.includes("[") || field.includes("]") || field.includes(".")) {
+      continue;
+    }
+    const byValue = new Map<string, Set<string>>();
+    for (const row of visible) {
+      const value = object(row.data)?.[field];
+      if (row.deleted === true || typeof value !== "string" || value.length === 0) {
+        continue;
+      }
+      const matches = byValue.get(value) ?? new Set<string>();
+      matches.add(identity(row));
+      byValue.set(value, matches);
+    }
+    const choice = [...byValue].find(([, matches]) => matches.size >= minimum && matches.size < distinct.size);
+    if (choice) {
+      const [value, expected] = choice;
+      return { expected, field, value };
+    }
+  }
+  return null;
+}
+
+/** Establish that an exact filter is legal and changes the visible result for this operation. */
+async function ownerExactFilter(
+  adapter: TargetAdapter,
+  family: Family,
+  origin: Caller,
+  stream: SeededStream,
+  walk: Walk
+): Promise<Variant | string> {
+  const label = "the owner exact filter";
+  if (
+    stream.recordCount > 100 ||
+    Object.keys(origin.query).some((key) => key.startsWith("filter[")) ||
+    origin.query.cursor !== undefined ||
+    origin.query.changes_since !== undefined
+  ) {
+    return `${label} (requires a bounded, unfiltered opening context)`;
+  }
+  const opening = { changes_since: family === "sync" ? "beginning" : undefined, limit: "100" };
+  const broad = await read(adapter, origin, opening, walk);
+  const visible = rows(broad.json);
+  if (broad.status !== 200 || object(broad.json)?.has_more !== false || !visible) {
+    return `${label} (the unfiltered opening read did not return a complete result)`;
+  }
+  const choice = narrowingFilter(stream.fields, visible, family === "page" ? 2 : 1);
+  if (!choice) {
+    return `${label} (no visible string value selects a proper subset with enough records for this continuation)`;
+  }
+  const { expected, field, value } = choice;
+  const variant: Variant = {
+    label: `${label} on ${field}`,
+    query: { [`filter[${field}]`]: value },
+    ...(family === "page" && { requiresOwnCursor: true }),
+  };
+  const filtered = await read(adapter, merged(origin, variant), opening, walk);
+  const actual = rows(filtered.json)?.map(identity);
+  if (
+    filtered.status !== 200 ||
+    object(filtered.json)?.has_more !== false ||
+    actual?.length !== expected.size ||
+    !isDeepStrictEqual(new Set(actual), expected)
+  ) {
+    return `${variant.label} (the independent opening read did not return the expected narrower result, HTTP ${filtered.status})`;
+  }
+  return variant;
+}
+
 /**
  * A view the stream's own retained declaration publishes to owner reads that resolves to a strict, non-empty
  * subset of its fields. The adapter's record is the oracle: the metadata endpoint is never asked what to use.
@@ -471,7 +545,7 @@ async function ownerContexts(context: CaseContext, family: Family) {
       "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records)"
     );
   }
-  return { notConstructed, origin, variants } as const;
+  return { notConstructed, origin, primary, variants } as const;
 }
 
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
@@ -481,7 +555,12 @@ async function ownerContextVerdict(context: CaseContext, family: Family): Promis
     return skip(plan.skip);
   }
   return await judged(subject, async (walk) => {
-    await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
+    const filter = await ownerExactFilter(context.adapter, family, plan.origin, plan.primary, walk);
+    if (typeof filter === "string") {
+      await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
+      return [...plan.notConstructed, filter];
+    }
+    await walkFamily(context.adapter, family, plan.origin, [...plan.variants, filter], walk);
     return plan.notConstructed;
   });
 }
@@ -658,7 +737,7 @@ export const RECORD_CONTEXT_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-21",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
-      "An owner page cursor continues under its own context and is refused with invalid_cursor under another subject, stream, fields, view, order or opening sync input, each with a valid read of the changed context.",
+      "An owner page cursor continues under its own context and is refused with invalid_cursor under another subject, stream, fields, view, order, opening sync input or supported exact filter, each with a valid read of the changed context.",
     run: (context) => ownerContextVerdict(context, "page"),
   },
   {
@@ -666,7 +745,7 @@ export const RECORD_CONTEXT_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-21",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
-      "An owner changes_since token over disposable records resumes under its own context and is refused with invalid_cursor under another subject, stream, fields selection, view or order, each with a valid read of the changed context.",
+      "An owner changes_since token over disposable records resumes under its own context and is refused with invalid_cursor under another subject, stream, fields selection, view, order or supported exact filter, each with a valid read of the changed context.",
     run: (context) => ownerContextVerdict(context, "sync"),
   },
   {
