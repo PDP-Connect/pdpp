@@ -176,14 +176,15 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "8.12-16",
       "8.12-17",
       "8.12-19",
+      "8.12-28",
     ],
     method: "executable-coverage",
     setup:
-      "For each stream semantics, take a baseline horizon over two eligible records and one ineligible record. Change eligibility, update a hidden-only value and delete an already-ineligible record separately. Force pagination, add/delete records after page 1, then repeat with unavailable old history.",
+      "For each stream semantics, take a baseline horizon over two eligible records and one ineligible record. Change eligibility, update a hidden-only value and delete an already-ineligible record separately. Force pagination, add a new record after page 1, and delete a not-yet-served record after page 1. Test leaving the record deleted and reinserting it with an unchanged projection before the original session ends. Open the next session under the same authorization and query. Repeat with client and owner tokens and exercise unavailable old history.",
     controls:
       "Keep an unchanged run and a visible value change as controls. Compare empty terminal sessions before and after hidden-only changes.",
     observe:
-      "Save each page, tombstone, continuation, status and token relation. Record visibility independently at both horizons and whether the original horizon remains available.",
+      "Save each page, tombstone, continuation, status and token relation. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.",
     applicabilityEvidence:
       "Record stream semantics, grant or owner filter, history retention and the timestamps at which mutations occur relative to page 1.",
   },
@@ -381,13 +382,14 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "sorting-freeze",
-    clauseIds: ["5.3-4", "8.12-20"],
+    clauseIds: ["5.3-4", "8.12-20", "8.12-29", "8.12-30", "8.12-31", "8.12-32"],
     method: "executable-coverage",
     setup:
-      "Issue grants with and without a granted date or date-time cursor field. Seed timestamp ties and records in multiple instances, then change current cursor_field after issuance.",
-    controls: "Use unchanged pair of grants and both sort directions. Include an ungranted cursor field.",
+      "Issue grants with and without a granted date or date-time cursor field, then change current cursor_field after issuance. Seed ties, equivalent offsets, precision boundaries, absent, null and invalid values, and instance IDs and canonical keys whose code-point order differs from code-unit or locale order.",
+    controls:
+      "Keep the original declaration in a control run. Include an ungranted cursor field and records whose temporal order differs from key order.",
     observe:
-      "Capture issued sort_field and record ordering in ordinary reads, including tie-break order, before and after metadata change.",
+      "Capture the issued sort_field and list order in both directions for client and owner tokens before and after metadata changes. Separately capture the order of mixed records and tombstones in sync for both token kinds.",
     applicabilityEvidence:
       "Archive the declaration revision and which eligible cursor field each grant included at approval.",
   },

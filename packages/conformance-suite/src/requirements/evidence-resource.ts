@@ -191,39 +191,50 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "list-parameter-envelope",
-    clauseIds: [
-      "8.12-2",
-      "8.12-3",
-      "8.12-5",
-      "8.12-6",
-      "8.12-7",
-      "8.12-8",
-      "8.12-9",
-      "8.12-10",
-      "8.12-11",
-      "8.12-21",
-      "8.12-22",
-    ],
+    clauseIds: ["8.12-2", "8.12-3", "8.12-5", "8.12-6", "8.12-7", "8.12-8", "8.12-9", "8.12-21", "8.12-22"],
     method: "executable-coverage",
     setup:
       "Seed more than 100 eligible records. Exercise owner/client lists with documented filters, fields, view, expansion, unknown query shape and unsupported capabilities. Vary default, maximum and invalid limits. Force a nonfatal warning.",
     controls:
-      "Prove a supported owner query works and a plain client list returns data. Replay otherwise identical warnings changing only message text.",
+      "Prove a supported owner query works and a plain client list returns data. Compare warned and unwarned list responses.",
     observe:
-      "Capture request syntax, access to current metadata, response status/codes, declared query powers, record count and required fields, and warning behavior.",
+      "Capture request syntax, response status and codes, declared query powers, record count and required fields, and warning behavior.",
     applicabilityEvidence:
       "Inventory supported advanced capabilities and token kinds. Include each authorization role named in the clause when collecting evidence.",
   },
   {
-    id: "page-and-sync-context",
-    clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.16-8"],
+    id: "client-list-parameter-refusal",
+    clauseIds: ["8.12-10", "8.12-11"],
+    method: "mixed-evidence",
+    setup:
+      "Prepare a client grant and streams with declared and undeclared query fields, range operators and expansion relations. Request exact and range filters, expand[] and expand_limit[...] on ordinary lists.",
+    controls: "Read the same stream with the same token and no prohibited parameters.",
+    observe: "Capture HTTP 400 and invalid_request for each prohibited request.",
+    applicabilityEvidence: "Record the token kind and the declarations in place for each read.",
+    review:
+      "Use a server trace to establish that rejection precedes any current declaration or serving metadata lookup.",
+  },
+  {
+    id: "sync-expansion-refusal",
+    clauseIds: ["8.12-27"],
     method: "executable-coverage",
     setup:
-      "Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. To extend the evidence, use distinct effective scopes for one owner, a changed resolved view, owner filters or expansion where permitted, or another supported HTTP contract.",
+      "Send changes_since requests with expand[] or expand_limit[...] independently under client and owner tokens.",
     controls:
-      "Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued. For client-role evidence, observe a client deliberately restart a changed query without the previous cursor.",
+      "Sync without expansion under each token. Where supported, also verify declared expansion on an ordinary owner list.",
+    observe: "Capture HTTP 400 and invalid_request for each parameter and token kind.",
+    applicabilityEvidence: "Record the credential kinds and the query parameters used in each request.",
+  },
+  {
+    id: "page-and-sync-context",
+    clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.12-25", "8.12-26", "8.16-8"],
+    method: "executable-coverage",
+    setup:
+      "Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, change the resolved fields while retaining the same owner view name, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.",
+    controls:
+      "Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued.",
     observe:
-      "Capture the exact context and structured error status, code and type on a fresh token used with a changed context.",
+      "Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change and start a new beginning session after a resolved-view mismatch.",
     applicabilityEvidence:
       "Archive effective contexts and show the original page and horizon tokens identify working sessions.",
   },

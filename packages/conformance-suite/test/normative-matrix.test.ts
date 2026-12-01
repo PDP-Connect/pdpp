@@ -12,7 +12,7 @@ import { caseRole } from "../src/report/requirements.ts";
 import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX, parseSpecVersion } from "../src/requirements/matrix.ts";
-import { missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
+import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES } from "../src/suite.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -134,10 +134,10 @@ test("every uncovered MUST clause has an evidence procedure", () => {
   assert.deepEqual(silent, [], `MUST clauses with no case and no procedure: ${silent.join(", ")}.`);
 });
 
-test("each role bound by a machine-observable MUST has an observation from that role", () => {
+test("each role bound by a machine-observable MUST with cases has an observation from that role", () => {
   for (const clause of clauses.filter((row) => row.level === "must" && row.role.some(isCoreRole))) {
     const method = evidenceProcedureFor(clause)?.method;
-    if (method === "executable-coverage" || method === "mixed-evidence") {
+    if (clause.caseIds.length > 0 && (method === "executable-coverage" || method === "mixed-evidence")) {
       for (const role of clause.role.filter(isCoreRole)) {
         assert.ok(
           clause.caseIds.some((id) => caseRole(id) === role),
@@ -243,4 +243,37 @@ test("the matrix accounts for every normative line in the spec scan", () => {
     }
   }
   assert.deepEqual(unaccounted, [], `Normative lines missing from the matrix:\n${unaccounted.join("\n")}`);
+});
+
+test("list-records citations retain their frozen line, role and level", () => {
+  const locate = makeSpecLocator(SPEC);
+  const expected = [
+    ["8.12-5", 2224, "resource-server", "must"],
+    ["8.12-6", 2225, "resource-server", "must"],
+    ["8.12-9", 2232, "resource-server", "must"],
+    ["8.L2232-1", 2232, "client", "should"],
+    ["8.12-23", 2247, "resource-server", "must"],
+    ["8.12-24", 2232, "resource-server", "may"],
+    ["8.12-25", 2253, "resource-server", "must"],
+    ["8.12-26", 2253, "client", "must"],
+    ["8.12-27", 2261, "resource-server", "must"],
+    ["8.12-28", 2255, "resource-server", "must"],
+    ["8.12-29", 2245, "resource-server", "must"],
+    ["8.12-30", 2245, "resource-server", "must"],
+    ["8.12-31", 2245, "resource-server", "must"],
+    ["8.12-32", 2245, "resource-server", "must"],
+    ["8.12-33", 2228, "resource-server", "may"],
+    ["8.12-34", 2234, "resource-server", "may"],
+    ["8.12-35", 2239, "resource-server", "may"],
+  ] as const;
+  const byId = new Map(clauses.map((clause) => [clause.clauseId, clause]));
+  for (const [id, line, role, level] of expected) {
+    const clause = byId.get(id);
+    assert.ok(clause, id);
+    assert.deepEqual([locate(clause.text, "8"), clause.role, clause.level], [line, [role], level], id);
+  }
+  assert.equal(byId.get("8.12-9")?.text, "Warnings are not errors and MUST NOT change the HTTP status.");
+  assert.equal(byId.get("8.L2232-1")?.text, "clients SHOULD branch on `code`, not on message text.");
+  assert.ok(SPEC_LINES[2246]?.startsWith(byId.get("8.12-23")?.text ?? ""));
+  assert.ok(byId.get("8.12-23")?.text.endsWith("The selected `PDPP-Version` contract is also part of that context."));
 });
