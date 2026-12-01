@@ -17,6 +17,7 @@
 import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
+import { evaluateOwnerViewSync } from "../harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
@@ -132,5 +133,12 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "A downstream read that is served live from a synthetic upstream makes only upstream requests inside the upstream grant and returns only data inside it, with a complete upstream log and independently seeded scope.",
     "liveUpstreamScope",
     evaluateLiveUpstreamScope
+  ),
+  passiveCase(
+    { requirementId: "RS-21" },
+    "owner-view-field-change-invalidates-checkpoint",
+    "The resource server refuses an existing owner sync checkpoint after the same named view resolves to different fields. The checkpoint works before the change and a fresh session works after it.",
+    "ownerViewSync",
+    evaluateOwnerViewSync
   ),
 ] as const;

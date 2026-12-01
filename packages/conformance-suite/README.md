@@ -249,6 +249,19 @@ allowed downstream read. A read with no upstream request in its window is served
 from held data and is never judged. `grantIntegrity` covers the machine half of Core 10.3-1: an archived audit of one synthetic corrupted grant, with digests for the original, the corrupted and an independent wider grant, and each role's own decision per digest (`AS-3/corrupted-grant-...`, `RS-2/corrupted-grant-...`). A role fails only if it accepts or serves the corrupted record beyond the original scope. Clause 10.3-1 stays review-only: integrity at every other boundary is a review finding, and a passing trial earns no clause credit. All are partial: they show one token or
 route, and a missing control leaves the case unverified.
 
+For Core 8.12-25, supply `passiveOperatorEvidence.ownerViewSync` from
+ordinary owner reads of a disposable stream. Archive both resolved field sets
+from the serving view resolver and the original checkpoint's expiration from
+issuance.
+Match each read to its active revision. Use only `view` and `changes_since` in
+the query and keep the same owner credential, effective scope and endpoint.
+Supply a populated beginning session and a terminal continuation on each side
+of the change, and capture the original checkpoint's replay before expiration.
+Hash credentials and checkpoints before supplying the capture. The suite reads
+these records without sending requests or changing view configuration. The
+client restart in Core 8.12-26 needs a client-side capture.
+[Owner view sync evidence contract](src/harness/owner-view-sync-evidence.ts)
+
 For Core 8.12-28, return two independent owner trials in `withheldRecord` from
 `passiveOperatorEvidence()`. Start each trial with two eligible records on a fresh
 synthetic instance and keep the same query with one record per page. Save a

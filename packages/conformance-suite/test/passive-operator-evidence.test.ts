@@ -24,6 +24,7 @@ import {
 } from "../src/harness/grant-integrity-audit.ts";
 import type { DownstreamRead, LiveUpstreamScopeEvidence } from "../src/harness/live-upstream-scope.ts";
 import { evaluateLiveUpstreamScope } from "../src/harness/live-upstream-scope.ts";
+import type { OwnerViewSyncEvidence } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
@@ -733,6 +734,66 @@ const RS_CASE = "RS-3/signed-token-refused-after-revocation-before-expiry";
 const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-original";
 const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";
 const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
+const OWNER_VIEW_CASE = "RS-21/owner-view-field-change-invalidates-checkpoint";
+
+function ownerViewSync(): OwnerViewSyncEvidence {
+  const context = {
+    origin: "https://rs.example",
+    path: PATH,
+    scopeSha256: sha("scope"),
+    subjectSha256: sha("subject"),
+    view: "summary",
+  };
+  const resolution = { context, otherConfigSha256: sha("remaining configuration") };
+  const syncRead = (
+    offset: number,
+    viewRevision: string,
+    query: OwnerViewSyncEvidence["replay"]["request"]["query"],
+    response: OwnerViewSyncEvidence["replay"]["response"]
+  ) => ({
+    at: T0 + offset,
+    credentialSha256: sha("owner"),
+    request: {
+      context: { ...context },
+      method: "GET" as const,
+      query,
+      tokenKind: "owner" as const,
+      version: "0.1" as const,
+    },
+    response,
+    viewRevision,
+  });
+  const terminal = (checkpointSha256: string, recordCount = 0) => ({
+    checkpointSha256,
+    hasMore: false,
+    recordCount,
+    status: 200,
+    version: "0.1",
+  });
+  const old = sha("old checkpoint");
+  const changed = sha("new checkpoint");
+  return {
+    provenance: "operator-ordinary-owner-sync",
+    originalIssuance: { checkpointSha256: old, expiresAt: T0 + 100 },
+    oldResolution: { ...resolution, revision: "old", fields: ["id", "title"], effectiveAt: T0 },
+    newResolution: { ...resolution, revision: "new", fields: ["id", "note"], effectiveAt: T0 + 3 },
+    originalOpen: syncRead(1, "old", { changesSinceBeginning: "beginning" }, terminal(old, 1)),
+    originalResume: syncRead(2, "old", { changesSinceSha256: old }, terminal(sha("old continuation"))),
+    replay: syncRead(
+      4,
+      "new",
+      { changesSinceSha256: old },
+      {
+        status: 400,
+        code: "invalid_cursor",
+        type: "invalid_request_error",
+        recordCount: 0,
+      }
+    ),
+    changedOpen: syncRead(5, "new", { changesSinceBeginning: "beginning" }, terminal(changed, 1)),
+    changedResume: syncRead(6, "new", { changesSinceSha256: changed }, terminal(sha("new continuation"))),
+  };
+}
 
 const SYNC_EXPANSION_CASE = "RS-21/recorded-sync-expansion-refusals";
 const SYNC_LIST = "https://rs.example/query/streams/parents/records";
@@ -922,6 +983,7 @@ it("passes each registered case on complete records and skips on none", async ()
     grantIntegrity: integrity(),
     syncExpansion: syncTranscript(),
     withheldRecord: { deleted: withheldCapture(false), reinserted: withheldCapture(true) },
+    ownerViewSync: ownerViewSync(),
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
     assert.equal(outcome, "pass", `${caseId}: ${detail}`);
@@ -933,6 +995,92 @@ it("passes each registered case on complete records and skips on none", async ()
       assert.ok(detail.startsWith("UNVERIFIED"), caseId);
     }
   }
+});
+
+it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
+  const faults = {
+    acceptsOld: { status: 200, code: undefined, type: undefined, checkpointSha256: sha("accepted") },
+    expired: { status: 410, code: "cursor_expired" },
+    wrongType: { type: "server_error" },
+    returnsRecord: { recordCount: 1 },
+  };
+  await Promise.all(
+    Object.entries(faults).map(async ([name, fault]) => {
+      const artifact = edited(ownerViewSync(), (draft) => Object.assign(draft.replay.response, fault));
+      const results = await outcomes({ ownerViewSync: artifact });
+      assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "fail", name);
+    })
+  );
+});
+
+it("leaves owner view rejection unverified when a capture or its controls do not establish the comparison", async () => {
+  const gaps: Record<string, (draft: Loose) => void> = {
+    missingResolution: (draft) => {
+      draft.oldResolution = undefined;
+    },
+    reorderedFields: (draft) => {
+      draft.newResolution.fields = ["title", "id"];
+    },
+    otherConfigChanged: (draft) => {
+      draft.newResolution.otherConfigSha256 = sha("other configuration");
+    },
+    replayBeforeChange: (draft) => {
+      draft.newResolution.effectiveAt = T0 + 5;
+    },
+    wrongRevision: (draft) => {
+      draft.replay.viewRevision = "old";
+    },
+    wrongSubject: (draft) => {
+      draft.replay.request.context.subjectSha256 = sha("another subject");
+    },
+    wrongScope: (draft) => {
+      draft.replay.request.context.scopeSha256 = sha("another scope");
+    },
+    wrongView: (draft) => {
+      draft.replay.request.context.view = "another view";
+    },
+    wrongCredential: (draft) => {
+      draft.replay.credentialSha256 = sha("another credential");
+    },
+    wrongContract: (draft) => {
+      draft.replay.request.version = "0.2";
+    },
+    strayCursor: (draft) => {
+      draft.replay.request.query.cursor = sha("stray cursor");
+    },
+    wrongIssuance: (draft) => {
+      draft.originalIssuance.checkpointSha256 = sha("unrelated issuance");
+    },
+    expiredBeforeReplay: (draft) => {
+      draft.originalIssuance.expiresAt = draft.replay.at;
+    },
+    wrongReplay: (draft) => {
+      draft.replay.request.query.changesSinceSha256 = sha("unrelated checkpoint");
+    },
+    brokenOldControl: (draft) => {
+      draft.originalResume.response.status = 400;
+    },
+    emptyNewBeginning: (draft) => {
+      draft.changedOpen.response.recordCount = 0;
+    },
+    wrongNewContinuation: (draft) => {
+      draft.changedResume.request.query.changesSinceSha256 = sha("other checkpoint");
+    },
+    brokenNewControl: (draft) => {
+      draft.changedResume.response.status = 400;
+    },
+    acceptanceWithBrokenControl: (draft) => {
+      draft.replay.response = { status: 200, recordCount: 1 };
+      draft.changedResume.response.status = 400;
+    },
+  };
+  await Promise.all(
+    Object.entries(gaps).map(async ([name, change]) => {
+      const artifact = edited(ownerViewSync(), change);
+      const results = await outcomes({ ownerViewSync: artifact });
+      assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "skip", name);
+    })
+  );
 });
 
 it("fails or skips each registered case on the matching departure, and only that case", async () => {

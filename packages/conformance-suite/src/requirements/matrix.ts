@@ -9886,10 +9886,8 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "For an owner session that uses `view`, the binding includes the resolved field set; when the view resolves to a different field set, the resource server rejects the token",
     specAnchor: "#list-records",
     applicability: "an owner sync session uses a named view whose resolved field set changes",
-    observable: "black-box-http",
-    caseIds: [],
-    gapNote:
-      "Core specifies this binding without an RFC keyword. RS-21 requires context binding and rejection. Changing the fields behind the same view name while retaining the same checkpoint is unobserved.",
+    observable: "adapter-observed",
+    caseIds: ["RS-21/owner-view-field-change-invalidates-checkpoint"],
   },
   {
     clauseId: "8.12-26",
@@ -9903,7 +9901,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "client-capture",
     caseIds: [],
     gapNote:
-      "Core states the restart without an RFC keyword. The clause binds the client's response to the rejection. A new beginning session after this rejection is unobserved.",
+      "The client hooks exercise grant-based sync and checkpoint expiry. Owner-view sync needs its own client capture linking receipt of invalid_cursor for the old checkpoint to a subsequent changes_since=beginning request, without a cursor, from the same client for the same owner view.",
   },
   {
     clauseId: "8.12-27",

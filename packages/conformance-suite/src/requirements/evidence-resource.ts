@@ -228,16 +228,29 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "page-and-sync-context",
-    clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.12-25", "8.12-26", "8.16-8"],
+    clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.16-8"],
     method: "executable-coverage",
     setup:
-      "Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, change the resolved fields while retaining the same owner view name, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.",
+      "Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.",
     controls:
       "Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued.",
     observe:
-      "Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change and start a new beginning session after a resolved-view mismatch.",
+      "Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change.",
     applicabilityEvidence:
       "Archive effective contexts and show the original page and horizon tokens identify working sessions.",
+  },
+  {
+    id: "owner-view-sync-field-change",
+    clauseIds: ["8.12-25", "8.12-26"],
+    method: "executable-coverage",
+    setup:
+      "Supply archived owner sync reads across an ordinary change to the fields of a named view over synthetic records.",
+    controls:
+      "Resume the original checkpoint before the change. Open and resume a fresh beginning session under the changed view.",
+    observe:
+      "Check that the RS refuses the original, unexpired checkpoint with 400 invalid_cursor. For a client that syncs owner views, capture its receipt of that refusal and its subsequent beginning request for the same view without a cursor.",
+    applicabilityEvidence:
+      "Pin the active resolved field sets independently of the reads. Retain the same owner, effective scope, endpoint, view name and HTTP contract across the archive.",
   },
   {
     id: "single-record-instance",

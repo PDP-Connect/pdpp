@@ -403,10 +403,25 @@ test("existing list and sync cases leave the unobserved §8.12 variants incomple
     byId.get("8.12-27")?.cases.map(({ caseId }) => caseId),
     ["RS-21/recorded-sync-expansion-refusals"]
   );
-  for (const id of ["8.12-25", "8.12-26"]) {
+  for (const id of ["8.12-26"]) {
     assert.equal(byId.get(id)?.result, "not-tested", id);
     assert.deepEqual(byId.get(id)?.cases, [], id);
   }
+});
+
+test("owner view checkpoint rejection gives no credit to the client restart clause", () => {
+  const server = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "8.12-25");
+  const client = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "8.12-26");
+  assert.ok(server && client);
+  assert.equal(server.observable, "adapter-observed");
+  assert.deepEqual(server.caseIds, ["RS-21/owner-view-field-change-invalidates-checkpoint"]);
+  const outcomes = new Map(server.caseIds.map((id) => [id, { outcome: "pass" as const }]));
+  const roles = new Set(["resource-server", "client"] as const);
+  assert.equal(assessClause(server, outcomes, roles).result, "pass");
+  const restart = assessClause(client, outcomes, roles);
+  assert.equal(restart.result, "not-tested");
+  assert.deepEqual(restart.cases, []);
+  assert.ok(restart.reason?.includes("subsequent changes_since=beginning"));
 });
 
 test("per-clause results distinguish an unclaimed role from missing proof within a claimed role", () => {
