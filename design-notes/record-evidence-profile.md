@@ -1,7 +1,7 @@
 # PDPP Record Evidence (draft)
 
-Status: Draft for discussion. Not normative. Do not implement. Discussion: [#358](https://github.com/PDP-Connect/pdpp/issues/358).
-Date: 2026-09-25
+Status: Proposed profile for discussion. Discussion: [#358](https://github.com/PDP-Connect/pdpp/issues/358).
+Date: 2026-12-01
 
 ---
 
@@ -9,7 +9,7 @@ Date: 2026-09-25
 
 This document defines how a PDPP record can carry evidence of its origin and integrity, so that a recipient can verify the record later without contacting the resource server that served it.
 
-It has two parts. Section 5 describes a small change to Core that every implementation handles, even one that never produces evidence. Sections 6 to 8 describe proof mechanisms, which an implementation supports optionally and which would form a separate profile. Core carries typed evidence and does not choose a mechanism; the recipient's policy decides which evidence is sufficient, as in the split between evidence and appraisal in [RFC 9334](https://www.rfc-editor.org/rfc/rfc9334.html).
+[Core §4](../spec-core.md#record-evidence) defines the optional evidence array on served records, following [#389](https://github.com/PDP-Connect/pdpp/pull/389). This proposal considers proof mechanisms for that array. The recipient's policy decides which evidence is sufficient, as in the split between evidence and appraisal in [RFC 9334](https://www.rfc-editor.org/rfc/rfc9334.html).
 
 ## 2. Evidence covers origin and integrity only
 
@@ -46,19 +46,15 @@ Five properties of PDPP rule out a design that only signs each whole record.
 4. **Mutable records.** Because a `mutable_state` record changes over time, evidence must identify the version it covers, and tombstones need their own rule.
 5. **Derived results.** The signatures on input records do not cover a summary or search result computed from them. A derived result needs its own attestation and a reference to its inputs, as [C2PA](https://spec.c2pa.org/) does with "ingredients".
 
-## 5. Proposed evidence item and Core hook
+## 5. Profile boundary
 
-A record can carry zero or more evidence items, each with the parts below. All names are placeholders.
+Core defines `type`, `attester`, `covers`, optional `id` and `refs`, and `proof`. A profile defines proof encoding, including any verification-key reference inside `proof`. The verification procedure authenticates the attester's role and identity, the covered pointers and values, and the caller's record context. Core also defines the projection and disclosure bounds for delivery.
 
-| Part | Content |
-|---|---|
-| `type` | URI that identifies the mechanism, for example a detached JWS or an SD-JWT |
-| `attester` | Role (`source`, `collector`, or `resource_server`) and an identifier |
-| `covers` | Record key, record version, and the fields that the evidence covers |
-| `verification` | Reference to the verification key, for example a `kid` in a published key set |
-| `proof` | Mechanism-specific content |
+### Proposed fixture
 
-The Core change that this needs has two parts. First, the RECORD envelope accepts an optional evidence member, which an implementation without support ignores. Second, a resource server delivers only evidence that verifies against the data it disclosed: when projection removes covered fields, the server either delivers evidence that supports field disclosure or omits the evidence.
+The [projection fixture](../packages/conformance-suite/test/proposed-profile/record-evidence.test.ts) exercises three mechanism choices. A whole-record proof works for the full read and is omitted from the projected read. A selective proof still verifies on the projected read. A collector proof retains the collector role.
+
+The fixture compares a served `data` object with the expected projection and uses an independent verifier for each delivered item. Its synthetic verifier and fictional values are suitable for testing the oracle. To run the same check against an implementation, obtain each read from the resource server and use the selected profile's verifier with keys and caller context supplied by the fixture. Profile selection, key trust, record binding, and disclosure across repeated reads still need mechanism-specific evidence. These fixtures have no Core conformance result.
 
 ## 6. Candidate mechanisms and their limits
 
@@ -76,7 +72,7 @@ A mechanism choice must give a clear result for each use case.
 
 | # | Use case | Expected result |
 |---|---|---|
-| 1 | A government agency signs a record with five fields. The grant discloses two. | Needs per-field disclosure (SD-JWT or BBS). |
+| 1 | A government agency signs a record with five fields. The grant discloses two. | To deliver source evidence, the mechanism needs per-field disclosure, for example SD-JWT or BBS. |
 | 2 | A connector collects bank transactions from a site that does not sign. | Only collector evidence is possible. The label must make the weaker claim clear. |
 | 3 | Two clients receive the same source-signed record. | SD-JWT digests are linkable. The answer needs per-recipient issuance or BBS. Open. |
 | 4 | A client receives a summary computed from signed records. | Input signatures do not transfer. Needs its own attestation and input references. Deferred. |
