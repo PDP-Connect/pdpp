@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "f0104515a9887177a9c6cfb068dfa5040b837546f0f5eb07a8b0d6060888f144",
+    "suiteSha256": "7c99b01631791a3537ecfe3d80fceb7eeba4d5ca9b3231041e041bc111f5da38",
     "reportVersion": "2"
   },
   "numbered": {
@@ -576,7 +576,9 @@
     "RS-9/client-token-exact-filter-rejected": "skip",
     "RS-9/client-token-expand-limit-rejected": "skip",
     "RS-9/client-token-expand-rejected": "skip",
-    "RS-9/client-token-view-rejected": "skip"
+    "RS-9/client-token-filter-rejected-whether-or-not-declared": "skip",
+    "RS-9/client-token-view-rejected": "skip",
+    "RS-9/owner-view-and-fields-are-mutually-exclusive": "unsupported"
   },
   "must": {
     "10.2-1": "skip",
