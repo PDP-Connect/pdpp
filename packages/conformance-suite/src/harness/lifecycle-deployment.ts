@@ -35,6 +35,9 @@ export interface LifecycleOwnerView {
     readonly choices: readonly string[];
     readonly selected?: string;
     readonly reason?: string;
+    /** Owner-visible disposition status (Core §7, Ending paths and AS records and owner statements).
+     * Sent, receipt-reported, completed and retained identify recorded progress for this grant.
+     * Report only the stage actually visible after reopen. A pending or offered choice is still unresolved. */
     readonly stage?: "offered" | "recorded" | "sent" | "receipt-reported" | "completed" | "retained" | "pending";
     readonly receipt?: number;
     readonly retainedUntil?: string;
