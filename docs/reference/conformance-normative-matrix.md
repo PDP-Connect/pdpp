@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **771**.
+Clauses enumerated: **772**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **703** |
-| With an AS, RS or client case | **621** |
+| Total | **704** |
+| With an AS, RS or client case | **622** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -50,7 +50,7 @@ Clauses enumerated: **771**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **5** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **477** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **479** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,18 +59,18 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 200 | 22 | 168 | 10 |
+| resource-server | 201 | 21 | 170 | 10 |
 | client | 119 | 29 | 84 | 6 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 703 |
+| MUST | 704 |
 | MAY | 27 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 221 |
+| resource-server | 222 |
 | authorization-server | 392 |
 | client | 139 |
 | source-declaration | 25 |
@@ -85,7 +85,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 389 |
+| black-box-http | 390 |
 | adapter-observed | 150 |
 | review-only | 85 |
 | declaration-static | 23 |
@@ -1100,6 +1100,7 @@ Supports incremental sync via `changes_since` on every stream, starting from `be
 | `4.4-4` | 313 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/consent-time-update-outside-window-emits-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records`<br>`RS-20/append_only-delta-compares-horizons-in-key-order`<br>`RS-20/mutable_state-delta-compares-horizons-in-key-order` | Checks committed deletion on both stream semantics and a witnessed mutable consent-time edit that moves a record outside a client grant. Other ways of leaving a query remain unobserved. | [sync-visibility](#sync-visibility) |
 | `4.4-10` | 321 | MAY | black-box-http | — | — | — |
 | `4.4-11` | 321 | MUST | black-box-http | `RS-7/expired-sync-cursor-reported-as-gone` | — | — |
+| `4.4-17` | 319 | MUST | black-box-http | `RS-7/beginning-sync-returns-known-visible-records` | Section 9 RS item 7 requires enumeration from the empty horizon. Checks that one unfiltered client sync delivers the inventoried records for its grant. Other streams, grant scopes and absence of extra tombstones remain unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-14` | 2251 | MUST | black-box-http | `RS-7/sync-eligibility-computed-on-the-authorized-projection`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields`<br>`RS-7/owner-sync-eligibility-follows-session-fields-and-view` | Client cases distinguish a change outside the frozen grant from a change inside it but outside the sparse response. The owner case observes scoped sessions using fields and a resolved view on a writable disposable record. Combined changes and other owner scopes are unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
 | `8.12-28` | 2255 | MUST | black-box-http | — | RS-7 requires returning withheld records. The deletion cases observe only the original session. The next session's tombstone or current record after reinsertion, including an unchanged projection, is unobserved. | [sync-visibility](#sync-visibility) |
@@ -1111,7 +1112,7 @@ Returns `next_changes_since` on the terminal page of every `changes_since` respo
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-14` | 323 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
-| `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | — | — |
+| `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | Checks every non-terminal page of a beginning session at limit 1, with an independent record inventory to verify the walk. Other page sizes, streams and sessions resumed from checkpoints remain unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
 | `8.12-19` | 2292 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
 
@@ -1304,7 +1305,7 @@ When it attaches `freshness`, lists exactly one entry for each instance that the
 | `8.10-4` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks interval alignment on the sampled client responses and exact truncation of one independently timed collection on a record list. Exact truncation on the other response surfaces remains unobserved. | [freshness-disclosure](#freshness-disclosure) |
 | `8.10-5` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | — | — |
 | `8.10-6` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks returned timestamps against observation time. Repeat around a controlled collection and interval rollover to verify transition timing. | [freshness-disclosure](#freshness-disclosure) |
-| `8.10-7` | 2179 | MUST | adapter-observed | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress`<br>`RS-25/freshness-covers-instances-absent-from-record-pages` | Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. Populated and empty client pages exercise inclusion of a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-7` | 2179 | MUST | adapter-observed | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress`<br>`RS-25/freshness-covers-instances-absent-from-record-pages` | Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. The populated and empty lists are bound to the inventoried grant and stream and include a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
 | `8.10-8` | 2187 | MUST | adapter-observed | — | The captured client lists check null for a known never-collected instance. No case establishes uncertain operation relevance independently. | [freshness-relevance-and-verdict](#freshness-relevance-and-verdict) |
 | `8.10-9` | 2197 | MUST | adapter-observed | `RS-25/freshness-snapshot-survives-collection-between-sync-pages` | Checks array equality on one continuation of a beginning session, with a fresh session showing changed freshness as a control. Owner-specific behavior, sessions opened from an issued checkpoint and walks through all later pages remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
 | `8.10-11` | 2189 | MUST | adapter-observed | `RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks a completed in-scope client collection with committed writes. Completed no-change checks and partial progress in unfinished or failed operations remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
@@ -2283,7 +2284,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Controls.** Keep an unchanged run and a visible value change as controls. Compare empty terminal sessions before and after hidden-only changes.
 
-**Observe.** Save each page, tombstone, continuation, status and token relation. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.
+**Observe.** Save each page, tombstone, continuation, status and token relation. Compare the beginning walk with the independently inventoried records for that grant. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.
 
 **Applicability evidence.** Record stream semantics, grant or owner filter, history retention and the timestamps at which mutations occur relative to page 1.
 
@@ -2293,6 +2294,8 @@ own evidence record and leaves the automated result unchanged.
 - [`4.4-5` (line 313)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`4.4-6` (line 315)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`4.4-7` (line 315)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server (the condition the clause states holds)
+- [`4.4-15` (line 323)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
+- [`4.4-17` (line 319)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`8.12-14` (line 2251)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (the target supports `changes_since`)
 - [`8.12-17` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-28` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (a sync session withheld a record after deletion and the same query context remains authorized)
