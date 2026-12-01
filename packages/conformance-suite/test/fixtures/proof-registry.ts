@@ -766,6 +766,15 @@ export const CLIENT_DISCOVERY_PROOFS = [
       "lifecycle-issuer-lost-on-restart",
     ],
   },
+  {
+    caseId: "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+    defects: [
+      "report-issuer-from-grant-id",
+      "report-issuer-from-source-id",
+      "report-issuer-from-token-claim",
+      "report-issuer-lost-on-restart",
+    ],
+  },
   { caseId: "8.5-6/metadata-is-obtained-without-version-negotiation", defects: ["require-metadata-version"] },
   { caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract", defects: ["version-from-base"] },
   {

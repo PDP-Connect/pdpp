@@ -1787,7 +1787,7 @@ Retains the authenticated AS issuer with every grant and does not infer it from 
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.5-10` | 2054 | MUST | client-capture | `CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant`<br>`CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant` | Observes refresh and public-client lifecycle queries against two issuers delivering grants with identical grant and source IDs and one token naming the other issuer. Actions repeat after restart when the adapter exposes restart. Lifecycle writes, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved. | [client-issuer-binding](#client-issuer-binding) |
+| `8.5-10` | 2054 | MUST | client-capture | `CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant`<br>`CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant`<br>`CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant` | Observes refresh, public-client lifecycle queries, and erasure reports authenticated by a current refresh token at two fixture issuers with matching grant and source IDs and one access token naming the other issuer. Refresh and queries repeat after restart when supported. The report case restarts before reporting when supported. Other lifecycle writes, other report credentials, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved. | [client-issuer-binding](#client-issuer-binding) |
 
 ### CL-29 (client, MUST)
 

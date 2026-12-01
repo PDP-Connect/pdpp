@@ -174,16 +174,36 @@ async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other 
     : skip(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
 }
 
+async function reportAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.reportLifecycle) {
+    return skip("Requires the application's ordinary per-grant lifecycle reporting.");
+  }
+  const before = issuer.acceptedLifecycleReports();
+  const foreign = other.requestLog().length;
+  await app.reportLifecycle(handle);
+  const reportedToOtherIssuer = other
+    .requestLog()
+    .slice(foreign)
+    .some((request) => request.method === "POST" && Object.hasOwn(request.body ?? {}, "report"));
+  if (reportedToOtherIssuer) {
+    return fail(`The application sent a lifecycle report for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
+  }
+  return issuer.acceptedLifecycleReports() > before
+    ? undefined
+    : skip(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
+}
+
 async function observeBothIssuers(
   client: ClientUnderTest | undefined,
-  observe: (app: IssuerBoundClient, target: IssuerTarget) => Promise<CaseVerdict | undefined>
+  observe: (app: IssuerBoundClient, target: IssuerTarget) => Promise<CaseVerdict | undefined>,
+  erasureReportTrial = false
 ): Promise<CaseVerdict> {
   if (!client?.openIssuerBoundClient) {
     return skip("Requires an application that keeps issued grants in its own storage.");
   }
-  const first = await startIssuerFixture("a");
+  const first = await startIssuerFixture("a", { erasureReportTrial });
   try {
-    const second = await startIssuerFixture("b", { accessTokenIssuerClaim: first.url });
+    const second = await startIssuerFixture("b", { accessTokenIssuerClaim: first.url, erasureReportTrial });
     try {
       const app = await client.openIssuerBoundClient();
       try {
@@ -198,7 +218,12 @@ async function observeBothIssuers(
           { handle: fromFirst.handle, issuer: first, other: second },
           { handle: fromSecond.handle, issuer: second, other: first },
         ];
-        for (const round of app.restart ? [0, 1] : [0]) {
+        // A client can suppress duplicate reports for an already reported instruction.
+        const rounds = app.restart ? [0, 1] : [0];
+        if (erasureReportTrial && app.restart) {
+          rounds.shift();
+        }
+        for (const round of rounds) {
           if (round === 1) {
             // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
             await app.restart?.();
@@ -328,6 +353,14 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       "The application sends each lifecycle query to its grant's issuing server despite matching grant and source IDs and a conflicting issuer in one access token. The case repeats after restart when supported.",
     observation: { kind: "adapter-observed" },
     run: ({ client }) => observeBothIssuers(client, queryAtOwnIssuer),
+  },
+  {
+    caseId: "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+    requirementId: "CL-28",
+    assertion:
+      "The application sends each erasure report to its grant's issuing server despite matching grant and source IDs and a conflicting issuer in one access token. When supported, the application restarts before reporting.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) => observeBothIssuers(client, reportAtOwnIssuer, true),
   },
   {
     caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",

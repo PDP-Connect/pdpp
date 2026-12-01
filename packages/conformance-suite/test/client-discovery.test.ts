@@ -65,6 +65,51 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
     Promise.resolve({
       close: () => Promise.resolve(),
       ...(defect === "no-lifecycle-hook" ? {} : { queryLifecycle }),
+      async reportLifecycle(handle) {
+        const grant = stored.get(handle);
+        assert.ok(grant);
+        const metadata = (await (await fetch(`${grant.issuer}/.well-known/oauth-authorization-server`)).json()) as {
+          pdpp_grant_lifecycle_endpoint: string;
+        };
+        const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
+          method: "POST",
+          body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
+        });
+        const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
+        const instruction = grants[0]?.erasure;
+        assert.ok(instruction, "The ordinary query must discover the synthetic erasure instruction.");
+        if (defect === "lifecycle-report-query-only") {
+          return;
+        }
+        const claimed = defect === "report-issuer-from-token-claim" ? tokenIssuerClaim(grant.accessToken) : undefined;
+        const byGrant = defect === "report-issuer-from-grant-id" ? lastIssuerForGrant.get(grant.grantId) : undefined;
+        const bySource =
+          defect === "report-issuer-from-source-id" || (restarted && defect === "report-issuer-lost-on-restart")
+            ? lastIssuerForSource.get(grant.sourceId)
+            : undefined;
+        const issuer = claimed ?? byGrant ?? bySource ?? grant.issuer;
+        const writeMetadata = claimed
+          ? ((await (await fetch(`${claimed}/.well-known/oauth-authorization-server`)).json()) as typeof metadata)
+          : metadata;
+        // A wrong-issuer write may follow that issuer's metadata or reuse the original path.
+        const destination = new URL(new URL(writeMetadata.pdpp_grant_lifecycle_endpoint).pathname, issuer);
+        const report = defect === "report-completed" ? "completed" : "received";
+        const retained = defect === "report-retained";
+        const response = await fetch(destination, {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_id: grant.grantId,
+            token: defect === "report-with-retired-token" ? grant.accessToken : grant.refreshToken,
+            instruction_id: instruction.instruction_id,
+            report: retained ? "retained" : report,
+            reported_at: new Date().toISOString(),
+            ...(retained
+              ? { retained_until: "unknown", retention_scope: "synthetic records", retention_basis: "fixture" }
+              : {}),
+          }),
+        });
+        await response.body?.cancel();
+      },
       ...(defect === "no-restart-hook"
         ? {}
         : {
@@ -145,6 +190,44 @@ it("lifecycle issuer binding requires a real query and can be observed without r
   assert.equal(onlyLifecycle.outcome, "pass", onlyLifecycle.detail ?? "");
 });
 
+it("lifecycle issuer binding requires a witnessed report and accepts ordinary report alternatives", async (t) => {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith("CL-28/lifecycle-report"));
+  assert.ok(testCase);
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  for (const [behavior, expected] of [
+    ["no-report-hook", "skip"],
+    ["lifecycle-report-query-only", "skip"],
+    ["report-with-retired-token", "skip"],
+    ["report-completed", "pass"],
+    ["report-retained", "pass"],
+    ["no-restart-hook", "pass"],
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each behavior needs its own pair of issuers.
+    const observed = await runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        async openIssuerBoundClient() {
+          const {
+            queryLifecycle: _query,
+            refresh: _refresh,
+            reportLifecycle,
+            ...app
+          } = await openIssuerApp(behavior)();
+          if (behavior === "no-report-hook") {
+            return app;
+          }
+          assert.ok(reportLifecycle);
+          return { ...app, reportLifecycle };
+        },
+      },
+    });
+    assert.equal(observed.outcome, expected, `${behavior}: ${observed.detail ?? observed.outcome}`);
+  }
+});
+
 function tokenIssuerClaim(token: string): string | undefined {
   try {
     const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
@@ -215,6 +298,12 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
         // biome-ignore lint/performance/noAwaitInLoops: prove each mutation independently against the same case.
         const mutant = await run(defect);
         assert.equal(mutant.outcome, "fail", `${defect}: ${mutant.detail ?? mutant.outcome}`);
+        if (defect.startsWith("report-issuer-")) {
+          assert.ok(
+            mutant.detail?.includes("sent a lifecycle report for issuer"),
+            `${defect}: ${mutant.detail ?? "no detail"}`
+          );
+        }
       }
     } finally {
       await client.fixture.close();

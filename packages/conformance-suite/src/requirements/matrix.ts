@@ -9225,9 +9225,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
       "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+      "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
     ],
     gapNote:
-      "Observes refresh and public-client lifecycle queries against two issuers delivering grants with identical grant and source IDs and one token naming the other issuer. Actions repeat after restart when the adapter exposes restart. Lifecycle writes, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved.",
+      "Observes refresh, public-client lifecycle queries, and erasure reports authenticated by a current refresh token at two fixture issuers with matching grant and source IDs and one access token naming the other issuer. Refresh and queries repeat after restart when supported. The report case restarts before reporting when supported. Other lifecycle writes, other report credentials, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved.",
   },
   {
     clauseId: "8.6-1",
