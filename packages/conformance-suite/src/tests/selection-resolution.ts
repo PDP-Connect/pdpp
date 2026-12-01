@@ -35,6 +35,12 @@ const required = { ...mainStream, necessity: "required" };
 export const both = detail([required, optional]);
 export const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
 
+// IERS Bulletin C 52 inserted 23:59:60 UTC on 2016-12-31.
+export const LEAP_SECOND_RANGE = {
+  since: "2017-01-01t00:59:60.125+01:00",
+  until: "2017-01-01t00:00:00z",
+};
+
 export function selectionCase(
   requirementId: string,
   slug: string,
@@ -1255,6 +1261,47 @@ export const SELECTION_RESOLUTION_CASES = [
         })
         ? pass()
         : fail("The issued temporal constraint changed a bound or the retained declaration's field or type.");
+    }
+  ),
+  selectionCase(
+    "AS-27",
+    "ordinary-bounds-accept-lowercase-and-actual-leap-second",
+    "Ordinary bounds accept lowercase t and z, freeze an actual leap second before midnight, and reject :60 at an invalid UTC day or minute.",
+    async (fixture) => {
+      const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum] };
+      const request = (since: string) => detail([{ ...stream, time_range: { ...LEAP_SECOND_RANGE, since } }]);
+      const result = await finish(await select(fixture, request(LEAP_SECOND_RANGE.since), { streams: [stream] }));
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      const row = singleStream(grantFrom(result.decision)?.streams);
+      const time = object(row?.time_constraint);
+      // Check the frozen offset and precision while allowing either RFC 3339 letter case.
+      if (
+        row?.name !== stream.name ||
+        time?.field !== FIXTURE.instantField ||
+        time?.type !== "date-time" ||
+        typeof time.since !== "string" ||
+        time.since.toUpperCase() !== LEAP_SECOND_RANGE.since.toUpperCase() ||
+        typeof time.until !== "string" ||
+        time.until.toUpperCase() !== LEAP_SECOND_RANGE.until.toUpperCase()
+      ) {
+        return fail("The issued constraint did not preserve the requested leap-second window.");
+      }
+      for (const [label, since] of [
+        ["a UTC day without a leap second", "2016-12-31t00:59:60.125+01:00"],
+        ["the wrong UTC minute on a leap-second day", "2017-01-01t00:58:60.125+01:00"],
+      ] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each bound needs a separate selection capture.
+        const invalid = await fixture.submit([request(since)]);
+        if (!invalid) {
+          return skip(`No selection observation for ${label}.`);
+        }
+        if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
+          return fail(`The AS did not reject :60 on ${label} before owner review.`);
+        }
+      }
+      return pass();
     }
   ),
   selectionCase(

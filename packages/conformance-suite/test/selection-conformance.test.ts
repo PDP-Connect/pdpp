@@ -29,7 +29,11 @@ import {
   RETENTION,
   SELECTION_REQUEST_SHAPE_CASES,
 } from "../src/tests/selection-request-shape.ts";
-import { PERCENT_LITERAL_RESOURCE, SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
+import {
+  LEAP_SECOND_RANGE,
+  PERCENT_LITERAL_RESOURCE,
+  SELECTION_RESOLUTION_CASES,
+} from "../src/tests/selection-resolution.ts";
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
@@ -101,8 +105,8 @@ function requestAccepted(details: readonly unknown[]): boolean {
       if (stream.name === DECLARATION.period.stream) {
         return time.since === "2026-04-01" && (time.until === "2026-05-01" || time.until === undefined);
       }
-      const acceptedTime = stream.name === FIXTURE.dateTime ? INSTANT_RANGE : DATE_RANGE;
-      if (time.since !== acceptedTime.since || time.until !== acceptedTime.until) {
+      const acceptedTimes = stream.name === FIXTURE.dateTime ? [INSTANT_RANGE, LEAP_SECOND_RANGE] : [DATE_RANGE];
+      if (!acceptedTimes.some(({ since, until }) => time.since === since && time.until === until)) {
         return false;
       }
     }
@@ -223,8 +227,17 @@ function fixture(defect?: string): SelectionFixture {
             return optionalEligible ? [optional] : [];
           }
           if (stream.name === FIXTURE.dateTime) {
-            const time =
-              defect === "round-bound" ? { ...INSTANT_RANGE, since: "2026-01-01T00:00:00.123Z" } : INSTANT_RANGE;
+            const bounds = request.streams.find(({ name }) => name === stream.name)?.time_range as typeof INSTANT_RANGE;
+            let time = bounds;
+            if (defect === "round-bound") {
+              time = { ...bounds, since: "2026-01-01T00:00:00.123Z" };
+            }
+            if (defect === "collapse-leap-bound") {
+              time = { ...bounds, since: "2017-01-01T00:00:00.125Z" };
+            }
+            if (defect === "uppercase-bounds") {
+              time = { since: bounds.since.toUpperCase(), until: bounds.until.toUpperCase() };
+            }
             return [
               { name: FIXTURE.dateTime, time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time } },
             ];
@@ -513,6 +526,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "reviewed-client-display-bindings-match-issued-links": "retain-unshown-link",
   "refresh-keeps-frozen-floor": "change-refreshed-floor",
   "instant-bounds-retain-precision-and-offset": "round-bound",
+  "ordinary-bounds-accept-lowercase-and-actual-leap-second": "collapse-leap-bound",
   "required-ineligible-stream-denies-and-optional-is-unapproved": "issue-denied-choice",
   "owner-narrowing-does-not-accept-new-recipient-terms": "accept-owner-terms",
   "freeze-included-temporal-cursor-field": "sort-by-consent-date",
@@ -537,6 +551,36 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });
 }
+
+it("the leap-second case accepts uppercase issuance, fails refusal and invalid acceptance, and skips missing evidence", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/ordinary-bounds-accept-lowercase-and-actual-leap-second")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const normal = fixture();
+  adapter.selectionFixture = async () => fixture("uppercase-bounds");
+  const uppercase = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(uppercase.outcome, "pass", uppercase.detail ?? "");
+  adapter.selectionFixture = async () => ({ ...normal, submit: async () => ({ outcome: INVALID }) });
+  const refused = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(refused.outcome, "fail");
+  assert.ok(refused.detail?.includes("valid selection did not reach owner review"));
+  adapter.selectionFixture = async () => fixture("accept-invalid");
+  const acceptedInvalid = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(acceptedInvalid.outcome, "fail");
+  assert.ok(acceptedInvalid.detail?.includes("UTC day without a leap second"));
+  adapter.selectionFixture = async () => ({
+    ...normal,
+    submit: async (details, options) => {
+      const captured = await normal.submit(details, options);
+      return captured?.choose ? captured : null;
+    },
+  });
+  const absent = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(absent.outcome, "skip");
+  assert.ok(absent.detail?.includes("No selection observation"));
+});
 
 const before: AuthorizationReviewEvent = {
   kind: "client",

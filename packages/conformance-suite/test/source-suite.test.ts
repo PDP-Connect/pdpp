@@ -706,9 +706,13 @@ test("Core consent-time comparisons preserve fractional seconds, offsets, and ac
     0
   );
   assert.equal(
-    Math.sign(compareConsentTimes("2017-01-01T00:59:60+01:00", "2017-01-01T00:00:00Z", "date-time") ?? 0),
+    Math.sign(compareConsentTimes("2017-01-01t00:59:60.125+01:00", "2017-01-01t00:00:00z", "date-time") ?? 0),
     -1
   );
+  assert.equal(compareConsentTimes("2017-01-01t00:59:60.125+01:00", "2016-12-31T23:59:60.1250Z", "date-time"), 0);
+  assert.equal(compareConsentTimes("2017-01-01t00:59:60.125+01:00", "2016-12-31T23:59:59.999Z", "date-time"), 1);
+  assert.equal(compareConsentTimes("2016-12-31t00:59:60.125+01:00", "2017-01-01t00:00:00z", "date-time"), undefined);
+  assert.equal(compareConsentTimes("2017-01-01t00:58:60.125+01:00", "2017-01-01t00:00:00z", "date-time"), undefined);
   assert.equal(compareConsentTimes("2026-04-03T16:00:00", "2026-04-03T16:00:00Z", "date-time"), undefined);
   assert.equal(compareConsentTimes("2024-02-29", "2024-03-01", "date"), -1);
 });

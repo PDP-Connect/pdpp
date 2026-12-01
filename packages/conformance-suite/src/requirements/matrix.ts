@@ -3476,7 +3476,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-27/date-time-range-shape", "AS-27/instant-time-range-shape"],
+    caseIds: [
+      "AS-27/date-time-range-shape",
+      "AS-27/instant-time-range-shape",
+      "AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second",
+    ],
     gapNote:
       "Checks public declarations for both bound types. Private declaration capability and additional RFC 3339 variants require separate authorized evidence.",
   },
@@ -3493,6 +3497,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "AS-27/instant-bounds-retain-precision-and-offset",
+      "AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second",
       "AS-27/separated-context-includes-exact-approved-time-type-and-bounds",
     ],
     gapNote:
@@ -5799,9 +5804,10 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-27/date-time-range-shape",
       "AS-27/instant-time-range-shape",
       "AS-27/instant-bounds-retain-precision-and-offset",
+      "AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second",
     ],
     gapNote:
-      "The RS cases check separated list reads with calendar and fractional instant boundaries, invalid and missing values, and independently observed unbounded controls. The AS cases refuse an impossible calendar date and a malformed instant, and keep fractional precision and offset. Leap seconds, lowercase t and z, -00:00 and other RFC 3339 forms are unobserved for the AS, as are other time forms, host zones and read paths for the RS.",
+      "The RS cases check separated list reads with calendar and fractional instant boundaries, invalid and missing values, and independently observed unbounded controls. The AS cases cover refusal of an impossible date and a malformed instant, acceptance of lowercase input, and issuance of a window that retains a real leap second, its offset and precision. They also cover refusal of :60 on an invalid UTC day or minute. -00:00 and other RFC 3339 forms are unobserved for the AS, as are other time forms, host zones and read paths for the RS.",
   },
   {
     clauseId: "7.10-3",
