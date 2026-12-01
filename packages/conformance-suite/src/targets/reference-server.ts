@@ -1052,28 +1052,39 @@ export class ReferenceServer {
   provisionMultiInstanceStream(name = "multi_instance_notes"): {
     readonly cursorField: string;
     readonly instanceIds: readonly string[];
-    readonly records: readonly { readonly id: string; readonly instanceId: string; readonly cursor: string | null }[];
+    readonly records: readonly {
+      readonly id: string;
+      readonly instanceId: string;
+      readonly cursor: string | null;
+      readonly label: string;
+    }[];
     readonly stream: string;
   } {
     const cursorField = "updated_at";
     const instanceIds = ["instance_a", "instance_b"] as const;
-    const seeded: { id: string; instanceId: string; cursor: string | null }[] = [];
+    const seeded: { id: string; instanceId: string; cursor: string | null; label: string }[] = [];
     const perInstance = 70;
     const cursorAt = (minute: number) => new Date(Date.UTC(2026, 2, 1, 0, minute)).toISOString().replace(".000Z", "Z");
     for (let i = 0; i < perInstance; i += 1) {
       const missing = i % 17 === 5;
       const tag = String(i).padStart(3, "0");
-      seeded.push({ id: `a_${tag}`, instanceId: instanceIds[0], cursor: missing ? null : cursorAt(2 * i) });
+      seeded.push({
+        id: `a_${tag}`,
+        instanceId: instanceIds[0],
+        cursor: missing ? null : cursorAt(2 * i),
+        label: `${name} note a_${tag}`,
+      });
       seeded.push({
         id: `b_${tag}`,
         instanceId: instanceIds[1],
         cursor: missing ? null : cursorAt(i % 10 === 0 ? 2 * i : 2 * i + 1),
+        label: `${name} note b_${tag}`,
       });
     }
     if (!this.provisionedStreams.some((s) => s.name === name)) {
       const records: Record_[] = seeded.map((r) => ({
         id: r.id,
-        label: `note ${r.id}`,
+        label: r.label,
         ...(r.cursor === null ? {} : { [cursorField]: r.cursor }),
         _instance: r.instanceId,
       }));

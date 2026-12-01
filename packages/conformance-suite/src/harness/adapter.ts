@@ -1375,8 +1375,11 @@ export interface TargetAdapter {
    * A seeded record and its client grant. The grant's raw artifact must be
    * read back from issuance and list exactly one handle for this stream.
    * Supply the record's canonical key and handle from fixture setup.
+   * expectedData contains independently seeded values authorized by the frozen
+   * grant, including a distinctive field besides id. Cases skip without it.
    */
   singleInstanceClientReadFixture?: () => Promise<{
+    readonly expectedData?: Readonly<Record<string, unknown>>;
     readonly grant: Pick<IssuedGrant, "accessToken" | "grantId" | "rawGrant">;
     readonly id: string;
     readonly instanceId: string;
@@ -1388,8 +1391,11 @@ export interface TargetAdapter {
    * exactly one instance of this stream with ownerReadParams and no instance_id.
    * Establish scope from the fixture's connection configuration or token
    * bindings. A list containing records from one instance cannot establish it.
+   * expectedData contains independently seeded values visible in this query
+   * context, including a distinctive field besides id. Cases skip without it.
    */
   singleInstanceOwnerReadFixture?: () => Promise<{
+    readonly expectedData?: Readonly<Record<string, unknown>>;
     readonly id: string;
     readonly instanceId: string;
     readonly stream: string;

@@ -1248,6 +1248,100 @@ describe("the single-instance client read needs independent scope and a working 
   });
 });
 
+describe("single-instance read payload", () => {
+  const id = "seeded-key";
+  const instanceId = "seeded-instance";
+  const stream = "notes";
+  const token = "fixture-token";
+  const seededData = { id, label: "Independently seeded note for this record" };
+  const wrongData = { id: "other-key", label: "Other record" };
+  interface Scenario {
+    readonly explicitData?: typeof seededData;
+    readonly fields?: readonly string[];
+    readonly name: string;
+    readonly omittedData?: typeof seededData;
+    readonly outcome: "pass" | "fail" | "skip";
+    readonly selectors: readonly (string | null)[];
+    readonly withoutSeed?: true;
+  }
+  const scenarios: readonly Scenario[] = [
+    { name: "both reads match the seed", outcome: "pass", selectors: [instanceId, null] },
+    {
+      name: "the omitted read has the right envelope and the wrong payload",
+      omittedData: wrongData,
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "only data.id differs on the omitted read",
+      omittedData: { ...seededData, id: "other-key" },
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "only the seeded label differs on the omitted read",
+      omittedData: { ...seededData, label: "Other record" },
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "the explicit read also has the wrong payload",
+      explicitData: wrongData,
+      omittedData: wrongData,
+      outcome: "skip",
+      selectors: [instanceId],
+    },
+    { name: "the independent seed is absent", withoutSeed: true, outcome: "skip", selectors: [] },
+  ];
+
+  for (const role of ["client", "owner"] as const) {
+    const cases: readonly Scenario[] =
+      role === "client"
+        ? [
+            ...scenarios,
+            { name: "the frozen grant excludes the seeded label", fields: ["id"], outcome: "skip", selectors: [] },
+          ]
+        : scenarios;
+    for (const scenario of cases) {
+      it(`${role} reports ${scenario.outcome} when ${scenario.name}`, async (t) => {
+        const adapter = new ReferenceTargetAdapter();
+        const fixture = { id, instanceId, stream, ...(scenario.withoutSeed ? {} : { expectedData: seededData }) };
+        const grant = {
+          accessToken: token,
+          grantId: "fixture-grant",
+          rawGrant: {
+            grant_id: "fixture-grant",
+            streams: [{ name: stream, instance_ids: [instanceId], fields: scenario.fields ?? ["id", "label"] }],
+          },
+        };
+        t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve({ ...fixture, grant }));
+        t.mock.method(adapter, "singleInstanceOwnerReadFixture", () => Promise.resolve({ ...fixture, token }));
+        const fetchSpy = t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0]) => {
+          const explicit = new URL(String(input)).searchParams.has("instance_id");
+          const data = (explicit ? scenario.explicitData : scenario.omittedData) ?? seededData;
+          return Promise.resolve(
+            Response.json(
+              { object: "record", id, instance_id: instanceId, stream, data },
+              { headers: { "PDPP-Version": "0.1" } }
+            )
+          );
+        });
+        const test = caseById(`RS-23/${role}-single-instance-read-allows-omitted-selector`);
+        const result = await runCase(test, makeContext(adapter, []));
+        assert.equal(result.outcome, scenario.outcome, result.detail ?? "");
+        assert.equal(fetchSpy.mock.callCount(), scenario.selectors.length);
+        assert.deepEqual(
+          (result.evidence ?? []).map(({ request }) => [
+            request.method,
+            new URL(request.url).searchParams.get("instance_id"),
+          ]),
+          scenario.selectors.map((selector) => ["GET", selector])
+        );
+      });
+    }
+  }
+});
+
 describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
   const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
 

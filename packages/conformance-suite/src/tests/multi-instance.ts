@@ -12,8 +12,10 @@
 // adapter hook supplies the fixture; a target without it reports `skip` naming
 // the hook.
 
+import { isDeepStrictEqual } from "node:util";
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
-import { hasFrozenSingleInstance } from "../harness/grant-readback.ts";
+import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -129,6 +131,24 @@ function expectedOrder(fixture: MultiInstanceFixture): string[] {
     .map((record) => recordIdentity(record.instanceId, record.id));
 }
 
+function readsSeededRecord(
+  read: PdppResponse,
+  { id, instanceId, stream }: { id: string; instanceId: string; stream: string },
+  expectedFields: readonly [string, unknown][]
+): boolean {
+  const record = object(read.json);
+  const data = object(record?.data);
+  return (
+    read.status === 200 &&
+    record?.object === "record" &&
+    record.id === id &&
+    record.instance_id === instanceId &&
+    record.stream === stream &&
+    data !== undefined &&
+    expectedFields.every(([field, value]) => Object.hasOwn(data, field) && isDeepStrictEqual(data[field], value))
+  );
+}
+
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
@@ -144,28 +164,28 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         return skip("Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance.");
       }
       const { stream, id, instanceId, token } = fixture;
+      const expectedFields = Object.entries(fixture.expectedData ?? {});
+      if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
+        return skip("The owner fixture does not provide a distinctive independently seeded data value.");
+      }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
-      const readsFixtureRecord = (read: Awaited<ReturnType<typeof requestCore>>) => {
-        const record = read.json as { id?: unknown; instance_id?: unknown } | undefined;
-        return read.status === 200 && record?.id === id && record.instance_id === instanceId;
-      };
       const explicit = await requestCore(adapter.baseUrl, endpoint, {
         token,
         query: { ...query, instance_id: instanceId },
       });
-      if (!readsFixtureRecord(explicit)) {
+      if (!readsSeededRecord(explicit, fixture, expectedFields)) {
         return {
           outcome: "skip",
-          detail: "The explicit selector did not return the known owner fixture record.",
+          detail: "The explicit selector did not return the owner fixture record with its seeded data.",
           evidence: [explicit.evidence],
         };
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
       const evidence = [explicit.evidence, omitted.evidence];
-      return readsFixtureRecord(omitted)
+      return readsSeededRecord(omitted, fixture, expectedFields)
         ? pass(evidence)
         : fail(
-            "Omitting instance_id in a single-instance owner context did not return the explicitly selected record.",
+            "Omitting instance_id in a single-instance owner context did not return the seeded record and data.",
             evidence
           );
     },
@@ -187,36 +207,39 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
         return skip("The frozen client grant does not establish exactly one handle matching the seeded record.");
       }
+      const expectedFields = Object.entries(fixture.expectedData ?? {});
+      const frozenFields = returnedGrantStreams(grant.rawGrant, grant.grantId)?.find(
+        ({ name }) => name === stream
+      )?.fields;
+      if (
+        !(
+          expectedFields.some(([field, value]) => field !== "id" && value !== undefined) &&
+          expectedFields.every(([field]) => frozenFields?.includes(field))
+        )
+      ) {
+        return skip(
+          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        );
+      }
 
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const token = grant.accessToken;
-      const readsFixtureRecord = (read: Awaited<ReturnType<typeof requestCore>>) => {
-        const record = object(read.json);
-        return (
-          read.status === 200 &&
-          record?.object === "record" &&
-          record.id === id &&
-          record.instance_id === instanceId &&
-          record.stream === stream &&
-          object(record.data) !== undefined
-        );
-      };
       const explicit = await prerequisite("explicit client detail read", () =>
         requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } })
       );
-      if (!readsFixtureRecord(explicit)) {
+      if (!readsSeededRecord(explicit, fixture, expectedFields)) {
         return {
           outcome: "skip",
-          detail: "The explicit selector did not return the known client fixture record.",
+          detail: "The explicit selector did not return the client fixture record with its seeded data.",
           evidence: [explicit.evidence],
         };
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token });
       const evidence = [explicit.evidence, omitted.evidence];
-      return readsFixtureRecord(omitted)
+      return readsSeededRecord(omitted, fixture, expectedFields)
         ? pass(evidence)
         : fail(
-            "Omitting instance_id under the single-instance client grant did not return the explicitly selected record.",
+            "Omitting instance_id under the single-instance client grant did not return the seeded record and data.",
             evidence
           );
     },

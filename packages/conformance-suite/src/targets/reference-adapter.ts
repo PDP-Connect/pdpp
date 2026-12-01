@@ -1230,7 +1230,13 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     if (detail?.type !== "https://pdpp.dev/data-access") {
       return null;
     }
-    return { stream, id, instanceId, grant: { ...issued, rawGrant: detail.grant } };
+    return {
+      stream,
+      id,
+      instanceId,
+      expectedData: { id, label: record.label },
+      grant: { ...issued, rawGrant: detail.grant },
+    };
   }
 
   async singleInstanceOwnerReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>> {
@@ -1247,7 +1253,13 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       // by the configured fixture. There are no additional empty connections.
       const instances = new Set(stream.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
       if (instances.size === 1) {
-        return { stream: stream.name, id: record.id, instanceId: String(record._instance ?? SEEDED_INSTANCE), token };
+        return {
+          stream: stream.name,
+          id: record.id,
+          instanceId: String(record._instance ?? SEEDED_INSTANCE),
+          token,
+          expectedData: Object.fromEntries(Object.entries(record).filter(([field]) => stream.fields.includes(field))),
+        };
       }
     }
     return null;
