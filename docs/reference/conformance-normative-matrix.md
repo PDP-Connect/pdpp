@@ -49,7 +49,7 @@ Clauses enumerated: **759**.
 | Without a case · deployment-review | **34** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **473** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **472** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 193 | 23 | 164 | 6 |
+| resource-server | 193 | 24 | 163 | 6 |
 | client | 118 | 29 | 84 | 5 |
 
 | Level | Clauses |
@@ -1109,7 +1109,7 @@ Returns `next_changes_since` on the terminal page of every `changes_since` respo
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-14` | 323 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
-| `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | Observes the first non-terminal page. Later non-terminal pages are unobserved. | [sync-visibility](#sync-visibility) |
+| `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | — | — |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
 | `8.12-19` | 2292 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
 
@@ -2277,7 +2277,6 @@ own evidence record and leaves the automated result unchanged.
 - [`4.4-5` (line 313)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`4.4-6` (line 315)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`4.4-7` (line 315)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server (the condition the clause states holds)
-- [`4.4-15` (line 323)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — resource-server
 - [`8.12-14` (line 2251)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (the target supports `changes_since`)
 - [`8.12-17` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 
