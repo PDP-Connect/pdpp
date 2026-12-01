@@ -378,7 +378,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const bareDelete = await send("DELETE", unique.id);
       evidence.push(bareDelete.evidence);
       if ([405, 501].includes(bareDelete.status)) {
-        return skip("The deployment does not expose owner deletion, which this clause's delete variant is about.");
+        return skip(`DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`);
       }
       if (!refused(bareDelete, 400, "invalid_request")) {
         return fail(

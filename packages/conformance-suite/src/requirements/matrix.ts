@@ -10168,7 +10168,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     role: ["resource-server"],
     text: "Returns 204 No Content on success.",
     specAnchor: "#delete-a-record-owner-authenticated",
-    applicability: "the deployment exposes owner deletion",
+    applicability: "an owner DELETE succeeds",
     observable: "black-box-http",
     partial: true,
     caseIds: [
@@ -10187,7 +10187,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     role: ["resource-server"],
     text: "The `{id}` path parameter is the percent-encoded canonical key string. The `instance_id` query parameter follows the rule for a single-record read.",
     specAnchor: "#delete-a-record-owner-authenticated",
-    applicability: "the deployment exposes owner deletion",
+    applicability: "an owner DELETE request is made",
     observable: "black-box-http",
     partial: true,
     caseIds: [
@@ -10207,7 +10207,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     role: ["resource-server"],
     text: "Permanently removes a record from the stream.",
     specAnchor: "#delete-a-record-owner-authenticated",
-    applicability: "the deployment exposes owner deletion",
+    applicability: "an owner DELETE succeeds",
     observable: "black-box-http",
     partial: true,
     caseIds: [
@@ -10226,7 +10226,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     role: ["resource-server"],
     text: "The RS may implement this as a tombstone internally.",
     specAnchor: "#delete-a-record-owner-authenticated",
-    applicability: "the deployment exposes owner deletion",
+    applicability: "the resource server chooses how to store a deletion",
     observable: "review-only",
     caseIds: [],
     gapNote: "A sync tombstone does not establish how the server stores a deletion.",

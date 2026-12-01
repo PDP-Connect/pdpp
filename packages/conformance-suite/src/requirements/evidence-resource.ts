@@ -295,13 +295,13 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.14-1", "8.14-2", "8.14-3"],
     method: "executable-coverage",
     setup:
-      "From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.",
+      "For an exact DELETE, use a live record whose canonical key and instance the adapter explicitly declares disposable. For omitted selectors, alternate selectors or absent keys, require the adapter to declare the whole namespace disposable and isolated for the run.",
     controls:
       "Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance, then check fresh list and detail reads and repeat after restart.",
     observe:
       "Capture the DELETE status and empty body, selector errors, readback after refusals, the tombstone's instance and durable absence from fresh reads.",
     applicabilityEvidence:
-      "Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.",
+      "RS-1 requires the owner DELETE endpoint. Record disposable record pairs and any namespace opt-in as fixture prerequisites. Record the effective owner scope to establish when instance_id is required. For endpoint presence, supply an existing sanitized exchange in passiveOperatorEvidence.ownerDelete, with independent records of the live disposable pair and the credential's effective delete authority. A Core-confirmed 405 or 501 on that request is evidence against RS-1.",
   },
   {
     id: "blob-instance-and-disclosure",

@@ -11,14 +11,12 @@
 // enforce every grant perfectly and still hand a client a shape it cannot page
 // through or resume from.
 //
-// Every case here is gated on capability the target actually advertises, either
-// through `TargetCapabilities` or through what its stream metadata declares. A
-// requirement is never reported against a target that does not claim the feature.
+// Cases that require destructive setup run only on adapter-declared disposable records.
 
 import { PreconditionFailed } from "../harness/adapter.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
@@ -287,8 +285,8 @@ async function grantForMutableStream(
  * Core Section 8 "Delete a record" locks success to 204 No Content. A 2xx with
  * another code is a demonstrated wrong success code, so it fails and never lets
  * the deletion count as working delete behavior. A refusal or a missing
- * endpoint only means this case has no delete control to observe, so it skips;
- * the selector refusals belong to RS-23.
+ * endpoint leaves this case without a working delete control. The passive
+ * RS-1 endpoint case assesses independently valid requests.
  */
 function judgeOwnerDelete(
   response: Awaited<ReturnType<typeof requestCore>>,
@@ -303,9 +301,6 @@ function judgeOwnerDelete(
       `Deleting ${what} succeeded with ${response.status}, but Core Section 8 "Delete a record" locks the success response to 204 No Content.`,
       evidence
     );
-  }
-  if (response.status === 405 || response.status === 501) {
-    return unsupported(`Deleting ${what} returned ${response.status}: this deployment does not expose owner deletion.`);
   }
   return skip(
     `Deleting ${what} returned ${response.status}, so this deployment gave this case no working owner delete to observe.`

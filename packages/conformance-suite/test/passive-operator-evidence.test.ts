@@ -798,6 +798,77 @@ function ownerViewSync(): OwnerViewSyncEvidence {
   };
 }
 
+const OWNER_DELETE_CASE = "RS-1/recorded-owner-delete-endpoint";
+
+function ownerDeleteTranscript(status: number) {
+  return {
+    queryBase: "/query",
+    disposableRecord: { stream: "items", id: "folder/item", instanceId: "instance-a" },
+    authorization: {
+      ownerAlias: "owner-a",
+      kind: "owner" as const,
+      active: true,
+      operation: "delete" as const,
+      stream: "items",
+      instanceId: "instance-a",
+    },
+    request: {
+      ownerAlias: "owner-a",
+      method: "DELETE" as const,
+      path: "/query/streams/items/records/folder%2Fitem",
+      query: { instance_id: "instance-a" },
+      version: "0.1",
+    },
+    response: { status, version: "0.1" },
+  };
+}
+
+it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 without sending a request", async (t) => {
+  const fetchSpy = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("A passive case must not replay a capture");
+  });
+  const scenarios = [
+    [204, "pass"],
+    [405, "fail"],
+    [501, "fail"],
+    [401, "skip"],
+    [404, "skip"],
+  ] as const;
+  await Promise.all(
+    scenarios.map(async ([status, expected]) => {
+      const results = await outcomes({ ownerDelete: ownerDeleteTranscript(status) });
+      const result = results[OWNER_DELETE_CASE];
+      assert.ok(result);
+      assert.equal(result.outcome, expected, `HTTP ${status}`);
+      if (expected === "fail") {
+        assert.ok(result.detail.includes(`HTTP ${status}`));
+      }
+    })
+  );
+  assert.equal(fetchSpy.mock.callCount(), 0);
+});
+
+it("leaves an archived 405 unverified when route, instance, delete authority or contract cannot be confirmed", async () => {
+  const trace = ownerDeleteTranscript(405);
+  const unusable = [
+    { ...trace, authorization: undefined },
+    { ...trace, authorization: { ...trace.authorization, active: false } },
+    { ...trace, authorization: { ...trace.authorization, operation: "read" } },
+    { ...trace, request: { ...trace.request, ownerAlias: "owner-b" } },
+    { ...trace, request: { ...trace.request, query: {} } },
+    { ...trace, request: { ...trace.request, query: { instance_id: "instance-b" } } },
+    { ...trace, request: { ...trace.request, path: trace.request.path.replace("%2F", "%252F") } },
+    { ...trace, queryBase: "/another-base" },
+    { ...trace, response: { status: 405 } },
+  ];
+  await Promise.all(
+    unusable.map(async (ownerDelete) => {
+      const result = await outcomes({ ownerDelete } as PassiveOperatorEvidence);
+      assert.equal(outcomeOf(result, OWNER_DELETE_CASE), "skip", JSON.stringify(ownerDelete));
+    })
+  );
+});
+
 const SYNC_EXPANSION_CASE = "RS-21/recorded-sync-expansion-refusals";
 const SYNC_LIST = "https://rs.example/query/streams/parents/records";
 const INVALID_REQUEST = { error: { code: "invalid_request", type: "invalid_request_error" } };
@@ -1086,6 +1157,7 @@ it("leaves client refusal open when its ordinary control or its request comparis
 
 it("passes each registered case on complete records and skips on none", async () => {
   const passing = await outcomes({
+    ownerDelete: ownerDeleteTranscript(204),
     signedTokenStatus: signed(),
     liveUpstreamScope: upstream(),
     grantIntegrity: integrity(),

@@ -232,6 +232,18 @@ test("freshness, detail and deletion rules in the lock have the right level and 
   }
 });
 
+test("owner deletion is mandatory under RS-1 independently of disposable fixture availability", () => {
+  assert.ok(SPEC.includes("get a blob, delete a record (owner-authenticated)."));
+  for (const [id, applicability] of [
+    ["8.14-1", "an owner DELETE succeeds"],
+    ["8.14-2", "an owner DELETE request is made"],
+    ["8.14-3", "an owner DELETE succeeds"],
+    ["8.14-4", "the resource server chooses how to store a deletion"],
+  ] as const) {
+    assert.equal(clauses.find(({ clauseId }) => clauseId === id)?.applicability, applicability, id);
+  }
+});
+
 test("the matrix accounts for every normative line in the spec scan", () => {
   const unaccounted: string[] = [];
   for (const { line, text } of normativeSpecLines()) {

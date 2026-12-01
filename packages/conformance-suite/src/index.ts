@@ -67,6 +67,7 @@ export type {
 } from "./harness/lifecycle-deployment.ts";
 export type { LiveUpstreamScopeEvidence } from "./harness/live-upstream-scope.ts";
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
+export type { OwnerDeleteTranscript } from "./harness/owner-delete-transcript.ts";
 export type { OwnerViewSyncEvidence } from "./harness/owner-view-sync-evidence.ts";
 export type {
   LegacyTrainingTrial,

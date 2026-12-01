@@ -1115,7 +1115,8 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
 async function runCountingDeletes(
   adapter: ReferenceTargetAdapter,
   caseId: string,
-  reseed: (streams: readonly SeededStream[]) => readonly SeededStream[] = (streams) => streams
+  reseed: (streams: readonly SeededStream[]) => readonly SeededStream[] = (streams) => streams,
+  deleteStatus?: 405 | 501
 ) {
   const { streams } = await adapter.setup();
   const realFetch = globalThis.fetch;
@@ -1123,6 +1124,9 @@ async function runCountingDeletes(
   const spy = mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (init?.method === "DELETE") {
       deletes.push(String(input));
+      if (deleteStatus !== undefined) {
+        return Promise.resolve(new Response(null, { status: deleteStatus, headers: { "PDPP-Version": "0.1" } }));
+      }
     }
     return realFetch(input, init);
   });
@@ -1404,6 +1408,14 @@ describe("tombstone and window cases delete only declared disposable records, bo
     }));
 
   for (const caseId of DELETING_CASES) {
+    for (const status of [405, 501] as const) {
+      it(`${caseId} skips when DELETE returns ${status} before any tombstone can be observed`, async () => {
+        const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, undefined, status);
+        assert.equal(deletes.length, 1);
+        assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      });
+    }
+
     it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
       const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withoutDeclaration);
       assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");

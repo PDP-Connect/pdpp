@@ -7,6 +7,7 @@
 //
 //  - signed-token revocation (Core 2.2-3, 8.3-21, 10.2-2): `harness/signed-token-status.ts`
 //  - live upstream scope (Core 3.0-1): `harness/live-upstream-scope.ts`
+//  - owner DELETE endpoint (Core RS-1): `harness/owner-delete-transcript.ts`
 //  - sync expansion refusal (Core 8.12-27): `harness/sync-expansion-transcript.ts`
 //  - withheld record continuation (Core 8.12-28): `harness/withheld-record-evidence.ts`
 //  - detail expansion (Core 8.13-7 and 8.13-7a): `harness/detail-expansion-transcript.ts`
@@ -19,6 +20,7 @@ import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
 import { evaluateClientDetailExpansion, evaluateOwnerDetailExpansion } from "../harness/detail-expansion-transcript.ts";
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
+import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync } from "../harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -89,6 +91,13 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "Where a working ordinary owner list expands a relation for the same parent and credential, the recorded owner detail expands that relation and returns the observed related record.",
     "detailExpansion",
     evaluateOwnerDetailExpansion
+  ),
+  passiveCase(
+    { requirementId: "RS-1" },
+    "recorded-owner-delete-endpoint",
+    "A recorded Core owner DELETE with independently established delete authority for the exact disposable record reaches the endpoint.",
+    "ownerDelete",
+    evaluateOwnerDelete
   ),
   passiveCase(
     { requirementId: "RS-21" },

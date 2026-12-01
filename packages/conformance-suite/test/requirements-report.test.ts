@@ -136,6 +136,22 @@ function reportWith(
   });
 }
 
+test("the owner DELETE endpoint verdict belongs to RS-1 without failing the §8.14 behavior clauses", () => {
+  const endpoint = "RS-1/recorded-owner-delete-endpoint";
+  const report = reportWith((id) => (id === endpoint ? "fail" : "skip"));
+  const rs1 = report.requirements.find(({ requirement }) => requirement.id === "RS-1");
+  assert.equal(rs1?.caseOutcome, "fail");
+  const clauses = buildRequirementsReport(report, SPEC).must.filter(({ clauseId }) => clauseId.startsWith("8.14-"));
+  assert.equal(clauses.length, 3);
+  for (const clause of clauses) {
+    assert.equal(clause.result, "skip", clause.clauseId);
+    assert.ok(
+      clause.cases.every(({ caseId }) => caseId !== endpoint),
+      clause.clauseId
+    );
+  }
+});
+
 test("headline: every case passing still exits 2 while a MUST clause is partial, skipped or untested", () => {
   const report = reportWith(() => "pass");
   assert.ok(report.requirements.every((r) => r.caseOutcome === "pass" || r.caseOutcome === "not-tested"));
