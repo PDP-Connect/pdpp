@@ -52,18 +52,19 @@ function passiveCase<S extends Section>(
   slug: string,
   assertion: string,
   section: S,
-  evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>) => Evaluation
+  evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>, context: CaseContext) => Evaluation
 ): ConformanceCase {
   return {
     ...scope,
     caseId: `${scope.requirementId ?? scope.clauseId}/${slug}`,
     assertion,
     observation: { kind: "adapter-observed" },
-    async run({ adapter }: CaseContext) {
+    async run(context: CaseContext) {
+      const { adapter } = context;
       const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.());
       const records = evidence?.[section];
       return records
-        ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>))
+        ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
         : skip(`UNVERIFIED: The operator supplied no ${section} records.`);
     },
   };
@@ -75,7 +76,7 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "recorded-sync-expansion-refusals",
     "Recorded Core changes_since lists under client and owner credentials reject expand[] and expand_limit[...] independently with HTTP 400 invalid_request, with working same-credential sync controls.",
     "syncExpansion",
-    evaluateSyncExpansion
+    (records, context) => evaluateSyncExpansion(records, new URL(context.path("/streams/"), context.adapter.baseUrl))
   ),
   passiveCase(
     { requirementId: "AS-8" },

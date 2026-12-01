@@ -699,6 +699,10 @@ it("rejects grant-integrity artifacts with secrets, extra fields, missing sectio
 
 function target(evidence: PassiveOperatorEvidence | null | "absent"): TargetAdapter {
   const base = new ReferenceTargetAdapter();
+  Object.defineProperties(base, {
+    baseUrl: { value: "https://rs.example" },
+    queryBase: { value: "/query" },
+  });
   return Object.defineProperties(
     base,
     Object.getOwnPropertyDescriptors(
@@ -846,6 +850,42 @@ it("leaves sync refusals unverified without comparable working controls", async 
     assert.equal(result.outcome, "skip", result.detail ?? "");
     assert.ok(result.detail?.startsWith("UNVERIFIED"));
   }
+});
+
+it("requires sync validation at the resource server named by the target", async () => {
+  const foreign = syncTranscript();
+  for (const exchange of Object.values(foreign.owner)) {
+    exchange.request.url = exchange.request.url.replace("rs.example", "other.example");
+  }
+  const wrongBase = syncTranscript();
+  for (const exchange of Object.values(wrongBase.client)) {
+    exchange.request.url = exchange.request.url.replace("/query/", "/other/");
+  }
+  const wrongParam = syncTranscript();
+  wrongParam.owner.withExpand.response.body = JSON.stringify({
+    error: { ...INVALID_REQUEST.error, param: "PDPP-Version" },
+  });
+  const denied = syncTranscript();
+  denied.client.withExpand.response = { status: 401, version: "", body: "" };
+  const unavailable = syncTranscript();
+  unavailable.owner.withExpandLimit.response = { status: 503, version: "0.1", body: "" };
+  for (const trace of [foreign, wrongBase, wrongParam, denied, unavailable]) {
+    // biome-ignore lint/performance/noAwaitInLoops: replay each isolated capture.
+    const result = await syncOutcome(trace);
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+  }
+});
+
+it("accepts an error that identifies either member of the forbidden sync combination", async () => {
+  const trace = syncTranscript();
+  trace.client.withExpand.response.body = JSON.stringify({
+    error: { ...INVALID_REQUEST.error, param: "expand[0]" },
+  });
+  trace.owner.withExpandLimit.response.body = JSON.stringify({
+    error: { ...INVALID_REQUEST.error, param: "changes_since" },
+  });
+  const result = await syncOutcome(trace);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
 it("keeps a proved owner sync violation when the client sync control is unavailable", async () => {

@@ -99,13 +99,12 @@ function parseBody(exchange: RecordedListExchange) {
 function coreResponse(exchange: RecordedListExchange): boolean {
   const response = object(exchange.response);
   const status = response?.status;
-  const version = response?.version;
   return (
     typeof status === "number" &&
     Number.isInteger(status) &&
     status >= 100 &&
     status <= 599 &&
-    (version === CORE_HTTP_VERSION || (status === 401 && version === undefined))
+    response?.version === CORE_HTTP_VERSION
   );
 }
 
@@ -164,23 +163,37 @@ function compare(
   if (url.href !== controlUrl.href || !coreResponse(trial)) {
     return unobserved(facet, "The trial changed another part of the sync request or did not confirm Core 0.1.");
   }
-  if (trial.response.status === 400 && !bodyFits(trial)) {
+  const { status } = trial.response;
+  if (status === 401 || status === 403 || status === 408 || status === 429 || status >= 500) {
+    return unobserved(facet, `HTTP ${status} did not establish an authenticated sync validation decision.`);
+  }
+  if (status === 400 && !bodyFits(trial)) {
     return unobserved(facet, "The recorded error body is missing or exceeds the observation limit.");
   }
   const result = parseBody(trial);
   const error = object(result?.error);
   if (
-    trial.response.status !== 400 ||
+    status !== 400 ||
     error?.code !== "invalid_request" ||
     error.type !== "invalid_request_error" ||
     Object.hasOwn(result ?? {}, "data")
   ) {
     return violated(
       facet,
-      `Expected HTTP 400 invalid_request (invalid_request_error) without list data. Recorded HTTP ${trial.response.status}.`
+      `Expected HTTP 400 invalid_request (invalid_request_error) without list data. Recorded HTTP ${status}.`
     );
   }
+  if (error.param !== undefined && error.param !== null && !expansionParamMatches(error.param, key)) {
+    return unobserved(facet, "The recorded refusal identifies a different request parameter.");
+  }
   return verified(facet, "The recorded sync refusal matched the required status and structured error.");
+}
+
+function expansionParamMatches(param: unknown, key: string): boolean {
+  if (param === key || param === "changes_since") {
+    return true;
+  }
+  return key === EXPAND ? param === "expand" || param === "expand[0]" : param === "expand_limit";
 }
 
 function ordinaryControl(
@@ -232,7 +245,7 @@ function ordinaryControl(
     : unobserved(facet, "The ordinary owner list did not show the requested relation or a structured refusal.");
 }
 
-export function evaluateSyncExpansion(transcript: SyncExpansionTranscript): Evaluation {
+export function evaluateSyncExpansion(transcript: SyncExpansionTranscript, streamsUrl: URL): Evaluation {
   const clientAlias = transcript.client?.sync?.request?.credentialAlias;
   if (clientAlias && clientAlias === transcript.owner?.sync?.request?.credentialAlias) {
     return { findings: [], problems: ["Client and owner sync controls use the same credential alias"] };
@@ -241,9 +254,12 @@ export function evaluateSyncExpansion(transcript: SyncExpansionTranscript): Eval
   for (const kind of ["client", "owner"] as const) {
     const comparison = transcript[kind];
     const url = comparison && listUrl(comparison.sync, kind);
-    if (!(comparison && url && syncControl(comparison.sync, url))) {
+    if (!(comparison && url && new URL("../", url).href === streamsUrl.href && syncControl(comparison.sync, url))) {
       findings.push(
-        unobserved(`${kind} sync control`, "No working same-credential changes_since list without expansion.")
+        unobserved(
+          `${kind} sync control`,
+          "No working same-credential changes_since list without expansion at the target query base."
+        )
       );
       continue;
     }
