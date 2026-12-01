@@ -1,9 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// List-records cases for a grant that lists SEVERAL instance handles for one
-// stream (Core Section 7, StreamGrant `instance_ids`: "Multiple handles
-// authorize fan-in only when explicitly listed").
+// Record query cases for single-instance and fan-in contexts.
 //
 // Section 8 serves those instances as ONE collection, so everything it says
 // about a list read -- `limit` is records per page, records use the frozen grant sort, `next_cursor` continues the walk,
@@ -141,6 +139,46 @@ function expectedOrder(fixture: MultiInstanceFixture): string[] {
 }
 
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
+    requirementId: "RS-23",
+    assertion: "In a proven single-instance owner context, a known record is readable with or without instance_id.",
+    async run({ adapter, path }) {
+      const query = adapter.ownerReadParams ?? {};
+      if ("instance_id" in query) {
+        return skip("The adapter's owner read parameters already select an instance.");
+      }
+      const fixture = await adapter.singleInstanceOwnerReadFixture?.();
+      if (!fixture) {
+        return skip("Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance.");
+      }
+      const { stream, id, instanceId, token } = fixture;
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const readsFixtureRecord = (read: Awaited<ReturnType<typeof requestCore>>) => {
+        const record = read.json as { id?: unknown; instance_id?: unknown } | undefined;
+        return read.status === 200 && record?.id === id && record.instance_id === instanceId;
+      };
+      const explicit = await requestCore(adapter.baseUrl, endpoint, {
+        token,
+        query: { ...query, instance_id: instanceId },
+      });
+      if (!readsFixtureRecord(explicit)) {
+        return {
+          outcome: "skip",
+          detail: "The explicit selector did not return the known owner fixture record.",
+          evidence: [explicit.evidence],
+        };
+      }
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
+      const evidence = [explicit.evidence, omitted.evidence];
+      return readsFixtureRecord(omitted)
+        ? pass(evidence)
+        : fail(
+            "Omitting instance_id in a single-instance owner context did not return the explicitly selected record.",
+            evidence
+          );
+    },
+  },
   {
     caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in",
     requirementId: "RS-23",

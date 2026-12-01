@@ -372,6 +372,8 @@ export type Defect =
   | "allow-fan-in-detail-without-instance"
   /** Reads a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
   | "allow-owner-fan-in-detail-without-instance"
+  /** Requires instance_id on owner detail reads even in a single-instance context (RS-23, 8.13-2). */
+  | "require-owner-detail-instance-unconditionally"
   /** Deletes a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
   | "allow-owner-fan-in-delete-without-instance"
   /** Deletes the keyed record from whichever instance holds it, ignoring the selected instance_id (RS-23, 8.13-2). */
@@ -1823,8 +1825,9 @@ export class ReferenceServer {
       if (
         principal.kind === "owner" &&
         selectedInstance === null &&
-        new Set(fixture.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE))).size > 1 &&
-        !this.has("allow-owner-fan-in-detail-without-instance")
+        (this.has("require-owner-detail-instance-unconditionally") ||
+          (new Set(fixture.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE))).size > 1 &&
+            !this.has("allow-owner-fan-in-detail-without-instance")))
       ) {
         error(
           400,

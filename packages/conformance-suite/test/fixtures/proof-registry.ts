@@ -568,6 +568,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   { caseId: "4.6-10/emission-time-stays-in-owner-envelope", defect: "publish-emission-time-to-client" },
   { caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in", defect: "allow-fan-in-detail-without-instance" },
   {
+    caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
+    defect: "require-owner-detail-instance-unconditionally",
+  },
+  {
     caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
     defect: "allow-owner-fan-in-detail-without-instance",
   },

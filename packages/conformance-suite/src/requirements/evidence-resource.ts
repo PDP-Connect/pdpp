@@ -219,13 +219,16 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "single-record-instance",
     clauseIds: ["8.13-2", "8.13-3"],
-    method: "executable-coverage",
+    method: "mixed-evidence",
     setup:
-      "Populate two instances with the same canonical record key. Read with a context spanning one instance and another spanning both, with and without instance_id.",
-    controls: "Read each selected instance explicitly and use an unknown key to show how an ordinary miss differs.",
-    observe:
-      "Capture status/error and record lookup trace before data is accessed, along with the validated query context.",
-    applicabilityEvidence: "Record fixture instances and the effective instance set of each credential.",
+      "Use owner and client credentials with an independently established single-instance context and a fan-in context. Read a known record with and without instance_id in each context.",
+    controls:
+      "Read the known record with its explicit selector. In each fan-in context, also omit the selector for an absent key.",
+    observe: "Capture the selected record identity or exact error status and code for each read.",
+    applicabilityEvidence:
+      "Record the effective instance set of each credential for the stream, including scoped instances that hold no records.",
+    review:
+      "For 8.13-3, verify from a lookup trace that the server rejected the missing required selector before looking up the key.",
   },
   {
     id: "owner-record-delete",

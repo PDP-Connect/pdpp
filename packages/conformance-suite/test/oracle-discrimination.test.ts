@@ -1118,6 +1118,43 @@ async function runCountingDeletes(
   }
 }
 
+describe("the single-instance owner read needs independent scope and a working explicit read", () => {
+  const caseId = "RS-23/owner-single-instance-read-allows-omitted-selector";
+
+  it("skips when the fixture does not establish single-instance scope", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    Object.defineProperty(adapter, "singleInstanceOwnerReadFixture", { value: undefined });
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("skips without reading with the selector omitted when the explicit control misses", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceOwnerReadFixture();
+      assert.ok(fixture);
+      Object.defineProperty(adapter, "singleInstanceOwnerReadFixture", {
+        value: async () => ({ ...fixture, id: "pdpp-conformance-absent" }),
+      });
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.deepEqual(
+        result.evidence?.map(({ request, response }) => [request.method, response.status]),
+        [["GET", 404]]
+      );
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
 describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
   const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
 

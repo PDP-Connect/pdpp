@@ -49,7 +49,7 @@ Clauses enumerated: **748**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **464** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **466** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 252 | 23 |
-| resource-server | 185 | 25 | 158 | 2 |
+| resource-server | 185 | 23 | 160 | 2 |
 | client | 118 | 31 | 82 | 5 |
 
 | Level | Clauses |
@@ -1272,8 +1272,8 @@ Puts `instance_id` on every record and tombstone it serves: the grant's handle f
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.11-7` | 601 | MUST | black-box-http | `RS-23/redacted-reference-redelivered-after-target-deletion` | Observes replay after restoration to the original projection, which requires retaining the effect of the redaction. Internal storage is unobserved. | [cross-stream-sync-history](#cross-stream-sync-history) |
-| `8.13-2` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | — | — |
-| `8.13-3` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | — | — |
+| `8.13-2` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-23/owner-single-instance-read-allows-omitted-selector` | The cases exercise fan-in reads and the single-instance owner read. A single-instance client read with and without the selector remains unverified by these cases. | [single-record-instance](#single-record-instance) |
+| `8.13-3` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | Both present and absent keys receive 400 invalid_request on fan-in reads with the selector omitted. The cases do not observe whether the server looked up the record before returning that error. | [single-record-instance](#single-record-instance) |
 | `8.14-2` | 2345 | MUST | black-box-http | `RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Observes a missing and a wrong selector under an owner scope covering two instances, and successful deletes that name the observed instance. Owner scopes covering one instance, where the selector is optional, and an unlisted or malformed selector are unobserved. The refusal variants run only when the adapter declares the whole owner namespace disposable. | [owner-record-delete](#owner-record-delete) |
 
 ### RS-24 (resource-server, MUST)
@@ -4404,6 +4404,23 @@ own evidence record and leaves the automated result unchanged.
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
+
+### single-record-instance
+
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
+
+**Setup.** Use owner and client credentials with an independently established single-instance context and a fan-in context. Read a known record with and without instance_id in each context.
+
+**Controls.** Read the known record with its explicit selector. In each fan-in context, also omit the selector for an absent key.
+
+**Observe.** Capture the selected record identity or exact error status and code for each read.
+
+**Review.** For 8.13-3, verify from a lookup trace that the server rejected the missing required selector before looking up the key.
+
+**Applicability evidence.** Record the effective instance set of each credential for the stream, including scoped instances that hold no records.
+
+- [`8.13-2` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server
+- [`8.13-3` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server
 
 ### owner-record-delete
 

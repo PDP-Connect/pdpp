@@ -9744,10 +9744,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "always",
     observable: "black-box-http",
+    partial: true,
     caseIds: [
       "RS-23/single-record-needs-explicit-instance-for-fan-in",
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+      "RS-23/owner-single-instance-read-allows-omitted-selector",
     ],
+    gapNote:
+      "The cases exercise fan-in reads and the single-instance owner read. A single-instance client read with and without the selector remains unverified by these cases.",
   },
   {
     clauseId: "8.13-3",
@@ -9759,10 +9763,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "always",
     observable: "black-box-http",
+    partial: true,
     caseIds: [
       "RS-23/single-record-needs-explicit-instance-for-fan-in",
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
     ],
+    gapNote:
+      "Both present and absent keys receive 400 invalid_request on fan-in reads with the selector omitted. The cases do not observe whether the server looked up the record before returning that error.",
   },
   {
     clauseId: "8.13-4",

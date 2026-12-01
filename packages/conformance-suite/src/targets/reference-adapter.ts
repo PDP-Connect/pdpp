@@ -1208,6 +1208,26 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return "owner-seeded";
   }
 
+  async singleInstanceOwnerReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>> {
+    const token = await this.ownerToken();
+    if (!token) {
+      return null;
+    }
+    for (const stream of this.fixtures) {
+      const [record] = stream.records;
+      if (!record || stream.primaryKey.length !== 1 || stream.primaryKey[0] !== "id") {
+        continue;
+      }
+      // This synthetic deployment provisions only the connections represented
+      // by the configured fixture. There are no additional empty connections.
+      const instances = new Set(stream.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
+      if (instances.size === 1) {
+        return { stream: stream.name, id: record.id, instanceId: String(record._instance ?? SEEDED_INSTANCE), token };
+      }
+    }
+    return null;
+  }
+
   async foreignSubjectOwnerToken(): Promise<string | null> {
     return "owner-foreign";
   }

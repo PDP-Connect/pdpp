@@ -1349,6 +1349,19 @@ export interface TargetAdapter {
   signedBlobExpiryFixture?: (deadline: SignedBlobDeadline) => Promise<SignedBlobExpiryFixture | null>;
 
   /**
+   * A known live record and owner token whose effective query context covers
+   * exactly one instance of this stream with ownerReadParams and no instance_id.
+   * Establish scope from the fixture's connection configuration or token
+   * bindings. A list containing records from one instance cannot establish it.
+   */
+  singleInstanceOwnerReadFixture?: () => Promise<{
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+    readonly token: string;
+  } | null>;
+
+  /**
    * Prepare a synthetic record and real grant for list and single-record sparse reads.
    * Seed values independently of read responses. For omission coverage retain a
    * stored record version missing one frozen-required field and with the requested nullable field stored as null;
