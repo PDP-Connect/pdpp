@@ -29,6 +29,7 @@ const as = "authorization-server";
 const c4 = "C4.received-report-clock";
 const c4OwnerDisplay = "C4.owner-deletion-date";
 const c7 = "C7.each-supported-profile";
+const c7OwnerDisplay = "C7.owner-stop-time";
 const privateText = "synthetic-private";
 const reviewIdentity = {
   deploymentSha256: createHash("sha256").update("deployed image and immutable configuration").digest("hex"),
@@ -119,6 +120,57 @@ test("C4 records the on-wire receipt clock and the owner deletion date as indepe
   const noReceiptReport = build([{ ...wire, outcome: "not-applicable" }]);
   assert.equal(assertion(noReceiptReport, c4).verdict, "NOT APPLICABLE");
   assert.deepEqual(assertion(noReceiptReport, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+});
+
+test("C7 requires the AS owner stop-time observation independently of wire processing findings", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const wire = [as, client].map((role) => ({ ...packet, procedureId: c7, role }));
+  const display = { ...packet, procedureId: c7OwnerDisplay, role: as };
+  const processing = { profiles: ["example-profile"], source: "deployment inventory" };
+
+  const wireOnly = build(wire, [], processing);
+  assert.equal(assertion(wireOnly, c7).kind, "protocol-visible");
+  assert.deepEqual(assertion(wireOnly, c7).evidenceByRole, [
+    { role: as, outcome: "reviewed" },
+    { role: client, outcome: "reviewed" },
+  ]);
+  assert.equal(assertion(wireOnly, c7OwnerDisplay).kind, "adapter-observed");
+  assert.deepEqual(assertion(wireOnly, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+
+  const complete = build([...wire, display], [], processing);
+  assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "reviewed" }]);
+  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "UNVERIFIED");
+  assert.deepEqual(
+    complete.governanceReview.byRole.map(({ pendingAssertions }) => pendingAssertions),
+    wireOnly.governanceReview.byRole.map(({ role, pendingAssertions }) =>
+      role === as ? pendingAssertions - 1 : pendingAssertions
+    )
+  );
+
+  const displayOnly = build([display], [], processing);
+  assert.deepEqual(assertion(displayOnly, c7).evidenceByRole, [
+    { role: as, outcome: "pending" },
+    { role: client, outcome: "pending" },
+  ]);
+  assert.throws(() => build([{ ...display, role: client }], [], processing), ReviewEvidenceError);
+});
+
+test("C7 permits separate N/A findings for a source-pinned empty processing inventory", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const waived = { ...packet, outcome: "not-applicable" };
+  const wire = [as, client].map((role) => ({ ...waived, procedureId: c7, role }));
+  const display = { ...waived, procedureId: c7OwnerDisplay, role: as };
+  const inventory = { profiles: [], source: "deployment inventory" };
+
+  const missingDisplay = build(wire, [], inventory);
+  assert.equal(assertion(missingDisplay, c7).verdict, "NOT APPLICABLE");
+  assert.deepEqual(assertion(missingDisplay, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+  const complete = build([...wire, display], [], inventory);
+  assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "not-applicable" }]);
+  assert.equal(assertion(complete, c7OwnerDisplay).verdict, "NOT APPLICABLE");
+
+  const conflicts = build([...wire, display], [], { ...inventory, profiles: ["example-profile"] });
+  assert.deepEqual(assertion(conflicts, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
 });
 
 test("a procedure finding binds one role, retains only public receipts, and cannot override a failed case", (t) => {

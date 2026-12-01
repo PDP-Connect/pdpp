@@ -90,13 +90,25 @@ export const SECTION_9_SCENARIOS = [
   ),
   defineScenario("C5a", "Clock discontinuity", CL),
   defineScenario("C6", "Retention ceiling", CL),
-  defineScenario("C7", "Processing cessation", AS_CL, [
-    "each-supported-profile",
-    P,
-    "Read each registered profile identifier, version and cessation bound. Use one acquisition covered by an ordinary grant and by a same-client processing grant. Issue authority before effective erasure and exercise new issuance and old authority after it. New authority excludes covered data and old authority stops within the profile bound. Observe the owner stop time.",
+  defineScenario(
+    "C7",
+    "Processing cessation",
     AS_CL,
-    PROCESSING,
-  ]),
+    [
+      "each-supported-profile",
+      P,
+      "Read each registered profile identifier, version and cessation bound. Use one acquisition covered by an ordinary grant and by a same-client processing grant. Issue authority before effective erasure and exercise new issuance and old authority after it. New authority excludes covered data and old authority stops within the profile bound.",
+      AS_CL,
+      PROCESSING,
+    ],
+    [
+      "owner-stop-time",
+      A,
+      "For each supported permission, observe the AS owner display for an erasure instruction covering data also covered by a same-client processing grant. Check that it shows the time by which processing of that data stops under the registered defining profile and version.",
+      AS,
+      PROCESSING,
+    ]
+  ),
   defineScenario("C8", "Downstream holders and backups", CL, [
     "additional-stores-keys-paths",
     A,

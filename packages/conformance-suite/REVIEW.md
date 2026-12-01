@@ -87,6 +87,8 @@ Find the assertion under `section9Scenarios` in `report.json`. A static procedur
 
 Use the same packet format with a single `procedureId` in place of `clauseId`. For `C4.received-report-clock`, use the `client` role and attach evidence of the first authenticated receipt, the later redelivery and the emitted report. If the client does not send a received report, attach evidence for a `not-applicable` finding. For `C4.owner-deletion-date`, use the `authorization-server` role and attach adapter evidence of the owner display before any received report and after one arrives, if sent. For C8, retain the deployment inventory and observations for every claimed processor, storage, key and restore path. Record unobserved paths as pending. Pending packets may have an empty `evidenceFiles` array.
 
+For C7, use `C7.each-supported-profile` for processing authority observations. Use `C7.owner-stop-time` with the `authorization-server` role and attach adapter evidence of the time shown to the owner for each supported permission. With a source-backed empty profile inventory, record a separate `not-applicable` finding for each procedure and assessed role.
+
 The suite accepts a procedure packet only for the listed facet and role. An executable case, a whole scenario such as `C4`, and a clause's `evidenceProcedureId` each have a different scope. Review the underlying artifacts to judge whether they support the claim. A successful digest check establishes their identity.
 
 ## Review what passive lifecycle records leave open
