@@ -77,7 +77,7 @@ The [fixture checks](../packages/conformance-suite/test/proposed-profile/represe
 |---|---|
 | §2.2 | Retain the method, evidence reference, time checked and applicable validity limit for a grant issued under a registry policy. Refuse an approval supported only by a professional attestation. |
 | §2.4 | A grant whose policy depends on continuing authority is active before the AS learns that authority has ended. The same token returns inactive after the AS processes the event. |
-| §3.2 | An independent capture of the displayed decision includes the selected instance, resources, temporal bounds, retention and rendered client claims. The approver's signature verifies against that complete capture. Changing a displayed field or signing with the AS key fails. The private signature stays out of the client grant. |
+| §3.2 | An independent capture covers the complete decision in [Core §7](../spec-core.md#grant), including the resolved stream and required fields, temporal field and bounds, processing permissions, grant expiry, and rendered client claims and declaration text. The approver's signature verifies against that capture. Reusing it after a term changes fails, as does substituting a signature from the AS. The private signature stays out of the client grant. |
 
 The fixture uses fictional observations and a test-only signature encoding. To exercise a deployment, obtain authority evidence through an authorized review path, use actual introspection, and independently capture the displayed decision and verify the signature under the selected profile. The fixtures supply no Core result, and do not establish a trust anchor, legal authority, agent approval, or evidence access rules.
 
