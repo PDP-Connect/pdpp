@@ -48,13 +48,14 @@ const target: TargetAdapter = {
 // Core §9 requires observing stores and sinks: response and report assertions
 // cannot detect an undeleted copy, transient restored read, or outbound leak.
 describe("held data and independent-recipient deployment probes", () => {
-  for (const scenario of [
+  const cases = [
     ...HELD_DATA_CASES,
     ...HELD_DATA_CLOCK_CASES,
     ...HELD_DATA_RECORD_CASES,
     ...HELD_DATA_RECONCILIATION_CASES,
     ...INDEPENDENT_RECIPIENT_CASES,
-  ]) {
+  ];
+  for (const scenario of cases) {
     const probes = HELD_DATA_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     it(`${scenario.caseId} distinguishes observed conformance from its targeted defect`, async () => {
       assert.ok(probes.length, "missing targeted defect");
@@ -74,14 +75,15 @@ describe("held data and independent-recipient deployment probes", () => {
         );
         assert.equal(defective.outcome, "fail", defective.detail ?? "");
         assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
+        if (defect === "report-overdue-erasure-as-on-time") {
+          assert.equal(defective.detail, "The client reported overdue erasure as completed on time.");
+        }
       }
     });
   }
 
   for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
-    const scenario = [...HELD_DATA_CLOCK_CASES, ...HELD_DATA_RECORD_CASES, ...HELD_DATA_RECONCILIATION_CASES].find(
-      ({ caseId }) => caseId.endsWith(`/${suffix}`)
-    );
+    const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
     it(`${suffix} accepts the conforming alternative ${alternative}`, async () => {
       assert.ok(scenario, "missing case");
       const result = await runCase(
@@ -99,6 +101,16 @@ describe("held data and independent-recipient deployment probes", () => {
     "C8-processor-mixed-derivative-regenerated-after-restart",
   ];
   const incompleteProbes: readonly (readonly [string, string, (fixture: HeldDataFixture) => HeldDataFixture])[] = [
+    [
+      "C5a-elapsed-clock-omits-suspension-erasure-deadline",
+      "the suspension control is missing",
+      ({ interrupt: _missing, ...rest }) => rest,
+    ],
+    [
+      "C5a-elapsed-clock-omits-suspension-erasure-deadline",
+      "the authenticated receipt is unobserved",
+      (fixture) => ({ ...fixture, observe: async () => ({ ...(await fixture.observe()), receipts: [] }) }),
+    ],
     [
       "classification-after-token-expiry",
       "the client's recorded classification is unavailable",
@@ -201,9 +213,7 @@ describe("held data and independent-recipient deployment probes", () => {
   ];
   for (const [suffix, gap, omitEvidence] of incompleteProbes) {
     it(`${suffix} reports unverified when ${gap}`, async () => {
-      const scenario = [...HELD_DATA_RECONCILIATION_CASES, ...HELD_DATA_RECORD_CASES].find(({ caseId }) =>
-        caseId.endsWith(`/${suffix}`)
-      );
+      const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
       assert.ok(scenario);
       const deployment = createHeldDataDeployment();
       const result = await runCase(

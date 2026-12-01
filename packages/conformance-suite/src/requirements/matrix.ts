@@ -6610,7 +6610,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline",
     ],
     gapNote:
-      "Clock discontinuity fixtures inspect overdue deletion records. Reports that could misstate the completion as timely remain unverified.",
+      "For records still held at interruption, the three clock fixtures check the recorded miss and compare any captured completion report with the receipt-based deadline and observed late disposal. Silence is allowed. Other reporting paths, including later lifecycle recovery, remain unverified.",
   },
   {
     clauseId: "7.18-14",

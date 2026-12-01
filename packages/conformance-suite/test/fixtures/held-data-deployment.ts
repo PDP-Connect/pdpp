@@ -40,6 +40,7 @@ export type HeldDataDefect =
   | "reset-receipt"
   | "ignore-retention-on-erasure"
   | "restore-old-clock"
+  | "report-overdue-erasure-as-on-time"
   | "reset-acquisition"
   | "anonymize-with-owner-hash"
   | "give-processor-new-deadline"
@@ -78,6 +79,7 @@ export type HeldDataDefect =
  * sending a replacement.
  */
 export type HeldDataAlternative =
+  | "omit-erasure-completion-report"
   | "record-replay-delivery-against-original"
   | "delete-processor-copies-on-receipt"
   | "delete-processor-derivative-on-regeneration"
@@ -313,6 +315,7 @@ export function createHeldDataDeployment(
             }
           }
         }
+        const disposedAt = clock;
         for (const { instruction, receipt } of instructions.values()) {
           if (clock < receipt + 30 * DAY || reported.has(instruction.instructionId)) {
             continue;
@@ -320,6 +323,20 @@ export function createHeldDataDeployment(
           const legal = [...intake.entries()].filter(
             ([id, { input }]) => input.grant === instruction.grant && input.legalRetention && !endedObligations.has(id)
           );
+          if (
+            !legal.length &&
+            reportAvailability === "allowed" &&
+            alternative !== "omit-erasure-completion-report" &&
+            disposals.some(
+              ({ id, at, overdue }) => overdue && at === disposedAt && intake.get(id)?.input.grant === instruction.grant
+            )
+          ) {
+            reports.push({
+              instructionId: instruction.instructionId,
+              kind: "completed",
+              at: defect === "report-overdue-erasure-as-on-time" ? receipt + 30 * DAY : disposedAt,
+            });
+          }
           for (const [id, { input }] of legal) {
             const terms = input.legalRetention;
             if (terms) {

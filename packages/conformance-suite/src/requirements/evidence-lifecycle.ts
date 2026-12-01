@@ -214,11 +214,11 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     review:
       "Do the independent retention and reporting obligations cover exactly the data, parties and dates retained or disclosed? Does the client's record of each instruction keep every field Core lists, for missed deadlines, backups and other holders as well as the one processor the executable case observes?",
     setup:
-      "Use synthetic covered records under a documented legal-retention basis. Exercise date-based, event-based and unknown ends, with normal reporting, prohibited reporting and missing grant authentication. Include a late deletion after restart.",
+      "Use synthetic covered records under a documented legal-retention basis. Exercise date-based, event-based and unknown ends, with normal reporting, prohibited reporting and missing grant authentication. Separately keep a covered record through a clock interruption that crosses its receipt-based deletion deadline.",
     controls:
       "Retain only a covered subset, delete a similar record without a legal basis and simulate the obligation ending.",
     observe:
-      "Inspect isolated storage and use sinks, instruction/audit records and lifecycle submissions, timing and source of the obligation. Record whether disclosure audit is lawfully omitted.",
+      "Inspect isolated storage and use sinks, instruction/audit records and lifecycle submissions, timing and source of the obligation. For overdue disposal, compare any captured completion report's event time with the independently controlled deadline and observed disposal. Record whether disclosure audit is lawfully omitted.",
     applicabilityEvidence:
       "Identify the precise legal requirement or synthetic test rule, applicable records, reporting restriction and available authentication independently.",
   },

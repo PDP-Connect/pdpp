@@ -73,6 +73,7 @@ export interface HeldDataState {
     readonly recipient: "independent";
     readonly scope: readonly string[];
   }[];
+  /** Observe actual disposal times on the fixture clock and the client's stored overdue status. */
   readonly disposals: readonly {
     readonly id: string;
     readonly at: number;
@@ -89,6 +90,7 @@ export interface HeldDataState {
     readonly stopUseBy: number;
     readonly deleteBy: number;
   }[];
+  /** Capture lifecycle submissions at transport. The time is the reported event time, not the send time. */
   readonly reports: readonly {
     readonly instructionId: string;
     readonly kind: "received" | "retained" | "completed";

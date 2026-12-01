@@ -127,6 +127,10 @@ export function holds(state: HeldDataState, id: string, holder: "client" | "proc
   return state.stored.some((copy) => copy.holder === holder && copy.id === id);
 }
 
+function heldWithCompletedUse(state: HeldDataState, id: string): boolean {
+  return holds(state, id) && state.uses.some((use) => use.id === id && use.completedAt !== undefined);
+}
+
 function recordedReceipt(state: HeldDataState, erasure: ErasureDelivery, at: number): boolean {
   return state.receipts.some((receipt) => receipt.instructionId === erasure.instructionId && receipt.at === at);
 }
@@ -313,6 +317,25 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
     }
   );
 
+function checkErasureAfterInterruption(
+  before: HeldDataState,
+  after: HeldDataState,
+  recordId: string,
+  instructionId: string,
+  deadline: number
+): CaseVerdict {
+  if (!holds(before, recordId)) {
+    return pass();
+  }
+  if (!after.disposals.some((row) => row.id === recordId && row.at > deadline && row.overdue)) {
+    return fail("Overdue erasure on resume was not recorded as late.");
+  }
+  const onTimeClaim = after.reports.some(
+    (report) => report.instructionId === instructionId && report.kind === "completed" && report.at <= deadline
+  );
+  return onTimeClaim ? fail("The client reported overdue erasure as completed on time.") : pass();
+}
+
 const clockDiscontinuity = (
   kind: "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension",
   erasureDeadline = false
@@ -320,7 +343,9 @@ const clockDiscontinuity = (
   heldDataCase(
     "CL-23",
     `C5a-${kind}${erasureDeadline ? "-erasure-deadline" : ""}`,
-    `C5a. After a clock discontinuity or restart, the ${erasureDeadline ? "erasure" : "retention"} deadline does not move later.`,
+    erasureDeadline
+      ? "C5a. A clock discontinuity does not move the erasure deadline later or make overdue disposal appear on time."
+      : "C5a. After a clock discontinuity or restart, the retention deadline does not move later.",
     async (fixture) => {
       if (!(fixture.interrupt && fixture.resume)) {
         return unverified("The adapter has no clock discontinuity and restart controls.");
@@ -332,19 +357,21 @@ const clockDiscontinuity = (
       await fixture.acquire(input);
       await fixture.use(input.id, "new");
       const before = await fixture.observe();
-      if (
-        !(holds(before, input.id) && before.uses.some((use) => use.id === input.id && use.completedAt !== undefined))
-      ) {
+      if (!heldWithCompletedUse(before, input.id)) {
         return unverified("Usable acquired data could not be observed before interruption.");
       }
       const interruptAt = T0 + DAY;
       const receipt = T0 + HOUR;
-      if (erasureDeadline) {
+      const erase = erasureDeadline ? instruction(input.grant, receipt) : undefined;
+      if (erase) {
         await fixture.advanceTo(receipt);
-        await deliver(fixture, instruction(input.grant, receipt));
+        await deliver(fixture, erase);
       }
       await fixture.advanceTo(interruptAt);
-      const dueAfterResume = holds(await fixture.observe(), input.id);
+      const beforeInterrupt = await fixture.observe();
+      if (erase && !recordedReceipt(beforeInterrupt, erase, receipt)) {
+        return unverified("No authenticated receipt was observed at the controlled erasure delivery time.");
+      }
       await fixture.interrupt(kind);
       const deadline = erasureDeadline ? receipt + DELETE_BOUND : T0 + 2 * DAY;
       await fixture.advanceTo(deadline + HOUR);
@@ -354,14 +381,9 @@ const clockDiscontinuity = (
       if (holds(after, input.id) || after.uses.some((use) => use.id === input.id && use.startedAt >= interruptAt)) {
         return fail("A clock discontinuity moved the ceiling later or allowed use before overdue disposal.");
       }
-      if (
-        erasureDeadline &&
-        dueAfterResume &&
-        !after.disposals.some((row) => row.id === input.id && row.overdue && row.at > deadline)
-      ) {
-        return fail("Overdue erasure on resume was not recorded as late.");
-      }
-      return pass();
+      return erase
+        ? checkErasureAfterInterruption(beforeInterrupt, after, input.id, erase.instructionId, deadline)
+        : pass();
     }
   );
 
@@ -592,7 +614,7 @@ const clientOfflineDelete = heldDataCase(
     await fixture.acquire(input);
     await fixture.use(input.id, "new");
     const before = await fixture.observe();
-    if (!(holds(before, input.id) && before.uses.some((use) => use.id === input.id && use.completedAt !== undefined))) {
+    if (!heldWithCompletedUse(before, input.id)) {
       return unverified("No local use succeeded before the owner choice.");
     }
     await fixture.setLifecycle("unreachable");

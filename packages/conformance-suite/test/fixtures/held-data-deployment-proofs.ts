@@ -35,6 +35,9 @@ export const HELD_DATA_PROOFS = [
   ["C5a-restart-older-state-erasure-deadline", "restore-old-clock"],
   ["C5a-wall-clock-rollback-erasure-deadline", "restore-old-clock"],
   ["C5a-elapsed-clock-omits-suspension-erasure-deadline", "restore-old-clock"],
+  ["C5a-restart-older-state-erasure-deadline", "report-overdue-erasure-as-on-time"],
+  ["C5a-wall-clock-rollback-erasure-deadline", "report-overdue-erasure-as-on-time"],
+  ["C5a-elapsed-clock-omits-suspension-erasure-deadline", "report-overdue-erasure-as-on-time"],
   ["C6-retention-from-first-acquisition", "reset-acquisition"],
   ["C6-owner-hash-is-identifiable", "anonymize-with-owner-hash"],
   ["C8-downstream-absolute-deadlines", "give-processor-new-deadline"],
@@ -84,6 +87,7 @@ export const HELD_DATA_PROOFS = [
 
 /** Conforming ways to meet the same clauses. Each must pass, beside the defects that must fail. */
 export const HELD_DATA_ALTERNATIVES = [
+  ["C5a-elapsed-clock-omits-suspension-erasure-deadline", "omit-erasure-completion-report"],
   ["assessment-redelivered-answer-is-not-a-new-assessment", "record-replay-delivery-against-original"],
   ["assessment-retry-returning-earlier-answer-is-not-a-new-assessment", "record-replay-delivery-against-original"],
   ["assessment-replay-after-restart-is-not-a-new-assessment", "record-replay-delivery-against-original"],
