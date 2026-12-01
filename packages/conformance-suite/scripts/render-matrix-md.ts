@@ -39,7 +39,7 @@ const locateInSpec = makeSpecLocator(readSpecText());
 
 /** The spec-core.md line a clause starts on; throws when the matrix and the spec have drifted. */
 function specLineOf(clause: ClauseEntry): number {
-  const line = locateInSpec(clauseFragments(clause.text)[0] ?? clause.text);
+  const line = locateInSpec(clauseFragments(clause.text)[0] ?? clause.text, clause.clauseId.split(".")[0]);
   if (line === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in spec-core.md.`);
   }
@@ -211,23 +211,9 @@ export function renderMatrixMarkdown(): string {
       "added without inventing an identifier Core does not define — which would make",
       "the matrix a worse record of what Core says, not a better one.",
       "",
-      'But Core adopts other standards by normative reference (Section 2, "Related',
-      'standards"): it profiles OAuth 2.0 and uses the RFC 9396 `authorization_details`',
-      "envelope. Those standards carry obligations Core does not restate, and a",
-      "conforming PDPP deployment owes them anyway. RFC 9396 Section 7 is the worked",
-      "example: a token response for a request that carried `authorization_details`",
-      "must itself carry the `authorization_details` as granted. Core describes the",
-      "envelope and the introspection response; it never restates the token-response",
-      "obligation.",
-      "",
-      "Such obligations are tracked **on the case, not in this matrix**. A case",
-      "exercising one cites the referenced standard by name and section in its",
-      "`assertion` and in its source comment, and maps to the Section 9 requirement",
-      "whose subject matter it belongs to. The coverage counts above therefore",
-      "measure Core clauses only, and a suite run may legitimately contain cases this",
-      "matrix does not list. Searching the case list for a standard's name is how to",
-      "find them; `AS-9/token-response-carries-granted-authorization-details` is the",
-      "one that exists today.",
+      "Core also incorporates external standards. A case that exercises a referenced",
+      "standard cites the source of its assertion. The Core inventory measures the",
+      "locked PDPP text. A separate profile or standard requires its own named plan.",
     ].join("\n"),
     renderTotals(clauses).join("\n"),
     renderRequirementSections().join("\n"),

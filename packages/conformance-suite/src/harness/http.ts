@@ -175,7 +175,9 @@ export async function requestBytes(
  * assert that a well-formed error IS present, and they need to distinguish
  * "absent" from "present but wrong" to report a useful detail.
  */
-export function errorBody(response: PdppResponse): { type?: string; code?: string; message?: string } | undefined {
+export function errorBody(
+  response: PdppResponse
+): { type?: string; code?: string; message?: string; param?: string } | undefined {
   const body = response.json;
   if (typeof body !== "object" || body === null || !("error" in body)) {
     return undefined;
@@ -184,5 +186,5 @@ export function errorBody(response: PdppResponse): { type?: string; code?: strin
   if (typeof error !== "object" || error === null) {
     return undefined;
   }
-  return error as { type?: string; code?: string; message?: string };
+  return error as { type?: string; code?: string; message?: string; param?: string };
 }

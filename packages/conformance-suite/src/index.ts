@@ -23,6 +23,24 @@ export type {
   ClientUnderTest,
 } from "./harness/client-adapter.ts";
 export type {
+  DisclosureRequest,
+  DisclosureCapture,
+  DisclosureSurface,
+  ErasureDelivery,
+  HeldDataDeployment,
+  HeldDataFixture,
+  HeldDataInput,
+  HeldDataState,
+  StoredData,
+} from "./harness/held-data-deployment.ts";
+export type {
+  LifecycleDeployment,
+  LifecycleDisposition,
+  LifecycleFixture,
+  LifecycleGrantFixture,
+  LifecycleOwnerView,
+} from "./harness/lifecycle-deployment.ts";
+export type {
   CaseContext,
   CaseVerdict,
   ConformanceCase,
@@ -33,19 +51,25 @@ export type {
   ClauseCaseEntry,
   ClauseCaseOutcome,
   ClauseResult,
+  ClauseRoleRollUp,
   RequirementEntry,
   RequirementsReport,
 } from "./report/requirements.ts";
 export { buildRequirementsReport, rollUpClauseResult } from "./report/requirements.ts";
 export type {
+  CaseObservation,
   CaseResult,
+  CaseScope,
   ConformanceReport,
+  DeploymentObservation,
   Evidence,
   Outcome,
   RequirementResult,
   RoleCoverage,
+  RoleEvidenceReadiness,
 } from "./report/result.ts";
-export type { ReviewEvidence, ReviewEvidenceFile } from "./report/review-evidence.ts";
+export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
+export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { NormativeLevel, Requirement, Role } from "./requirements/catalog.ts";
 export {
   REQUIREMENTS,

@@ -1,46 +1,164 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { Role } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
 
-/** A file or capture supplied for human review, not an executed test oracle. */
-export type ReviewEvidenceFile = {
-	readonly path: string;
-	readonly description: string;
-};
+export interface ReviewEvidenceFile {
+  readonly path: string;
+  readonly description: string;
+  readonly sha256: string;
+}
 
-/** A small, portable packet for evidence that the black-box suite cannot judge. */
-export type ReviewEvidence = {
-	readonly clauseId: string;
-	readonly claim: string;
-	readonly evidenceFiles: readonly ReviewEvidenceFile[];
-	readonly reviewedBy: string;
-	readonly reviewedOn: string;
-	readonly status: "evidenced" | "pending";
-};
+interface ReviewedTarget {
+  readonly baseUrl: string;
+  readonly id: string;
+  readonly version: string;
+}
 
-export function validateReviewEvidence(packets: readonly ReviewEvidence[]): void {
-	const seen = new Set<string>();
-	for (const packet of packets) {
-		if (seen.has(packet.clauseId)) {
-			throw new Error(`Review evidence contains duplicate clause "${packet.clauseId}".`);
-		}
-		seen.add(packet.clauseId);
+/** A human finding for one clause, role, deployed target revision, and spec snapshot. */
+export interface ReviewEvidence {
+  readonly clauseId: string;
+  readonly role: Role;
+  readonly target: ReviewedTarget;
+  readonly specSha256: string;
+  readonly claim: string;
+  readonly evidenceFiles: readonly ReviewEvidenceFile[];
+  readonly reviewedBy: string;
+  readonly reviewedOn: string;
+  readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
+}
 
-		const clause = clauseById(packet.clauseId);
-		if (!clause || clause.level !== "must" || clause.observable !== "review-only") {
-			throw new Error(
-				`Review evidence clause "${packet.clauseId}" must name a review-only MUST clause.`,
-			);
-		}
-		if (!packet.claim.trim() || !packet.reviewedBy.trim()) {
-			throw new Error(`Review evidence "${packet.clauseId}" requires a claim and reviewer.`);
-		}
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(packet.reviewedOn)) {
-			throw new Error(`Review evidence "${packet.clauseId}" reviewedOn must be YYYY-MM-DD.`);
-		}
-		if (packet.evidenceFiles.length === 0) {
-			throw new Error(`Review evidence "${packet.clauseId}" requires an evidence file description.`);
-		}
-	}
+export interface ReviewEvidenceInput {
+  readonly directory: string;
+  readonly packets: unknown;
+}
+
+export class ReviewEvidenceError extends Error {}
+
+const SHA256 = /^[a-f0-9]{64}$/u;
+const REVIEW_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+const ARTIFACT_PATH = /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/u;
+// Keep untrusted metadata on a single line in JSON and in a terminal.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
+
+function object(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ReviewEvidenceError(`${label} must be an object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.trim() === "" || CONTROL.test(value)) {
+    throw new ReviewEvidenceError(`${label} must be nonempty single-line text.`);
+  }
+  return value;
+}
+
+function readArtifact(root: string, value: unknown, label: string): ReviewEvidenceFile {
+  const file = object(value, "Review evidence artifact");
+  const path = text(file.path, "Artifact path");
+  if (!(ARTIFACT_PATH.test(path) && path.split("/").every((segment) => segment !== "." && segment !== ".."))) {
+    throw new ReviewEvidenceError("Review evidence artifact paths must be relative and stay under the manifest directory.");
+  }
+  const description = text(file.description, "Artifact description");
+  const sha256 = text(file.sha256, "Artifact SHA-256");
+  if (!SHA256.test(sha256)) {
+    throw new ReviewEvidenceError(`${label} requires a lowercase SHA-256 digest.`);
+  }
+
+  // Check the canonical path too, since a symlink can leave the manifest directory.
+  let resolved: string;
+  try {
+    resolved = realpathSync(resolve(root, path));
+    const within = relative(root, resolved);
+    if (!within || within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(resolved).isFile()) {
+      throw new ReviewEvidenceError("Artifact is outside the directory or is not a file.");
+    }
+  } catch {
+    throw new ReviewEvidenceError(`${label} must be a readable regular file under the manifest directory.`);
+  }
+  let digest: string;
+  try {
+    digest = createHash("sha256").update(readFileSync(resolved)).digest("hex");
+  } catch {
+    throw new ReviewEvidenceError(`${label} could not be read.`);
+  }
+  if (digest !== sha256) {
+    throw new ReviewEvidenceError(`${label} has a different SHA-256 digest.`);
+  }
+  return { path, description, sha256 };
+}
+
+/** Verify scope and artifact contents before including the packet metadata in either report. */
+export function validateReviewEvidence(
+  input: ReviewEvidenceInput,
+  target: ReviewedTarget & { readonly roles: readonly Role[] },
+  specSha256: string
+): readonly ReviewEvidence[] {
+  if (!Array.isArray(input.packets)) {
+    throw new ReviewEvidenceError("Review evidence manifest must be an array of packets.");
+  }
+
+  const directory = realpathSync(input.directory);
+  const seen = new Set<string>();
+  return input.packets.map((value) => {
+    const packet = object(value, "Review evidence packet");
+    const clauseId = text(packet.clauseId, "Review clause ID");
+    const clause = clauseById(clauseId);
+    if (!clause || clause.level !== "must") {
+      throw new ReviewEvidenceError("Review evidence must name a known MUST clause.");
+    }
+    const role = target.roles.find((claimed) => claimed === packet.role && clause.role.includes(claimed));
+    if (!role) {
+      throw new ReviewEvidenceError(`Review evidence clause "${clauseId}" must name a claimed role the clause binds.`);
+    }
+    const key = `${clauseId}/${role}`;
+    if (seen.has(key)) {
+      throw new ReviewEvidenceError(`Review evidence contains duplicate scope "${key}".`);
+    }
+    seen.add(key);
+
+    const reviewedTarget = object(packet.target, "Reviewed target");
+    if (
+      reviewedTarget.id !== target.id ||
+      reviewedTarget.version !== target.version ||
+      reviewedTarget.baseUrl !== target.baseUrl ||
+      packet.specSha256 !== specSha256
+    ) {
+      throw new ReviewEvidenceError(`Review evidence "${key}" does not match the target or spec for this run.`);
+    }
+
+    const { outcome, evidenceFiles } = packet;
+    if (!(outcome === "pass" || outcome === "fail" || outcome === "pending" || outcome === "not-applicable")) {
+      throw new ReviewEvidenceError(`Review evidence "${key}" requires an explicit outcome.`);
+    }
+    if (outcome === "not-applicable" && clause.applicability === "always") {
+      throw new ReviewEvidenceError(`Review evidence "${key}" cannot waive an unconditional MUST.`);
+    }
+    const reviewedOn = text(packet.reviewedOn, "Review date");
+    const date = new Date(reviewedOn);
+    if (!REVIEW_DATE.test(reviewedOn) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== reviewedOn) {
+      throw new ReviewEvidenceError(`Review evidence "${key}" requires a valid YYYY-MM-DD date.`);
+    }
+    if (!Array.isArray(evidenceFiles) || (evidenceFiles.length === 0 && outcome !== "pending")) {
+      throw new ReviewEvidenceError(`Review evidence "${key}" requires an artifact for a completed finding.`);
+    }
+
+    return {
+      clauseId,
+      role,
+      target: { id: target.id, version: target.version, baseUrl: target.baseUrl },
+      specSha256,
+      claim: text(packet.claim, "Review claim"),
+      reviewedBy: text(packet.reviewedBy, "Reviewer"),
+      reviewedOn,
+      outcome,
+      evidenceFiles: evidenceFiles.map((file, index) => readArtifact(directory, file, `Review evidence ${key}, artifact ${index + 1}`)),
+    };
+  });
 }

@@ -1,108 +1,77 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-//
-// Compare one run against the committed expectations for that target: every
-// case's outcome (report.json) and every MUST clause's rolled-up result
-// (requirements.json).
-//
-// Why exact equality rather than "no failures": the reference implementation
-// has known failures (each one a tracked defect), and many of its cases skip.
-// "Exit 1 means red" cannot tell a new regression from a known defect, and
-// "no new failures" would let a pass silently decay into a skip. Requiring the
-// whole map to match makes every change visible in review: a fix turns `fail`
-// into `pass` and the PR updates the expectation in the same diff; a regression
-// turns `pass` into anything else and the job goes red. Cases are compared as
-// well as clauses because some regression cases test statements the spec makes
-// without an RFC 2119 keyword, which no clause carries.
-//
-// Usage:
-//   tsx scripts/check-expectations.ts <run-dir> <expected.json>
-//   tsx scripts/check-expectations.ts <run-dir> <expected.json> --update
-// where <run-dir> holds the report.json and requirements.json of one run.
 
+// Compare the entire pinned result, including evidence gaps. Only matching,
+// reviewed fields may be published. The full local reports contain diagnostics.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RequirementsReport } from "../src/report/requirements.ts";
+import type { CaseResult, ConformanceReport } from "../src/report/result.ts";
 
-interface RequirementsReport {
-  readonly header: { readonly specSha256: string; readonly targetId: string };
-  readonly must: readonly { readonly clauseId: string; readonly result: string }[];
+const [runDir, expectedPath, option] = process.argv.slice(2);
+if (!(runDir && expectedPath) || (option && option !== "--update")) {
+  throw new Error("usage: check-expectations.ts <run-dir> <expected.json> [--update]");
 }
 
-interface ConformanceReport {
-  readonly requirements: readonly {
-    readonly cases: readonly { readonly caseId: string; readonly outcome: string }[];
-  }[];
+const requirements: RequirementsReport = JSON.parse(readFileSync(join(runDir, "requirements.json"), "utf8"));
+const report: ConformanceReport = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8"));
+const { header } = requirements;
+if (
+  report.target.id !== header.targetId ||
+  report.target.version !== header.targetVersion ||
+  report.suite.version !== header.suiteVersion ||
+  report.spec.sha256 !== header.specSha256 ||
+  !header.targetRoles.length ||
+  JSON.stringify(report.target.roles) !== JSON.stringify(header.targetRoles)
+) {
+  throw new Error("The report and clause results identify different runs or empty role coverage.");
 }
 
-interface Expectations {
-  readonly cases: Record<string, string>;
-  readonly comment: string;
-  readonly must: Record<string, string>;
-  readonly specSha256?: string;
-  readonly target: string;
+function results(entries: readonly (readonly [string, string])[]): Record<string, string> {
+  const values = Object.fromEntries(entries.toSorted(([a], [b]) => a.localeCompare(b, "en")));
+  if (Object.keys(values).length !== entries.length) {
+    throw new Error("A case or clause occurs twice in the same scope.");
+  }
+  return values;
 }
-
-const byKey = ([a]: [string, string], [b]: [string, string]): number => a.localeCompare(b, "en");
-const sortedRecord = (entries: [string, string][]): Record<string, string> => Object.fromEntries(entries.sort(byKey));
-
-const [runDir, expectedPath, flag] = process.argv.slice(2);
-if (!(runDir && expectedPath) || (flag !== undefined && flag !== "--update")) {
-  console.error("usage: check-expectations.ts <run-dir> <expected.json> [--update]");
-  process.exit(2);
-}
-
-const requirements = JSON.parse(readFileSync(join(runDir, "requirements.json"), "utf8")) as RequirementsReport;
-const report = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8")) as ConformanceReport;
-const actual: Omit<Expectations, "comment" | "specSha256" | "target"> = {
-  cases: sortedRecord(
-    report.requirements.flatMap((requirement) => requirement.cases.map((c): [string, string] => [c.caseId, c.outcome]))
-  ),
-  must: sortedRecord(requirements.must.map((clause): [string, string] => [clause.clauseId, clause.result])),
+const byCase = (c: CaseResult): [string, string] => [c.caseId, c.outcome];
+const clauses = [...requirements.must, ...requirements.should];
+const actual = {
+  identity: {
+    target: header.targetId,
+    targetVersion: header.targetVersion,
+    roles: header.targetRoles.toSorted().join(","),
+    specSha256: header.specSha256,
+    suiteVersion: header.suiteVersion,
+    reportVersion: header.reportVersion,
+  },
+  cases: results([...report.requirements.flatMap((row) => row.cases), ...report.clauseCases].map(byCase)),
+  must: results(requirements.must.map((row) => [row.clauseId, row.result])),
+  should: results(requirements.should.map((row) => [row.clauseId, row.result])),
+  byRole: results(clauses.flatMap((row) => row.applicableByRole.map((r) => [r.role + "/" + row.clauseId, r.result] as const))),
 };
-
-if (flag === "--update") {
-  const expectations: Expectations = {
-    comment:
-      "Case outcomes and MUST clause results expected from this target at its pinned commit. Regenerate with scripts/check-expectations.ts --update and review the diff: every changed line is a behaviour change.",
-    target: requirements.header.targetId,
-    specSha256: requirements.header.specSha256,
-    ...actual,
-  };
-  writeFileSync(expectedPath, `${JSON.stringify(expectations, null, 2)}\n`);
-  console.log(
-    `wrote ${Object.keys(actual.cases).length} case and ${Object.keys(actual.must).length} clause expectations to ${expectedPath}`
-  );
-  process.exit(0);
+if (!(Object.keys(actual.cases).length && Object.keys(actual.must).length && Object.keys(actual.byRole).length)) {
+  throw new Error("The reference run produced empty case, MUST or role results.");
 }
-
-const expected = JSON.parse(readFileSync(expectedPath, "utf8")) as Expectations;
-const differences: string[] = [];
-// Identity before outcomes: a report for another target or another spec text
-// can have identical outcome maps and still say nothing about this target.
-if (expected.target !== requirements.header.targetId) {
-  differences.push(`target: expected ${expected.target}, got ${requirements.header.targetId}`);
-}
-if (expected.specSha256 !== requirements.header.specSha256) {
-  differences.push(`specSha256: expected ${expected.specSha256 ?? "(absent)"}, got ${requirements.header.specSha256}`);
-}
-for (const kind of ["cases", "must"] as const) {
-  const want = expected[kind];
-  const got = actual[kind];
-  for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
-    if (want[id] !== got[id]) {
-      differences.push(`${kind} ${id}: expected ${want[id] ?? "(absent)"}, got ${got[id] ?? "(absent)"}`);
+const json = JSON.stringify(actual, null, 2) + "\n";
+if (option === "--update") {
+  writeFileSync(expectedPath, json);
+} else {
+  const expected: typeof actual = JSON.parse(readFileSync(expectedPath, "utf8"));
+  let differences = 0;
+  for (const key of Object.keys(actual) as (keyof typeof actual)[]) {
+    const want: Record<string, string> = expected[key] ?? {};
+    const got: Record<string, string> = actual[key];
+    for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
+      if (want[id] !== got[id]) {
+        console.error(`${key} ${id}: expected ${want[id] ?? "(absent)"}, got ${got[id] ?? "(absent)"}`);
+        differences++;
+      }
     }
   }
-}
-
-if (differences.length > 0) {
-  console.error(`${differences.length} result(s) differ from ${expectedPath}:`);
-  for (const line of differences.sort((a, b) => a.localeCompare(b, "en"))) {
-    console.error(`  ${line}`);
+  if (differences) {
+    throw new Error(`${differences} differences from the pinned results. Review each change before updating.`);
   }
-  console.error("If the change is intended, rerun with --update and commit the new expectations.");
-  process.exit(1);
+  writeFileSync(join(runDir, "results.json"), json);
+  console.log(`Matched ${Object.keys(actual.cases).length} case outcomes and ${clauses.length} clause results.`);
 }
-console.log(
-  `all ${Object.keys(actual.cases).length} case and ${Object.keys(actual.must).length} clause results match ${expectedPath}`
-);

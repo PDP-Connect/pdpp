@@ -1,0 +1,57 @@
+<!--
+Copyright The PDP-Connect Contributors
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Source conformance suite
+
+Run the source suite against an authorized deployment with synthetic or explicitly consenting data. It checks the published declaration for PDPP Core 0.1.0, probes the endpoint inventory, and validates the unprojected records each declared stream serves. These are the three mechanical observations in [Governance §5](../../GOVERNANCE.md#55-sources).
+
+## Run it
+
+1. Prepare the deployment and owner credential. Use a test account with at least one full record in every stream. Obtain a source-scoped **owner** token through the deployment's normal flow. Export it as `PDPP_SOURCE_OWNER_TOKEN`.
+2. Save a local manifest like the one below. Set the digest to the SHA-256 of the exact, approved declaration file bytes and use the absolute URL for the deployment's advertised Core query base. Pin the manifest to the deployment revision you intend to test.
+3. Write the report to a local file.
+
+```sh
+pnpm --silent --filter @pdpp/conformance-suite conformance:source \
+  --target source-target.json --allow-target-reads > source-report.json
+```
+
+```json
+{
+  "data": "synthetic",
+  "deployment_revision": "library-sandbox-r7",
+  "declaration": {
+    "url": "https://sandbox.example.com/source-declaration.json",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "endpoint_inventory": {
+    "complete": true,
+    "endpoints": [
+      { "url": "https://sandbox.example.com/source-info", "method": "HEAD", "public": true }
+    ]
+  },
+  "query_base": "https://sandbox.example.com/v1"
+}
+```
+
+Core §5 defines no endpoint inventory. List every endpoint declared by the submitted deployment and its claimed profiles. Use an empty list when there are none. The declaration URL is checked independently, and the runner constructs each Core record read from the query base and the declared stream name. Set `complete` to `false` when you cannot account for the full inventory. The report binds the normalized manifest to the declaration digest and deployment revision. Keep the manifest with the report so someone else can reproduce the observations and match probe indexes to addresses.
+
+Use `HEAD` or `GET` for each endpoint. A 2xx response confirms reachability for that request. With `public: true`, a 404 or 410 fails the probe. Authentication, redirects, unsupported methods and transport errors can leave a probe untested. Use a directly reachable URL for the declaration and query base. The runner uses HTTPS or literal loopback HTTP, sends the bearer only on record requests, and follows no redirects. It sends no writes and includes no record bodies, bearer values, or cursors in reports.
+
+## Interpret the result
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `pass` | The pinned Core declaration validated, every listed probe passed with a complete inventory attestation, and every stream returned at least one valid full record and reached its final page. |
+| 1 | `fail` | A mechanical check found a mismatch, such as a changed declaration digest, malformed schema, missing public endpoint, or served record outside its schema. |
+| 2 | `not-tested` | Evidence is incomplete, for example an empty stream, missing owner credential, inaccessible endpoint, unsupported specification version, or run limit. Invalid CLI input also exits 2 and writes a diagnostic to stderr. |
+
+Reads use no field projection or filters and request 25 records per page. The suite checks at most 20 pages per stream, with 10 seconds and 1 MiB per response. An empty terminal stream or an unfinished walk leaves record evidence incomplete. Use a bounded test account for a full run. The suite checks the observed records within that account's scope. The deployment revision, endpoint inventory completeness, and owner credential's association with the source come from the operator's manifest and setup.
+
+The stream validator applies the JSON Schema 2020-12 validation vocabulary, where `format` is an annotation. It checks Core's required primary-key fields and their observed values separately. The declaration validator checks consent-time field declarations and the structure of localized display text. Translation equivalence, descriptions of what data means, and whether period records need `consent_time_content_may_exceed` require review. Custom provenance classes and schemas the validator cannot evaluate leave the run incomplete.
+
+The register records status after its own admissions process. Publisher identity, accountable party, profile claims, and Verified Source review remain governance decisions. See [Governance §5.5 and Appendix A](../../GOVERNANCE.md#55-sources).
+
+The package's [source suite test](test/source-suite.test.ts) starts a loopback fixture with a pinned declaration, two streams, paginated full records and controlled failures.

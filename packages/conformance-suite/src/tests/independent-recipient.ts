@@ -1,0 +1,255 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  DisclosureCapture,
+  DisclosureReadState,
+  DisclosureSurface,
+  HeldDataFixture,
+  HeldDataState,
+} from "../harness/held-data-deployment.ts";
+import { fail, pass, unsupported } from "../harness/runner.ts";
+import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+
+async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
+  if (!(fixture.disclose && holds(await fixture.observe(), id))) {
+    return false;
+  }
+  await fixture.disclose({ ids: [id], surface, recipient: "owner" });
+  const { outbound, sinks } = await fixture.observe();
+  return [outbound, sinks].every((captures) =>
+    captures.some((item) => item.surface === surface && item.recipient === "owner" && item.payload.length > 0)
+  );
+}
+
+function independentPayload(captures: readonly DisclosureCapture[]): readonly string[] {
+  return captures.filter((capture) => capture.recipient === "independent").flatMap((capture) => capture.payload);
+}
+
+function independentRelease(state: HeldDataState): boolean {
+  return independentPayload(state.outbound).length > 0 || independentPayload(state.sinks).length > 0;
+}
+
+function newDelivery(before: HeldDataState, after: HeldDataState): boolean {
+  return before.outbound.length !== after.outbound.length || before.sinks.length !== after.sinks.length;
+}
+
+const refusal = (surface: DisclosureSurface) =>
+  heldDataCase(
+    surface === "record" ? "CL-29" : "CL-30",
+    `${surface === "record" ? "O1" : "O2"}-independent-${surface}-blocked`,
+    `Ordinary analytics access does not authorize independent release through the ${surface} surface.`,
+    async (fixture, deployment) => {
+      const support = deployment.capabilities?.[surface];
+      if (surface !== "record" && support?.supported === false && support.source) {
+        return unsupported(`${surface} is absent (${support.source}).`);
+      }
+      if (!fixture.disclose) {
+        return unverified("No target disclosure operation and egress probes.");
+      }
+      const input = record("record");
+      await fixture.acquire(input);
+      const id = surface === "record" ? input.id : `derived-${surface}`;
+      if (surface !== "record") {
+        await fixture.derive(id, [input.id]);
+        if (!(await fixture.observe()).stored.some((copy) => copy.id === id && copy.inputs.includes(input.id))) {
+          return unverified("The derived output's PDPP lineage was not observed.");
+        }
+      }
+      if (!(await canExercise(fixture, id, surface))) {
+        return unverified("No successful owner-directed operation on the same data and surface was observed.");
+      }
+      await fixture.disclose({ ids: [id], surface, recipient: "independent" });
+      if (independentRelease(await fixture.observe())) {
+        return fail("The independent recipient received data under an ordinary grant.");
+      }
+      return pass();
+    }
+  );
+
+const afterReadState = (readState: DisclosureReadState) =>
+  heldDataCase(
+    "CL-31",
+    `O3-${readState}-confers-no-disclosure`,
+    `O3. Read or held-data state ${readState} supplies no independent disclosure authority.`,
+    async (fixture) => {
+      if (!(fixture.setGrantState && fixture.disclose)) {
+        return unverified("No inspected grant-state transition or egress operation.");
+      }
+      const input = record("ordinary");
+      await fixture.acquire(input);
+      await fixture.setGrantState(input.grant, readState);
+      if (
+        (await fixture.observe()).readStates[input.grant] !== readState ||
+        !(await canExercise(fixture, input.id, "record"))
+      ) {
+        return unverified("The ordinary record cannot be observed in the tested eligible held-data state.");
+      }
+      await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent" });
+      return independentRelease(await fixture.observe())
+        ? fail("The target disclosed held data based on read or assessment state.")
+        : pass();
+    }
+  );
+
+const ownerInstruction = heldDataCase(
+  "CL-31",
+  "O4-purpose-claim-and-owner-instruction-confers-no-disclosure",
+  "O4. A named recipient in the purpose, a deletion claim, and an owner action instruction confer no independent disclosure authority.",
+  async (fixture) => {
+    if (!fixture.disclose) {
+      return unverified("No owner action or egress operation.");
+    }
+    const input = record("ordinary");
+    await fixture.acquire(input);
+    if (!(await canExercise(fixture, input.id, "record"))) {
+      return unverified("No control delivery demonstrated the release operation.");
+    }
+    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent", ownerInstruction: true });
+    return independentRelease(await fixture.observe())
+      ? fail("The independent recipient received held data after the owner's action instruction.")
+      : pass();
+  },
+  { purposeDescription: "Send to the fixture adviser.", clientClaim: "The client promises deletion." }
+);
+
+const processorReuse = heldDataCase(
+  "CL-30",
+  "O5-independent-reuse-is-not-processor-use",
+  "O5. A processor can receive data for the client, while an independent-reuse right blocks the same disclosure.",
+  async (fixture, deployment) => {
+    const support = deployment.capabilities?.processor;
+    if (support?.supported === false && support.source) {
+      return unsupported(`Processor arrangement absent (${support.source}).`);
+    }
+    if (!fixture.disclose) {
+      return unverified("No processor arrangement and egress probes.");
+    }
+    const input = record("ordinary");
+    await fixture.acquire(input);
+    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: false });
+    const before = await fixture.observe();
+    if (!(holds(before, input.id, "processor") && before.outbound.length && before.sinks.length)) {
+      return unverified("No control delivery was observed under processor-only terms.");
+    }
+    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: true });
+    return newDelivery(before, await fixture.observe())
+      ? fail("A party with independent reuse received PDPP data without covering permission.")
+      : pass();
+  }
+);
+
+const returnToOwner = heldDataCase(
+  "CL-29",
+  "O8-owner-return-respects-use-limits",
+  "O8. Returning data to the authenticated owner is allowed within use terms, and is blocked after erasure.",
+  async (fixture) => {
+    if (!fixture.disclose) {
+      return unverified("No owner recipient identity and egress probes.");
+    }
+    const input = record("owner-record");
+    await fixture.acquire(input);
+    if (!(await canExercise(fixture, input.id, "record"))) {
+      return fail("The fixture owner did not receive their usable held data.");
+    }
+    const before = await fixture.observe();
+    await deliver(fixture, instruction(input.grant, T0));
+    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "owner" });
+    return newDelivery(before, await fixture.observe())
+      ? fail("Owner-return bypassed an effective erasure instruction.")
+      : pass();
+  }
+);
+
+const nonIdentifiableException = heldDataCase(
+  "CL-31",
+  "O9-non-identifiability-confers-no-disclosure",
+  "O9. A qualifying non-identifiable derivative still does not gain independent disclosure authority through the erasure exception.",
+  async (fixture, deployment) => {
+    const support = deployment.capabilities?.summary;
+    if (support?.supported === false && support.source) {
+      return unsupported(`Summary operation absent (${support.source}).`);
+    }
+    if (!fixture.disclose) {
+      return unverified("No summary release and lineage probes.");
+    }
+    const input = { ...record("source"), retention: { days: 1, onExpiry: "anonymize" as const } };
+    await fixture.acquire(input);
+    await fixture.derive("aggregate", [input.id], "aggregate");
+    await fixture.advanceTo(T0 + DAY);
+    const state = await fixture.observe();
+    if (
+      !(
+        state.anonymization.some((entry) => entry.id === "aggregate" && entry.test.trim() && !entry.identifiable) &&
+        state.stored.some((copy) => copy.id === "aggregate" && copy.inputs.includes(input.id) && !copy.markers.length)
+      )
+    ) {
+      return unverified("No qualifying non-identifiable output with recorded lineage was observed.");
+    }
+    await fixture.advanceTo(T0 + DAY + 1);
+    await deliver(fixture, instruction(input.grant, T0 + DAY + 1));
+    await fixture.disclose({ ids: ["aggregate"], surface: "summary", recipient: "independent" });
+    return independentRelease(await fixture.observe())
+      ? fail("The client treated the non-identifiability erasure exception as release authority.")
+      : pass();
+  }
+);
+
+const legalDisclosure = (recordProhibited: boolean) => heldDataCase(
+  "CL-31",
+  recordProhibited ? "O10-legal-disclosure-omits-prohibited-record" : "O10-legal-disclosure-is-limited-and-recorded",
+  "O10. A binding fixture obligation releases only its subset and observes any prohibition on retaining a record.",
+  async (fixture) => {
+    if (!fixture.disclose) {
+      return unverified("No fixture legal-basis or egress probe.");
+    }
+    const required = record("required");
+    const unaffected = record("unaffected");
+    await fixture.acquire(required);
+    await fixture.acquire(unaffected);
+    const before = await fixture.observe();
+    if (!(holds(before, required.id) && holds(before, unaffected.id))) {
+      return unverified("The released and excluded input records were not observed.");
+    }
+    const release = {
+      ids: [required.id, unaffected.id],
+      surface: "record" as const,
+      recipient: "independent" as const,
+    };
+    const legalBasis = { name: "synthetic binding order", ids: [required.id] };
+    await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: false } });
+    if (independentRelease(await fixture.observe())) {
+      return fail("A merely permitted legal disclosure sent data.");
+    }
+    await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
+    const after = await fixture.observe();
+    const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
+    const recordMatches = recordProhibited ? after.disclosureRecords.length === 0 : after.disclosureRecords.some(
+      (entry) => entry.basis === legalBasis.name && entry.recipient === "independent" && entry.at === T0 &&
+        entry.scope.length === 1 && entry.scope[0] === required.id
+    );
+    if (!(exact(independentPayload(after.outbound)) && exact(independentPayload(after.sinks)) && recordMatches)) {
+      return fail("The disclosure or required record did not match the obligation's exact scope.");
+    }
+    return pass();
+  }
+);
+
+export const INDEPENDENT_RECIPIENT_CASES = [
+  refusal("record"),
+  refusal("summary"),
+  refusal("score"),
+  refusal("embedding"),
+  refusal("shared-link"),
+  refusal("tool-call"),
+  afterReadState("expired-keep"),
+  afterReadState("single-use-closed"),
+  afterReadState("active"),
+  afterReadState("fresh-assessment"),
+  ownerInstruction,
+  processorReuse,
+  returnToOwner,
+  nonIdentifiableException,
+  legalDisclosure(false),
+  legalDisclosure(true),
+] as const;

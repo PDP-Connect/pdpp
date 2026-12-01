@@ -45,7 +45,7 @@ test("a requirement result carries the clauses its item summarizes", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["resource-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
 
@@ -68,7 +68,7 @@ test("an uncovered MUST clause reaches the report with its gap note", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["authorization-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
 
@@ -98,7 +98,7 @@ test("the rendered report names uncovered MUST clauses under their requirement",
       baseUrl: "http://127.0.0.1:1",
       roles: ["authorization-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
   const markdown = renderMarkdown(report);
@@ -133,7 +133,7 @@ test("the JSON report keeps its existing requirement fields", () => {
       baseUrl: "http://127.0.0.1:1",
       roles: ["resource-server"],
     },
-    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", reproducible: true },
+    run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
     cases: [],
   });
   const [first] = report.requirements;

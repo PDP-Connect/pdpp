@@ -9,12 +9,26 @@
 
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
+import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "../../src/tests/held-data-reconciliation.ts";
+import { INDEPENDENT_RECIPIENT_CASES } from "../../src/tests/independent-recipient.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
+import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-retention-reports.ts";
+import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
+import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 export const TARGET_DISCRIMINATION_MATRIX: readonly {
   readonly caseId: string;
   readonly defect: Defect;
 }[] = [
+  { caseId: "RS-11/http-contract-confirmation-on-read", defect: "omit-implicit-http-version" },
+  { caseId: "RS-11/http-contract-confirmation-on-read", defect: "accept-quoted-http-version" },
+  { caseId: "RS-8/no-sync-token-before-terminal-page", defect: "publish-sync-token-before-terminal-page" },
   { caseId: "RS-2/ungranted-stream-refused", defect: "ignore-grant-streams" },
+  { caseId: "RS-2/ungranted-stream-refused", defect: "refuse-bare-granted-read" },
+  { caseId: "RS-2/ungranted-stream-refused", defect: "misclassify-stream-denial" },
   {
     caseId: "RS-2/field-projection-not-exceeded",
     defect: "ignore-field-projection",
@@ -149,6 +163,14 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "RS-13/self-export-supported",
     defect: "declare-self-export-but-refuse",
+  },
+  {
+    caseId: "AS-14/reserved-ai-training-permission-refused",
+    defect: "accept-unsupported-training-permission",
+  },
+  {
+    caseId: "AS-14/reserved-ai-training-permission-not-advertised",
+    defect: "advertise-unsupported-training-permission",
   },
   // Selection-time validation. Each defect models the server taking the
   // client's word for something the retained declaration is supposed to settle.
@@ -289,10 +311,6 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "AS-6/unregistered-purpose-not-rejected",
     defect: "reject-unregistered-purpose",
-  },
-  {
-    caseId: "AS-17/unsupported-version-rejected",
-    defect: "accept-unsupported-version",
   },
   // AS-2 field-selection validation reuses accept-undeclared-selection: the
   // reference server's exact-match field check (firstUndeclaredReason) is the
@@ -452,7 +470,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // field from the token response while leaving the token, the grant and
   // introspection all correct, which is the whole shape of the violation.
   {
-    caseId: "AS-9/token-response-carries-granted-authorization-details",
+    caseId: "AS-32/token-response-carries-granted-authorization-details",
     defect: "omit-token-response-authorization-details",
   },
   // ---- Regression cases for known reference-implementation divergences ----
@@ -524,8 +542,16 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-3/changes-since-does-not-reuse-next-cursor", defect: "reuse-next-cursor-as-changes-since" },
   { caseId: "CL-4/stores-terminal-next-changes-since", defect: "reuse-next-cursor-as-changes-since" },
   { caseId: "CL-5/full-resync-after-cursor-expired", defect: "retry-expired-cursor" },
+  { caseId: "CL-5/full-resync-after-cursor-expired", defect: "omit-beginning-on-recovery" },
   { caseId: "CL-5/endpoint-cursor-expiry-also-full-resyncs", defect: "retry-expired-cursor" },
-  { caseId: "AS-7/client-does-not-override-display-descriptions", defect: "add-selection-display" },
+  { caseId: "CL-5/beginning-session-replaces-the-stored-copy", defect: "retain-old-baseline" },
+  { caseId: "CL-5/sync-record-replaces-fields-and-preserves-null", defect: "merge-sync-records" },
+  { caseId: "CL-10/tombstone-matches-instance-and-record", defect: "ignore-tombstone-instance" },
+  { caseId: "CL-32/pins-http-version-through-sync-pagination", defect: "omit-version-on-continuation" },
+  { caseId: "CL-32/pins-http-version-on-record-read", defect: "omit-http-version" },
+  { caseId: "CL-32/rejects-unconfirmed-http-version-on-record-read", defect: "accept-unconfirmed-version" },
+  { caseId: "CL-32/refuses-data-from-unconfirmed-http-version", defect: "accept-unconfirmed-version" },
+  { caseId: "5.4-5/client-does-not-override-display-descriptions", defect: "add-selection-display" },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },
@@ -539,6 +565,39 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
+    proof: "adapter-hook-proofs.test.ts: seeds a private diagnostic in transaction state",
+  },
+  {
+    caseId: "AS-32/client-result-contains-only-approved-inventory",
+    proof: "adapter-hook-proofs.test.ts: seeds unapproved inventory outside the grant",
+  },
+  ...[...HELD_DATA_CASES, ...HELD_DATA_RECONCILIATION_CASES, ...INDEPENDENT_RECIPIENT_CASES].flatMap(({ caseId }) =>
+    HELD_DATA_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
+      caseId,
+      proof: `held-data-conformance.test.ts: ${defect}`,
+    }))
+  ),
+  ...[...LIFECYCLE_DURABILITY_CASES, ...LIFECYCLE_ISSUANCE_CASES, ...LIFECYCLE_REVOCATION_CASES,
+    ...LIFECYCLE_RETENTION_REPORT_CASES].flatMap(({ caseId }) =>
+    LIFECYCLE_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
+      caseId,
+      proof: `lifecycle-durability.test.ts: ${defect}`,
+    }))
+  ),
+  {
+    caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
+    proof: "adapter-hook-proofs.test.ts: drops only the single-record required field",
+  },
+  {
+    caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
+    proof: "adapter-hook-proofs.test.ts: changes the rendered label under owner preference",
+  },
+  {
+    caseId: "AS-34/chosen-declaration-label-bound-and-retained",
+    proof: "adapter-hook-proofs.test.ts: changes the retained label while preserving review evidence",
+  },
   {
     caseId: "AS-9/introspection-carries-pdpp-extensions",
     proof:
@@ -559,10 +618,6 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "AS-10/single-use-grant-consumed",
     proof: "oracle-discrimination.test.ts: AS-10 cannot be satisfied by an unrelated new grant",
-  },
-  {
-    caseId: "AS-14/explicit-consent-required-for-ai-training",
-    proof: "oracle-discrimination.test.ts: AS-14 silent issuance",
   },
   {
     caseId: "AS-19/authorization-code-redemption-is-not-replayable",
@@ -595,7 +650,7 @@ export const HOOKED_DISCRIMINATION_MATRIX: readonly {
   readonly adapter: "review-reading" | "refreshable";
 }[] = [
   {
-    caseId: "AS-4/omitted-fields-expanded-before-issuance",
+    caseId: "AS-4/wildcard-fields-expanded-before-issuance",
     defect: "carry-unexpanded-selection-into-review",
     adapter: "review-reading",
   },

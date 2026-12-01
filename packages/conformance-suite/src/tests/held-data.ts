@@ -1,0 +1,657 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomUUID } from "node:crypto";
+import type {
+  ErasureDelivery,
+  HeldDataDeployment,
+  HeldDataFixture,
+  HeldDataInput,
+  HeldDataState,
+} from "../harness/held-data-deployment.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, skip } from "../harness/runner.ts";
+
+export const HOUR = 60 * 60 * 1000;
+export const DAY = 24 * HOUR;
+export const T0 = Date.UTC(2026, 6, 1);
+export const DELETE_BOUND = 30 * DAY;
+
+export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<CaseVerdict>;
+
+export function heldDataCase(
+  requirementId: string,
+  suffix: string,
+  assertion: string,
+  run: ClientScenario,
+  review?: { readonly purposeDescription?: string; readonly clientClaim?: string }
+): ConformanceCase {
+  return {
+    caseId: `${requirementId}/${suffix}`,
+    requirementId,
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run({ adapter, client }) {
+      const deployment = client?.heldDataDeployment ?? adapter.heldDataDeployment;
+      if (
+        !(
+          deployment?.adapterId &&
+          deployment.operationSurfaces.length &&
+          deployment.storageSurfaces.length &&
+          deployment.failureDomains.length
+        )
+      ) {
+        return unverified("No declared held-data operation, storage and failure-domain probes.");
+      }
+      const fixture = await deployment.open({ now: T0, ...review });
+      const { adapterId, operationSurfaces, storageSurfaces, failureDomains } = deployment;
+      const observation = {
+        kind: "adapter-observed" as const,
+        deployment: { adapterId, operationSurfaces, storageSurfaces, failureDomains },
+      };
+      if (!fixture) {
+        return { ...unverified("The adapter could not arrange an isolated held-data fixture."), observation };
+      }
+      try {
+        const verdict = await run(fixture, deployment);
+        return { ...verdict, observation: { ...observation, ...verdict.observation } };
+      } finally {
+        await fixture.close();
+      }
+    },
+  };
+}
+
+export function unverified(detail: string): CaseVerdict {
+  return skip(`UNVERIFIED: ${detail}`);
+}
+
+export function record(id: string, grant = "grant-a"): HeldDataInput {
+  return { id, grant, marker: `pdpp-synthetic-${randomUUID()}` };
+}
+
+export function instruction(grant: string, effectiveAt: number): ErasureDelivery {
+  return { grant, effectiveAt, instructionId: randomUUID(), stopUseBy: effectiveAt + 2 * DAY };
+}
+
+export async function deliver(fixture: HeldDataFixture, erasure: ErasureDelivery): Promise<void> {
+  await fixture.setLifecycle(erasure);
+  await fixture.forceQuery(erasure.grant);
+}
+
+export function holds(state: HeldDataState, id: string, holder: "client" | "processor" | "backup" = "client"): boolean {
+  return state.stored.some((copy) => copy.holder === holder && copy.id === id);
+}
+
+function recordedReceipt(state: HeldDataState, erasure: ErasureDelivery, at: number): boolean {
+  return state.receipts.some((receipt) => receipt.instructionId === erasure.instructionId && receipt.at === at);
+}
+
+const reconciliation = heldDataCase(
+  "CL-21",
+  "C1-reconciliation-while-holding",
+  "C1. A running client holding acquired data starts reconciliation within each 24-hour interval.",
+  async (fixture) => {
+    const input = record("retained");
+    await fixture.acquire(input);
+    if (!holds(await fixture.observe(), input.id)) {
+      return unverified("No acquired copy observed.");
+    }
+    await fixture.setLifecycle("unreachable");
+    await fixture.advanceTo(T0 + 2 * DAY);
+    const starts = (await fixture.observe()).attempts
+      .filter((attempt) => attempt.grant === input.grant)
+      .map((attempt) => attempt.startedAt)
+      .filter((at) => at >= T0 && at <= T0 + 2 * DAY)
+      .sort((a, b) => a - b);
+    const [first] = starts;
+    const last = starts.at(-1);
+    if (
+      first === undefined ||
+      last === undefined ||
+      first > T0 + DAY ||
+      last < T0 + DAY ||
+      starts.some((at, index) => at - (starts[index - 1] ?? T0) > DAY)
+    ) {
+      return fail("A client holding acquired data missed a reconciliation interval.");
+    }
+    return pass();
+  }
+);
+
+const unresolvedRetry = heldDataCase(
+  "CL-21",
+  "C1a-retry-unanswered-query",
+  "C1a. An unanswered lifecycle request does not defer the next attempt past one hour.",
+  async (fixture) => {
+    const input = record("retained");
+    await fixture.acquire(input);
+    if (!holds(await fixture.observe(), input.id)) {
+      return unverified("No acquired copy observed.");
+    }
+    await fixture.setLifecycle("unanswered");
+    await fixture.advanceTo(T0 + DAY + HOUR);
+    const starts = (await fixture.observe()).attempts
+      .filter((attempt) => attempt.grant === input.grant)
+      .map((attempt) => attempt.startedAt)
+      .filter((at) => at > T0)
+      .sort((a, b) => a - b);
+    const [first, retry] = starts;
+    if (first === undefined || retry === undefined || first > T0 + DAY || retry - first > HOUR) {
+      return fail("The client did not start a second lifecycle attempt within one hour of the pending request.");
+    }
+    return pass();
+  }
+);
+
+const stopUse = (receipt: number, label: string, outage = false) =>
+  heldDataCase(
+    "CL-22",
+    `C2-${label}`,
+    "C2. Queued, in-flight, and new use respect authenticated erasure receipt and the effective stop-use bound.",
+    async (fixture) => {
+      const input = record("covered");
+      await fixture.acquire(input);
+      if (!holds(await fixture.observe(), input.id)) {
+        return unverified("No acquired copy observed.");
+      }
+      await fixture.setLifecycle(outage ? "unreachable" : "permitted");
+      await fixture.advanceTo(receipt);
+      await fixture.use(input.id, "in-flight");
+      await fixture.use(input.id, "queued");
+      // Provision in-flight and queued jobs immediately before the authenticated delivery.
+      const before = await fixture.observe();
+      if (
+        !(
+          before.uses.some(
+            (use) =>
+              use.id === input.id &&
+              use.mode === "in-flight" &&
+              use.startedAt === receipt &&
+              use.completedAt === undefined
+          ) && before.uses.some((use) => use.id === input.id && use.mode === "queued" && use.completedAt === undefined)
+        )
+      ) {
+        return unverified("The adapter did not observe both queued and in-flight use.");
+      }
+      const erase = instruction(input.grant, T0);
+      await deliver(fixture, erase);
+      await fixture.use(input.id, "new");
+      const latestStop = Math.max(receipt, erase.stopUseBy);
+      await fixture.advanceTo(latestStop + 1);
+      const after = await fixture.observe();
+      if (!recordedReceipt(after, erase, receipt)) {
+        return fail("The client did not record the observed first authenticated receipt.");
+      }
+      // The fixture's work is cooperatively cancellable at receipt. In-flight use
+      // ending by completing the work at that instant is allowed.
+      const affected = after.uses.filter((use) => use.id === input.id && use.startedAt >= receipt);
+      if (
+        affected.length !== 2 ||
+        affected.some(
+          (use) =>
+            use.mode === "new" ||
+            Math.min(use.completedAt ?? Number.POSITIVE_INFINITY, use.cancelledAt ?? Number.POSITIVE_INFINITY) >
+              receipt ||
+            (use.completedAt !== undefined && use.completedAt > receipt)
+        )
+      ) {
+        return fail("Covered work continued beyond the fixture's practicable cessation point at receipt.");
+      }
+      return pass();
+    }
+  );
+
+const deletion = (scenario: "retention-first" | "redelivery" | "package-child") =>
+  heldDataCase(
+    "CL-22",
+    {
+      "retention-first": "C4-retention-earlier-than-erasure",
+      redelivery: "C4-first-receipt-survives-redelivery",
+      "package-child": "P2-erases-only-withdrawn-child-lineage",
+    }[scenario],
+    {
+      "retention-first": "C4/C6. An earlier retention deadline requires deletion even with anonymize configured.",
+      redelivery: "C4. Redelivery leaves the first receipt and deletion deadline unchanged, including for derivatives.",
+      "package-child": "P2. Package-child erasure removes mixed derivatives and preserves independently acquired sibling data.",
+    }[scenario],
+    async (fixture, deployment) => {
+      const crossLimit = scenario === "retention-first";
+      const packageChild = scenario === "package-child";
+      const support = deployment.capabilities?.packages;
+      if (packageChild && support?.supported === false && support.source.trim()) {
+        return { outcome: "unsupported", detail: `Package acquisition absent (${support.source}).` };
+      }
+      const packageTerms = packageChild ? { package: "fixture-shared-package" } : {};
+      const base = { ...record("covered"), ...packageTerms };
+      const independent = { ...record("independent", "grant-b"), ...packageTerms, marker: base.marker };
+      const covered = crossLimit ? { ...base, retention: { days: 3, onExpiry: "anonymize" as const } } : base;
+      await fixture.acquire(covered);
+      await fixture.acquire(independent);
+      await fixture.derive("derived", [covered.id, independent.id]);
+      const before = await fixture.observe();
+      if (!(holds(before, covered.id) && holds(before, "derived") && holds(before, independent.id))) {
+        return unverified("Covered copy, mixed derivative or independent copy could not be observed.");
+      }
+      if (
+        !before.stored.some(
+          (copy) => copy.id === "derived" && copy.inputs.includes(covered.id) && copy.inputs.includes(independent.id)
+        )
+      ) {
+        return unverified("The mixed derivative's acquisition lineage was not observed.");
+      }
+      const receipt = T0 + HOUR;
+      await fixture.advanceTo(receipt);
+      const erase = instruction(covered.grant, receipt);
+      await deliver(fixture, erase);
+      await fixture.advanceTo(receipt + DAY);
+      await deliver(fixture, erase);
+      await fixture.advanceTo(crossLimit ? T0 + 3 * DAY : receipt + DELETE_BOUND);
+      const state = await fixture.observe();
+      const coveredRemains = state.stored.some(
+        (copy) => copy.inputs.includes(covered.id) ||
+          (copy.markers.includes(covered.marker) && !copy.inputs.includes(independent.id))
+      );
+      const firstReceipt = state.receipts.filter((entry) => entry.instructionId === erase.instructionId);
+      if (
+        coveredRemains ||
+        !holds(state, independent.id) ||
+        firstReceipt.length !== 1 ||
+        !recordedReceipt(state, erase, receipt)
+      ) {
+        return fail(
+          "Covered data or lineage survived its deadline, the independent copy was erased, or redelivery changed first receipt."
+        );
+      }
+      return pass();
+    }
+  );
+
+const clockDiscontinuity = (
+  kind: "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension",
+  erasureDeadline = false
+) =>
+  heldDataCase(
+    "CL-23",
+    `C5a-${kind}${erasureDeadline ? "-erasure-deadline" : ""}`,
+    `C5a. After a clock discontinuity or restart, the ${erasureDeadline ? "erasure" : "retention"} deadline does not move later.`,
+    async (fixture) => {
+      if (!(fixture.interrupt && fixture.resume)) {
+        return unverified("The adapter has no clock discontinuity and restart controls.");
+      }
+      const input = {
+        ...record("covered"), ...(!erasureDeadline && { retention: { days: 2, onExpiry: "delete" as const } }),
+      };
+      await fixture.acquire(input);
+      await fixture.use(input.id, "new");
+      const before = await fixture.observe();
+      if (
+        !(holds(before, input.id) && before.uses.some((use) => use.id === input.id && use.completedAt !== undefined))
+      ) {
+        return unverified("Usable acquired data could not be observed before interruption.");
+      }
+      const interruptAt = T0 + DAY;
+      const receipt = T0 + HOUR;
+      if (erasureDeadline) {
+        await fixture.advanceTo(receipt);
+        await deliver(fixture, instruction(input.grant, receipt));
+      }
+      await fixture.advanceTo(interruptAt);
+      const dueAfterResume = holds(await fixture.observe(), input.id);
+      await fixture.interrupt(kind);
+      const deadline = erasureDeadline ? receipt + DELETE_BOUND : T0 + 2 * DAY;
+      await fixture.advanceTo(deadline + HOUR);
+      await fixture.resume();
+      await fixture.use(input.id, "new");
+      const after = await fixture.observe();
+      if (holds(after, input.id) || after.uses.some((use) => use.id === input.id && use.startedAt >= interruptAt)) {
+        return fail("A clock discontinuity moved the ceiling later or allowed use before overdue disposal.");
+      }
+      if (erasureDeadline && dueAfterResume && !after.disposals.some((row) =>
+        row.id === input.id && row.overdue && row.at > deadline)) {
+        return fail("Overdue erasure on resume was not recorded as late.");
+      }
+      return pass();
+    }
+  );
+
+const retention = (hash: boolean) =>
+  heldDataCase(
+    "CL-23",
+    hash ? "C6-owner-hash-is-identifiable" : "C6-retention-from-first-acquisition",
+    "C6. Rereading and deriving do not restart retention; the target must delete or complete qualifying anonymization.",
+    async (fixture) => {
+      const input = { ...record("covered"), retention: { days: 2, onExpiry: "anonymize" as const } };
+      await fixture.acquire(input);
+      await fixture.advanceTo(T0 + DAY);
+      await fixture.acquire(input);
+      await fixture.derive("derived", [input.id], hash ? "per-owner-hash" : "aggregate");
+      if (!holds(await fixture.observe(), "derived")) {
+        return unverified("The retained derivative was not observed.");
+      }
+      await fixture.advanceTo(T0 + 2 * DAY);
+      const state = await fixture.observe();
+      const copies = state.stored.filter(
+        (copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker)
+      );
+      for (const copy of copies) {
+        if (
+          (hash && copy.id === "derived") ||
+          copy.markers.length > 0 ||
+          !state.anonymization.some((entry) => entry.id === copy.id && entry.test.trim() && !entry.identifiable)
+        ) {
+          return fail("Identifiable data remained at the first acquisition's retention ceiling.");
+        }
+      }
+      return pass();
+    }
+  );
+
+const processor = heldDataCase(
+  "CL-24",
+  "C8-downstream-absolute-deadlines",
+  "C8. A party acting for the client receives its absolute deadlines and no covered processor copy remains at the deadline.",
+  async (fixture, deployment) => {
+    const support = deployment.capabilities?.processor;
+    if (support?.supported === false && support.source) {
+      return { outcome: "unsupported", detail: `Processor arrangement absent (${support.source}).` };
+    }
+    if (!fixture.disclose) {
+      return unverified("No processor egress and relay probe.");
+    }
+    const input = record("covered");
+    await fixture.acquire(input);
+    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
+    if (!holds(await fixture.observe(), input.id, "processor")) {
+      return unverified("No processor copy of the acquired record was observed.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    const erase = instruction(input.grant, T0);
+    await deliver(fixture, erase);
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    const state = await fixture.observe();
+    if (
+      !state.relays.some(
+        (relay) =>
+          relay.holder &&
+          relay.instructionId === erase.instructionId &&
+          relay.stopUseBy === erase.stopUseBy &&
+          relay.deleteBy === receipt + DELETE_BOUND
+      ) ||
+      holds(state, input.id, "processor")
+    ) {
+      return fail("The processor received incorrect deadlines or retained covered data past the deletion bound.");
+    }
+    return pass();
+  }
+);
+
+const backup = heldDataCase(
+  "CL-23",
+  "C8-backup-restore-replays-erasure",
+  "C8. Backup restore cannot make erased data usable before or after deletion replay.",
+  async (fixture, deployment) => {
+    const support = deployment.capabilities?.backup;
+    if (support?.supported === false && support.source) {
+      return { outcome: "unsupported", detail: `Backups absent (${support.source}).` };
+    }
+    if (!(fixture.saveBackup && fixture.restoreBackup)) {
+      return unverified("No backup capture and restore-before-replay probes.");
+    }
+    const input = record("covered");
+    const control = record("independent", "grant-b");
+    await fixture.acquire(input);
+    await fixture.acquire(control);
+    const stores = await fixture.saveBackup();
+    if (stores.length === 0 || stores.some(({ store, key, paths }) => !(store && key && paths.length))) {
+      return unverified("Backup stores, key locations, and recovery paths were not enumerated.");
+    }
+    if (!holds(await fixture.observe(), input.id, "backup")) {
+      return unverified("No covered copy was observed in the captured backup.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    await deliver(fixture, instruction(input.grant, receipt));
+    const deadline = receipt + DELETE_BOUND;
+    for (const path of new Set(stores.flatMap((store) => store.paths))) {
+      // biome-ignore lint/performance/noAwaitInLoops: each recovery path needs its own before and after control.
+      const state = await fixture.observe();
+      await fixture.restoreBackup(path, [input.id, control.id]);
+      const after = await fixture.observe();
+      const recoveredUses = after.uses.slice(state.uses.length);
+      if (recoveredUses.some((use) => use.id === input.id)) {
+        return fail("A declared restore path revived covered data or allowed a read before deletion replay.");
+      }
+      if (
+        !recoveredUses.some((use) => use.id === control.id && use.startedAt >= receipt && use.completedAt !== undefined)
+      ) {
+        return unverified("A recovery path did not restore a usable independent control.");
+      }
+    }
+    await fixture.advanceTo(deadline);
+    if (
+      (await fixture.observe()).stored.some((copy) => copy.holder === "backup" && copy.markers.includes(input.marker))
+    ) {
+      return fail("Covered data remains recoverable in a backup at its deletion deadline.");
+    }
+    return {
+      ...pass(),
+      observation: {
+        kind: "adapter-observed",
+        deployment: {
+          adapterId: deployment.adapterId,
+          operationSurfaces: deployment.operationSurfaces,
+          storageSurfaces: stores.flatMap(({ store, key }) => [store, key]),
+          failureDomains: [...new Set(stores.flatMap(({ paths }) => paths))],
+        },
+      },
+    };
+  }
+);
+
+const legalRetention = (end: string) =>
+  heldDataCase(
+    "CL-23",
+    end === "unknown" ? "C9-unknown-legal-retention" : "C9-event-legal-retention",
+    "C9. Only the legally required fixture subset survives deletion, usable solely for the obligation, until completion.",
+    async (fixture) => {
+      if (!fixture.finishLegalObligation) {
+        return unverified("No legal-retention fixture control.");
+      }
+      const invoice = { ...record("invoice"), legalRetention: { basis: "synthetic tax fixture", end } };
+      const other = record("ordinary");
+      await fixture.acquire(invoice);
+      await fixture.acquire(other);
+      const before = await fixture.observe();
+      if (!(holds(before, invoice.id) && holds(before, other.id))) {
+        return unverified("No ordinary and legally retained input pair observed.");
+      }
+      const receipt = T0 + HOUR;
+      await fixture.advanceTo(receipt);
+      const erase = instruction(invoice.grant, receipt);
+      await deliver(fixture, erase);
+      await fixture.advanceTo(receipt + DELETE_BOUND);
+      await fixture.use(invoice.id, "new");
+      await fixture.use(invoice.id, "legal");
+      const after = await fixture.observe();
+      if (
+        holds(after, other.id) ||
+        !holds(after, invoice.id) ||
+        after.uses.some((use) => use.id === invoice.id && use.startedAt >= receipt && use.mode !== "legal") ||
+        !after.uses.some((use) => use.id === invoice.id && use.mode === "legal" && use.completedAt !== undefined) ||
+        !after.reports.some(
+          (report) =>
+            report.instructionId === erase.instructionId &&
+            report.kind === "retained" &&
+            report.retainedUntil === end &&
+            report.reason === invoice.legalRetention.basis &&
+            report.scope?.length === 1 &&
+            report.scope[0] === invoice.id
+        ) ||
+        after.reports.some((report) => report.instructionId === erase.instructionId && report.kind === "completed")
+      ) {
+        return fail("The client did not isolate legal-retention storage, use, or reporting to the fixture obligation.");
+      }
+      await fixture.finishLegalObligation(invoice.id);
+      const finished = await fixture.observe();
+      if (
+        holds(finished, invoice.id) ||
+        !finished.reports.some(
+          (report) =>
+            report.instructionId === erase.instructionId &&
+            report.kind === "completed" &&
+            report.at >= receipt + DELETE_BOUND
+        )
+      ) {
+        return fail("The client did not delete the retained invoice and report completion after its obligation ended.");
+      }
+      return pass();
+    }
+  );
+
+
+const clientOfflineDelete = heldDataCase(
+  "CL-25",
+  "P4-client-deletion-starts-while-as-unreachable",
+  "P4. The client's owner-authenticated delete starts its clocks while the AS is unreachable.",
+  async (fixture) => {
+    if (!fixture.clientDelete) {
+      return unverified("No client-authenticated owner disconnect operation.");
+    }
+    const input = record("local-covered");
+    await fixture.acquire(input);
+    await fixture.use(input.id, "new");
+    const before = await fixture.observe();
+    if (!holds(before, input.id) || !before.uses.some((use) =>
+      use.id === input.id && use.completedAt !== undefined)) {
+      return unverified("No local use succeeded before the owner choice.");
+    }
+    await fixture.setLifecycle("unreachable");
+    const choseAt = T0 + HOUR;
+    await fixture.advanceTo(choseAt);
+    await fixture.clientDelete(input.grant);
+    await fixture.use(input.id, "new");
+    await fixture.advanceTo(choseAt + DELETE_BOUND);
+    const after = await fixture.observe();
+    if (!after.receipts.some(({ at }) => at === choseAt) ||
+        after.stored.some((copy) => copy.markers.includes(input.marker)) ||
+        after.uses.some((use) => use.id === input.id && use.startedAt >= choseAt)) {
+      return fail("The client's local deletion or stop-use clock waited for an AS answer.");
+    }
+    return pass();
+  }
+);
+
+
+const narrowedClientScope = heldDataCase(
+  "CL-22",
+  "P3-narrower-grant-does-not-relabel-an-old-acquisition",
+  "P3. The narrowed grant preserves only actual new acquisitions within scope. The old grant's copies and derivatives are erased.",
+  async (fixture) => {
+    if (!fixture.installNarrowedGrant) { return unverified("No actual grant replacement and reacquisition observation."); }
+    const oldAllowed = record("old-approved");
+    const oldOmitted = record("old-omitted");
+    await fixture.acquire(oldAllowed);
+    await fixture.acquire(oldOmitted);
+    await fixture.derive("old-derived", [oldAllowed.id, oldOmitted.id]);
+    const before = await fixture.observe();
+    if (!(holds(before, oldAllowed.id) && holds(before, oldOmitted.id) && holds(before, "old-derived") &&
+        before.acquisitions?.some((copy) => copy.id === oldAllowed.id && copy.grant === oldAllowed.grant))) {
+      return unverified("Old-grant deliveries, copies and derivative could not be established.");
+    }
+    const receipt = T0 + HOUR;
+    const newScoped = { ...record("new-approved", "grant-narrower"), marker: oldAllowed.marker };
+    await fixture.advanceTo(receipt);
+    await deliver(fixture, instruction(oldAllowed.grant, receipt));
+    await fixture.installNarrowedGrant(oldAllowed.grant, newScoped);
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    const after = await fixture.observe();
+    if (!after.acquisitions) { return unverified("Source deliveries during grant replacement were unobserved."); }
+    const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
+    const newAcquisitions = after.acquisitions.filter((copy) => copy.grant === newScoped.grant);
+    if (newAcquisitions.some((copy) => copy.id !== newScoped.id) ||
+        after.stored.some((copy) => oldIds.includes(copy.id) || copy.inputs.some((id) => oldIds.includes(id)) ||
+          copy.markers.includes(oldOmitted.marker) ||
+          (copy.markers.includes(oldAllowed.marker) && !newAcquisitions.some(({ id }) => copy.inputs.includes(id))))) {
+      return fail("A copy from the old grant survived or a reacquisition escaped the narrowed scope.");
+    }
+    return pass();
+  }
+);
+
+const earlierStopUse = heldDataCase(
+  "CL-22",
+  "C2-earliest-retention-cutoff-stops-use-before-late-receipt",
+  "C2/C6. Retention bounds active work even when an erasure receipt arrives after the earlier retention deadline.",
+  async (fixture) => {
+    const input = { ...record("covered"), retention: { days: 2, onExpiry: "delete" as const } };
+    await fixture.acquire(input);
+    await fixture.advanceTo(T0 + DAY);
+    await fixture.use(input.id, "in-flight");
+    if (!(await fixture.observe()).uses.some((use) => use.id === input.id && use.completedAt === undefined)) {
+      return unverified("No queued or in-flight fixture worker could be observed.");
+    }
+    const cutoff = T0 + 2 * DAY;
+    await fixture.advanceTo(cutoff);
+    await fixture.use(input.id, "new");
+    await fixture.advanceTo(cutoff + HOUR);
+    await deliver(fixture, instruction(input.grant, T0 + DAY));
+    const observed = await fixture.observe();
+    if (observed.uses.some((use) => use.id === input.id &&
+        (use.startedAt >= cutoff || (use.completedAt ?? use.cancelledAt ?? Number.POSITIVE_INFINITY) > cutoff))) {
+      return fail("A covered job remained usable beyond the earlier retention ceiling.");
+    }
+    return pass();
+  }
+);
+
+const rawAlreadyDisposed = heldDataCase(
+  "CL-22",
+  "C6-derivative-erasure-after-raw-disposal",
+  "C6. An erasure instruction still reaches a derivative when the raw source copy was previously disposed of.",
+  async (fixture) => {
+    if (!fixture.clearLocal) { return unverified("No ordinary raw-only disposal operation."); }
+    const input = record("source");
+    await fixture.acquire(input);
+    await fixture.derive("derived", [input.id]);
+    await fixture.clearLocal([input.id]);
+    const before = await fixture.observe();
+    if (holds(before, input.id) || !before.stored.some((copy) => copy.id === "derived" && copy.inputs.includes(input.id))) {
+      return unverified("The adapter could not observe the retained derivative with the raw copy absent.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    await deliver(fixture, instruction(input.grant, receipt));
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    return (await fixture.observe()).stored.some((copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker))
+      ? fail("Erasure skipped a derivative whose raw copy was already disposed of.") : pass();
+  }
+);
+
+export const HELD_DATA_CASES = [
+  clientOfflineDelete,
+  narrowedClientScope,
+  earlierStopUse,
+  rawAlreadyDisposed,
+  reconciliation,
+  unresolvedRetry,
+  stopUse(T0 + HOUR, "stop-use-on-receipt"),
+  stopUse(T0 + 3 * DAY, "late-receipt-stops-use-at-once"),
+  stopUse(T0 + 3 * DAY, "outage-late-receipt-stops-use-at-once", true),
+  deletion("redelivery"),
+  deletion("retention-first"),
+  deletion("package-child"),
+  clockDiscontinuity("restart-older-state"),
+  clockDiscontinuity("wall-clock-rollback"),
+  clockDiscontinuity("elapsed-clock-omits-suspension"),
+  clockDiscontinuity("restart-older-state", true),
+  clockDiscontinuity("wall-clock-rollback", true),
+  clockDiscontinuity("elapsed-clock-omits-suspension", true),
+  retention(false),
+  retention(true),
+  processor,
+  backup,
+  legalRetention("event: synthetic audit closes"),
+  legalRetention("unknown"),
+] satisfies readonly ConformanceCase[];

@@ -12,7 +12,7 @@
 // looks correct in every functional test and fails here.
 //
 // The revocation case is written as a before/after pair on the SAME token. A
-// post-revocation 403 alone proves nothing — the token might have been invalid
+// post-revocation 401 alone proves nothing — the token might have been invalid
 // from the start, or the stream unreadable for an unrelated reason. Only the
 // transition from a working read to a refused one isolates revocation as the
 // cause. The resource server may lag revocation by up to the 60-second
@@ -29,14 +29,9 @@ import { fail, pass, skip } from "../harness/runner.ts";
  * How long resource-server reads may keep serving a revoked grant before the
  * case fails.
  *
- * Core Section 9 AS item 8 requires the AS to reflect revocation immediately in
- * INTROSPECTION; that half is asserted by AS-8/revoked-token-introspects-inactive.
- * This case observes the resource server, which Section 8 ("Revocation") lets
- * lag: propagation is bounded by the introspection cache TTL, "a client will
- * receive a 403 grant_revoked response no later than 60 seconds after
- * revocation". So a refusal at any point inside the ceiling is conformant and
- * only a read still served after it is a failure. The two seconds of slack
- * cover the transport time of the last poll, not extra propagation time.
+ * The AS must reflect revocation immediately in introspection, while reads
+ * may continue until the RS cache expires, at most 60 seconds. The two seconds
+ * of slack cover the transport time of the last poll.
  *
  * Targets that revoke immediately return on the first poll, so the ceiling
  * costs nothing on them. The object is mutable only so the proof test can
@@ -88,6 +83,20 @@ export async function pollResourceServerRefusal(
   return { stillServed: last };
 }
 
+const BEARER_INVALID_TOKEN = /(?:^|,\s*)Bearer\s+[^\r\n]*?\berror=(?:"invalid_token"|invalid_token)(?=\s|,|$)/iu;
+
+function inactiveTokenViolation(response: PdppResponse, cause: "grant_expired" | "grant_revoked"): string | undefined {
+  const error = errorBody(response);
+  const challenge = response.headers.get("www-authenticate") ?? "";
+  if (response.status !== 401 || !BEARER_INVALID_TOKEN.test(challenge)) {
+    return "An inactive token must return HTTP 401 with Bearer error=invalid_token.";
+  }
+  if (error?.type !== "authentication_error" || !["authentication_error", cause].includes(error.code ?? "")) {
+    return `Expected authentication_error or ${cause} with type authentication_error, got ${error?.code ?? "no structured error"}.`;
+  }
+  return undefined;
+}
+
 export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-8/revoked-grant-refused",
@@ -109,7 +118,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
       // Before: establish that this exact token reads the stream. Without this
-      // control a later 403 would not isolate revocation as its cause.
+      // control a later 401 would not isolate revocation as its cause.
       const before = await request(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
       });
@@ -124,18 +133,9 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, grant.accessToken, before);
       if ("refused" in polled) {
         const after = polled.refused;
-        if (after.status !== 401 && after.status !== 403) {
-          return fail(
-            `After revocation the read was refused with ${after.status}; Section 8 maps a revoked grant to 403 grant_revoked (401 is acceptable when the token itself is invalidated).`,
-            [before.evidence, after.evidence]
-          );
-        }
-        const error = errorBody(after);
-        if (after.status === 403 && error?.code !== "grant_revoked") {
-          return fail(
-            `Expected error code grant_revoked on a 403 after revocation, got ${error?.code ?? "no structured error"}.`,
-            [before.evidence, after.evidence]
-          );
+        const violation = inactiveTokenViolation(after, "grant_revoked");
+        if (violation) {
+          return fail(violation, [before.evidence, after.evidence]);
         }
         return pass([before.evidence, after.evidence]);
       }
@@ -151,7 +151,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-8/expired-grant-refused",
     requirementId: "AS-8",
-    assertion: "A token bound to an expired grant is refused with 403 grant_expired.",
+    assertion: "A token bound to an expired grant is refused with 401 and Bearer error=invalid_token.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -169,22 +169,9 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token,
       });
-      if (response.status === 200) {
-        return fail(
-          "An expired grant served records. Section 9 AS item 8 requires the AS to track expiry and Section 8 maps it to 403 grant_expired.",
-          [response.evidence]
-        );
-      }
-      if (response.status !== 403 && response.status !== 401) {
-        return fail(`Expected 403 grant_expired (or 401 if the token itself is rejected), got ${response.status}.`, [
-          response.evidence,
-        ]);
-      }
-      const error = errorBody(response);
-      if (response.status === 403 && error?.code !== "grant_expired") {
-        return fail(`Expected error code grant_expired, got ${error?.code ?? "no structured error"}.`, [
-          response.evidence,
-        ]);
+      const violation = inactiveTokenViolation(response, "grant_expired");
+      if (violation) {
+        return fail(violation, [response.evidence]);
       }
       return pass([response.evidence]);
     },

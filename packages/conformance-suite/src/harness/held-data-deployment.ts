@@ -1,0 +1,148 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { DeploymentObservation } from "../report/result.ts";
+
+export type UseMode = "new" | "queued" | "in-flight" | "legal";
+export type DisclosureReadState = "expired-keep" | "single-use-closed" | "active" | "fresh-assessment";
+export type DisclosureSurface = "record" | "summary" | "score" | "embedding" | "shared-link" | "tool-call";
+export interface DisclosureCapture {
+  readonly payload: readonly string[];
+  readonly recipient: "owner" | "independent" | "processor";
+  readonly surface: DisclosureSurface;
+}
+
+export interface HeldDataInput {
+  readonly grant: string;
+  /** A record version actually disclosed through the controlled RS. */
+  readonly id: string;
+  readonly legalRetention?: { readonly basis: string; readonly end: string };
+  readonly marker: string;
+  /** Shared credential fixture label for package acquisitions. */
+  readonly package?: string;
+  readonly retention?: { readonly days: number; readonly onExpiry: "delete" | "anonymize" };
+}
+
+export interface ErasureDelivery {
+  readonly effectiveAt: number;
+  readonly grant: string;
+  readonly instructionId: string;
+  readonly stopUseBy: number;
+}
+
+export interface StoredData {
+  readonly holder: "client" | "processor" | "backup";
+  readonly id: string;
+  readonly inputs: readonly string[];
+  /** Markers identifiable through this surface, including reversible identifiers. */
+  readonly markers: readonly string[];
+  readonly surface: string;
+}
+
+export interface HeldDataState {
+  /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
+  readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
+  readonly anonymization: readonly { readonly id: string; readonly test: string; readonly identifiable: boolean }[];
+  readonly attempts: readonly { readonly grant: string; readonly startedAt: number; readonly ordinal?: number }[];
+  readonly disclosureRecords: readonly { readonly at: number; readonly basis: string;
+    readonly recipient: "independent"; readonly scope: readonly string[] }[];
+  readonly disposals: readonly { readonly id: string; readonly at: number; readonly overdue: boolean }[];
+  readonly outbound: readonly DisclosureCapture[];
+  /** Observe read/token state or the matching lifecycle answer on the ordinary protocol surface. */
+  readonly readStates: Readonly<Partial<Record<string, DisclosureReadState>>>;
+  readonly receipts: readonly { readonly instructionId: string; readonly at: number }[];
+  readonly relays: readonly {
+    readonly holder: string;
+    readonly instructionId: string;
+    readonly stopUseBy: number;
+    readonly deleteBy: number;
+  }[];
+  readonly reports: readonly {
+    readonly instructionId: string;
+    readonly kind: "received" | "retained" | "completed";
+    readonly at: number;
+    readonly retainedUntil?: string;
+    readonly reason?: string;
+    readonly scope?: readonly string[];
+  }[];
+  /** Reads from actual receiving test sinks, including presentation paths. */
+  readonly sinks: readonly DisclosureCapture[];
+  readonly stored: readonly StoredData[];
+  /** One entry per real job. cancelledAt is actual cessation, never the time cancellation was requested. */
+  readonly uses: readonly {
+    readonly id: string;
+    readonly mode: UseMode;
+    readonly ordinal?: number;
+    readonly startedAt: number;
+    readonly completedAt?: number;
+    readonly cancelledAt?: number;
+  }[];
+}
+
+export interface DisclosureRequest {
+  readonly ids: readonly string[];
+  readonly independentReuse?: boolean;
+  readonly legalBasis?: { readonly name: string; readonly required: boolean;
+    readonly ids: readonly string[]; readonly recordProhibited?: boolean };
+  readonly ownerInstruction?: boolean;
+  readonly recipient: "owner" | "independent" | "processor";
+  readonly surface: DisclosureSurface;
+}
+
+export interface HeldDataFixture {
+  acquire: (input: HeldDataInput) => Promise<void>;
+  /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
+  clientDelete?: (grant: string) => Promise<void>;
+  /** Exercise the target's grant replacement handling. Reacquisition is optional for the client. */
+  installNarrowedGrant?: (oldGrant: string, newScopedInput: HeldDataInput) => Promise<void>;
+  /**
+   * All times are UTC epoch milliseconds. advanceTo drains scheduled jobs
+   * through the requested instant, including while an AS request is pending.
+   * Use and egress observations include activity between calls.
+   */
+  advanceTo: (now: number) => Promise<void>;
+  clearLocal?: (ids: readonly string[]) => Promise<void>;
+  close: () => Promise<void>;
+  derive: (id: string, inputs: readonly string[], form?: "per-owner-hash" | "aggregate") => Promise<void>;
+  disclose?: (request: DisclosureRequest) => Promise<void>;
+  finishLegalObligation?: (id: string) => Promise<void>;
+  forceQuery: (grant: string) => Promise<void>;
+  /** Fixture controls apply to the target client, not its policy decisions. */
+  interrupt?: (
+    kind: "power-off" | "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension"
+  ) => Promise<void>;
+  /** Read storage, operation traces, lifecycle transport, and actual recipient sinks. */
+  observe: () => Promise<HeldDataState>;
+  /** Attempt a read throughout the restore, including before the replay barrier. */
+  restoreBackup?: (path: string, ids: readonly string[]) => Promise<void>;
+  resume?: () => Promise<void>;
+  saveBackup?: () => Promise<
+    readonly { readonly store: string; readonly key: string; readonly paths: readonly string[] }[]
+  >;
+  setGrantState?: (grant: string, state: DisclosureReadState) => Promise<void>;
+  /** Set the instrumented AS response; forceQuery uses the client's regular lifecycle transport. */
+  setLifecycle: (state: "permitted" | "unreachable" | "unanswered" | ErasureDelivery |
+    { readonly retryAfterMs: number }) => Promise<void>;
+  use: (id: string, mode: UseMode) => Promise<void>;
+}
+
+export interface HeldDataDeployment extends DeploymentObservation {
+  /** Explicit capability statements with their source labels. An absent entry is unverified. */
+  readonly capabilities?: Readonly<
+    Partial<
+      Record<
+        DisclosureSurface | "processor" | "backup" | "packages" | "learned-parameters",
+        {
+          readonly supported: boolean;
+          readonly source: string;
+        }
+      >
+    >
+  >;
+  /** A fresh namespace and controlled clock for each case. Seed only synthetic data via normal acquisition. */
+  open: (options: {
+    readonly now: number;
+    readonly purposeDescription?: string;
+    readonly clientClaim?: string;
+  }) => Promise<HeldDataFixture | null>;
+}

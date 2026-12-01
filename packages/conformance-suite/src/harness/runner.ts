@@ -15,8 +15,8 @@
 //     body never runs, so it cannot accidentally report success
 //   - a case that cannot arrange its precondition returns `skip` explicitly
 
-import type { CaseResult, Evidence } from "../report/result.ts";
-import { assertRequirementExists } from "../report/result.ts";
+import type { CaseObservation, CaseResult, CaseScope, Evidence } from "../report/result.ts";
+import { assertCaseScope } from "../report/result.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -50,7 +50,7 @@ export interface CaseContext {
  * `skip` and `unsupported` both require a reason: an absence of evidence that
  * does not say why is indistinguishable from a bug in the suite.
  */
-export type CaseVerdict =
+export type CaseVerdict = { readonly observation?: CaseObservation } & (
   | { readonly outcome: "pass"; readonly evidence?: readonly Evidence[] }
   | {
       readonly outcome: "advisory";
@@ -63,9 +63,10 @@ export type CaseVerdict =
       readonly evidence?: readonly Evidence[];
     }
   | { readonly outcome: "skip"; readonly detail: string }
-  | { readonly outcome: "unsupported"; readonly detail: string };
+  | { readonly outcome: "unsupported"; readonly detail: string }
+);
 
-export interface ConformanceCase {
+export type ConformanceCase = CaseScope & {
   /**
    * Gate on declared capability, seeded stream inventory, or both. When false
    * the case is `unsupported` and the body does not run. Absent means the case
@@ -83,9 +84,9 @@ export interface ConformanceCase {
   readonly assertion: string;
   /** Stable identifier, conventionally "<requirementId>/<slug>". */
   readonly caseId: string;
-  readonly requirementId: string;
+  readonly observation?: CaseObservation;
   run: (context: CaseContext) => Promise<CaseVerdict>;
-}
+};
 
 /** Helpers so a case body reads as an assertion rather than a result literal. */
 export const pass = (evidence?: readonly Evidence[]): CaseVerdict =>
@@ -127,6 +128,7 @@ export const unsupported = (detail: string): CaseVerdict => ({
  * stays a failed case.
  */
 const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
+  "authorizationPrivacyFixture",
   "blobFixture",
   "declaredViews",
   "expireSyncCursor",
@@ -139,6 +141,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "ownerToken",
   "revokeGrant",
   "stageApproval",
+  "sparseProjectionFixture",
   "tokenWithIntrospectedKind",
   "widenView",
   "writeRecordField",
@@ -190,20 +193,26 @@ export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
  */
 export async function runCase(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   const context: CaseContext = { ...rawContext, adapter: guardArrangement(rawContext.adapter) };
-  assertRequirementExists(conformanceCase.requirementId);
+  assertCaseScope(conformanceCase);
   const startedAt = Date.now();
 
   const base = {
     caseId: conformanceCase.caseId,
-    requirementId: conformanceCase.requirementId,
+    ...(conformanceCase.requirementId === undefined
+      ? { clauseId: conformanceCase.clauseId }
+      : { requirementId: conformanceCase.requirementId }),
     assertion: conformanceCase.assertion,
+    ...(conformanceCase.observation && { observation: conformanceCase.observation }),
   };
 
   let verdict: CaseVerdict;
   try {
     let applies: boolean;
     try {
-      applies = conformanceCase.appliesWhen?.(context.adapter, context.streams) ?? true;
+      applies = conformanceCase.appliesWhen ? conformanceCase.appliesWhen(context.adapter, context.streams) : true;
+      if (typeof applies !== "boolean") {
+        throw new Error("The applicability check did not return a boolean.");
+      }
     } catch (error) {
       throw new PreconditionFailed(
         `appliesWhen failed while arranging the case: ${error instanceof Error ? error.message : String(error)}`,
@@ -234,10 +243,11 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   }
 
   const durationMs = Date.now() - startedAt;
+  const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
   return verdict.outcome === "pass"
-    ? { ...base, outcome: "pass", ...(verdict.evidence && { evidence: verdict.evidence }), durationMs }
+    ? { ...observed, outcome: "pass", ...(verdict.evidence && { evidence: verdict.evidence }), durationMs }
     : {
-        ...base,
+        ...observed,
         outcome: verdict.outcome,
         detail: verdict.detail,
         ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),

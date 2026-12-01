@@ -35,7 +35,7 @@ import type {
 import type { PdppResponse } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
-import { GRANT_SCHEMA_VERSION, PDPP_VERSION, ReferenceServer } from "./reference-server.ts";
+import { ReferenceServer } from "./reference-server.ts";
 
 /**
  * Two streams with overlapping shape: the negative oracles need a second stream
@@ -351,13 +351,18 @@ interface ResolvedStream {
   view?: string;
 }
 
+const APPENDIX_A_PURPOSES = new Set(
+  ["personalization", "analytics", "export", "agent_context", "research"].map(
+    (purpose) => `https://pdpp.dev/purpose/${purpose}`
+  )
+);
+
 export class ReferenceTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
   readonly roles = ROLES;
   readonly capabilities = CAPABILITIES;
   /** This target's grant schema version (clause 7.4-2's positive control). */
-  readonly supportedGrantSchemaVersion = GRANT_SCHEMA_VERSION;
   /** Hosts this target fetches URL-hosted client documents from (6.1-2, 6.1-4). */
   readonly urlHostedClientHosts = URL_HOSTED_TRUSTED_HOSTS;
   private readonly server: ReferenceServer;
@@ -427,7 +432,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       ...(f.cursorField && { cursorField: f.cursorField }),
       semantics: f.semantics,
       recordCount: f.records.length,
-      ...(f.consentTimeField ? { consentTimeField: f.consentTimeField } : {}),
+      ...(f.consentTimeField
+        ? { consentTimeField: f.consentTimeField, consentTimeFieldFormat: "date-time" as const }
+        : {}),
       // The declared capabilities RS-14 checks an owner-token metadata read
       // against, derived from this fixture directly rather than from anything
       // the metadata endpoint under test returns.
@@ -629,19 +636,16 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       }
     }
 
-    // Clause 5.2-3. Its own defect, not 5.2-2's: `consent_time_field` is the
-    // field the owner's time_range consent is evaluated against, and a server
-    // can validate the sync-mechanics fields while leaving the consent boundary
-    // unchecked — which is the more dangerous of the two.
-    if (
-      stream.consentTimeField !== undefined &&
-      !declared.has(stream.consentTimeField) &&
-      !this.defects.has("accept-undeclared-consent-time-field")
-    ) {
-      return {
-        errorCode: "invalid_declaration",
-        message: `stream '${stream.name}' names consent_time_field '${stream.consentTimeField}', which its schema does not declare`,
-      };
+    if (stream.consentTimeField !== undefined && !this.defects.has("accept-undeclared-consent-time-field")) {
+      const properties = (stream.schema as { properties?: Record<string, { format?: unknown }> } | undefined)
+        ?.properties;
+      const format = properties?.[stream.consentTimeField]?.format;
+      if (!declared.has(stream.consentTimeField) || (format !== "date" && format !== "date-time")) {
+        return {
+          errorCode: "invalid_declaration",
+          message: `stream '${stream.name}' has an ineligible consent_time_field`,
+        };
+      }
     }
     return undefined;
   }
@@ -668,7 +672,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /**
    * Resolve the request's streams. With `expand` (the conforming behaviour,
    * Section 9 AS item 4) a wildcard stream name becomes every declared stream
-   * and an omitted field list becomes the declared fields; without it both are
+   * and a wildcard field list becomes the declared fields; without it both are
    * carried through verbatim, which is what a review would then show.
    */
   private resolveStreams(request: GrantRequest, expand = true): ResolvedStream[] | null {
@@ -682,7 +686,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       if (!one) {
         return null;
       }
-      if (expand && stream.view === undefined && one.fields.length === 0) {
+      if (expand && stream.view === undefined && (one.fields.length === 0 || one.fields[0] === "*")) {
         one.fields = [...(this.fixtures.find((f) => f.name === stream.name)?.fields ?? [])];
       }
       resolved.push(one);
@@ -843,12 +847,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       {
         ...(request.purposeCode ? { purposeCode: request.purposeCode } : {}),
         ...(request.accessMode ? { accessMode: request.accessMode } : {}),
-        ...(request.explicitAiTrainingConsent === undefined
-          ? {}
-          : { explicitAiTrainingConsent: request.explicitAiTrainingConsent }),
       }
     );
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     // The resolved grant artifact, published ONLY for a request that carried
@@ -922,7 +923,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       if (!declared) {
         return `stream '${wanted.name}' is not declared by the retained snapshot`;
       }
-      const undeclared = (wanted.fields ?? []).filter((f) => !declared.fields.includes(f));
+      const undeclared = (wanted.fields ?? []).filter((f) => f !== "*" && !declared.fields.includes(f));
       if (undeclared.length > 0) {
         return `stream '${wanted.name}' requests fields absent from the retained schema: ${undeclared.join(", ")}`;
       }
@@ -1020,6 +1021,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return null;
   }
 
+  readonly providerNativeResourceId = ACCEPTED_RESOURCE_ID;
+  readonly selectionCapabilitiesArePublic = true;
+  readonly selectionPresetForControl = "conformance_default";
+
   /**
    * Selection-request validation, modelled against the seeded fixtures as the
    * retained SourceDeclaration snapshot.
@@ -1037,18 +1042,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       body: JSON.stringify({ error: errorCode, error_description: description }),
     });
 
-    if (request.pdppVersion !== undefined && request.pdppVersion !== PDPP_VERSION) {
-      if (this.defects.has("accept-unsupported-version")) {
-        return { status: 201, body: '{"session_id":"as_defect"}' };
-      }
-      return reject("unsupported_version", `PDPP-Version '${request.pdppVersion}' is not supported`);
-    }
-
     // Over-refusal defect: refuses a well-formed selection merely for naming
     // declared fields, which is what the AS-2 positive control must catch.
     if (
       this.defects.has("refuse-field-selection") &&
-      request.streams?.some((s) => s.view === undefined && (s.fields?.length ?? 0) > 0)
+      request.streams?.some((s) => s.view === undefined && s.fields?.some((field) => field !== "*"))
     ) {
       return reject("invalid_authorization_details", "field selection is not supported");
     }
@@ -1065,9 +1063,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // conforming server would have refused on shape alone, so the preset must
     // not be re-examined here — refusing it would make the AS-5 oracle pass
     // against a target that ignores AS-5 entirely.
-    if (hasPreset && !hasStreams && !this.defects.has("accept-undeclared-selection")) {
-      // This target's declaration defines no presets, so any named one is
-      // unrecognized.
+    if (
+      hasPreset &&
+      !hasStreams &&
+      request.selectionPreset !== this.selectionPresetForControl &&
+      !this.defects.has("accept-undeclared-selection")
+    ) {
       return reject(
         "invalid_authorization_details",
         `selection preset '${request.selectionPreset}' is not defined by the retained snapshot`
@@ -1089,27 +1090,21 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return reject("invalid_authorization_details", malformedListReason);
     }
 
-    // Core Section 6 request parameters (clause 6.8-1): `view` is "mutually
-    // exclusive with `fields` in a request; both MUST NOT be present
-    // simultaneously. AS returns 400 `invalid_request` if both are present."
-    //
-    // Note the error code: `invalid_request`, NOT the `invalid_authorization_details`
-    // that the other refusals in this function use. That is the spec's own
-    // wording for this clause and the cases assert it exactly, because a client
-    // correcting a malformed request needs to tell "your request shape is
-    // wrong" apart from "your selection failed validation".
-    //
-    // Checked before the fields are validated against the snapshot: both parts
-    // are individually valid in the case that matters, so a server validating
-    // each in turn never reaches a contradiction.
     const bothPresent = this.defects.has("accept-view-and-fields-together")
       ? undefined
       : wanted.find((s) => s.view !== undefined && s.fields !== undefined);
     if (bothPresent) {
       return reject(
-        "invalid_request",
+        "invalid_authorization_details",
         `stream '${bothPresent.name}' names both view and fields, which are mutually exclusive`
       );
+    }
+
+    if (wanted.some((s) => s.fields === undefined && s.view === undefined)) {
+      return reject("invalid_authorization_details", "each stream requires fields or view");
+    }
+    if (request.processingPermissions?.length && !this.defects.has("accept-unsupported-training-permission")) {
+      return reject("invalid_authorization_details", "unsupported processing permission");
     }
 
     // A lone wildcard is well-formed and resolves against the retained snapshot
@@ -1129,37 +1124,35 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return reject("invalid_authorization_details", badTimeRangeReason);
     }
 
-    const purposeReason = this.purposeRefusalReason(request.purposeCode);
-    if (purposeReason) {
-      return {
-        ...reject("invalid_authorization_details", purposeReason),
-        refusalReason: this.defects.has("reject-unregistered-purpose") ? "registry-membership" : "local-policy",
-      };
+    const purposeRefusal = this.purposeRefusal(request);
+    if (purposeRefusal) {
+      const { reason, message } = purposeRefusal;
+      return { ...reject("invalid_authorization_details", message), refusalReason: reason };
     }
 
     return { status: 201, body: '{"session_id":"as_reference"}' };
   }
 
-  /**
-   * Why this purpose_code is refused, or undefined.
-   *
-   * AS-6 is a MUST NOT: an unregistered purpose_code is not grounds for refusal
-   * on its own. `reject-unregistered-purpose` models a server treating the
-   * registry as an allowlist and says so. `reject-purpose-by-local-policy` is
-   * the conformant counterpart (the AS "MAY reject a purpose_code based on
-   * local policy"); its prose deliberately mentions the registry to prove the
-   * oracle does not infer cause from text.
-   */
-  private purposeRefusalReason(purposeCode: string | undefined): string | undefined {
-    if (purposeCode === undefined || purposeCode.startsWith("https://pdpp.dev/purpose/")) {
-      return;
+  private purposeRefusal({
+    purposeCode,
+    purposeDescription,
+  }: SelectionRequest): { reason: NonNullable<SelectionOutcome["refusalReason"]>; message: string } | undefined {
+    if (purposeCode === undefined || APPENDIX_A_PURPOSES.has(purposeCode)) {
+      return undefined;
+    }
+    if (!purposeDescription?.trim()) {
+      return { reason: "other", message: "Unregistered purpose requires purpose_description." };
     }
     if (this.defects.has("reject-unregistered-purpose")) {
-      return `purpose_code '${purposeCode}' is not registered`;
+      return { reason: "registry-membership", message: `Purpose '${purposeCode}' is not registered.` };
     }
-    return this.defects.has("reject-purpose-by-local-policy")
-      ? "Local policy rejects this purpose; registry membership is not the reason."
-      : undefined;
+    if (this.defects.has("reject-purpose-by-local-policy")) {
+      return {
+        reason: "local-policy",
+        message: "Local policy rejects this purpose; registry membership is not the reason.",
+      };
+    }
+    return undefined;
   }
 
   async revokeGrant(grantId: string): Promise<void> {
@@ -1201,7 +1194,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       resolved.map((s) => ({ name: s.name, fields: [...s.fields] })),
       { schemaVersion: version }
     );
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     return { accessToken: issued.accessToken, grantId: issued.grantId };
@@ -1220,7 +1213,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return null;
     }
     const issued = this.server.issueGrant(resolved.map((s) => ({ name: s.name, fields: [...s.fields] })));
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     const accessToken = this.server.mintTokenWithKind(kind, issued.grantId);
@@ -1347,16 +1340,17 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * (Core Section 7 `instance_ids`), with the records the target holds under
    * them. See `MultiInstanceFixture` for the shape the cases depend on.
    */
-  async issueMultiInstanceGrant(): Promise<MultiInstanceFixture | null> {
+  async issueMultiInstanceGrant(includeSortField = true): Promise<MultiInstanceFixture | null> {
     const seeded = this.server.provisionMultiInstanceStream();
-    const fields = ["id", "label", seeded.cursorField];
+    const fields = ["id", "label", ...(includeSortField ? [seeded.cursorField] : [])];
     const issued = this.server.issueGrant([{ name: seeded.stream, fields, instanceIds: seeded.instanceIds }]);
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     return {
       stream: seeded.stream,
       cursorField: seeded.cursorField,
+      sortField: includeSortField ? seeded.cursorField : null,
       instanceIds: seeded.instanceIds,
       records: seeded.records,
       grant: {
@@ -1394,6 +1388,6 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       this.fixtures.map((f) => ({ name: f.name, fields: [...f.fields] })),
       { expired: true }
     );
-    return issued && "accessToken" in issued ? issued.accessToken : null;
+    return issued?.accessToken ?? null;
   }
 }

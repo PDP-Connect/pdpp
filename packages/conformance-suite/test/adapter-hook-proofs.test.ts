@@ -13,9 +13,13 @@
 // the hook that lets the case observe them is added here.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type {
+  AuthorizationPrivacyFixture,
   GrantRequest,
+  LocalizedConsentInput,
+  LocalizedConsentReview,
   RefreshableGrant,
   RefreshRefusal,
   StagedApproval,
@@ -26,6 +30,163 @@ import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import type { Defect } from "../src/targets/reference-server.ts";
 import { HOOKED_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
+
+const LABEL_MEMBER = "streams.items.display.label";
+const DISPLAY_BY_LANGUAGE = {
+  en: { member: LABEL_MEMBER, language: "en", text: "Notebook entries" },
+  es: { member: LABEL_MEMBER, language: "es", text: "Entradas del cuaderno" },
+  fr: { member: LABEL_MEMBER, language: "FR", text: "Entrées du carnet" },
+};
+
+describe("authorization privacy oracles distinguish ordinary synthetic consent transcripts", () => {
+  const approved = { sourceId: "https://fixture.invalid/source", stream: "notebooks", instanceId: "approved-a" };
+  const tokenResponse = {
+    authorization_details: [
+      {
+        type: "https://pdpp.dev/data-access",
+        grant: {
+          source: { id: approved.sourceId },
+          streams: [{ name: approved.stream, instance_ids: [approved.instanceId] }],
+        },
+      },
+    ],
+  };
+  const success = { approved, unapproved: ["fixture-unapproved-stream", "fixture-unapproved-instance"], tokenResponse };
+  const denial = (state: string) => ({
+    status: 302,
+    headers: { Location: `https://client.invalid/callback?error=access_denied&state=${state}` },
+    body: null,
+    callback: { error: "access_denied", state },
+    transactionStates: [{ state: "finished" }],
+    requestState: state,
+  });
+  const matching = { declined: denial("decline-state"), ineligible: denial("ineligible-state"), successful: success };
+  const cases: readonly { readonly id: string; readonly altered: AuthorizationPrivacyFixture }[] = [
+    {
+      id: "AS-54/private-ineligibility-looks-like-owner-decline",
+      altered: {
+        ...matching,
+        ineligible: { ...matching.ineligible, transactionStates: [{ state: "private-source-unavailable" }] },
+      },
+    },
+    {
+      id: "AS-32/client-result-contains-only-approved-inventory",
+      altered: {
+        ...matching,
+        successful: { ...success, tokenResponse: { ...tokenResponse, available: ["fixture-unapproved-instance"] } },
+      },
+    },
+  ];
+  for (const { id, altered } of cases) {
+    it(`${id} passes the control and catches a private diagnostic outside the approved scope`, async () => {
+      const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
+      assert.ok(conformanceCase);
+      const adapter: TargetAdapter = new ReferenceTargetAdapter();
+      adapter.authorizationPrivacyFixture = async () => matching;
+      const clean = await runCase(conformanceCase, makeContext(adapter, []));
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      adapter.authorizationPrivacyFixture = async () => altered;
+      const violating = await runCase(conformanceCase, makeContext(adapter, []));
+      assert.equal(violating.outcome, "fail", violating.detail ?? "");
+    });
+  }
+});
+
+function consentObservation(input: LocalizedConsentInput): LocalizedConsentReview {
+  const byRequest = input.uiLocales?.includes("es-MX") ? DISPLAY_BY_LANGUAGE.es : DISPLAY_BY_LANGUAGE.fr;
+  const label = input.ownerLanguage ? DISPLAY_BY_LANGUAGE.en : byRequest;
+  return {
+    rendered: [label],
+    boundDisplay: [label],
+    revisionDisplay: [label],
+    approveAndReadRetainedDisplay: async () => [label],
+  };
+}
+
+describe("localized approval oracles use render and retained evidence independently", () => {
+  const cases = [
+    {
+      id: "AS-34/localized-consent-selects-owner-request-or-default-language",
+      mutate: (input: LocalizedConsentInput, clean: LocalizedConsentReview) =>
+        input.ownerLanguage ? { ...clean, rendered: [DISPLAY_BY_LANGUAGE.es] } : clean,
+    },
+    {
+      id: "AS-34/chosen-declaration-label-bound-and-retained",
+      mutate: (_input: LocalizedConsentInput, clean: LocalizedConsentReview) => ({
+        ...clean,
+        approveAndReadRetainedDisplay: async () => [
+          { ...DISPLAY_BY_LANGUAGE.es, text: "Different text in audit evidence" },
+        ],
+      }),
+    },
+  ];
+  for (const { id, mutate } of cases) {
+    it(`${id} skips without a readback, passes matched evidence and fails a changed target observation`, async () => {
+      const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
+      assert.ok(conformanceCase);
+      const adapter = new ReferenceTargetAdapter() as TargetAdapter;
+      const context = makeContext(adapter, []);
+      assert.equal((await runCase(conformanceCase, context)).outcome, "skip");
+      adapter.renderLocalizedConsent = async (input) => consentObservation(input);
+      const clean = await runCase(conformanceCase, makeContext(adapter, []));
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      adapter.renderLocalizedConsent = async (input) => mutate(input, consentObservation(input));
+      const violating = await runCase(conformanceCase, makeContext(adapter, []));
+      assert.equal(violating.outcome, "fail", violating.detail ?? "");
+    });
+  }
+});
+
+it("RS-30 sparse-fieldset oracle catches a single-record response that drops the required floor", async () => {
+  const conformanceCase = ALL_CASES.find(
+    ({ caseId }) => caseId === "RS-30/sparse-fieldset-preserves-frozen-required-data"
+  );
+  assert.ok(conformanceCase);
+  let omitRequired = false;
+  const record = { id: "item-a", instanceId: "instance-a", data: { name: "Notebook", tags: null, count: 3 } };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://fixture.invalid");
+    const data = { tags: null, ...(omitRequired && url.pathname.endsWith("item-a") ? {} : { name: "Notebook" }) };
+    const response = { object: "record", id: record.id, instance_id: record.instanceId, stream: "items", data };
+    if (url.searchParams.get("fields") !== "tags") {
+      res.writeHead(400).end();
+      return;
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify(url.pathname.endsWith("item-a") ? response : { object: "list", data: [response], has_more: false })
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const fixture = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = Object.create(fixture, {
+      baseUrl: { value: `http://127.0.0.1:${address.port}` },
+      sparseProjectionFixture: {
+        configurable: true,
+        value: async () => ({
+          record,
+          stream: "items",
+          requestedField: "tags",
+          omittedField: "count",
+          requiredFields: ["name"],
+          grant: { accessToken: "synthetic-projection-token", grantId: "fixture-grant", streams: [] },
+        }),
+      },
+    });
+    const context = makeContext(adapter, []);
+    const clean = await runCase(conformanceCase, context);
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    omitRequired = true;
+    const violating = await runCase(conformanceCase, context);
+    assert.equal(violating.outcome, "fail", violating.detail ?? "");
+    assert.ok(violating.detail?.includes("single-record response"));
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
 
 /** Exposes the reviewed grant of a staged request, read from its approval artifact. */
 class ReviewReadingAdapter extends ReferenceTargetAdapter {

@@ -40,7 +40,11 @@ const MUST_KEYWORD = /\b(?:MUST NOT|MUST|SHALL NOT|SHALL|REQUIRED)\b/u;
 
 const sentences = scanSpecSentences(SPEC);
 const mustSentences = sentences.filter((s) => s.family === "must" && s.section !== CONFORMANCE_SECTION);
-const shouldSentences = sentences.filter((s) => s.family === "should" && s.section !== CONFORMANCE_SECTION);
+const shouldSentences = sentences.filter((s) => s.section !== CONFORMANCE_SECTION && /\b(?:SHOULD|RECOMMENDED)\b/u.test(s.text));
+
+function textsFor(section: string, level: "must" | "should"): string[] {
+  return CLAUSE_MATRIX.filter((clause) => clause.clauseId.split(".")[0] === section && clause.level === level).map((clause) => clause.text);
+}
 
 function isExcluded(text: string): boolean {
   return SPEC_SENTENCE_EXCLUSIONS.some((e) => text.startsWith(normalizeSpecText(e.startsWith)));
@@ -48,7 +52,7 @@ function isExcluded(text: string): boolean {
 
 test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or excluded", (t) => {
   const unmapped = mustSentences
-    .filter((s) => !(everyKeywordQuoted(s.text, CLAUSE_TEXTS) || isExcluded(s.text)))
+    .filter((s) => !(everyKeywordQuoted(s.text, textsFor(s.section, "must")) || isExcluded(s.text)))
     .map((s) => `L${s.line} (section ${s.section}): ${s.text}`);
   t.diagnostic(`MUST-family sentences outside Section 9: ${mustSentences.length}; unmapped: ${unmapped.length}`);
   assert.deepEqual(
@@ -171,14 +175,20 @@ test("every numbered Section 9 item maps to a catalogue requirement", () => {
   assert.deepEqual(unmapped, [], `Section 9 items not transcribed in catalog.ts:\n${unmapped.join("\n")}`);
 });
 
-test("SHOULD-family sentences without a matrix clause (informational, never a failure)", (t) => {
-  const unquoted = shouldSentences.filter(
-    (s) => !CLAUSE_TEXTS.some((text) => normalizeSpecText(text).includes(s.text))
-  );
-  t.diagnostic(
-    `SHOULD-family sentences outside Section 9: ${shouldSentences.length}; not verbatim in any clause: ${unquoted.length}`
-  );
-  for (const s of unquoted) {
-    t.diagnostic(`  L${s.line}: ${s.text.slice(0, 140)}`);
+// Quotations about another standard, future work, and index cross-references
+// do not impose additional implementation recommendations. Keep this list
+// exact so a change to any such sentence requires another decision.
+const informational = [
+  "CIMD is how deployed MCP clients present themselves:",
+  "If interoperable audit or transparency events are standardized in the future,",
+  "Self-export via owner token (SHOULD-level Core RS conformance, see Section 9 item 13)",
+  "Deferred; owner self-export is SHOULD (Section 9).",
+];
+test("each Core recommendation is accounted for in its own section, including mixed-level sentences", () => {
+  for (const prefix of informational) {
+    assert.equal(shouldSentences.filter((s) => s.text.startsWith(prefix)).length, 1, prefix);
   }
+  const missing = shouldSentences.filter((s) => !isExcluded(s.text) && !informational.some((prefix) => s.text.startsWith(prefix)) &&
+    !everyKeywordQuoted(s.text, textsFor(s.section, "should"), "should"));
+  assert.deepEqual(missing.map((s) => [s.line, s.text]), []);
 });

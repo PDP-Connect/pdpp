@@ -43,6 +43,8 @@ export interface Requirement {
   readonly appliesWhen?: string;
   readonly id: string;
   readonly level: NormativeLevel;
+  /** The locked spec reserves this item number without imposing a requirement. */
+  readonly retired?: true;
   readonly role: Role;
   /** Section anchor in the spec source, for evidence references. */
   readonly specAnchor: string;
@@ -235,6 +237,7 @@ const AUTHORIZATION_SERVER: readonly Requirement[] = [
     role: "authorization-server",
     specItem: 17,
     level: "may",
+    retired: true,
     applicability: "conditional",
     appliesWhen: "Never: Core marks this item not used.",
     statement:
@@ -714,8 +717,7 @@ const RESOURCE_SERVER: readonly Requirement[] = [
     role: "resource-server",
     specItem: 7,
     level: "must",
-    applicability: "conditional",
-    appliesWhen: "the target serves at least one `mutable_state` stream",
+    applicability: "always",
     statement:
       "Supports incremental sync via `changes_since` on every stream, starting from `beginning`, with tombstone entries and HTTP 410 with error code `cursor_expired` on cursor expiry. Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did not change, unless the previous session withheld it, or redacted a reference in it, after a deletion. The projection is the grant-authorized projection for a client token, and the session's effective `fields` or resolved `view` projection for an owner token.",
     specAnchor: "#list-records",
@@ -725,8 +727,7 @@ const RESOURCE_SERVER: readonly Requirement[] = [
     role: "resource-server",
     specItem: 8,
     level: "must",
-    applicability: "conditional",
-    appliesWhen: "the target supports `changes_since`",
+    applicability: "always",
     statement:
       "Returns `next_changes_since` on the terminal page of every `changes_since` response and on no other page.",
     specAnchor: "#list-records",

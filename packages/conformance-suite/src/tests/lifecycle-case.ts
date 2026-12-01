@@ -1,0 +1,99 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { PdppResponse } from "../harness/http.ts";
+import { request } from "../harness/http.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail } from "../harness/runner.ts";
+import { DAY, T0, unverified } from "./held-data.ts";
+
+export type WireObject = Readonly<Record<string, unknown>>;
+export const object = (value: unknown): WireObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as WireObject) : {};
+export const iso = (millis: number): string => new Date(millis).toISOString();
+export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
+
+export type LifecycleClient = (
+  grant: LifecycleGrantFixture,
+  fields?: Readonly<Record<string, string>>,
+  token?: string
+) => Promise<PdppResponse>;
+export type LifecycleScenario = (fixture: LifecycleFixture, lifecycle: LifecycleClient, deployment: LifecycleDeployment) => Promise<CaseVerdict>;
+
+export function lifecycleCase(
+  requirementId: string,
+  suffix: string,
+  assertion: string,
+  kind: "protocol-visible" | "adapter-observed",
+  run: LifecycleScenario
+): ConformanceCase {
+  return {
+    caseId: `${requirementId}/${suffix}`,
+    requirementId,
+    assertion,
+    observation: { kind },
+    async run({ adapter }) {
+      const deployment = adapter.lifecycleDeployment;
+      if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
+        return unverified("No declared isolated lifecycle deployment and failure domains.");
+      }
+      const { adapterId, operationSurfaces, storageSurfaces, failureDomains } = deployment;
+      const observation = { kind, deployment: { adapterId, operationSurfaces, storageSurfaces, failureDomains } };
+      const fixture = await deployment.open(T0);
+      if (!fixture) {
+        return { ...unverified("The adapter could not arrange an isolated lifecycle fixture."), observation };
+      }
+      try {
+        const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+        const endpoint = object(metadata.json).pdpp_grant_lifecycle_endpoint;
+        if (metadata.status !== 200 || typeof endpoint !== "string") {
+          return { ...fail("The AS did not publish a lifecycle endpoint in RFC 8414 metadata."), observation };
+        }
+        const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
+          const auth = await grant.lifecycleAuthentication?.(new URL(endpoint, fixture.metadataUrl).href, token);
+          return request(fixture.metadataUrl, endpoint, {
+            method: "POST",
+            headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
+          });
+        };
+        return { ...(await run(fixture, lifecycle, deployment)), observation };
+      } finally {
+        await fixture.close();
+      }
+    },
+  };
+}
+
+export function entry(response: PdppResponse, grant: LifecycleGrantFixture): WireObject {
+  const rows = object(response.json).grants;
+  if (response.status !== 200 || !Array.isArray(rows) || rows.length !== 1) {
+    return {};
+  }
+  const answer = object(rows[0]);
+  return answer.grant_id === grant.grantId ? answer : {};
+}
+
+export function matches(answer: WireObject, readState: string, heldData: "permitted" | "erase", endedAt?: number): boolean {
+  if (
+    answer.read_state !== readState ||
+    answer.held_data !== heldData ||
+    !Number.isFinite(time(answer.assessed_at)) ||
+    (endedAt === undefined ? answer.ended_at !== undefined : time(answer.ended_at) !== endedAt)
+  ) {
+    return false;
+  }
+  if (heldData === "permitted") {
+    return answer.erasure === undefined;
+  }
+  const erasure = object(answer.erasure);
+  return (
+    typeof erasure.instruction_id === "string" &&
+    erasure.instruction_id !== "" &&
+    Number.isFinite(time(erasure.accepted_at)) &&
+    time(erasure.accepted_at) <= time(erasure.effective_at) &&
+    time(erasure.stop_use_by) === time(erasure.effective_at) + 2 * DAY
+  );
+}
+

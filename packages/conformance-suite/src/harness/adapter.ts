@@ -18,9 +18,12 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
-import type { ReviewEvidence } from "../report/review-evidence.ts";
+import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
+import type { ClientUnderTest } from "./client-adapter.ts";
+import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
+import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
 
 /**
  * Thrown by an adapter (or a shared harness step) that could not ARRANGE the
@@ -74,6 +77,7 @@ export interface SeededStream {
    * records fall inside the consented window.
    */
   readonly consentTimeField?: string;
+  readonly consentTimeFieldFormat?: "date" | "date-time";
   /** Cursor field used for stable sort, if the stream declares one. */
   readonly cursorField?: string;
   /**
@@ -172,12 +176,8 @@ export interface IssuedGrant {
   /**
    * The token endpoint's response BODY for this grant, unparsed and unreshaped.
    *
-   * For RFC 9396 Section 7: "the AS MUST return the `authorization_details` as
-   * granted in the token response" when the request carried them. Core adopts
-   * the RFC 9396 envelope by normative reference (Section 2, "Related
-   * standards") and describes both the selection request and the introspection
-   * response — but never restates this token-response obligation, so no Core
-   * clause covers it and it is tracked on the case rather than in the matrix.
+   * Core Section 7 requires a complete authorization result for each covered
+   * grant, and AS-32 checks what the client actually receives.
    *
    * `unknown` rather than a typed body BECAUSE the case under test is whether
    * the body has the right shape; typing it would let the adapter's reshaping
@@ -231,27 +231,10 @@ export interface StagedApproval {
    * publishes no separable artifact, which reports the cases `skip`.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
-  /**
-   * Approve this staged request. Returns the grant, or null if refused.
-   *
-   * `explicitAiTrainingConsent` is separate from the review revision because
-   * AS-14 needs to approve the identical staged request twice — once with the
-   * flag, once without — and a revision is consumed by its first use.
-   */
-  readonly approve: (revision?: string, explicitAiTrainingConsent?: boolean) => Promise<IssuedGrant | null>;
+  /** Approve this staged request. Returns the grant, or null if refused. */
+  readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
   /** Opaque handle for the pending request (a session id, request_uri, ...). */
   readonly handle: string;
-  /**
-   * The status and machine-readable error code from the most recent `approve`
-   * call that returned null, when the refusal was a structured denial rather
-   * than a transport failure (network error, non-JSON body, no error code).
-   *
-   * AS-14's negative control needs to tell "the server refused issuance
-   * because consent was missing" apart from "the request never reached the
-   * server intelligibly" — both look like `approve` returning null, and only
-   * this distinguishes them.
-   */
-  readonly lastApproveError?: () => { readonly status: number; readonly errorCode?: string } | null;
   /**
    * Replay the token-endpoint redemption of the authorization code from the
    * most recent successful `approve`, with the same PKCE verifier, so AS-19
@@ -277,6 +260,76 @@ export interface StagedApproval {
    * publishes one. Absent when the server has no such concept.
    */
   readonly reviewRevision?: string;
+}
+
+export interface ConsentDisplayValue {
+  readonly language?: string;
+  /** Identifies the declaration member, e.g. streams.items.display.label. */
+  readonly member: string;
+  readonly text: string;
+}
+
+/** Observations of one staged, rendered approval and its actual audit readback. */
+export interface LocalizedConsentReview {
+  /** Approve this exact review and read the display binding retained by the target. */
+  readonly approveAndReadRetainedDisplay?: () => Promise<readonly ConsentDisplayValue[] | null>;
+  /** Read the binding from the target's artifact and revision input, when separately observable. */
+  readonly boundDisplay?: readonly ConsentDisplayValue[];
+  readonly rendered: readonly ConsentDisplayValue[];
+  readonly revisionDisplay?: readonly ConsentDisplayValue[];
+}
+
+export interface LocalizedConsentInput {
+  readonly defaultLanguage: string;
+  readonly label: { readonly member: string; readonly values: Readonly<Record<string, string>> };
+  readonly ownerLanguage?: string;
+  readonly uiLocales?: string;
+}
+
+/** Known data and resolved grant for the sparse fieldset oracle. */
+export interface SparseProjectionFixture {
+  readonly grant: IssuedGrant;
+  /** Another granted, present field outside the floor and the sparse request. */
+  readonly omittedField: string;
+  readonly record: {
+    readonly id: string;
+    readonly instanceId: string;
+    readonly data: Readonly<Record<string, unknown>>;
+  };
+  /** One granted, present field outside the required floor. */
+  readonly requestedField: string;
+  /** Non-empty frozen floor. At least one field has a stored value in this record. */
+  readonly requiredFields: readonly string[];
+  readonly stream: string;
+}
+
+/** Client-visible observations collected from a disposable authorization fixture. */
+export interface AuthorizationPrivacyTranscript {
+  readonly body: unknown;
+  /** Parsed OAuth callback parameters, when the binding uses a callback. */
+  readonly callback?: Readonly<Record<string, string>>;
+  readonly headers: Readonly<Record<string, string>>;
+  /** The state value sent by the fixture when starting the transaction. */
+  readonly requestState?: string;
+  /** Independently recorded values of generated Date and Request-Id, when present in this binding. */
+  readonly responseCorrelation?: { readonly date?: string; readonly requestId?: string };
+  readonly status: number;
+  /** Ordered observations from any client-visible transaction-state channel. */
+  readonly transactionStates: readonly unknown[];
+}
+
+export interface AuthorizationPrivacyFixture {
+  /** Owner declines the same, otherwise eligible request. */
+  readonly declined?: AuthorizationPrivacyTranscript;
+  /** Authenticated review of the same selection concludes with private ineligibility. */
+  readonly ineligible?: AuthorizationPrivacyTranscript;
+  /** A successful token response for one approved grant sharing this synthetic source. */
+  readonly successful?: {
+    readonly tokenResponse: unknown;
+    readonly approved: { readonly sourceId: string; readonly stream: string; readonly instanceId: string };
+    /** Distinct canaries provisioned but not approved: at least one instance and one stream. */
+    readonly unapproved: readonly string[];
+  };
 }
 
 /**
@@ -458,17 +511,17 @@ export interface UrlHostedClientOutcome {
 
 /** A selection request expressed in the shapes Core Section 6 defines. */
 export interface SelectionRequest {
-  /** An unsupported PDPP-Version, for AS-17. */
-  readonly pdppVersion?: string;
+  readonly processingPermissions?: readonly string[];
   readonly purposeCode?: string;
+  readonly purposeDescription?: string;
   /** Mutually exclusive with `streams` — AS-5 requires exactly one. */
   readonly selectionPreset?: string;
   /**
-   * Omit `fields` to test AS-4 expansion; name an undeclared one to test AS-2.
+   * Use `fields: ["*"]` to request all permitted fields.
    *
    * `view` names a view at request scope (Core Section 6 request parameters).
    * It is mutually exclusive with `fields`, and a request setting both is
-   * exactly the 6.8-1 negative: the AS must answer 400 `invalid_request`. The
+   * a public shape error: the AS must answer `invalid_authorization_details`. The
    * suite can therefore send an invalid combination on purpose, which is why
    * both are optional and independently settable rather than a union.
    */
@@ -535,7 +588,7 @@ export interface BlobFixture {
   /** Declared MIME type, expected as the fetch response's `Content-Type`. */
   readonly mimeType: string;
   /**
-   * A second, persisted blob id that exists on the target but is NOT
+   * A second, persisted blob id that exists in the same instance but is NOT
    * referenced by any record in `grantRequest`'s streams — i.e. a blob the
    * `grantRequest` grant cannot discover through an authorized record.
    *
@@ -543,7 +596,7 @@ export interface BlobFixture {
    * `blob_id` alone does not grant access. The client MUST have discovered
    * the blob through an authorized record." This is the fact that makes that
    * requirement observable: without a second, out-of-grant blob that is known
-   * to exist, a 404/403 on a made-up id proves nothing (a target could 404
+   * to exist, a 404 on a made-up id proves nothing (a target could 404
    * everything and still leak real ids). Optional: a target that cannot
    * provision a second blob outside the grant reports the negative case
    * `skip` naming this field, rather than the suite fabricating an id or
@@ -575,12 +628,6 @@ export interface GrantRequest {
    * dropped every claim it was given.
    */
   readonly clientClaims?: { readonly commitments?: readonly string[] };
-  /**
-   * Explicit affirmative consent to the `ai_training` purpose code, carried
-   * separately from the ordinary approval so AS-14's positive and negative
-   * controls request the SAME grant shape and differ only in this flag.
-   */
-  readonly explicitAiTrainingConsent?: boolean;
   /** Purpose code for this request. Defaults to the adapter's own default when absent. */
   readonly purposeCode?: string;
   /**
@@ -656,6 +703,8 @@ export interface MultiInstanceFixture {
     readonly instanceId: string;
     readonly cursor: string | null;
   }[];
+  /** Sort field observed in the grant. Null means it was omitted. */
+  readonly sortField?: string | null;
   /** A `mutable_state` stream, so `changes_since` applies. */
   readonly stream: string;
 }
@@ -666,6 +715,8 @@ export interface MultiInstanceFixture {
  * carries no privileges the contract does not give every other.
  */
 export interface TargetAdapter {
+  /** Read prior observations from normal consent flows over synthetic owner and client records. No live target traffic is initiated by the case. */
+  authorizationPrivacyFixture?: () => Promise<AuthorizationPrivacyFixture | null>;
   /**
    * Base URL of the authorization server, when it is a separate service.
    *
@@ -690,18 +741,8 @@ export interface TargetAdapter {
   blobFixture?: () => Promise<BlobFixture | null>;
   readonly capabilities: TargetCapabilities;
 
-  /**
-   * The `changes_since` value that opens a fresh sync session from the start.
-   *
-   * Core Section 8 says to "pass `changes_since` on the first request" but does
-   * not say what value does that; the suite's own default is the empty string.
-   * A deployment that defines a different bootstrap sentinel (the reference
-   * implementation publishes `beginning` in its discovery hints) and treats an
-   * empty value as an absent parameter would otherwise return a plain list with
-   * no `next_changes_since`, which reads as an RS-8 violation when the session
-   * was never opened.
-   */
-  readonly changesSinceBootstrap?: string | undefined;
+  /** Instrumented client under test when this adapter claims the client role. */
+  readonly clientUnderTest?: ClientUnderTest;
 
   /**
    * Call a known co-located introspection endpoint directly, when the target
@@ -828,6 +869,7 @@ export interface TargetAdapter {
     version: string,
     request: GrantRequest
   ) => Promise<{ readonly accessToken: string; readonly grantId: string } | null>;
+  readonly heldDataDeployment?: HeldDataDeployment;
 
   /**
    * Credentials a resource server uses to authenticate at the introspection
@@ -868,6 +910,7 @@ export interface TargetAdapter {
    * `unsupported` rather than `fail`.
    */
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
+  readonly lifecycleDeployment?: LifecycleDeployment;
 
   /**
    * Offer a URL-hosted client identity document as the `client_id` of an
@@ -913,6 +956,10 @@ export interface TargetAdapter {
 
   /** An owner token for the seeded subject, when the target issues them. */
   ownerToken: () => Promise<string | null>;
+  readonly processingSupport?: ProcessingSupportEvidence;
+
+  /** Independently established resource identifier for a provider-native declaration control. */
+  readonly providerNativeResourceId?: string;
 
   /**
    * Path prefix the Section 8 endpoint paths extend, e.g. "/v1".
@@ -940,8 +987,14 @@ export interface TargetAdapter {
    */
   reissueAgainstConsumedGrant?: (grantId: string) => Promise<IssuedGrant | null>;
 
-  /** Human-review packets for clauses the executable suite cannot observe. */
-  readonly reviewEvidence?: readonly ReviewEvidence[];
+  /**
+   * Render a normal authorization with this synthetic declaration label and
+   * language preferences. Use an independently accepted declaration and an
+   * otherwise authorizable selection. Read each observation from the named
+   * target surface. Missing readback stays absent. Null means the valid setup
+   * reached the target but no final review was rendered.
+   */
+  renderLocalizedConsent?: (input: LocalizedConsentInput) => Promise<LocalizedConsentReview | null>;
 
   /**
    * The streams and fields a staged request resolved to, before approval.
@@ -965,8 +1018,20 @@ export interface TargetAdapter {
   /** Roles this target claims to implement and wants assessed. */
   readonly roles: readonly Role[];
 
+  /**
+   * The seeded source capabilities used in selection probes are public and
+   * independent of any owner's connected sources or accepted declarations.
+   */
+  readonly selectionCapabilitiesArePublic?: true;
+
+  /** A seeded, valid preset available to the selection fixture. */
+  readonly selectionPresetForControl?: string;
+
   /** Bring the target to a known state and seed records. Called once per run. */
   setup: () => Promise<{ readonly streams: readonly SeededStream[] }>;
+
+  /** Prepare a synthetic record and real grant for list and single-record sparse reads. Seed values independently of read responses. */
+  sparseProjectionFixture?: () => Promise<SparseProjectionFixture | null>;
 
   /**
    * Stage an authorization request and stop before approval, exposing the
@@ -1036,17 +1101,6 @@ export interface TargetAdapter {
    */
   submitSelection?: (request: SelectionRequest) => Promise<SelectionOutcome | null>;
 
-  /**
-   * The grant schema version this deployment supports, as the ADAPTER's own
-   * statement — the positive control for `grantWithSchemaVersion`.
-   *
-   * Required alongside that hook and not inferable: Core fixes no value for
-   * `grant.version`, so a suite that hardcoded one would be testing its own
-   * constant and would report a conforming target at any other version as
-   * broken. The case mints a grant at THIS version, proves it reads, then mints
-   * one at an unsupported major and requires the refusal.
-   */
-  readonly supportedGrantSchemaVersion?: string;
   /** Stable identifier recorded in the report, e.g. "acme-rs". */
   readonly targetId: string;
   /** Version string of the implementation under test, recorded in the report. */

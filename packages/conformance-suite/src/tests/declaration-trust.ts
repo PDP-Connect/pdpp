@@ -96,24 +96,31 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!seeded) {
         return skip("No seeded stream to build a declaration from.");
       }
-      const control = await acceptedControl(
-        adapter,
-        baselineDeclaration(seeded.name, seeded.fields, "conformance-5.8-2-control")
-      );
+      const resourceId = adapter.providerNativeResourceId;
+      if (!resourceId) {
+        return skip(
+          "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+        );
+      }
+      const base = baselineDeclaration(seeded.name, seeded.fields, "conformance-provider-native");
+      const control = await acceptedControl(adapter, {
+        ...base,
+        source: { kind: "provider_native", id: resourceId },
+      });
       if ("reason" in control) {
         return skip(control.reason);
       }
 
       const outcome = await adapter.submitDeclaration?.({
-        declarationVersion: "conformance-5.8-2-negative",
+        ...base,
+        declarationVersion: "conformance-provider-native-mismatch",
         source: { kind: "provider_native", id: "https://not-the-accepted-resource.example/pdpp" },
-        streams: [{ name: seeded.name, fields: [...seeded.fields] }],
       });
       if (!outcome) {
         return skip(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence("declaration: accepted connector source (control)", control.outcome),
+        outcomeEvidence("declaration: accepted provider-native source (control)", control.outcome),
         outcomeEvidence("declaration: provider_native source.id mismatch", outcome),
       ];
       if (outcome.accepted) {
@@ -134,7 +141,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     caseId: "AS-16/declaration-equivocation-refused-and-prior-content-retained",
     requirementId: "AS-16",
     assertion:
-      "Different content under an already-accepted (authority, source.id, declaration_version) key is refused, and the previously accepted content is retained.",
+      "Different fields under an already-accepted declaration key are refused, and the original stream and field set survives.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -184,13 +191,14 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
           "The refusal was correct, but this target does not report what it retains for the key, so the second half of the clause — that the previously accepted content survives — is unobserved. The suite will not assume retention from a refusal."
         );
       }
-      const retainedFields = second.retainedContent.find((s) => s.name === seeded.name)?.fields ?? [];
-      const lost = seeded.fields.filter((f) => !retainedFields.includes(f));
-      if (lost.length > 0) {
-        return fail(
-          `The equivocating declaration was refused, but the retained content for the key no longer carries ${lost.join(", ")}. Core Section 5 requires the AS to reject the new content AND retain the previously accepted content. A server that refuses the document but has already overwritten what it held has lost the description the owner's consent was written against — the refusal is then only cosmetic.`,
-          evidence
-        );
+      const [retained] = second.retainedContent;
+      if (
+        second.retainedContent.length !== 1 ||
+        retained?.name !== seeded.name ||
+        retained.fields.length !== seeded.fields.length ||
+        !seeded.fields.every((field) => retained.fields.includes(field))
+      ) {
+        return fail("The AS refused the equivocation but did not retain the original stream and field set.", evidence);
       }
       return pass(evidence);
     },

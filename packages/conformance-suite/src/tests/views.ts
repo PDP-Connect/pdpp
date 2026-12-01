@@ -243,6 +243,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     assertion:
       "An unrecognized view URI is treated as an opaque identifier: it is refused as undefined, never parsed or matched against a similar known view.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return skip("The adapter has not established public view capabilities independent of owner eligibility.");
+      }
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
         return skip(NO_VIEW_HOOK);
@@ -282,12 +285,13 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ----------------------------------------------------------------- 6.8-1 ---
+  // ----------------------------------------------------------------- 6.11-3 ---
   {
     caseId: "AS-2/view-and-fields-mutually-exclusive",
     requirementId: "AS-2",
     appliesWhen: supportsViews,
-    assertion: "A selection request naming both `view` and `fields` on one stream is refused with 400 invalid_request.",
+    assertion:
+      "A selection request naming both `view` and `fields` on one stream is refused with invalid_authorization_details.",
     async run({ adapter, streams }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
@@ -331,12 +335,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      // The spec names this code explicitly for this clause, and it is NOT the
-      // invalid_authorization_details the other selection refusals carry: the
-      // request SHAPE is malformed rather than its selection content invalid.
-      if (outcome.errorCode !== "invalid_request") {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
-          `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than invalid_request. Core Section 6 states this code for this clause specifically: "AS returns 400 \`invalid_request\` if both are present."`,
+          `The request returned ${outcome.status} with "${outcome.errorCode ?? "no error code"}". Core Section 6 requires ${SELECTION_ERROR} when view and fields are both present.`,
           evidence
         );
       }

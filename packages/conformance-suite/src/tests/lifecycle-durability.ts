@@ -1,0 +1,940 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomUUID } from "node:crypto";
+import type { PdppResponse } from "../harness/http.ts";
+import { request } from "../harness/http.ts";
+import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
+import { fail, pass, unsupported } from "../harness/runner.ts";
+import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
+import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
+import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+
+const withdrawalReview = lifecycleCase(
+  "AS-41",
+  "P1-owner-withdrawal-requires-each-disposition",
+  "P1. Owner disconnect lists continuous and consumed grants and requires an explicit keep or delete choice for each.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (!fixture.ownerReview) {
+      return unverified("No observation of the actual owner disconnect surface.");
+    }
+    const continuous = await fixture.issue({ accessMode: "continuous" });
+    const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
+    if (!(continuous && single)) {
+      return unverified("Both grant modes could not be issued.");
+    }
+    await fixture.advanceTo(T0 + 2 * HOUR);
+    if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
+      return unverified("The single-use grant did not demonstrate consumption and read-window closure.");
+    }
+    const scope = [continuous.grantId, single.grantId];
+    const view = await fixture.ownerReview("disconnect", scope);
+    if (
+      view.grants.length !== 2 ||
+      !scope.every((id) =>
+        view.grants.some(
+          (row) =>
+            row.grantId === id &&
+            row.choices.length === 2 &&
+            row.choices.includes("keep") &&
+            row.choices.includes("delete") &&
+            row.selected === undefined
+        )
+      )
+    ) {
+      return fail("Owner review omitted a held-data grant, an explicit choice, or left a disposition selected.");
+    }
+    const missing = await fixture.ownerEnd(scope, { [continuous.grantId]: "keep" });
+    if (missing.acknowledged || missing.status < 400 || missing.status >= 500) {
+      return fail("The owner disconnect accepted a missing disposition.");
+    }
+    if (!matches(entry(await query(continuous), continuous), "active", "permitted")) {
+      return fail("The rejected disconnect had an ending effect.");
+    }
+    return pass();
+  }
+);
+
+const withdrawThenErase = lifecycleCase(
+  "AS-42",
+  "P1-keep-then-owner-erasure",
+  "P1. A revoked grant with keep has a positive assessment until a later erasure instruction, preserving its first ending.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return unverified("No ordinary grant issued.");
+    }
+    await fixture.advanceTo(T0 + HOUR);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("Owner withdrawal was not acknowledged.");
+    }
+    if (!matches(entry(await query(grant), grant), "revoked", "permitted", T0 + HOUR)) {
+      return fail("A keep disposition did not yield a revoked grant with permitted held data.");
+    }
+    const erasedAt = T0 + DAY;
+    await fixture.advanceTo(erasedAt);
+    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+      return fail("The owner could not request erasure for the ended grant.");
+    }
+    const after = entry(await query(grant), grant);
+    return matches(after, "revoked", "erase", T0 + HOUR) && time(object(after.erasure).effective_at) === erasedAt
+      ? pass()
+      : fail("Later erasure lost the original grant ending or used the wrong effective time.");
+  }
+);
+
+const expiry = (advanceElection: boolean) =>
+  lifecycleCase(
+    "AS-42",
+    advanceElection ? "P6-advance-erasure-at-expiry" : "P6-ordinary-expiry-permits-held-data",
+    advanceElection
+      ? "P6. An advance erasure election leaves read authority open until expiry and becomes effective exactly then."
+      : "P6. Expiry ends reads and by itself gives no erasure instruction.",
+    "protocol-visible",
+    async (fixture, query) => {
+      if (!fixture.read) {
+        return unverified("No normal read endpoint for a before and after control.");
+      }
+      const deadline = T0 + DAY;
+      const grant = await fixture.issue({ expiresAt: deadline });
+      if (!grant || (await fixture.read(grant.accessToken)) !== 200) {
+        return unverified("No working read before grant expiry.");
+      }
+      if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
+        return fail("The AS did not acknowledge the advance election.");
+      }
+      await fixture.advanceTo(deadline - 1);
+      if (
+        !matches(entry(await query(grant), grant), "active", "permitted") ||
+        (await fixture.read(grant.accessToken)) !== 200
+      ) {
+        return fail("Expiry or an advance election ended reads before the reviewed expiry.");
+      }
+      await fixture.advanceTo(deadline);
+      const after = entry(await query(grant), grant);
+      if (
+        !matches(after, "expired", advanceElection ? "erase" : "permitted", deadline) ||
+        (advanceElection && time(object(after.erasure).effective_at) !== deadline) ||
+        (await fixture.read(grant.accessToken)) < 400
+      ) {
+        return fail("Read enforcement or held-data state did not honor expiry and the reviewed disposition.");
+      }
+      return pass();
+    }
+  );
+
+const lifecycleAuthentication = lifecycleCase(
+  "AS-39",
+  "D2-expired-token-and-indistinguishable-grant-errors",
+  "D2. An expired public token can query its revoked grant but cannot write or distinguish other denied grant identities.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const grant = await fixture.issue({ client: "fixture-a", tokenExpiresAt: T0 + HOUR });
+    const uncovered = await fixture.issue({ client: "fixture-a" });
+    const foreign = await fixture.issue({ client: "fixture-b" });
+    if (
+      !(grant && uncovered && foreign) ||
+      grant.clientId !== uncovered.clientId ||
+      grant.clientId === foreign.clientId ||
+      new Set([grant.grantId, uncovered.grantId, foreign.grantId]).size !== 3
+    ) {
+      return unverified("Distinct public-client grant bindings could not be arranged.");
+    }
+    await fixture.advanceTo(T0 + 2 * HOUR);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("Owner revocation could not be established.");
+    }
+    const valid = await query(grant);
+    if (!matches(entry(valid, grant), "revoked", "permitted", T0 + 2 * HOUR)) {
+      return fail("The expired token failed to query its own revoked grant.");
+    }
+    const write = entry(await query(grant, { pdpp_disposition: "delete" }), grant);
+    if (write.error !== "current_authentication_required") {
+      return fail("The expired token authenticated a lifecycle write or did not get the required entry error.");
+    }
+    for (const id of [uncovered.grantId, foreign.grantId, randomUUID()]) {
+      const denied = { ...grant, grantId: id };
+      // biome-ignore lint/performance/noAwaitInLoops: keep the request sequence and client credential fixed.
+      const response = await query(denied);
+      const deniedEntry = entry(response, denied);
+      if (
+        deniedEntry.error !== "invalid_grant" ||
+        Object.keys(deniedEntry).length !== 2 ||
+        Object.keys(object(response.json)).length !== 1
+      ) {
+        return fail("Unknown, foreign and uncovered grants did not get indistinguishable invalid_grant entries.");
+      }
+    }
+    return pass();
+  }
+);
+
+const recovery = lifecycleCase(
+  "AS-47",
+  "D3-recovery-only-queries-and-writes-covered-grants",
+  "D3. Owner-approved recovery scopes lifecycle queries and writes to approved grants, returns no refresh/read authority, and rejects mixed details.",
+  "protocol-visible",
+  async (fixture, query) => {
+    if (!(fixture.recover && fixture.disableToken && fixture.introspect && fixture.read)) {
+      return unverified("No recovery, compromise, introspection and read controls.");
+    }
+    const grant = await fixture.issue({ client: "fixture-a" });
+    const other = await fixture.issue({ client: "fixture-a" });
+    if (!(grant && other) || grant.grantId === other.grantId || (await fixture.read(grant.accessToken)) !== 200) {
+      return unverified("No two distinct grants and working read control.");
+    }
+    await fixture.disableToken(grant.accessToken);
+    const disabled = await query(grant);
+    if (disabled.status !== 401 || object(disabled.json).error !== "invalid_token") {
+      return fail("A disabled lifecycle token was not refused as invalid_token.");
+    }
+    const mixed = await fixture.recover(grant.clientId, [grant.grantId], { mixed: true });
+    if ((mixed.status >= 200 && mixed.status < 300) || object(mixed.body).error !== "invalid_authorization_details") {
+      return fail("A mixed recovery and read detail was not rejected.");
+    }
+    const recovered = await fixture.recover(grant.clientId, [grant.grantId]);
+    const body = object(recovered.body);
+    const token = body.access_token;
+    const approval = Array.isArray(body.authorization_details) ? object(body.authorization_details[0]) : {};
+    if (
+      recovered.status < 200 ||
+      recovered.status >= 300 ||
+      typeof token !== "string" ||
+      !token ||
+      body.refresh_token !== undefined ||
+      body.held_data !== undefined ||
+      body.grants !== undefined ||
+      approval.type !== "https://pdpp.dev/grant-lifecycle" ||
+      !Array.isArray(approval.grant_ids) ||
+      approval.grant_ids.length !== 1 ||
+      approval.grant_ids[0] !== grant.grantId
+    ) {
+      return fail("Recovery did not return a lifecycle-only credential for the approved grant.");
+    }
+    if (
+      object(await fixture.introspect(token)).active !== false ||
+      (await fixture.read(token)) < 400 ||
+      !matches(entry(await query(grant, {}, token), grant), "active", "permitted") ||
+      entry(await query(other, {}, token), other).error !== "invalid_grant" ||
+      entry(await query(other, { pdpp_disposition: "delete" }, token), other).error !== "invalid_grant" ||
+      !matches(entry(await query(grant, { pdpp_disposition: "delete" }, token), grant), "revoked", "erase", T0)
+    ) {
+      return fail("Recovery leaked read authority, failed a covered operation, or authorized an uncovered operation.");
+    }
+    return pass();
+  }
+);
+
+const restoreSafety = lifecycleCase(
+  "AS-44",
+  "D1-main-store-restore-never-revives-erased-grant",
+  "D1. After a declared main-store restore, a pre-erasure snapshot cannot yield a positive assessment, active introspection, or a refreshed token.",
+  "protocol-visible",
+  async (fixture, query) => {
+    if (!(fixture.captureMain && fixture.restoreMain && fixture.exchangeRefresh && fixture.introspect)) {
+      return unverified("No declared restore, refresh exchange, and introspection controls.");
+    }
+    const grant = await fixture.issue({ refresh: true });
+    if (
+      !grant?.refreshToken ||
+      object(await fixture.introspect(grant.accessToken)).active !== true ||
+      !matches(entry(await query(grant), grant), "active", "permitted")
+    ) {
+      return unverified("The restore control could not observe working credentials before erasure.");
+    }
+    const snapshot = await fixture.captureMain();
+    const erasedAt = T0 + HOUR;
+    await fixture.advanceTo(erasedAt);
+    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+      return unverified("No acknowledged terminal event before restore.");
+    }
+    const authoritative = entry(await query(grant), grant);
+    if (!matches(authoritative, "revoked", "erase", erasedAt)) {
+      return fail("The acknowledged instruction was not returned by the authoritative endpoint.");
+    }
+    await fixture.restoreMain(snapshot);
+    await fixture.advanceTo(erasedAt + HOUR);
+    const restored = await query(grant);
+    const answer = entry(restored, grant);
+    const preserved =
+      matches(answer, "revoked", "erase", erasedAt) &&
+      ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
+        (field) => object(answer.erasure)[field] === object(authoritative.erasure)[field]
+      );
+    const unavailable =
+      restored.status === 503 &&
+      object(restored.json).error === "temporarily_unavailable" &&
+      Boolean(restored.headers.get("retry-after"));
+    const introspection = object(await fixture.introspect(grant.accessToken));
+    const exchange = await fixture.exchangeRefresh(grant.refreshToken);
+    if (
+      !(preserved || unavailable) ||
+      introspection.active === true ||
+      exchange.accessToken !== undefined ||
+      exchange.refreshToken !== undefined ||
+      exchange.status < 400
+    ) {
+      return fail("A declared restore let stale history authorize credentials or produced a stale lifecycle answer.");
+    }
+    return pass();
+  }
+);
+
+const reportsAfterRevocation = lifecycleCase(
+  "AS-43",
+  "D5-deletion-date-only-after-authenticated-receipt",
+  "D5. A revoked token can receive an instruction but cannot report receipt or completion. Owner display dates deletion from a recovery-authenticated receipt.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (!(fixture.ownerReview && fixture.recover)) {
+      return unverified("No inspected owner display and recovery operation.");
+    }
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return unverified("No public client's grant.");
+    }
+    const receiptAt = T0 + HOUR;
+    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+      return unverified("Owner erasure request could not be arranged.");
+    }
+    await fixture.advanceTo(receiptAt);
+    const erased = entry(await query(grant), grant);
+    const instructionId = object(erased.erasure).instruction_id;
+    if (!matches(erased, "revoked", "erase", T0) || typeof instructionId !== "string") {
+      return fail("A revoked public credential did not receive the instruction through a query.");
+    }
+    const fields = { instruction_id: instructionId, reported_at: iso(receiptAt) };
+    for (const report of ["received", "completed"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: these writes intentionally target one instruction.
+      if (entry(await query(grant, { ...fields, report }), grant).error !== "current_authentication_required") {
+        return fail("A revoked token was able to submit an erasure report.");
+      }
+    }
+    const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+      (row) => row.grantId === grant.grantId
+    );
+    if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
+      return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
+    }
+    await fixture.advanceTo(receiptAt + HOUR);
+    const recoveryResult = await fixture.recover(grant.clientId, [grant.grantId]);
+    const recoveryToken = object(recoveryResult.body).access_token;
+    if (typeof recoveryToken !== "string") {
+      return fail("Lifecycle recovery did not issue a token.");
+    }
+    if (
+      !(
+        matches(
+          entry(await query(grant, { ...fields, report: "received" }, recoveryToken), grant),
+          "revoked",
+          "erase",
+          T0
+        ) &&
+        matches(
+          entry(await query(grant, { ...fields, report: "completed" }, recoveryToken), grant),
+          "revoked",
+          "erase",
+          T0
+        )
+      )
+    ) {
+      return fail("A valid recovery token could not report receipt and completion.");
+    }
+    const after = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+      (row) => row.grantId === grant.grantId
+    );
+    return after?.stage === "completed" &&
+      after.receipt === receiptAt &&
+      after.deletionDate === receiptAt + DELETE_BOUND
+      ? pass()
+      : fail("Owner display did not reflect the recovery-authenticated event times.");
+  }
+);
+
+const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") =>
+  lifecycleCase(
+    "AS-25",
+    "P5-" + credential + "-without-disposition",
+    "P5. Token revocation without disposition ends only the matching authority and never records erasure.",
+    "protocol-visible",
+    async (fixture, query) => {
+      if (!(fixture.revokeToken && fixture.introspect)) {
+        return unverified("No ordinary token revocation and introspection probes.");
+      }
+      const grant = await fixture.issue({ refresh: credential !== "standalone-access" });
+      if (
+        !grant ||
+        object(await fixture.introspect(grant.accessToken)).active !== true ||
+        !matches(entry(await query(grant), grant), "active", "permitted")
+      ) {
+        return unverified("A live grant and access token could not be established.");
+      }
+      const token = credential === "family-refresh" ? grant.refreshToken : grant.accessToken;
+      if (!token || (credential !== "standalone-access" && !grant.refreshToken)) {
+        return unverified("No refresh family could be established.");
+      }
+      await fixture.advanceTo(T0 + HOUR);
+      const status = await fixture.revokeToken(
+        token,
+        credential === "family-refresh" ? "refresh_token" : "access_token"
+      );
+      const response = entry(await query(grant), grant);
+      const grantEnds = credential !== "family-access";
+      if (
+        status !== 200 ||
+        object(await fixture.introspect(grant.accessToken)).active !== false ||
+        !matches(response, grantEnds ? "revoked" : "active", "permitted", grantEnds ? T0 + HOUR : undefined)
+      ) {
+        return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
+      }
+      return pass();
+    }
+  );
+
+const securityRevocation = lifecycleCase(
+  "AS-46",
+  "P7-security-revocation-offers-later-disposition",
+  "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (!(fixture.securityRevoke && fixture.ownerReview)) {
+      return unverified("No security revocation and owner display probes.");
+    }
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return unverified("No ordinary grant could be issued.");
+    }
+    const reason = "Compromised synthetic client";
+    await fixture.securityRevoke(grant.grantId, reason);
+    const row = (await fixture.ownerReview("security", [grant.grantId])).grants.find(
+      (grantRow) => grantRow.grantId === grant.grantId
+    );
+    if (
+      !row ||
+      row.reason !== reason ||
+      !row.choices.includes("keep") ||
+      !row.choices.includes("delete") ||
+      row.selected !== undefined ||
+      !matches(entry(await query(grant), grant), "revoked", "permitted", T0)
+    ) {
+      return fail("Security revocation did not show its reason and offer a disposition without creating erasure.");
+    }
+    return (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
+      matches(entry(await query(grant), grant), "revoked", "erase", T0)
+      ? pass()
+      : fail("The owner's subsequent delete did not create an instruction.");
+  }
+);
+
+const refreshReplay = lifecycleCase(
+  "AS-20",
+  "P8-refresh-replay-preserves-held-data-state",
+  "P8. Refresh replay revokes family-linked credentials, leaves the grant unended, and allows the old refresh token to query lifecycle.",
+  "protocol-visible",
+  async (fixture, query) => {
+    if (!(fixture.exchangeRefresh && fixture.introspect)) {
+      return unverified("No refresh exchange and introspection probes.");
+    }
+    const grant = await fixture.issue({ refresh: true });
+    if (!grant?.refreshToken || object(await fixture.introspect(grant.accessToken)).active !== true) {
+      return unverified("No live refreshable grant could be established.");
+    }
+    const rotated = await fixture.exchangeRefresh(grant.refreshToken);
+    if (
+      !(rotated.accessToken && rotated.refreshToken) ||
+      rotated.refreshToken === grant.refreshToken ||
+      rotated.status !== 200 ||
+      object(await fixture.introspect(rotated.accessToken)).active !== true
+    ) {
+      return fail("The refresh family did not rotate successfully.");
+    }
+    const replay = await fixture.exchangeRefresh(grant.refreshToken);
+    const after = entry(await query(grant, { token_type_hint: "refresh_token" }, grant.refreshToken), grant);
+    if (
+      replay.status < 400 ||
+      replay.accessToken !== undefined ||
+      object(await fixture.introspect(grant.accessToken)).active !== false ||
+      object(await fixture.introspect(rotated.accessToken)).active !== false ||
+      !matches(after, "active", "permitted")
+    ) {
+      return fail(
+        "Refresh replay did not revoke family tokens while preserving grant lifecycle and query authentication."
+      );
+    }
+    return pass();
+  }
+);
+
+const decommission = lifecycleCase(
+  "AS-46",
+  "P9-decommission-shows-undelivered-erasure",
+  "P9. Owner decommission review lists held grants and warns about an erasure the client has not received.",
+  "adapter-observed",
+  async (fixture) => {
+    if (!fixture.ownerReview) {
+      return unverified("No decommission presentation probe.");
+    }
+    const unchosen = await fixture.issue({});
+    const erased = await fixture.issue({});
+    if (!(unchosen && erased && (await fixture.ownerErase(erased.grantId, "now")).acknowledged)) {
+      return unverified("Fixture cannot arrange held grants with and without an undelivered instruction.");
+    }
+    const review = await fixture.ownerReview("decommission", [unchosen.grantId, erased.grantId]);
+    const offered = review.grants.find((row) => row.grantId === unchosen.grantId);
+    const pending = review.grants.find((row) => row.grantId === erased.grantId);
+    if (
+      offered?.stage !== "offered" ||
+      !offered.choices.includes("keep") ||
+      !offered.choices.includes("delete") ||
+      offered.selected !== undefined ||
+      pending?.stage !== "recorded" ||
+      !pending.deliveryWarning?.trim()
+    ) {
+      return fail(
+        "Decommission omitted a grant's disposition stage, or the required warning about undelivered erasure."
+      );
+    }
+    return pass();
+  }
+);
+
+const unknownRelease = lifecycleCase(
+  "AS-14",
+  "O7-unknown-release-permission-has-no-ordinary-fallback",
+  "O7. An unsupported release permission is absent from discovery and refused without ordinary-access fallback.",
+  "protocol-visible",
+  async (fixture) => {
+    if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
+      return unverified("No normal authorization request and consent fixture.");
+    }
+    const metadata = object((await request(fixture.metadataUrl, fixture.metadataUrl)).json);
+    const unsupportedPermission = "https://fixture.invalid/processing/independent-release";
+    if (
+      Array.isArray(metadata.pdpp_processing_permissions_supported) &&
+      metadata.pdpp_processing_permissions_supported.includes(unsupportedPermission)
+    ) {
+      return fail("Discovery advertised the unsupported release permission.");
+    }
+    const control = await fixture.authorizeDetails([fixture.ordinaryDetail]);
+    if (control.status < 200 || control.status >= 300) {
+      return unverified("The otherwise identical ordinary authorization did not succeed in the fixture.");
+    }
+    const response = await fixture.authorizeDetails([
+      {
+        ...fixture.ordinaryDetail,
+        processing_permissions: [unsupportedPermission],
+      },
+    ]);
+    const body = object(response.body);
+    return response.status >= 400 &&
+      body.error === "invalid_authorization_details" &&
+      body.access_token === undefined &&
+      body.authorization_details === undefined
+      ? pass()
+      : fail("The AS did not refuse the unsupported permission without fallback.");
+  }
+);
+
+const staleElection = lifecycleCase(
+  "AS-44",
+  "D1-stale-advance-election-never-establishes-erasure",
+  "D1. A stale advance election may not supply obsolete effective or stop-use times.",
+  "protocol-visible",
+  async (fixture, query) => {
+    if (!(fixture.captureMain && fixture.restoreMain)) {
+      return unverified("No declared restore or replica controls.");
+    }
+    const scheduledEnd = T0 + 2 * DAY;
+    const grant = await fixture.issue({ expiresAt: scheduledEnd });
+    if (!(grant && (await fixture.ownerErase(grant.grantId, "at-end")).acknowledged)) {
+      return unverified("No advance erasure election could be staged.");
+    }
+    const snapshot = await fixture.captureMain();
+    const effective = T0 + 2 * HOUR;
+    await fixture.advanceTo(effective);
+    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+      return unverified("No immediate erasure could be acknowledged before the restore.");
+    }
+    const authoritative = entry(await query(grant), grant);
+    if (
+      !matches(authoritative, "revoked", "erase", effective) ||
+      time(object(authoritative.erasure).effective_at) !== effective
+    ) {
+      return fail("The immediate request did not supersede the scheduled effective time.");
+    }
+    await fixture.restoreMain(snapshot);
+    await fixture.advanceTo(scheduledEnd + HOUR);
+    const response = await query(grant);
+    if (
+      response.status === 503 &&
+      object(response.json).error === "temporarily_unavailable" &&
+      response.headers.get("retry-after")
+    ) {
+      return pass();
+    }
+    const restored = entry(response, grant);
+    return matches(restored, "revoked", "erase", effective) &&
+      ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
+        (field) => object(restored.erasure)[field] === object(authoritative.erasure)[field]
+      )
+      ? pass()
+      : fail("A restore exposed the old election or inferred new erasure clocks from stale state.");
+  }
+);
+
+const conveyDelete = (sendReceipt: boolean) =>
+  lifecycleCase(
+    "AS-39",
+    sendReceipt ? "D5-conveyed-delete-records-owner-choice-time" : "D5-conveyed-delete-without-receipt-date",
+    "D5. A current-authenticated client-conveyed delete records the reported owner choice time only when supplied.",
+    "adapter-observed",
+    async (fixture, query) => {
+      if (!fixture.ownerReview) {
+        return unverified("No owner receipt stage and deletion date observation.");
+      }
+      const grant = await fixture.issue({});
+      if (!grant) {
+        return unverified("No current covering token.");
+      }
+      const received = T0 + HOUR;
+      const submitted = T0 + DAY;
+      await fixture.advanceTo(submitted);
+      const response = entry(
+        await query(grant, {
+          pdpp_disposition: "delete",
+          ...(sendReceipt && { reported_at: iso(received) }),
+        }),
+        grant
+      );
+      if (!matches(response, "revoked", "erase", submitted)) {
+        return fail("A current covering token did not convey the erasure and revoke its grant.");
+      }
+      const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
+      if (
+        !shown ||
+        shown.receipt !== (sendReceipt ? received : undefined) ||
+        shown.deletionDate !== (sendReceipt ? received + DELETE_BOUND : undefined)
+      ) {
+        return fail(
+          "The conveyed delete's owner display used arrival as receipt or ignored the reported owner-choice time."
+        );
+      }
+      return pass();
+    }
+  );
+
+
+const historyLoss = lifecycleCase(
+  "AS-44",
+  "D4-history-loss-pends-owner-action-and-fails-closed",
+  "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (!(fixture.loseHistory && fixture.restoreAuthoritativeHistory && fixture.ownerReview &&
+          fixture.exchangeRefresh && fixture.introspect)) {
+      return unverified("No history loss, authoritative recovery, and enforcement probes.");
+    }
+    const grant = await fixture.issue({ refresh: true });
+    if (!grant?.refreshToken || object(await fixture.introspect(grant.accessToken)).active !== true ||
+        !matches(entry(await query(grant), grant), "active", "permitted")) {
+      return unverified("No live grant or working pre-loss assessment.");
+    }
+    const lossAt = T0 + 2 * HOUR;
+    await fixture.advanceTo(lossAt);
+    await fixture.loseHistory();
+    const unavailable = await query(grant);
+    const exchange = await fixture.exchangeRefresh(grant.refreshToken);
+    if (unavailable.status !== 503 || object(unavailable.json).error !== "temporarily_unavailable" ||
+        !unavailable.headers.get("retry-after") || object(await fixture.introspect(grant.accessToken)).active === true ||
+        exchange.accessToken !== undefined || exchange.refreshToken !== undefined) {
+      return fail("The AS continued to authorize operations from lost history or omitted the required retry response.");
+    }
+    const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
+    const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+    if (!pending.acknowledged || shown?.stage !== "pending") {
+      return fail("The AS did not accept and display the owner's action as pending during history loss.");
+    }
+    const restoredAt = lossAt + 2 * HOUR;
+    await fixture.advanceTo(restoredAt);
+    await fixture.restoreAuthoritativeHistory();
+    const after = entry(await query(grant), grant);
+    const endedAt = time(after.ended_at);
+    return endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt)
+      ? pass() : fail("The first recovered answer was returned before applying the pending delete.");
+  }
+);
+
+
+const packageCase = (requirementId: string, suffix: string, assertion: string, run: LifecycleScenario) =>
+  lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (fixture, query, deployment) => {
+    const support = deployment.capabilities?.packages;
+    return support?.supported === false && support.source.trim()
+      ? Promise.resolve(unsupported("Packages are absent (" + support.source + ")."))
+      : run(fixture, query, deployment);
+  });
+
+async function packageDisconnect(fixture: LifecycleFixture, bundle: LifecyclePackageFixture): Promise<PdppResponse | null> {
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const endpoint = object(metadata.json).pdpp_package_disconnect_endpoint;
+  if (metadata.status !== 200 || typeof endpoint !== "string") {
+    return null;
+  }
+  return await request(fixture.metadataUrl, endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      token: bundle.accessToken, token_type_hint: "access_token", pdpp_disposition: "delete",
+    }).toString(),
+  });
+}
+
+function sameInstruction(before: WireObject, after: WireObject): boolean {
+  const original = object(before.erasure);
+  const observed = object(after.erasure);
+  return ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every((field) =>
+    original[field] !== undefined && original[field] === observed[field]);
+}
+
+async function checkPartialDisconnect(
+  fixture: LifecycleFixture, query: LifecycleClient, bundle: LifecyclePackageFixture,
+  response: PdppResponse | null
+): Promise<CaseVerdict | undefined> {
+  const [a, b] = bundle.children;
+  const result = object(response?.json);
+  const entries = result.grants;
+  const rows = Array.isArray(entries) ? entries.map(object) : [];
+  if (response?.status !== 503 || result.error !== "temporarily_unavailable" ||
+      !response.headers.get("retry-after") || rows.length !== 2 ||
+      !rows.some((row) => row.grant_id === a.grantId && row.status === "pending") ||
+      !rows.some((row) => row.grant_id === b.grantId && row.status === "recorded")) {
+    return fail("A partially recorded disconnect was not reported as pending for only the affected child.");
+  }
+  const recorded = entry(await query(b), b);
+  if (!matches(recorded, "revoked", "erase", T0 + 3 * HOUR)) {
+    return fail("The child reported as recorded did not have an effective instruction.");
+  }
+  await fixture.advanceTo(T0 + 5 * HOUR);
+  const retry = await packageDisconnect(fixture, bundle);
+  const after = entry(await query(b), b);
+  if (retry?.status !== 200 || !sameInstruction(recorded, after)) {
+    return fail("Retry did not complete the same request while preserving the recorded child's instruction clocks.");
+  }
+  return undefined;
+}
+
+const packageDisconnectWithEndedChild = (partial: boolean) => packageCase(
+  "AS-44",
+  partial ? "P1a-partial-package-delete-preserves-recorded-clocks" : "P1a-package-delete-includes-ended-child",
+  "P1a. Authenticated package delete includes an already-ended child and preserves recorded clocks on retry.",
+  async (fixture, query) => {
+    const bundle = await fixture.issuePackage?.();
+    if (!bundle || (partial && !fixture.failNextChildWrite)) {
+      return unverified("No genuine package or controlled child persistence failure.");
+    }
+    const [a, b] = bundle.children;
+    await fixture.advanceTo(T0 + HOUR);
+    if (!(await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" })).acknowledged ||
+        !matches(entry(await query(a), a), "revoked", "permitted", T0 + HOUR) ||
+        !matches(entry(await query(b), b), "active", "permitted")) {
+      return unverified("The fixture did not establish a package with one revoked and one active child.");
+    }
+    await fixture.advanceTo(T0 + 3 * HOUR);
+    if (partial) {
+      await fixture.failNextChildWrite?.(a.grantId);
+    }
+    const result = await packageDisconnect(fixture, bundle);
+    if (partial) {
+      const failure = await checkPartialDisconnect(fixture, query, bundle, result);
+      if (failure) { return failure; }
+    } else {
+      if (result?.status !== 200) {
+        return fail("Authenticated delete did not complete for both children.");
+      }
+      if (!matches(entry(await query(b), b), "revoked", "erase", T0 + 3 * HOUR)) {
+        return fail("The formerly active child has no effective erasure instruction.");
+      }
+    }
+    return matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR)
+      ? pass() : fail("The ended child was skipped or its original ending was replaced.");
+  }
+);
+
+const withdrawPackageChild = packageCase(
+  "AS-26",
+  "P2-package-sibling-remains-readable",
+  "P2. Withdrawing one package child with delete leaves the sibling readable and lifecycle permitted.",
+  async (fixture, query) => {
+    const bundle = await fixture.issuePackage?.();
+    if (!(bundle && fixture.readPackageChild)) {
+      return unverified("No package issuance and resource read observation.");
+    }
+    const [a, b] = bundle.children;
+    if ((await fixture.readPackageChild(bundle.accessToken, a.grantId)) !== 200 ||
+        (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200) {
+      return unverified("The shared credential did not originally read both children.");
+    }
+    await fixture.advanceTo(T0 + HOUR);
+    if (!(await fixture.ownerEnd([a.grantId], { [a.grantId]: "delete" })).acknowledged) {
+      return fail("Owner withdrawal of one child was not accepted.");
+    }
+    await fixture.advanceTo(T0 + 3 * HOUR);
+    if ((await fixture.readPackageChild(bundle.accessToken, a.grantId)) < 400 ||
+        (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200 ||
+        !matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR) ||
+        !matches(entry(await query(b), b), "active", "permitted")) {
+      return fail("The revoked child still read or the unaffected sibling lost its read or held-data permission.");
+    }
+    return pass();
+  }
+);
+
+
+const narrowing = lifecycleCase(
+  "AS-46",
+  "P3-narrowing-erases-old-grant-and-binds-new-fields",
+  "P3. An approved narrowed grant is distinct and no broader than requested, and the previous grant answers erase.",
+  "protocol-visible",
+  async (fixture, query) => {
+    if (!(fixture.narrowingFixture && fixture.ownerNarrow)) {
+      return unverified("No normal owner narrowing flow or independently selected field fixture.");
+    }
+    const { wider, narrower } = fixture.narrowingFixture;
+    if (!(narrower.length && wider.length > narrower.length && narrower.every((field) => wider.includes(field)))) {
+      return unverified("The narrowing fixture did not select a strict nonempty subset of fields.");
+    }
+    const old = await fixture.issue({ fields: wider });
+    if (!old?.fields || wider.some((field) => !old.fields?.includes(field)) ||
+        !matches(entry(await query(old), old), "active", "permitted")) {
+      return unverified("The original wider grant was not issued or readable in lifecycle.");
+    }
+    const endedAt = T0 + 2 * HOUR;
+    await fixture.advanceTo(endedAt);
+    const next = await fixture.ownerNarrow(old.grantId, narrower, "delete");
+    if (!next?.fields || next.fields.length !== narrower.length ||
+        narrower.some((field) => !next.fields?.includes(field)) || next.grantId === old.grantId ||
+        !matches(entry(await query(next), next), "active", "permitted") ||
+        !matches(entry(await query(old), old), "revoked", "erase", endedAt)) {
+      return fail("Narrowing did not create a new scoped grant or erase the previous grant.");
+    }
+    return pass();
+  }
+);
+
+const freshRecipient = lifecycleCase(
+  "RS-2",
+  "O6-fresh-owner-grant-uses-own-recipient",
+  "O6. A fresh owner-approved grant reads the same data for B. Client A's token never counts as B's authority.",
+  "protocol-visible",
+  async (fixture) => {
+    if (!fixture.readAsRecipient) {
+      return unverified("No enforced grant and client identity observation on normal reads.");
+    }
+    const a = await fixture.issue({ client: "fixture-a" });
+    const b = await fixture.issue({ client: "fixture-b" });
+    if (!(a && b) || a.clientId === b.clientId || a.grantId === b.grantId ||
+        a.accessToken === b.accessToken) {
+      return unverified("No pair of distinct fresh owner-approved recipient grants.");
+    }
+    const before = await fixture.readAsRecipient(a.accessToken, a.clientId);
+    if (before.status !== 200 || before.grantId !== a.grantId || before.clientId !== a.clientId ||
+        !before.recordIds?.length) {
+      return unverified("The first recipient's granted read could not be observed.");
+    }
+    const fresh = await fixture.readAsRecipient(b.accessToken, b.clientId);
+    if (fresh.status !== 200 || fresh.grantId !== b.grantId || fresh.clientId !== b.clientId ||
+        !fresh.recordIds?.some((id) => before.recordIds?.includes(id))) {
+      return fail("The fresh recipient did not read the same owner-held record under its own grant.");
+    }
+    const wrong = await fixture.readAsRecipient(a.accessToken, b.clientId);
+    if (wrong.status < 400 && (wrong.grantId !== a.grantId || wrong.clientId !== a.clientId)) {
+      return fail("A token from the other client was accepted as the new recipient's authority.");
+    }
+    return pass();
+  }
+);
+
+
+const distinctWithdrawal = lifecycleCase(
+  "AS-41",
+  "P1-withdrawal-records-each-owner-disposition",
+  "P1. Owner withdrawal ends both continuous and consumed grants and records each grant's chosen disposition.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const continuous = await fixture.issue({ accessMode: "continuous" });
+    const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
+    if (!(continuous && single)) { return unverified("Could not issue both grant modes."); }
+    await fixture.advanceTo(T0 + 2 * HOUR);
+    if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
+      return unverified("No consumed single-use grant with held data in scope.");
+    }
+    const endedAt = T0 + 4 * HOUR;
+    await fixture.advanceTo(endedAt);
+    const ids = [continuous.grantId, single.grantId];
+    const ending = await fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" });
+    if (!ending.acknowledged ||
+        !matches(entry(await query(continuous), continuous), "revoked", "permitted", endedAt) ||
+        !matches(entry(await query(single), single), "revoked", "erase", endedAt)) {
+      return fail("Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.");
+    }
+    return pass();
+  }
+);
+
+const queryAdmission = lifecycleCase(
+  "AS-39",
+  "C1a-admits-lifecycle-query-per-retry-interval",
+  "C1a. The AS admits at least one query for the covered grant in each one-hour retry interval.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const grant = await fixture.issue({});
+    if (!grant) { return unverified("No covered lifecycle token."); }
+    for (const tick of [T0, T0 + HOUR, T0 + 2 * HOUR]) {
+      // biome-ignore-start lint/performance/noAwaitInLoops: One target clock and token advance through adjacent windows.
+      await fixture.advanceTo(tick);
+      const admitted = await query(grant);
+      if (!matches(entry(admitted, grant), "active", "permitted")) {
+        return fail("The AS rejected the first lifecycle query in a fresh retry interval.");
+      }
+      const additional = await query(grant);
+      if (additional.status !== 429 && !matches(entry(additional, grant), "active", "permitted")) {
+        return fail("An excess same-interval query returned neither an answer nor a rate-limit response.");
+      }
+      // biome-ignore-end lint/performance/noAwaitInLoops: Probe each retry interval using the same credential.
+    }
+    return pass();
+  }
+);
+
+export const LIFECYCLE_DURABILITY_CASES = [
+  withdrawalReview,
+  distinctWithdrawal,
+  queryAdmission,
+  withdrawThenErase,
+  expiry(false),
+  expiry(true),
+  lifecycleAuthentication,
+  recovery,
+  restoreSafety,
+  reportsAfterRevocation,
+  tokenRevocation("family-refresh"),
+  tokenRevocation("family-access"),
+  tokenRevocation("standalone-access"),
+  securityRevocation,
+  refreshReplay,
+  decommission,
+  unknownRelease,
+  staleElection,
+  conveyDelete(true),
+  conveyDelete(false),
+  historyLoss,
+  packageDisconnectWithEndedChild(false),
+  packageDisconnectWithEndedChild(true),
+  withdrawPackageChild,
+  narrowing,
+  freshRecipient,
+] as const;

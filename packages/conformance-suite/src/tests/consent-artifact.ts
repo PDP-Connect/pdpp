@@ -30,7 +30,14 @@
 // why every case here needs `stageApproval` plus `approvalArtifact`, and
 // reports `skip` naming the missing hook when a target has neither.
 
-import type { StagedApproval, TargetAdapter } from "../harness/adapter.ts";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AuthorizationPrivacyTranscript,
+  ConsentDisplayValue,
+  LocalizedConsentInput,
+  StagedApproval,
+  TargetAdapter,
+} from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -46,6 +53,23 @@ const COMMITMENTS = [
   "Data used only for this study and deleted at its conclusion.",
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
+
+const LOCALIZED_LABEL: LocalizedConsentInput = {
+  label: {
+    member: "streams.items.display.label",
+    values: { FR: "Entrées du carnet", es: "Entradas del cuaderno", en: "Notebook entries" },
+  },
+  defaultLanguage: "fr",
+};
+
+function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: string): boolean {
+  const selected = values.filter(({ member }) => member === LOCALIZED_LABEL.label.member);
+  return (
+    selected.length === 1 &&
+    selected[0]?.language?.toLowerCase() === language.toLowerCase() &&
+    selected[0]?.text === LOCALIZED_LABEL.label.values[language]
+  );
+}
 
 function artifactEvidence(label: string, artifact: unknown): Evidence {
   return {
@@ -103,6 +127,51 @@ function containsText(structure: unknown, text: string): boolean {
     }
   }
   return false;
+}
+
+/** Match only documented binding correlation values, and only at their own positions. */
+function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
+  const headers = Object.fromEntries(
+    Object.entries(transcript.headers)
+      .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+      .filter(
+        ([name, value]) =>
+          !(
+            (name === "date" && value === transcript.responseCorrelation?.date) ||
+            (name === "request-id" && value === transcript.responseCorrelation?.requestId)
+          )
+      )
+  );
+  let { callback } = transcript;
+  if (callback && transcript.requestState !== undefined) {
+    if (callback.state !== transcript.requestState) {
+      return null;
+    }
+    callback = Object.fromEntries(Object.entries(callback).filter(([name]) => name !== "state"));
+    // The actual Location must agree with the separately captured callback.
+    if (headers.location !== undefined) {
+      const location = new URL(headers.location, "https://fixture.invalid");
+      if (
+        location.searchParams.getAll("state").length !== 1 ||
+        location.searchParams.get("state") !== transcript.requestState
+      ) {
+        return null;
+      }
+      location.searchParams.delete("state");
+      headers.location = location.toString();
+    }
+  }
+  const body = transcript.body as { error?: unknown } | null;
+  if ((callback?.error ?? body?.error) !== "access_denied") {
+    return null;
+  }
+  return {
+    status: transcript.status,
+    headers,
+    body: transcript.body,
+    callback,
+    transactionStates: transcript.transactionStates,
+  };
 }
 
 /**
@@ -262,6 +331,133 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
 }
 
 export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
+    requirementId: "AS-54",
+    assertion:
+      "Captured OAuth refusals for authenticated owner decline and private ineligibility expose equivalent client-visible outcomes.",
+    async run({ adapter }) {
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      if (!(fixture?.declined && fixture.ineligible)) {
+        return skip(
+          "Requires captured client-visible transcripts for ordinary synthetic consent flows in authorizationPrivacyFixture."
+        );
+      }
+      const decline = normalizeDenial(fixture.declined);
+      const ineligible = normalizeDenial(fixture.ineligible);
+      return decline && ineligible && isDeepStrictEqual(decline, ineligible)
+        ? pass()
+        : fail(
+            "Private ineligibility and owner decline did not both return equivalent access_denied response, callback, and transaction observations."
+          );
+    },
+  },
+  {
+    caseId: "AS-32/client-result-contains-only-approved-inventory",
+    requirementId: "AS-32",
+    assertion:
+      "A successful token response authorizes only the source, stream, and instance chosen during owner review.",
+    async run({ adapter }) {
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      if (!fixture?.successful) {
+        return skip(
+          "Requires a captured successful synthetic consent result with an independently known approved subset."
+        );
+      }
+      const { approved, tokenResponse, unapproved } = fixture.successful;
+      if (
+        new Set(unapproved).size < 2 ||
+        unapproved.some((value) => !value || Object.values(approved).includes(value))
+      ) {
+        return skip("The privacy fixture did not distinguish the approved result from unapproved synthetic inventory.");
+      }
+      const body = tokenResponse as { authorization_details?: unknown } | null;
+      const details = body?.authorization_details;
+      if (!Array.isArray(details) || details.length !== 1 || details[0]?.type !== "https://pdpp.dev/data-access") {
+        return fail("The successful fixture response did not contain exactly one Core data-access result.");
+      }
+      const grant = details[0].grant as
+        | { source?: { id?: string }; streams?: { name?: string; instance_ids?: string[] }[] }
+        | undefined;
+      if (
+        grant?.source?.id !== approved.sourceId ||
+        !Array.isArray(grant.streams) ||
+        grant.streams.length !== 1 ||
+        grant.streams[0]?.name !== approved.stream ||
+        !isDeepStrictEqual(grant.streams[0].instance_ids, [approved.instanceId])
+      ) {
+        return fail(
+          "The result's source, stream, or instance scope differs from the owner's independently observed approval."
+        );
+      }
+      const serialized = JSON.stringify(tokenResponse);
+      if (unapproved.some((value) => serialized.includes(value))) {
+        return fail("Unapproved synthetic inventory appeared in the client-visible token response.");
+      }
+      return pass();
+    },
+  },
+  {
+    caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
+    requirementId: "AS-34",
+    assertion:
+      "The final consent label follows owner preference, ordered regional lookup, and declaration default fallback.",
+    async run({ adapter }) {
+      if (!adapter.renderLocalizedConsent) {
+        return skip("Requires the renderLocalizedConsent hook to read an actual final consent surface.");
+      }
+      const scenarios = [
+        { label: "declaration default control", language: "FR", preferences: {} },
+        { label: "owner preference", language: "en", preferences: { ownerLanguage: "en-GB", uiLocales: "es-MX fr" } },
+        { label: "first matching request preference", language: "es", preferences: { uiLocales: "eo es-MX en-US" } },
+        { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
+      ];
+      const evidence: Evidence[] = [];
+      for (const scenario of scenarios) {
+        // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
+        const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
+        evidence.push(artifactEvidence(scenario.label, review?.rendered ?? null));
+        if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
+          return fail(
+            `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`,
+            evidence
+          );
+        }
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "AS-34/chosen-declaration-label-bound-and-retained",
+    requirementId: "AS-34",
+    assertion:
+      "The localized label's identity, exact text, and chosen language survive the approval artifact, revision, and retained consent evidence.",
+    async run({ adapter }) {
+      if (!adapter.renderLocalizedConsent) {
+        return skip("Requires the renderLocalizedConsent hook to read the review and its approval bindings.");
+      }
+      const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, uiLocales: "es-MX" });
+      if (!(review && matchesDisplayLabel(review.rendered, "es"))) {
+        return fail("The final review did not render the fixture's selected Spanish label.");
+      }
+      if (!(review.boundDisplay && review.revisionDisplay && review.approveAndReadRetainedDisplay)) {
+        return skip(
+          "The adapter cannot read all three binding surfaces: approval artifact, revision input, and retained consent evidence."
+        );
+      }
+      const retained = await review.approveAndReadRetainedDisplay();
+      const observations = [
+        { label: "approval artifact", values: review.boundDisplay },
+        { label: "review revision input", values: review.revisionDisplay },
+        { label: "retained consent evidence", values: retained },
+      ];
+      const evidence = observations.map(({ label, values }) => artifactEvidence(label, values));
+      const different = observations.find(({ values }) => !(values && matchesDisplayLabel(values, "es")));
+      return different
+        ? fail(`The ${different.label} did not bind exactly the displayed member, string, and language.`, evidence)
+        : pass(evidence);
+    },
+  },
   // ----------------------------------------------------------------- 7.2-2 ---
   {
     caseId: "AS-15/final-approval-artifact-carries-resolved-terms",

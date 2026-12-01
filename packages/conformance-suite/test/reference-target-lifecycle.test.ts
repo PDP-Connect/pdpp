@@ -242,7 +242,7 @@ describe("target provenance: reports describe what actually ran", () => {
     assert.match(result.stderr, PATTERN_UNCOMMITTED);
     assert.equal(
       result.stdout,
-      `data-connect@${head.slice(0, 10)} reference-implementation (UNPINNED override; pin is ${pin.slice(0, 10)}) +dirty`
+      `data-connect@${head} reference-implementation (UNPINNED override; pin is ${pin.slice(0, 10)}) +dirty`
     );
   });
 });

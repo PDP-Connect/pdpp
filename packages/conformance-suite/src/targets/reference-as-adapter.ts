@@ -44,11 +44,6 @@ export interface ReferenceAsConfig {
   /** Authorization server base URL, e.g. "http://127.0.0.1:4401". */
   readonly asUrl: string;
   readonly capabilities: TargetCapabilities;
-  /**
-   * The `changes_since` value that opens a fresh sync session. The reference
-   * implementation requires `beginning` and treats an empty value as absent.
-   */
-  readonly changesSinceBootstrap?: string;
   /** RFC 7591 initial access token the AS requires for client registration. */
   readonly dcrInitialAccessToken: string;
   /** A second subject, so cross-subject isolation (RS-12) is demonstrable. */
@@ -127,21 +122,12 @@ function postJson(url: string, body: unknown, token?: string): Promise<Response>
   return fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual" });
 }
 
-/** A stream's field selection: by view name, else by explicit fields, else left to the AS. */
+/** A stream uses either a view or an explicit field selector. */
 function selectionTerms(s: GrantRequest["streams"][number]): { view?: string; fields?: string[] } {
   if (s.view) {
     return { view: s.view };
   }
-  return s.fields.length > 0 ? { fields: [...s.fields] } : {};
-}
-
-/**
- * Request fields the reference AS's PAR path has no standard slot for. Refusing
- * them is the honest answer: issuing a plain grant instead would let the case
- * judge a grant that is not the one it asked for.
- */
-function unsupportedRequestFields(wanted: GrantRequest): string[] {
-  return wanted.explicitAiTrainingConsent === undefined ? [] : ["explicitAiTrainingConsent"];
+  return { fields: s.fields.length > 0 ? [...s.fields] : ["*"] };
 }
 
 const CALLBACK_URI = "http://127.0.0.1/conformance-callback";
@@ -185,7 +171,6 @@ function isPlainRequest(wanted: GrantRequest): boolean {
     wanted.purposeCode === undefined &&
     wanted.retention === undefined &&
     wanted.timeConstraint === undefined &&
-    wanted.explicitAiTrainingConsent === undefined &&
     wanted.streams.every((s) => s.view === undefined)
   );
 }
@@ -242,10 +227,6 @@ export class ReferenceAsAdapter implements TargetAdapter {
 
   get introspectionCredentials(): { readonly clientId: string; readonly clientSecret: string } | undefined {
     return this.config.introspectionCredentials;
-  }
-
-  get changesSinceBootstrap(): string | undefined {
-    return this.config.changesSinceBootstrap;
   }
 
   /** RFC 7591 registration with the initial access token; returns the new client_id. */
@@ -334,8 +315,8 @@ export class ReferenceAsAdapter implements TargetAdapter {
   private authorizationDetail(wanted: GrantRequest): Record<string, unknown> {
     return {
       type: DATA_ACCESS_TYPE,
-      source: { id: this.config.source.id, kind: this.config.source.kind },
-      purpose_code: wanted.purposeCode ?? "https://pdpp.dev/purpose/personal_analytics",
+      source: { id: this.config.source.id },
+      purpose_code: wanted.purposeCode ?? "https://pdpp.dev/purpose/analytics",
       access_mode: wanted.accessMode ?? "continuous",
       ...(wanted.retention
         ? { retention: { max_duration: wanted.retention.maxDuration, on_expiry: wanted.retention.onExpiry } }
@@ -373,8 +354,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
     }
     const detail: Record<string, unknown> = {
       type: DATA_ACCESS_TYPE,
-      source: { id: this.config.source.id, kind: this.config.source.kind },
-      purpose_code: request.purposeCode ?? "https://pdpp.dev/purpose/personal_analytics",
+      source: { id: this.config.source.id },
+      purpose_code: request.purposeCode ?? "https://pdpp.dev/purpose/analytics",
+      ...(request.purposeDescription === undefined ? {} : { purpose_description: request.purposeDescription }),
+      ...(request.processingPermissions === undefined
+        ? {}
+        : { processing_permissions: [...request.processingPermissions] }),
       access_mode: "continuous",
       ...(request.selectionPreset === undefined ? {} : { selection_preset: request.selectionPreset }),
       ...(request.streams === undefined
@@ -395,7 +380,6 @@ export class ReferenceAsAdapter implements TargetAdapter {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          ...(request.pdppVersion === undefined ? {} : { "PDPP-Version": request.pdppVersion }),
         },
         body: JSON.stringify({
           client_id: this.clientId,
@@ -459,13 +443,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
   /** Finalize the owner's review of a pending consent; the body is the AS's own review artifact. */
   private async reviewPending(
     requestUri: string,
-    aiTrainingConsented?: boolean,
     subjectId: string = this.config.subjectId
   ): Promise<{ readonly body: Record<string, unknown>; readonly revision: string | undefined } | ApprovalRefusal> {
     const response = await postJson(`${this.config.asUrl}/consent/review`, {
       request_uri: requestUri,
       subject_id: subjectId,
-      ...(aiTrainingConsented === undefined ? {} : { ai_training_consented: aiTrainingConsented }),
     });
     const body = parseJson(await response.text());
     if (!(response.ok && body)) {
@@ -519,15 +501,20 @@ export class ReferenceAsAdapter implements TargetAdapter {
     }
     const redeemed = await this.redeemCode(staged, code);
     const accessToken = redeemed.body?.access_token;
-    const grantId = redeemed.body?.grant_id;
+    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
+    const [detail] = details as {
+      type?: string;
+      grant?: { grant_id?: string; streams?: { name?: string; fields?: string[] }[] };
+    }[];
+    const resolvedGrant = detail?.type === DATA_ACCESS_TYPE ? detail.grant : undefined;
+    // The legacy endpoint's separate grant_id remains usable for arranging
+    // unrelated cases. The conformance cases still inspect the actual body.
+    const grantId = resolvedGrant?.grant_id ?? redeemed.body?.grant_id;
     if (redeemed.status !== 200 || typeof accessToken !== "string" || typeof grantId !== "string") {
       const errorCode = errorCodeOf(redeemed.body);
       return { status: redeemed.status, ...(errorCode === undefined ? {} : { errorCode }) };
     }
-    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
-    const resolved = (details as { streams?: { name?: string; fields?: string[] }[] }[]).flatMap(
-      (d) => d.streams ?? []
-    );
+    const resolved = resolvedGrant?.streams ?? [];
     return {
       code,
       grant: {
@@ -550,51 +537,26 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if ("status" in started) {
       return null;
     }
-    // A review the AS refuses (the ai_training purpose needs explicit consent
-    // while the review is finalized) leaves the request pending but unreviewed:
-    // there is no artifact or revision yet, and approving without consent
-    // reports the AS's own refusal.
-    const firstReview = await this.reviewPending(started.requestUri);
-    const reviewed = "status" in firstReview ? null : firstReview;
-    const initialRefusal: ApprovalRefusal | null = "status" in firstReview ? firstReview : null;
-    const resolvedStreams = (reviewed?.body.approval_review as { resolved_streams?: unknown } | undefined)
+    const reviewed = await this.reviewPending(started.requestUri);
+    if ("status" in reviewed) {
+      return null;
+    }
+    const resolvedStreams = (reviewed.body.approval_review as { resolved_streams?: unknown } | undefined)
       ?.resolved_streams;
     this.reviewedByHandle.set(started.requestUri, Array.isArray(resolvedStreams) ? resolvedStreams : []);
 
     let lastCode: string | null = null;
-    let lastRefusal: ApprovalRefusal | null = initialRefusal;
     const base = {
       handle: started.requestUri,
-      ...(reviewed ? { approvalArtifact: () => Promise.resolve(reviewed.body) } : {}),
-      approve: async (revision?: string, explicitAiTrainingConsent?: boolean) => {
-        // `ai_training_consented` is accepted only while the review is
-        // finalized, so a consent given at approval time is carried by
-        // re-reviewing; the revision it produces replaces the staged one.
-        let useRevision = revision;
-        if (initialRefusal && explicitAiTrainingConsent === undefined) {
-          lastRefusal = initialRefusal;
-          return null;
-        }
-        if (explicitAiTrainingConsent !== undefined) {
-          const rereviewed = await this.reviewPending(started.requestUri, explicitAiTrainingConsent);
-          if ("status" in rereviewed) {
-            lastRefusal = rereviewed;
-            return null;
-          }
-          if (revision === undefined || revision === reviewed?.revision) {
-            useRevision = rereviewed.revision;
-          }
-        }
-        const outcome = await this.approveAndRedeem(started, useRevision);
+      approvalArtifact: () => Promise.resolve(reviewed.body),
+      approve: async (revision?: string) => {
+        const outcome = await this.approveAndRedeem(started, revision);
         if ("status" in outcome) {
-          lastRefusal = outcome;
           return null;
         }
-        lastRefusal = null;
         lastCode = outcome.code;
         return outcome.grant;
       },
-      lastApproveError: () => lastRefusal,
       replayLastCode: async () => {
         if (lastCode === null) {
           return null;
@@ -609,7 +571,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         };
       },
     };
-    return reviewed?.revision === undefined ? base : { ...base, reviewRevision: reviewed.revision };
+    return reviewed.revision === undefined ? base : { ...base, reviewRevision: reviewed.revision };
   }
 
   /** The streams and fields the AS resolved for a staged request, from its own review. */
@@ -645,13 +607,6 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (!stream) {
       return null;
     }
-    const unsupported = unsupportedRequestFields(wanted);
-    if (unsupported.length > 0) {
-      throw new PreconditionFailed(
-        `this adapter cannot request ${unsupported.join(", ")} through PAR, so the grant would not have the shape the case asked for`
-      );
-    }
-
     const par = await stepJson<{ request_uri?: string }>("PAR (stage selection request)", () =>
       postJson(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
@@ -941,7 +896,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
       instanceIds.map((instanceId, index) => this.seedFanInInstance(connectorId, stream, instanceId, index, token))
     );
     const grant = await this.approveFanInGrant(connectorId, stream, instanceIds);
-    return { stream, cursorField: "seen_at", instanceIds, records: seeded.flat(), grant };
+    const sortField =
+      (grant.rawGrant as { streams?: { name?: string; sort_field?: string }[] } | undefined)?.streams?.find(
+        (entry) => entry.name === stream
+      )?.sort_field ?? null;
+    return { stream, cursorField: "seen_at", sortField, instanceIds, records: seeded.flat(), grant };
   }
 
   private async openDraft(connectorId: string, token: string): Promise<string> {
@@ -1013,8 +972,8 @@ export class ReferenceAsAdapter implements TargetAdapter {
         authorization_details: [
           {
             type: DATA_ACCESS_TYPE,
-            source: { id: `https://registry.pdpp.dev/connectors/${connectorId}`, kind: "connector" },
-            purpose_code: "https://pdpp.dev/purpose/personal_analytics",
+            source: { id: `https://registry.pdpp.dev/connectors/${connectorId}` },
+            purpose_code: "https://pdpp.dev/purpose/analytics",
             access_mode: "continuous",
             streams: [{ name: stream, instance_ids: instanceIds }],
           },
@@ -1025,7 +984,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
       throw new PreconditionFailed("PAR (fan-in selection request) returned no request_uri");
     }
     const requestUri = par.request_uri;
-    const reviewed = await this.reviewPending(requestUri, undefined, FANIN_OWNER_SUBJECT);
+    const reviewed = await this.reviewPending(requestUri, FANIN_OWNER_SUBJECT);
     if ("status" in reviewed) {
       throw new PreconditionFailed(
         `fan-in consent review was refused: HTTP ${reviewed.status} ${reviewed.errorCode ?? ""}`
@@ -1053,6 +1012,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     return {
       grantId: approval.grant_id,
       accessToken: approval.token,
+      rawGrant: approval.grant,
       streams: [{ name: stream, fields: [...(granted?.fields ?? [])] }],
     };
   }
@@ -1087,7 +1047,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
             profiles: declaration.selectionPresets.map((preset) => ({
               id: preset.name,
               label: preset.name,
-              streams: preset.streams.map((name) => ({ name })),
+              streams: preset.streams.map((name) => ({ name, fields: ["*"] })),
             })),
           }
         : {}),

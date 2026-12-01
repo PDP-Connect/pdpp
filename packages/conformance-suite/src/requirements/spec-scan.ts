@@ -17,6 +17,7 @@ const TABLE_CELL_BREAK = /(?<!\\)\|/u;
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z`"'([])/u;
 const MUST_FAMILY = /\b(?:MUST NOT|MUST|SHALL NOT|SHALL|REQUIRED)\b/u;
 const MUST_KEYWORD_GLOBAL = /\b(?:MUST NOT|MUST|SHALL NOT|SHALL|REQUIRED)\b/gu;
+const SHOULD_KEYWORD_GLOBAL = /\b(?:SHOULD NOT|SHOULD|NOT RECOMMENDED|RECOMMENDED)\b/gu;
 const SHOULD_FAMILY = /\b(?:SHOULD NOT|SHOULD|RECOMMENDED|NOT RECOMMENDED)\b/u;
 const BOLD = /\*\*/gu;
 const WHITESPACE = /\s+/gu;
@@ -197,18 +198,38 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
  *
  * The narrowest window of consecutive lines that contains the text wins, which
  * pins a list item or wrapped paragraph to its first line. Text that occurs
- * twice resolves to the earlier occurrence.
+ * twice resolves to the earlier occurrence within the requested section.
+ * Omitting section preserves the historical whole-document lookup.
  */
-export function makeSpecLocator(specText: string): (fragment: string) => number | undefined {
+export function makeSpecLocator(specText: string): (fragment: string, section?: string) => number | undefined {
   const lines = specText.split("\n");
+  let currentSection = "";
+  let boundary = 0;
+  const sections = lines.map((raw) => {
+    if (raw.startsWith("## ")) {
+      boundary += 1;
+      const heading = SECTION_HEADING.exec(raw);
+      currentSection = heading?.groups?.number ?? heading?.groups?.appendix ?? "";
+    }
+    return { section: currentSection, boundary };
+  });
   const windows = Array.from({ length: MAX_LOCATOR_WIDTH }, (_, w) =>
     Array.from({ length: Math.max(lines.length - w, 0) }, (_unused, i) =>
       normalizeSpecText(lines.slice(i, i + w + 1).join(" "))
     )
   );
-  return (fragment) => {
+  return (fragment, section) => {
     const needle = normalizeSpecText(fragment);
-    const at = windows.map((row) => row.findIndex((window) => window.includes(needle))).find((i) => i !== -1);
+    const at = windows
+      .map((row, width) =>
+        row.findIndex(
+          (window, i) =>
+            window.includes(needle) &&
+            (section === undefined ||
+              (sections[i]?.section === section && sections[i]?.boundary === sections[i + width]?.boundary))
+        )
+      )
+      .find((i) => i !== -1);
     return at === undefined ? undefined : at + 1;
   };
 }
@@ -257,7 +278,7 @@ function quotedRanges(sentence: string, fragment: string): readonly (readonly [n
  * accepted is a keyword that no clause text reaches, because that obligation is
  * then invisible to every coverage number.
  */
-export function everyKeywordQuoted(rawSentence: string, clauseTexts: readonly string[]): boolean {
+export function everyKeywordQuoted(rawSentence: string, clauseTexts: readonly string[], family: KeywordFamily = "must"): boolean {
   const sentence = stripLeadingLabel(rawSentence);
   if (clauseTexts.some((text) => normalizeSpecText(text).includes(sentence))) {
     return true;
@@ -266,7 +287,7 @@ export function everyKeywordQuoted(rawSentence: string, clauseTexts: readonly st
     .flatMap(clauseFragments)
     .flatMap((fragment) => [fragment, stripLeadingLabel(fragment)])
     .flatMap((fragment) => quotedRanges(sentence, fragment));
-  return [...sentence.matchAll(MUST_KEYWORD_GLOBAL)].every((match) => {
+  return [...sentence.matchAll(family === "must" ? MUST_KEYWORD_GLOBAL : SHOULD_KEYWORD_GLOBAL)].every((match) => {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     return covered.some(([a, b]) => a <= start && end <= b);

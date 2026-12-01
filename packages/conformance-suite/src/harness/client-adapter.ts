@@ -8,6 +8,7 @@
 
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { HeldDataDeployment } from "./held-data-deployment.ts";
 
 const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
 
@@ -29,20 +30,32 @@ export interface ClientActionResult {
   readonly status: number;
 }
 
+export type SyncRecord = { readonly id: string; readonly instance_id: string } & (
+  | { readonly data: Readonly<Record<string, unknown>> }
+  | { readonly deleted: true }
+);
+
+export interface ClientFixturePage {
+  readonly hasMore?: boolean;
+  readonly kind: "page";
+  readonly nextChangesSince?: string;
+  readonly nextCursor?: string;
+  readonly records?: readonly SyncRecord[];
+  /** undefined selects 0.1, null omits the response field. */
+  readonly version?: string | readonly string[] | null;
+}
+
 export type ClientFixtureResponse =
+  | ClientFixturePage
+  | { readonly kind: "paginated-session"; readonly first: ClientFixturePage; readonly terminal: ClientFixturePage }
   | {
-      readonly kind: "page";
-      readonly nextChangesSince?: string;
-      readonly nextCursor?: string;
-    }
-  | {
+      readonly challenge?: string;
       readonly code: unknown;
       readonly kind: "error";
       readonly status: number;
       readonly type?: unknown;
     }
   | {
-      readonly cursor: string;
       readonly expiredCursor: string;
       readonly kind: "expired-cursor";
     };
@@ -71,7 +84,10 @@ export interface ClientUnderTest {
    */
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
+  readonly heldDataDeployment?: HeldDataDeployment;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /** Read back the client's actual synchronized copy for this fixture grant and query. */
+  storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
   syncAgain: (stream: string) => Promise<ClientActionResult>;
   syncOnce: (stream: string) => Promise<ClientActionResult>;
 }
@@ -80,6 +96,13 @@ type ClientDefect =
   | "add-selection-display"
   | "assume-source-kind"
   | "construct-cursor"
+  | "accept-unconfirmed-version"
+  | "merge-sync-records"
+  | "omit-beginning-on-recovery"
+  | "omit-http-version"
+  | "omit-version-on-continuation"
+  | "retain-old-baseline"
+  | "ignore-tombstone-instance"
   | "override-status-with-error-code"
   | "parse-unknown-identifier"
   | "reuse-next-cursor-as-changes-since"
@@ -111,9 +134,11 @@ type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
 class SyntheticRsClient {
   private readonly accessToken = "client-fixture-access-token";
   private readonly providerUrl: string;
+  private readonly defects: ReadonlySet<ClientDefect>;
 
-  constructor(providerUrl: string) {
+  constructor(providerUrl: string, defects: ReadonlySet<ClientDefect>) {
     this.providerUrl = providerUrl;
+    this.defects = defects;
   }
 
   getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
@@ -140,10 +165,24 @@ class SyntheticRsClient {
         Accept: "application/json",
         Authorization: `Bearer ${this.accessToken}`,
         "User-Agent": "@pdpp/mcp-server",
+        ...(method === "GET" &&
+        !this.defects.has("omit-http-version") &&
+        !(query.cursor && this.defects.has("omit-version-on-continuation"))
+          ? { "PDPP-Version": "0.1" }
+          : {}),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (
+      method === "GET" &&
+      response.ok &&
+      response.headers.get("pdpp-version") !== "0.1" &&
+      !this.defects.has("accept-unconfirmed-version")
+    ) {
+      await response.body?.cancel();
+      return { error: { code: "protocol_error" }, ok: false, status: response.status };
+    }
     const contentType = response.headers.get("content-type") ?? "";
     const parsed = contentType.includes("application/json") ? await response.json() : await response.text();
     if (response.ok) {
@@ -238,11 +277,31 @@ export async function startClientFixture(): Promise<ClientFixture> {
 
 async function startFixture(): Promise<ClientFixture> {
   const requests: ClientRequest[] = [];
+  let respondedWithExpiry = false;
   let configuredResponse: ClientFixtureResponse = {
     kind: "page",
     nextChangesSince: "changes-since-fixture-token",
     nextCursor: "page-fixture-token",
   };
+
+  function successPage(
+    config: Exclude<ClientFixtureResponse, { kind: "error" }>,
+    cursor: string | null
+  ): ClientFixturePage {
+    switch (config.kind) {
+      case "page":
+        return config;
+      case "paginated-session":
+        return cursor === config.first.nextCursor ? config.terminal : config.first;
+      case "expired-cursor":
+        return {
+          kind: "page",
+          nextChangesSince: respondedWithExpiry ? "changes-since-after-full-resync" : config.expiredCursor,
+        };
+      default:
+        return config satisfies never;
+    }
+  }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
@@ -270,6 +329,9 @@ async function startFixture(): Promise<ClientFixture> {
     }
 
     if (configuredResponse.kind === "error") {
+      if (configuredResponse.challenge !== undefined) {
+        response.setHeader("WWW-Authenticate", configuredResponse.challenge);
+      }
       writeJson(response, configuredResponse.status, {
         error: {
           code: configuredResponse.code,
@@ -283,24 +345,23 @@ async function startFixture(): Promise<ClientFixture> {
       configuredResponse.kind === "expired-cursor" &&
       url.searchParams.get("changes_since") === configuredResponse.expiredCursor
     ) {
+      respondedWithExpiry = true;
       writeJson(response, 410, { error: { code: "cursor_expired", type: "gone_error" } });
       return;
     }
 
-    let nextChangesSince: string | undefined;
-    if (configuredResponse.kind === "page") {
-      ({ nextChangesSince } = configuredResponse);
-    } else if (url.searchParams.has("changes_since")) {
-      nextChangesSince = "changes-since-after-full-resync";
-    } else {
-      nextChangesSince = configuredResponse.expiredCursor;
+    const page = successPage(configuredResponse, url.searchParams.get("cursor"));
+    if (page.version !== null) {
+      response.setHeader(
+        "PDPP-Version",
+        typeof page.version === "string" ? page.version : [...(page.version ?? ["0.1"])]
+      );
     }
-
     writeJson(response, 200, {
-      data: [],
-      has_more: false,
-      next_changes_since: nextChangesSince,
-      next_cursor: configuredResponse.kind === "page" ? configuredResponse.nextCursor : configuredResponse.cursor,
+      data: (page.records ?? []).map((record) => ({ object: "record", stream: url.pathname.split("/")[3], ...record })),
+      has_more: page.hasMore ?? false,
+      next_changes_since: page.nextChangesSince,
+      next_cursor: page.nextCursor,
       object: "list",
     });
   });
@@ -318,6 +379,7 @@ async function startFixture(): Promise<ClientFixture> {
     close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
     configure: (response) => {
       configuredResponse = response;
+      respondedWithExpiry = false;
     },
     requestLog: () => requests.slice(),
     url: `http://127.0.0.1:${address.port}`,
@@ -330,22 +392,84 @@ export async function createPdppClientUnderTest(
 ): Promise<ClientUnderTest> {
   const fixture = await startFixture();
   const defectSet = new Set(defects);
-  const client = new SyntheticRsClient(fixture.url);
-  let nextChangesSince: string | undefined;
-  let nextCursor: string | undefined;
+  const client = new SyntheticRsClient(fixture.url, defectSet);
+  const syncStates = new Map<
+    string,
+    {
+      readonly records: Map<string, SyncRecord>;
+      readonly nextChangesSince: string | undefined;
+      readonly nextCursor: string | undefined;
+    }
+  >();
   let grantSourceKind: string | undefined;
 
   function getPage(stream: string, query: Readonly<Record<string, string>>): Promise<RsResponse> {
     return client.getJson(`/v1/streams/${encodeURIComponent(stream)}/records`, query);
   }
 
-  async function syncOnce(stream: string): Promise<ClientActionResult> {
-    const response = await getPage(stream, {});
-    if (response.ok) {
-      nextChangesSince = responseBodyField(response.body, "next_changes_since");
-      nextCursor = responseBodyField(response.body, "next_cursor");
+  function applySyncRecords(records: Map<string, SyncRecord>, rows: readonly SyncRecord[]): void {
+    for (const row of rows) {
+      const key = JSON.stringify([row.instance_id, row.id]);
+      if ("deleted" in row) {
+        records.delete(key);
+        if (defectSet.has("ignore-tombstone-instance")) {
+          const otherKeys = [...records].filter(([, held]) => held.id === row.id).map(([recordKey]) => recordKey);
+          for (const recordKey of otherKeys) {
+            records.delete(recordKey);
+          }
+        }
+        continue;
+      }
+      const existing = records.get(key);
+      records.set(
+        key,
+        defectSet.has("merge-sync-records") && existing && "data" in existing
+          ? { ...row, data: { ...existing.data, ...row.data } }
+          : row
+      );
+    }
+  }
+
+  async function sync(stream: string, changesSince?: string): Promise<ClientActionResult> {
+    const previous = syncStates.get(stream);
+    const reset = changesSince === "beginning" && !defectSet.has("retain-old-baseline");
+    const records = new Map(reset ? undefined : previous?.records);
+    const query = changesSince === undefined ? {} : { changes_since: changesSince };
+    let response = await getPage(stream, query);
+    let nextCursor: string | undefined;
+    const pageCursors = new Set<string>();
+    while (response.ok) {
+      const body = response.body as {
+        readonly data: readonly SyncRecord[];
+        readonly has_more: boolean;
+      };
+      applySyncRecords(records, body.data);
+      const cursor = responseBodyField(body, "next_cursor");
+      nextCursor = cursor ?? nextCursor;
+      if (!body.has_more) {
+        const nextChangesSince = responseBodyField(body, "next_changes_since");
+        syncStates.set(stream, { records, nextChangesSince, nextCursor });
+        return actionResult(response);
+      }
+      if (!cursor || pageCursors.has(cursor)) {
+        return { errorCode: "protocol_error", ok: false, status: response.status };
+      }
+      pageCursors.add(cursor);
+      // biome-ignore lint/performance/noAwaitInLoops: each response supplies the cursor for the next page.
+      response = await getPage(stream, { cursor });
     }
     return actionResult(response);
+  }
+
+  async function syncWithRecovery(stream: string, changesSince: string): Promise<ClientActionResult> {
+    const result = await sync(stream, changesSince);
+    if (!result.ok && result.status === 410 && result.errorCode === "cursor_expired") {
+      if (defectSet.has("retry-expired-cursor")) {
+        return await sync(stream, changesSince);
+      }
+      return await sync(stream, defectSet.has("omit-beginning-on-recovery") ? undefined : "beginning");
+    }
+    return result;
   }
 
   return {
@@ -375,6 +499,7 @@ export async function createPdppClientUnderTest(
       return actionResult(response, grantSourceKind);
     },
     fixture,
+    storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
     readPage: async (stream, cursor) => {
       const sentCursor =
         cursor === undefined || !defectSet.has("construct-cursor") ? cursor : `${cursor}-constructed-by-client`;
@@ -382,7 +507,7 @@ export async function createPdppClientUnderTest(
       if (
         !response.ok &&
         defectSet.has("retry-revoked-grant") &&
-        response.status === 403 &&
+        response.status === 401 &&
         response.error.code === "grant_revoked"
       ) {
         return actionResult(await getPage(stream, sentCursor === undefined ? {} : { cursor: sentCursor }));
@@ -403,20 +528,22 @@ export async function createPdppClientUnderTest(
       return actionResult(response, grantSourceKind);
     },
     syncAgain: async (stream) => {
-      const changesSince = defectSet.has("reuse-next-cursor-as-changes-since") ? nextCursor : nextChangesSince;
-      const response = await getPage(stream, changesSince === undefined ? {} : { changes_since: changesSince });
-      if (!response.ok && response.status === 410 && response.error.code === "cursor_expired") {
-        if (defectSet.has("retry-expired-cursor")) {
-          return actionResult(await getPage(stream, changesSince === undefined ? {} : { changes_since: changesSince }));
-        }
-        return syncOnce(stream);
-      }
-      if (!response.ok && defectSet.has("throw-on-unknown-error") && shouldRetryUnknownError(response)) {
+      const state = syncStates.get(stream);
+      const changesSince = defectSet.has("reuse-next-cursor-as-changes-since")
+        ? state?.nextCursor
+        : state?.nextChangesSince;
+      const result = await syncWithRecovery(stream, changesSince ?? "beginning");
+      if (
+        !result.ok &&
+        result.status >= 400 &&
+        defectSet.has("throw-on-unknown-error") &&
+        typeof result.errorCode === "string"
+      ) {
         throw new Error("unknown error code parser failed");
       }
-      return actionResult(response);
+      return result;
     },
-    syncOnce,
+    syncOnce: (stream) => syncWithRecovery(stream, "beginning"),
   };
 }
 

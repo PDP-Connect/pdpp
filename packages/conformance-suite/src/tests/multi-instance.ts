@@ -6,8 +6,7 @@
 // authorize fan-in only when explicitly listed").
 //
 // Section 8 serves those instances as ONE collection, so everything it says
-// about a list read -- `limit` is records per page, records are sorted by
-// `(cursor_field, primary_key)`, `next_cursor` continues the walk,
+// about a list read -- `limit` is records per page, records use the frozen grant sort, `next_cursor` continues the walk,
 // `changes_since` works on a `mutable_state` stream -- has to hold across the
 // instances, not per instance. A single-instance grant cannot show any of it
 // failing, and a reference implementation shipped each of the four defects
@@ -22,7 +21,7 @@ import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 interface ListBody {
-  data?: { id?: string }[];
+  data?: { id?: string; instance_id?: string }[];
   has_more?: boolean;
   next_changes_since?: string;
   next_cursor?: string;
@@ -67,16 +66,9 @@ interface Walk {
 /**
  * Walk every page of one read, following `next_cursor`, until `has_more` is not true.
  *
- * `firstPageOnly` holds parameters that open a session (`changes_since`). Core
- * Section 8: pass `changes_since` on the first request, then follow
- * `next_cursor` for later pages within that session -- so they are sent once.
+ * Reuse the original query context on each page, adding only next_cursor.
  */
-async function walk(
-  run: Run,
-  fixture: MultiInstanceFixture,
-  query: Record<string, string>,
-  firstPageOnly: Record<string, string> = {}
-): Promise<Walk> {
+async function walk(run: Run, fixture: MultiInstanceFixture, query: Record<string, string>): Promise<Walk> {
   const { adapter, path } = run;
   const recordsPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
   const evidence: Evidence[] = [];
@@ -86,7 +78,7 @@ async function walk(
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
     const response = await request(adapter.baseUrl, recordsPath, {
       token: fixture.grant.accessToken,
-      query: { ...query, ...(cursor === undefined ? firstPageOnly : { cursor }) },
+      query: { ...query, ...(cursor === undefined ? {} : { cursor }) },
     });
     evidence.push(response.evidence);
     if (response.status !== 200) {
@@ -95,7 +87,7 @@ async function walk(
     const body = (response.json ?? {}) as ListBody;
     const hasMore = body.has_more === true;
     pages.push({
-      ids: (body.data ?? []).map((record) => record.id ?? ""),
+      ids: (body.data ?? []).map((record) => recordIdentity(record.instance_id, record.id)),
       hasMore,
       ...(body.next_cursor === undefined ? {} : { nextCursor: body.next_cursor }),
     });
@@ -113,19 +105,36 @@ async function walk(
 const NO_NEXT_CURSOR_SKIP =
   "A page reported has_more without a next_cursor, so the walk cannot continue; RS-1/list-has-more-carries-next-cursor-across-instances owns that failure.";
 
-/** Expected order per Section 8: cursor ascending, primary key ascending, absent cursors last. */
-function expectedAscending(fixture: MultiInstanceFixture): string[] {
+function recordIdentity(instanceId: string | undefined, id: string | undefined): string {
+  return JSON.stringify([instanceId, id]);
+}
+
+function compareCodePoints(a: string, b: string): number {
+  const left = Array.from(a, (character) => character.codePointAt(0) ?? 0);
+  const right = Array.from(b, (character) => character.codePointAt(0) ?? 0);
+  const firstDifference = left.findIndex((value, index) => index < right.length && value !== right[index]);
+  return firstDifference === -1
+    ? left.length - right.length
+    : (left[firstDifference] ?? 0) - (right[firstDifference] ?? 0);
+}
+
+function sortInstant(value: string | null): number {
+  const time = Date.parse(value ?? "");
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
+function expectedOrder(fixture: MultiInstanceFixture): string[] {
   return [...fixture.records]
     .sort((a, b) => {
-      if (a.cursor === null || b.cursor === null) {
-        if (a.cursor === b.cursor) {
-          return a.id.localeCompare(b.id);
-        }
-        return a.cursor === null ? 1 : -1;
+      const keys = compareCodePoints(a.instanceId, b.instanceId) || compareCodePoints(a.id, b.id);
+      if (fixture.sortField === null) {
+        return -keys;
       }
-      return a.cursor.localeCompare(b.cursor) || a.id.localeCompare(b.id);
+      const first = sortInstant(a.cursor);
+      const second = sortInstant(b.cursor);
+      return first === second ? keys : first - second;
     })
-    .map((record) => record.id);
+    .map((record) => recordIdentity(record.instanceId, record.id));
 }
 
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
@@ -162,7 +171,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           return skip(NO_NEXT_CURSOR_SKIP);
         }
         const seen = result.pages.flatMap((page) => page.ids);
-        const expected = new Set(fixture.records.map((record) => record.id));
+        const expected = new Set(fixture.records.map((record) => recordIdentity(record.instanceId, record.id)));
         const duplicates = seen.filter((id, index) => seen.indexOf(id) !== index);
         const missing = [...expected].filter((id) => !seen.includes(id));
         if (duplicates.length > 0 || missing.length > 0 || seen.length !== expected.size) {
@@ -176,25 +185,24 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // Core Section 8 stable sort: "Records are sorted by `(cursor_field,
-  // primary_key)` for cursor safety. Null or absent `cursor_field` values sort
-  // after present values." One collection, so the order is across instances:
-  // the defect emits instance A's sorted run then instance B's.
-  //
-  // `order=asc` is requested explicitly. What `order=desc` does to the
-  // primary-key tiebreak and to absent values is not stated, so it is not
-  // asserted.
   {
     caseId: "RS-1/list-sort-order-across-instances",
     requirementId: "RS-1",
     assertion:
-      "With a grant listing two instances, records come back in (cursor_field, primary_key) order across the instances, absent cursor values last.",
+      "The merged list uses the frozen temporal sort when present and descending instance/key order by default when omitted.",
     async run(run) {
       const fixture = await arrange(run.adapter);
       if ("outcome" in fixture) {
         return fixture;
       }
-      const result = await walk(run, fixture, { limit: "100", order: "asc" });
+      if (
+        fixture.sortField === undefined ||
+        (fixture.sortField !== null && fixture.sortField !== fixture.cursorField)
+      ) {
+        return skip("The fixture did not establish whether the granted sort field matches the seeded temporal field.");
+      }
+      const query = fixture.sortField === null ? { limit: "100" } : { limit: "100", order: "asc" };
+      const result = await walk(run, fixture, query);
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
@@ -202,11 +210,11 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         return skip(NO_NEXT_CURSOR_SKIP);
       }
       const seen = result.pages.flatMap((page) => page.ids);
-      const expected = expectedAscending(fixture);
+      const expected = expectedOrder(fixture);
       const firstWrong = expected.findIndex((id, index) => seen[index] !== id);
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
-          `Rows are not in (${fixture.cursorField}, primary key) order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
+          `Rows are not in the grant's stable sort order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
           result.evidence
         );
       }
@@ -258,7 +266,6 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/changes-since-accepted-on-multi-instance-grant",
     requirementId: "RS-7",
-    appliesWhen: (adapter) => adapter.capabilities.incrementalSync,
     assertion:
       "changes_since on a mutable_state grant listing two instances is accepted, and the terminal page carries next_changes_since.",
     async run(run) {
@@ -266,15 +273,10 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if ("outcome" in fixture) {
         return fixture;
       }
-      const result = await walk(
-        run,
-        fixture,
-        { limit: "100" },
-        { changes_since: run.adapter.changesSinceBootstrap ?? "" }
-      );
+      const result = await walk(run, fixture, { limit: "100", changes_since: "beginning" });
       if (result.stoppedAt?.reason === "status") {
         return fail(
-          `changes_since on a grant listing ${fixture.instanceIds.length} instances of a mutable_state stream returned ${result.stoppedAt.status}. Section 9 RS item 7 obliges changes_since for mutable_state streams, with no exemption for multi-instance grants.`,
+          `changes_since on a grant listing ${fixture.instanceIds.length} instances of a mutable_state stream returned ${result.stoppedAt.status}. Section 9 RS item 7 obliges changes_since for every stream, with no exemption for multi-instance grants.`,
           result.evidence
         );
       }

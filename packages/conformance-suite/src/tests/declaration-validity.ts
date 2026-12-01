@@ -68,11 +68,13 @@ function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence {
  * Every case's control carries one, so a refusal can never be attributed to the
  * target simply not accepting embedded schemas.
  */
-function schemaFor(fields: readonly string[]): Record<string, unknown> {
+function schemaFor(fields: readonly string[], temporalField?: string): Record<string, unknown> {
   return {
     $schema: SCHEMA_DIALECT,
     type: "object",
-    properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])),
+    properties: Object.fromEntries(
+      fields.map((field) => [field, { type: "string", ...(field === temporalField ? { format: "date-time" } : {}) }])
+    ),
     additionalProperties: false,
   };
 }
@@ -92,7 +94,7 @@ function validDeclaration(streamName: string, fields: readonly string[], version
       {
         name: streamName,
         fields: [...fields],
-        schema: schemaFor(fields),
+        schema: schemaFor(fields, first),
         ...(first === undefined ? {} : { primaryKey: [first], cursorField: first, consentTimeField: first }),
       },
     ],
@@ -184,8 +186,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-16/consent-time-field-not-declared-in-schema-refused",
     requirementId: "AS-16",
-    assertion:
-      "A declaration whose consent_time_field names a field its stream schema does not declare is refused, while the same declaration naming a declared field is accepted.",
+    assertion: "A declaration refuses a consent_time_field absent from the schema or without date or date-time format.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -224,6 +225,18 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
           'A declaration whose consent_time_field names \'consent_field_the_schema_does_not_declare\' — a field its own stream schema does not declare — was accepted. Core Section 5 requires consent_time_field to "reference a field declared in the schema". This is the field a time_range grant is evaluated against, so retaining a declaration that names a nonexistent one means an owner who consents to "the last six months" has their boundary applied to nothing: either every record passes the filter or none does, and which one is an implementation accident.',
           evidence
         );
+      }
+      const ineligible = await adapter.submitDeclaration?.({
+        ...base,
+        declarationVersion: `${version}-ineligible-format`,
+        streams: [{ ...stream, schema: schemaFor(seeded.fields) }],
+      });
+      if (!ineligible) {
+        return skip("The adapter did not observe a declaration with an ineligible consent_time_field format.");
+      }
+      evidence.push(outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
+      if (ineligible.accepted) {
+        return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
       }
       return pass(evidence);
     },
@@ -268,7 +281,15 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         type: "object",
         properties: {
           ...Object.fromEntries(seeded.fields.map((field) => [field, { type: "string" }])),
-          ...(firstField === undefined ? {} : { [firstField]: { $ref: "https://schemas.example/mutable/field.json" } }),
+          ...(firstField === undefined
+            ? {}
+            : {
+                [firstField]: {
+                  type: "string",
+                  format: "date-time",
+                  $ref: "https://schemas.example/mutable/field.json",
+                },
+              }),
         },
         additionalProperties: false,
       };

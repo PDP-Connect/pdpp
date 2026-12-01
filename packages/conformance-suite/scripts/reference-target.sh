@@ -146,7 +146,7 @@ check_pin() {
 actual_target_version() {
   local head label
   head=$(checkout_head)
-  label="data-connect@${head:0:10} reference-implementation"
+  label="data-connect@$head reference-implementation"
   case "$head" in
     "$PDPP_DC_PIN"*) ;;
     *) label="$label (UNPINNED override; pin is ${PDPP_DC_PIN:0:10})" ;;
@@ -290,7 +290,7 @@ install_locked() {
   # ordering problem, not a real dependency problem. Resolve the tree first with
   # scripts off, then build the vendored packages once everything is linked.
   log "installing dependencies (npm workspaces, lockfile-pinned)"
-  (cd "$PDPP_DC_REF" && npm install --allow-git=root --no-audit --no-fund --ignore-scripts) ||
+  (cd "$PDPP_DC_REF" && npm ci --allow-git=root --no-audit --no-fund --ignore-scripts) ||
     die "dependency install failed; see the npm output above."
 
   build_vendored_and_stamp

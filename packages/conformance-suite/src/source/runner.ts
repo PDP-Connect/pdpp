@@ -1,0 +1,260 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { validateListEnvelope } from "@pdpp/list-envelope";
+import suitePackage from "../../package.json" with { type: "json" };
+import type { DeclarationCheck, Issue } from "./declaration.ts";
+import { checkDeclaration, isObject } from "./declaration.ts";
+import type { SourceTarget } from "./target.ts";
+import { parseJson, readTarget, sha256 } from "./target.ts";
+
+type Status = "pass" | "fail" | "not-tested";
+interface Check {
+  code?: string;
+  http_status?: number;
+  status: Status;
+}
+type StreamCheck = Check & {
+  stream: string;
+  pages_checked: number;
+  records_checked: number;
+  page?: number;
+  record?: number;
+};
+
+interface SourceReport {
+  data: SourceTarget["data"];
+  declaration: Check & { source_id?: string; declaration_version?: string; issues?: Issue[] };
+  declaration_sha256: string;
+  deployment_revision: string;
+  endpoint_inventory: Check & { probes: Array<Check & { index: number }> };
+  governance: "review-and-registration-external";
+  protocol_version: "0.1.0";
+  records: Check & { streams: StreamCheck[] };
+  status: Status;
+  suite: "source";
+  suite_version: string;
+  target_sha256: string;
+}
+
+type CheckedStream = Extract<DeclarationCheck, { status: "pass" }>["streams"][number];
+
+const MAX_RECORD_PAGES = 20;
+const PAGE_SIZE = "25";
+const trailingSlash = /\/$/u;
+
+function outcome(checks: readonly Check[]): Status {
+  if (checks.some(({ status }) => status === "fail")) {
+    return "fail";
+  }
+  return checks.every(({ status }) => status === "pass") ? "pass" : "not-tested";
+}
+
+function checkRecord(value: unknown, { stream, validate }: CheckedStream): Check {
+  if (
+    !isObject(value) ||
+    value.object !== "record" ||
+    value.stream !== stream.name ||
+    value.deleted === true ||
+    !isObject(value.data) ||
+    typeof value.instance_id !== "string" ||
+    !value.instance_id ||
+    typeof value.id !== "string" ||
+    !value.id
+  ) {
+    return { status: "fail", code: "invalid-record-envelope" };
+  }
+  if (typeof value.emitted_at !== "string" || !value.emitted_at) {
+    return { status: "not-tested", code: "owner-record-scope-unconfirmed" };
+  }
+  const { data } = value;
+  const key = stream.primary_key.map((field) => (Object.hasOwn(data, field) ? data[field] : undefined));
+  if (
+    key.some((part) => typeof part !== "string" || part.length === 0) ||
+    value.id !== (key.length === 1 ? key[0] : JSON.stringify(key))
+  ) {
+    return { status: "fail", code: "invalid-record-primary-key" };
+  }
+  try {
+    return validate(data) === true ? { status: "pass" } : { status: "fail", code: "record-data-schema-mismatch" };
+  } catch {
+    return { status: "not-tested", code: "record-validator-error" };
+  }
+}
+
+function recordListUrl(base: URL, name: string): URL | undefined {
+  try {
+    const segment = encodeURIComponent(name);
+    if (segment === "." || segment === "..") {
+      return;
+    }
+    const url = new URL(base);
+    url.pathname = `${base.pathname.replace(trailingSlash, "")}/streams/${segment}/records`;
+    url.searchParams.set("limit", PAGE_SIZE);
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readRecordPage(url: URL, ownerToken: string) {
+  const read = await readTarget(url, "GET", { readBody: true, ownerToken });
+  if (read.kind === "unavailable") {
+    return { status: "not-tested", code: read.code } as const;
+  }
+  if (read.status !== 200) {
+    return { status: "not-tested", code: "owner-read-unavailable", http_status: read.status } as const;
+  }
+  const body = parseJson(read.body);
+  const list = isObject(body) ? validateListEnvelope<unknown>(body) : undefined;
+  return list?.kind === "valid"
+    ? ({ status: "pass", list } as const)
+    : ({ status: "fail", code: "invalid-record-page" } as const);
+}
+
+async function checkStream(
+  checked: CheckedStream,
+  base: URL | undefined,
+  ownerToken: string | undefined
+): Promise<StreamCheck> {
+  const evidence: Pick<StreamCheck, "stream" | "pages_checked" | "records_checked"> = {
+    stream: checked.stream.name,
+    pages_checked: 0,
+    records_checked: 0,
+  };
+  if (!(base && ownerToken)) {
+    return { ...evidence, status: "not-tested", code: "owner-read-not-configured" };
+  }
+
+  const url = recordListUrl(base, checked.stream.name);
+  if (!url) {
+    return { ...evidence, status: "not-tested", code: "unsupported-stream-path" };
+  }
+
+  const cursors = new Set<string>();
+  while (evidence.pages_checked < MAX_RECORD_PAGES) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each page needs the previous page's cursor.
+    const read = await readRecordPage(url, ownerToken);
+    if (read.status !== "pass") {
+      return { ...evidence, ...read, page: evidence.pages_checked + 1 };
+    }
+    const { list } = read;
+
+    evidence.pages_checked += 1;
+    for (const [record, value] of list.data.entries()) {
+      const result = checkRecord(value, checked);
+      if (result.status !== "pass") {
+        return {
+          ...evidence,
+          ...result,
+          records_checked: evidence.records_checked + record,
+          page: evidence.pages_checked,
+          record: record + 1,
+        };
+      }
+    }
+    evidence.records_checked += list.data.length;
+    const cursor = list.nextCursor;
+    if (cursor === undefined) {
+      return evidence.records_checked > 0
+        ? { ...evidence, status: "pass" }
+        : { ...evidence, status: "not-tested", code: "no-served-records" };
+    }
+    if (cursors.has(cursor)) {
+      return { ...evidence, status: "fail", code: "repeated-pagination-cursor" };
+    }
+    if (cursor.length > 2048) {
+      return { ...evidence, status: "not-tested", code: "cursor-size-limit" };
+    }
+    cursors.add(cursor);
+    url.searchParams.set("cursor", cursor);
+  }
+  return { ...evidence, status: "not-tested", code: "record-page-limit" };
+}
+
+async function probeEndpoint(endpoint: SourceTarget["endpoints"][number]): Promise<Check> {
+  const read = await readTarget(endpoint.url, endpoint.method);
+  if (read.kind === "unavailable") {
+    return { status: "not-tested", code: read.code };
+  }
+  const http_status = read.status;
+  if (http_status >= 200 && http_status < 300) {
+    return { status: "pass", http_status };
+  }
+  if (endpoint.public && (http_status === 404 || http_status === 410)) {
+    return { status: "fail", code: "declared-public-endpoint-missing", http_status };
+  }
+  return { status: "not-tested", code: "declared-endpoint-inaccessible", http_status };
+}
+
+async function checkServedDeclaration(target: SourceTarget): Promise<{
+  check: SourceReport["declaration"];
+  streams: CheckedStream[];
+}> {
+  const read = await readTarget(target.declarationUrl, "GET", { readBody: true });
+  if (read.kind === "unavailable") {
+    return { check: { status: "not-tested", code: read.code }, streams: [] };
+  }
+  if (read.status !== 200) {
+    return {
+      check: { status: "not-tested", code: "declaration-unavailable", http_status: read.status },
+      streams: [],
+    };
+  }
+  if (!read.body || sha256(read.body) !== target.declarationSha256) {
+    return { check: { status: "fail", code: "declaration-digest-mismatch" }, streams: [] };
+  }
+  const value = parseJson(read.body);
+  if (isObject(value) && typeof value.protocol_version === "string" && value.protocol_version !== "0.1.0") {
+    return { check: { status: "not-tested", code: "unsupported-protocol-version" }, streams: [] };
+  }
+  const result = checkDeclaration(value);
+  if (result.status !== "pass") {
+    return { check: { status: result.status, issues: result.issues }, streams: [] };
+  }
+  return {
+    check: {
+      status: "pass",
+      source_id: result.sourceId,
+      declaration_version: result.declarationVersion,
+    },
+    streams: result.streams,
+  };
+}
+
+export async function runSourceSuite(target: SourceTarget, ownerToken?: string): Promise<SourceReport> {
+  const { check: declaration, streams } = await checkServedDeclaration(target);
+  const probes: SourceReport["endpoint_inventory"]["probes"] = [];
+  for (const [index, endpoint] of target.endpoints.entries()) {
+    // biome-ignore lint/performance/noAwaitInLoops: Keep probes serial to bound load on the deployment.
+    probes.push({ index, ...(await probeEndpoint(endpoint)) });
+  }
+  const inventory = target.endpointInventoryComplete
+    ? ({ status: "pass" } as const)
+    : ({ status: "not-tested", code: "endpoint-inventory-incomplete" } as const);
+  const endpoint_inventory = { ...inventory, status: outcome([inventory, ...probes]), probes };
+
+  const recordChecks: StreamCheck[] = [];
+  for (const stream of streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: Keep owner reads serial to bound load on the deployment.
+    recordChecks.push(await checkStream(stream, target.queryBase, ownerToken));
+  }
+  const records: SourceReport["records"] =
+    declaration.status === "pass"
+      ? { status: outcome(recordChecks), streams: recordChecks }
+      : { status: "not-tested", code: "declaration-unavailable-for-record-check", streams: recordChecks };
+  return {
+    suite: "source",
+    suite_version: suitePackage.version,
+    protocol_version: "0.1.0",
+    status: outcome([declaration, endpoint_inventory, records]),
+    deployment_revision: target.deploymentRevision,
+    declaration_sha256: target.declarationSha256,
+    target_sha256: sha256(JSON.stringify(target)),
+    data: target.data,
+    declaration,
+    endpoint_inventory,
+    records,
+    governance: "review-and-registration-external",
+  };
+}

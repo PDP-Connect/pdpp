@@ -22,7 +22,7 @@ import type { Evidence } from "../report/result.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 interface ListBody {
-  data?: { id?: string; data?: Record<string, unknown>; deleted?: boolean }[];
+  data?: { id?: string; instance_id?: string; data?: Record<string, unknown>; deleted?: boolean }[];
   has_more?: boolean;
   meta?: { warnings?: { code?: string }[] };
   next_changes_since?: string;
@@ -58,35 +58,49 @@ async function drainSyncSession(options: {
   recordsPath: string;
   token: string;
   cursor: string;
+  limit?: string;
   evidence: Evidence[];
 }): Promise<{ redelivered: Set<string>; terminalToken?: string } | { fail: string }> {
-  const { adapter, recordsPath, token, evidence } = options;
+  const { adapter, recordsPath, token, evidence, limit } = options;
   const redelivered = new Set<string>();
-  let cursor: string | undefined = options.cursor;
-  let terminalToken: string | undefined;
+  const followed = new Set<string>();
+  let { cursor } = options;
 
-  for (let hop = 0; hop < MAX_SYNC_HOPS && cursor !== undefined; hop += 1) {
+  for (let hop = 0; hop < MAX_SYNC_HOPS; hop += 1) {
+    if (followed.has(cursor)) {
+      return { fail: "A cursor repeated within the same synchronization session." };
+    }
+    followed.add(cursor);
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
     const next = await request(adapter.baseUrl, recordsPath, {
       token,
       // Core Section 8: pass `changes_since` on the first request only, then
       // follow `next_cursor` alone; the cursor carries the session.
-      query: { limit: "1", cursor },
+      query: { limit, cursor },
     });
     evidence.push(next.evidence);
     if (next.status !== 200) {
       return { fail: `Following next_cursor within a changes_since session returned ${next.status}.` };
     }
     const body = asList(next.json);
-    for (const record of body?.data ?? []) {
+    if (!body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
+      return { fail: "A continuation did not carry a list with data and has_more." };
+    }
+    for (const record of body.data) {
       if (record.id !== undefined) {
         redelivered.add(record.id);
       }
     }
-    cursor = body?.has_more === true ? body.next_cursor : undefined;
-    terminalToken = body?.next_changes_since ?? terminalToken;
+    if (!body.has_more) {
+      const terminalToken = body.next_changes_since;
+      return terminalToken === undefined ? { redelivered } : { redelivered, terminalToken };
+    }
+    if (!body.next_cursor) {
+      return { fail: "A non-terminal synchronization page did not carry next_cursor." };
+    }
+    cursor = body.next_cursor;
   }
-  return terminalToken === undefined ? { redelivered } : { redelivered, terminalToken };
+  return { fail: `The synchronization session did not finish within ${MAX_SYNC_HOPS} continuation requests.` };
 }
 
 /** Obtain a grant over the whole stream, or a reason the case must skip. */
@@ -110,12 +124,8 @@ async function grantForFirstStream(
 /**
  * Whether the seeded inventory contains a `mutable_state` stream.
  *
- * RS-7's own MUST binds whenever such a stream is served (Core Section 4 and
- * Section 9 RS item 7), independent of whether the target also declares the
- * `incrementalSync` capability flag. A target that seeds mutable-state data
- * but leaves that flag false still owes the behavior; gating on the flag
- * would let a false declaration hide it as `unsupported` instead of
- * reporting the missing evidence or failure the run actually found.
+ * Cases requiring record mutations use this predicate. Baseline sync and
+ * terminal-page behavior apply to both stream semantics.
  */
 function hasMutableStateStream(streams: Parameters<ConformanceCase["run"]>[0]["streams"]): boolean {
   return streams.some((s) => s.semantics === "mutable_state");
@@ -123,10 +133,8 @@ function hasMutableStateStream(streams: Parameters<ConformanceCase["run"]>[0]["s
 
 /**
  * Obtain a grant over a `mutable_state` stream specifically, or a reason the
- * case must skip. Incremental-sync cases must not fall back to an arbitrary
- * first stream when the inventory is mixed: an append-only stream can never
- * exhibit RS-7's tombstone or RS-8's terminal-page behavior, so picking one
- * would silently make the case vacuous instead of exercising the requirement.
+ * case must skip. Expiry fixtures advance the horizon by writing an existing
+ * record, which requires a mutable_state stream.
  */
 async function grantForMutableStream(
   adapter: Parameters<ConformanceCase["run"]>[0]["adapter"],
@@ -149,11 +157,12 @@ async function grantForMutableStream(
 interface ArmedTombstone {
   deleted: Evidence;
   owner: string;
-  ownerQuery: Record<string, string>;
   recordsPath: string;
   resumeToken: string;
   stream: Parameters<ConformanceCase["run"]>[0]["streams"][number];
+  syncQuery: Record<string, string>;
   victimId: string;
+  victimInstanceId?: string;
 }
 
 /**
@@ -166,37 +175,37 @@ interface ArmedTombstone {
  * A returned verdict means the arrangement itself decided the case (a skip, or
  * a failure to open the session at all).
  */
-async function armTombstone({
-  adapter,
-  streams,
-  path,
-}: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict | ArmedTombstone> {
+async function armTombstone(
+  { adapter, streams, path }: Parameters<ConformanceCase["run"]>[0],
+  sparseFields = false
+): Promise<CaseVerdict | ArmedTombstone> {
   // Owner token: deletion is an owner operation, and the sync leg must run
   // as the same principal so the two cursors share a scope.
   const owner = await adapter.ownerToken();
   if (!owner) {
     return skip("The target issues no owner token, so no record can be deleted to observe.");
   }
-  // Deliberately the LAST seeded mutable_state stream, not an arbitrary
-  // last stream: an append-only stream can never exhibit a tombstone, and
-  // among multiple mutable_state streams this keeps the earlier ones free
-  // for cases that assert exact record counts, so this case's deletion
-  // side effect does not couple to their oracles.
-  const stream = [...streams].reverse().find((s) => s.semantics === "mutable_state");
-  if (!stream || stream.recordCount < 1) {
-    return skip("No seeded mutable_state stream with a record to delete.");
+  // Prefer a later stream so deletions do not disturb the other cases' controls.
+  const stream = streams.findLast((entry) => entry.recordCount > 0);
+  if (!stream) {
+    return skip("No seeded stream has a record to delete.");
   }
   const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+  const narrow = stream.fields.find((field) => !stream.primaryKey.includes(field));
+  if (sparseFields && !narrow) {
+    return skip("The stream has no non-key field for an owner sparse projection.");
+  }
+  const syncQuery = { ...ownerQuery, ...(sparseFields && narrow ? { fields: narrow } : {}) };
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
   // 1. Open a sync session and take the resume token from its terminal page.
   const opened = await request(adapter.baseUrl, recordsPath, {
     token: owner,
-    query: { ...ownerQuery, changes_since: adapter.changesSinceBootstrap ?? "" },
+    query: { ...syncQuery, changes_since: "beginning" },
   });
   if (opened.status !== 200) {
     return fail(
-      `The seeded inventory serves a mutable_state stream, which obliges changes_since support (RS-7), but opening a sync session returned ${opened.status}.`,
+      `Every stream must support changes_since (RS-7), but opening a sync session returned ${opened.status}.`,
       [opened.evidence]
     );
   }
@@ -221,14 +230,23 @@ async function armTombstone({
   const deleted = await request(
     adapter.baseUrl,
     path(`/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(victim.id)}`),
-    { token: owner, method: "DELETE", query: ownerQuery }
+    { token: owner, method: "DELETE", query: { ...ownerQuery, instance_id: victim.instance_id } }
   );
   if (deleted.status !== 200 && deleted.status !== 204) {
     return skip(
       `Deleting a record returned ${deleted.status}, so this deployment does not expose the deletion this requirement is about.`
     );
   }
-  return { deleted: deleted.evidence, owner, ownerQuery, recordsPath, resumeToken, stream, victimId: victim.id };
+  return {
+    deleted: deleted.evidence,
+    owner,
+    syncQuery,
+    recordsPath,
+    resumeToken,
+    stream,
+    victimId: victim.id,
+    ...(victim.instance_id === undefined ? {} : { victimInstanceId: victim.instance_id }),
+  };
 }
 
 export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
@@ -390,7 +408,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
 
       const opened = await request(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
-        query: { changes_since: adapter.changesSinceBootstrap ?? "" },
+        query: { changes_since: "beginning" },
       });
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session on a mutable_state stream returned ${opened.status}.`, [
@@ -508,7 +526,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // Page 1 of a sync session, deliberately short so the session paginates.
       const page1 = await request(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
-        query: { changes_since: adapter.changesSinceBootstrap ?? "", limit: "1" },
+        query: { changes_since: "beginning", limit: "1" },
       });
       if (page1.status !== 200) {
         return fail(`Opening a paginated changes_since session returned ${page1.status}.`, [page1.evidence]);
@@ -555,6 +573,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const evidence = [page1.evidence];
       const drained = await drainSyncSession({
         adapter,
+        limit: "1",
         recordsPath,
         token: grant.accessToken,
         cursor: nextCursor,
@@ -620,7 +639,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-1",
     appliesWhen: (_adapter, streams) => streams.length === 0 || streams.some((s) => s.primaryKey.length > 1),
     assertion:
-      "A record whose stream declares a compound primary key is identified by the minified JSON array of its key components, each serialized as a string.",
+      "A record whose stream declares a compound primary key is identified by the RFC 8785 serialization of its primary-key components as an array of strings.",
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.primaryKey.length > 1);
       if (!stream) {
@@ -722,7 +741,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const opening = await request(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
-        query: { changes_since: adapter.changesSinceBootstrap ?? "" },
+        query: { changes_since: "beginning" },
       });
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
@@ -740,7 +759,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
 
       const opened = await request(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
-        query: { changes_since: adapter.changesSinceBootstrap ?? "" },
+        query: { changes_since: "beginning" },
       });
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session returned ${opened.status}.`, [opened.evidence]);
@@ -822,39 +841,70 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-8/terminal-page-carries-next-changes-since",
     requirementId: "RS-8",
-    appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
     assertion:
       "The terminal page of a changes_since response carries next_changes_since so the next session can resume.",
     async run({ adapter, streams, path }) {
-      const got = await grantForMutableStream(adapter, streams);
+      const got = await grantForFirstStream(adapter, streams);
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await request(
-        adapter.baseUrl,
-        path(`/streams/${encodeURIComponent(got.stream.name)}/records`),
-        // An empty cursor opens a fresh sync session from the beginning.
-        { token: got.grant.accessToken, query: { changes_since: adapter.changesSinceBootstrap ?? "" } }
-      );
+      const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
+      const token = got.grant.accessToken;
+      const response = await request(adapter.baseUrl, recordsPath, { token, query: { changes_since: "beginning" } });
+      const evidence = [response.evidence];
       if (response.status !== 200) {
         return fail(
-          `The seeded inventory serves a mutable_state stream, which obliges changes_since support (RS-7), but a changes_since request returned ${response.status}.`,
+          `Core requires changes_since on every stream, but the beginning request returned ${response.status}.`,
           [response.evidence]
         );
       }
       const body = asList(response.json);
-      if (body?.has_more === true) {
-        return skip(
-          "The first page was not terminal, and this case does not page to the end; the requirement is about the terminal page specifically."
-        );
+      if (!body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
+        return fail("The synchronization response did not carry a list with data and has_more.", evidence);
       }
-      if (typeof body?.next_changes_since !== "string" || body.next_changes_since.length === 0) {
+      let terminalToken = body.next_changes_since;
+      if (body.has_more) {
+        if (!body.next_cursor) {
+          return fail("A non-terminal synchronization page did not carry next_cursor.", evidence);
+        }
+        const drained = await drainSyncSession({ adapter, recordsPath, token, cursor: body.next_cursor, evidence });
+        if ("fail" in drained) {
+          return fail(drained.fail, evidence);
+        }
+        ({ terminalToken } = drained);
+      }
+      if (typeof terminalToken !== "string" || terminalToken.length === 0) {
         return fail(
           "The terminal page of a changes_since response carried no next_changes_since. Section 9 RS item 8 requires it on every terminal page; without it a client cannot resume and must full-resync each session.",
-          [response.evidence]
+          evidence
         );
       }
-      return pass([response.evidence]);
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-8/no-sync-token-before-terminal-page",
+    requirementId: "RS-8",
+    assertion: "The first non-terminal page of a synchronization session contains no next_changes_since.",
+    async run({ adapter, streams, path }) {
+      const got = await grantForFirstStream(adapter, streams);
+      if ("skip" in got) {
+        return skip(got.skip);
+      }
+      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
+        token: got.grant.accessToken,
+        query: { changes_since: "beginning", limit: "1" },
+      });
+      const body = asList(response.json);
+      if (response.status !== 200 || !body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
+        return fail("Opening the synchronization session did not return a valid list page.", [response.evidence]);
+      }
+      if (!body.has_more) {
+        return skip("No non-terminal synchronization page was returned at limit 1.");
+      }
+      return Object.hasOwn(body, "next_changes_since")
+        ? fail("The non-terminal page exposed a resume token before delivering the session.", [response.evidence])
+        : pass([response.evidence]);
     },
   },
 
@@ -956,11 +1006,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-6/cursor-not-accepted-as-changes-since",
     requirementId: "RS-6",
-    appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
     assertion:
       "A page cursor presented as changes_since is rejected rather than silently accepted (distinct token spaces).",
     async run({ adapter, streams, path }) {
-      const got = await grantForMutableStream(adapter, streams);
+      const got = await grantForFirstStream(adapter, streams);
       if ("skip" in got) {
         return skip(got.skip);
       }
@@ -982,15 +1031,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: pageCursor },
       });
-      if (response.status === 200) {
+      if (response.status !== 400 || errorBody(response)?.code !== "invalid_cursor") {
         return fail(
-          "A page cursor was accepted as a changes_since value. Section 8 makes them distinct token spaces; accepting one for the other returns records selected by the wrong criterion while looking successful, so the client never learns it made the mistake Section 9 Client item 3 forbids.",
-          [first.evidence, response.evidence]
-        );
-      }
-      if (response.status !== 400 && response.status !== 410) {
-        return fail(
-          `Expected 400 (or 410 cursor_expired) for a page cursor used as changes_since, got ${response.status}.`,
+          `A page cursor used as changes_since must return 400 invalid_cursor, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
           [first.evidence, response.evidence]
         );
       }
@@ -1023,8 +1066,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return skip("The seeded stream returned no record to fetch by id.");
       }
 
+      if (typeof record.instance_id !== "string" || record.instance_id.length === 0) {
+        return fail("The listed record has no instance_id to identify it for a single-record read.", [list.evidence]);
+      }
+      const query = { instance_id: record.instance_id };
       const single = await request(adapter.baseUrl, `${base}/${encodeURIComponent(record.id)}`, {
         token: got.grant.accessToken,
+        query,
       });
       if (single.status !== 200) {
         return fail(
@@ -1033,11 +1081,29 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      // An unknown id must be 404, not 200 with an empty body and not 500.
-      const missing = await request(adapter.baseUrl, `${base}/pdpp-conformance-no-such-record`, {
+      const item = single.json as
+        | { id?: unknown; instance_id?: unknown; object?: unknown; stream?: unknown }
+        | undefined;
+      if (
+        item?.object !== "record" ||
+        item.id !== record.id ||
+        item.instance_id !== record.instance_id ||
+        item.stream !== got.stream.name
+      ) {
+        return fail("The single-record response did not carry the requested record and instance identity.", [
+          list.evidence,
+          single.evidence,
+        ]);
+      }
+      const missingId =
+        got.stream.primaryKey.length > 1
+          ? JSON.stringify(got.stream.primaryKey.map((_, index) => `missing-${index}`))
+          : "pdpp-conformance-no-such-record";
+      const missing = await request(adapter.baseUrl, `${base}/${encodeURIComponent(missingId)}`, {
         token: got.grant.accessToken,
+        query,
       });
-      if (missing.status !== 404) {
+      if (missing.status !== 404 || errorBody(missing)?.code !== "not_found") {
         return fail(
           `An unknown record id returned ${missing.status}; Section 8's error table maps a missing record to 404 not_found.`,
           [single.evidence, missing.evidence]
@@ -1056,43 +1122,52 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-2",
     assertion: "Records outside a grant's frozen time_constraint are not returned.",
     async run({ adapter, streams, path }) {
-      const [stream] = streams;
-      if (!stream) {
-        return skip("The adapter seeded no streams.");
+      const stream = streams.find((entry) => entry.consentTimeField && entry.consentTimeFieldFormat);
+      const field = stream?.consentTimeField;
+      if (!(stream && field)) {
+        return skip("No seeded stream declares a consent_time_field with a known temporal format.");
       }
-      if (!stream.cursorField) {
-        return skip("The seeded stream declares no cursor field to bound a time constraint against.");
+      const bound = stream.consentTimeFieldFormat === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
+      const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
+      const control = await adapter.issueGrant(requested);
+      if (!control) {
+        return skip("No comparable unrestricted grant could be arranged.");
+      }
+      const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const before = await request(adapter.baseUrl, recordsPath, { token: control.accessToken });
+      const visible = asList(before.json)?.data ?? [];
+      if (
+        before.status !== 200 ||
+        !visible.some((record) => {
+          const value = record.data?.[field];
+          return typeof value === "string" && Date.parse(value) >= Date.parse(bound);
+        })
+      ) {
+        return skip("The unrestricted read showed no record at or after the exclusive time bound.");
       }
 
-      // A window that ends before any plausible seeded record. If the server
-      // honours it, the page is empty; if it ignores the constraint, records
-      // appear that consent never covered.
-      const grant = await adapter.issueGrant({
-        streams: [{ name: stream.name, fields: [...stream.fields] }],
-        timeConstraint: { field: stream.cursorField, to: "1971-01-01T00:00:00Z" },
-      });
+      const grant = await adapter.issueGrant({ ...requested, timeConstraint: { field, to: bound } });
       if (!grant) {
-        return skip(
-          "The target could not issue a time-constrained grant, so frozen-window enforcement is not demonstrable."
-        );
+        return skip("The target could not issue a grant with the requested frozen time constraint.");
       }
-
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
-        token: grant.accessToken,
-      });
+      const response = await request(adapter.baseUrl, recordsPath, { token: grant.accessToken });
+      const evidence = [before.evidence, response.evidence];
       if (response.status !== 200) {
-        return fail(`A time-constrained grant did not permit reading its stream: got ${response.status}.`, [
-          response.evidence,
-        ]);
+        return fail(`A time-constrained grant did not permit reading its stream: got ${response.status}.`, evidence);
       }
-      const records = asList(response.json)?.data ?? [];
-      if (records.length > 0) {
-        return fail(
-          `Overbroad access: a grant whose time_constraint ends 1971-01-01 returned ${records.length} record(s). Section 8 requires the RS to enforce the grant's frozen time_constraint, and the seeded records post-date that bound.`,
-          [response.evidence]
-        );
+      const records = asList(response.json)?.data;
+      if (!Array.isArray(records)) {
+        return fail("The bounded response did not carry a records array.", evidence);
       }
-      return pass([response.evidence]);
+      if (
+        records.some((record) => {
+          const value = record.data?.[field];
+          return typeof value !== "string" || !(Date.parse(value) < Date.parse(bound));
+        })
+      ) {
+        return fail(`A record was returned with no valid ${field} before the exclusive bound ${bound}.`, evidence);
+      }
+      return pass(evidence);
     },
   },
 
@@ -1113,7 +1188,6 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/deletion-surfaces-as-a-tombstone",
     requirementId: "RS-7",
-    appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
     assertion: "A record deleted after a sync cursor was issued appears as a tombstone when that cursor resumes.",
     async run(context) {
       const { adapter } = context;
@@ -1121,12 +1195,12 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("outcome" in armed) {
         return armed;
       }
-      const { deleted, owner, ownerQuery, recordsPath, resumeToken, victimId } = armed;
+      const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId } = armed;
       const victim = { id: victimId };
       // 3. Resume from the cursor that predates the deletion.
       const resumed = await request(adapter.baseUrl, recordsPath, {
         token: owner,
-        query: { ...ownerQuery, changes_since: resumeToken },
+        query: { ...syncQuery, changes_since: resumeToken },
       });
       if (resumed.status !== 200) {
         return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
@@ -1157,78 +1231,52 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ----------------------------------------------------------------- RS-7 ---
-  // Core Section 4 "Tombstones": a deletion in a changes_since feed is
-  // `{object, id, stream, deleted: true, deleted_at, emitted_at}` with "No `data`
-  // field". `fields` is a sparse projection of `data`, so it has nothing to
-  // narrow on a tombstone. A reference implementation once ran the projection
-  // over the whole object: `fields=<non-key field>` turned a tombstone into
-  // `{}` and `fields=id` stripped every other envelope member, so a syncing
-  // client asking for a narrow payload could no longer tell a deletion from
-  // anything else.
-  //
-  // Same round trip as RS-7/deletion-surfaces-as-a-tombstone (armTombstone):
-  // one deletion, then the same resume token read three ways.
+  // Owner timestamps and removal reason belong to the envelope. The same sparse
+  // fields are present at the start and when the owner resumes the session.
   {
     caseId: "RS-7/tombstone-envelope-survives-sparse-fields",
     requirementId: "RS-7",
-    appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
-    assertion:
-      "A tombstone in a changes_since feed keeps its full envelope and carries no data when the request narrows the page with fields=.",
+    assertion: "An owner tombstone retains its identity, removal reason and timestamps under a sparse sync projection.",
     async run(context) {
       const { adapter } = context;
-      const armed = await armTombstone(context);
+      const armed = await armTombstone(context, true);
       if ("outcome" in armed) {
         return armed;
       }
-      const { deleted, owner, ownerQuery, recordsPath, resumeToken, stream, victimId } = armed;
-      const nonKey = stream.fields.find((field) => field !== "id" && !stream.primaryKey.includes(field));
-      const narrowings = ["id", ...(nonKey ? [nonKey] : [])];
-      const evidence: Evidence[] = [deleted];
-      for (const fields of narrowings) {
-        // biome-ignore lint/performance/noAwaitInLoops: each read is an independent probe of one shared arrangement; sequential keeps evidence ordered.
-        const resumed = await request(adapter.baseUrl, recordsPath, {
-          token: owner,
-          query: { ...ownerQuery, changes_since: resumeToken, fields },
-        });
-        evidence.push(resumed.evidence);
-        if (resumed.status !== 200) {
-          return fail(`Resuming a sync with fields=${fields} returned ${resumed.status}.`, evidence);
-        }
-        const tombstone = asList(resumed.json)?.data?.find((record) => record.id === victimId) as
-          | Record<string, unknown>
-          | undefined;
-        if (!tombstone) {
-          return fail(
-            `With fields=${fields} the feed did not report the deleted record "${victimId}" at all, so a narrowed request hides the deletion.`,
-            evidence
-          );
-        }
-        if (tombstone.object !== "record" || tombstone.stream !== stream.name || tombstone.deleted !== true) {
-          return fail(
-            `With fields=${fields} the tombstone for "${victimId}" lost its envelope (object/stream/deleted): ${JSON.stringify(tombstone)}. fields= projects data; a tombstone has no data to project.`,
-            evidence
-          );
-        }
-        if (typeof tombstone.deleted_at !== "string" || typeof tombstone.emitted_at !== "string") {
-          return fail(
-            `With fields=${fields} the tombstone for "${victimId}" lost deleted_at or emitted_at, which Core Section 4 requires on every tombstone: ${JSON.stringify(tombstone)}.`,
-            evidence
-          );
-        }
-        if (tombstone.data !== undefined) {
-          return fail(`With fields=${fields} the tombstone for "${victimId}" carried a data field.`, evidence);
-        }
+      const { deleted, owner, syncQuery, recordsPath, resumeToken, stream, victimId, victimInstanceId } = armed;
+      const resumed = await request(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...syncQuery, changes_since: resumeToken },
+      });
+      const evidence = [deleted, resumed.evidence];
+      if (resumed.status !== 200) {
+        return fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence);
+      }
+      const tombstone = asList(resumed.json)?.data?.find((record) => record.id === victimId) as
+        | Record<string, unknown>
+        | undefined;
+      if (
+        tombstone?.object !== "record" ||
+        tombstone.stream !== stream.name ||
+        typeof tombstone.instance_id !== "string" ||
+        (victimInstanceId !== undefined && tombstone.instance_id !== victimInstanceId) ||
+        tombstone.deleted !== true ||
+        tombstone.removal !== "deleted" ||
+        typeof tombstone.deleted_at !== "string" ||
+        typeof tombstone.emitted_at !== "string" ||
+        tombstone.data !== undefined
+      ) {
+        return fail(
+          "The sparse owner sync lost the tombstone's identity, deletion reason or timestamps, or returned record data.",
+          evidence
+        );
       }
       return pass(evidence);
     },
   },
 
   // --------------------------------------------------------------- RS-1 ----
-  // Core Section 8 `fields`: "Schema-required fields are always included."
-  // Owner-token reads only: what a CLIENT token's sparse read owes for a
-  // required field outside its grant is a separate, open question and is
-  // deliberately not asserted here.
+  // Owner sparse reads use the schema-required fields of the current declaration.
   //
   // The required set comes from the adapter's own record of what it declared
   // (`expectedOwnerMetadata.schemaRequired`), never from the metadata endpoint
@@ -1271,7 +1319,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       const control = asList(baseline.json)?.data?.find((record) => record.data !== undefined);
-      const sameRecord = asList(sparse.json)?.data?.find((record) => record.id === control?.id);
+      const sameRecord = asList(sparse.json)?.data?.find(
+        (record) => record.id === control?.id && record.instance_id === control?.instance_id
+      );
       const carried = required.filter((field) => control?.data && field in control.data);
       if (!control || carried.length === 0) {
         return skip("The unrestricted owner read returned no record carrying a schema-required field.");

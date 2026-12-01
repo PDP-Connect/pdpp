@@ -21,9 +21,20 @@ export interface GrantSchemaViolation {
 }
 
 /** This contract requires exactly this value (Section 7 `version` row). */
-const REQUIRED_GRANT_VERSION = "0.1.0";
+export const REQUIRED_GRANT_VERSION = "0.1.0";
 const ACCESS_MODES = new Set(["single_use", "continuous"]);
 const ON_EXPIRY = new Set(["delete", "anonymize"]);
+
+const PURPOSE_CODES = new Set([
+  "https://pdpp.dev/purpose/personalization",
+  "https://pdpp.dev/purpose/analytics",
+  "https://pdpp.dev/purpose/export",
+  "https://pdpp.dev/purpose/agent_context",
+  "https://pdpp.dev/purpose/research",
+]);
+const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
+const ABSOLUTE_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]*$/u;
+const POSITIVE_DAYS = /^P0*[1-9][0-9]*D$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,20 +44,6 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-/**
- * The `issued_at`/`expires_at`/`max_duration`/`time_constraint` bound rows.
- *
- * Presence and string-ness only, deliberately. The Section 7 table says
- * "ISO 8601" and nothing more, and ISO 8601 admits far more than the examples
- * show: date-only (`2026-04-06`), numeric offsets, week dates, and fractional
- * duration components (`P0.5Y`) are all conforming. A hand-written pattern would
- * reject those, making the suite fail a target for a rule the spec never wrote —
- * a false conformance failure, which is worse than an unchecked row. Checking
- * against a target's own date parser is equally out: that makes the
- * implementation its own oracle. So this validator covers the table's SHAPE
- * obligations and leaves instant/duration lexical form to a normative source the
- * suite does not yet have; `docs`/AS-3 record it as a partial.
- */
 function isTemporalScalar(value: unknown): boolean {
   return isNonEmptyString(value);
 }
@@ -121,7 +118,7 @@ function exactObjectViolation(
 }
 
 const TIME_CONSTRAINT_RULE =
-  "StreamGrant `time_constraint`, when present, is frozen `{ field, since?, until? }`: `field` is required and at least one bound is present.";
+  "StreamGrant `time_constraint`, when present, is frozen `{ field, type, since?, until? }`: `field` and `type` are required and at least one bound is present.";
 
 function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation[] {
   if (!isRecord(tc)) {
@@ -130,6 +127,9 @@ function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation
   const violations: GrantSchemaViolation[] = [];
   if (!isNonEmptyString(tc.field)) {
     violations.push({ path: `${at}.field`, message: `${TIME_CONSTRAINT_RULE} \`field\` is absent.` });
+  }
+  if (tc.type !== "date" && tc.type !== "date-time") {
+    violations.push({ path: `${at}.type`, message: `${TIME_CONSTRAINT_RULE} Type must be date or date-time.` });
   }
   if (tc.since === undefined && tc.until === undefined) {
     violations.push({ path: at, message: `${TIME_CONSTRAINT_RULE} Neither \`since\` nor \`until\` is present.` });
@@ -202,14 +202,14 @@ function clientDisplayViolations(client: unknown): GrantSchemaViolation[] {
 }
 
 const RETENTION_RULE =
-  "Section 7's `retention`, when present, is `{ max_duration, on_expiry }` with `max_duration` an ISO 8601 duration and `on_expiry` one of `delete` or `anonymize` (`archive` is not supported in v0.1).";
+  "Section 7's `retention`, when present, is `{ max_duration, on_expiry }` with `max_duration` a positive day duration of the form PnD and `on_expiry` one of `delete` or `anonymize` (`archive` is not supported in v0.1).";
 
 function retentionViolations(retention: unknown): GrantSchemaViolation[] {
   if (!isRecord(retention)) {
     return [{ path: "retention", message: `${RETENTION_RULE} Got ${JSON.stringify(retention)}.` }];
   }
   const violations: GrantSchemaViolation[] = [];
-  if (!isTemporalScalar(retention.max_duration)) {
+  if (typeof retention.max_duration !== "string" || !POSITIVE_DAYS.test(retention.max_duration)) {
     violations.push({
       path: "retention.max_duration",
       message: `${RETENTION_RULE} \`max_duration\` is absent or not a string. Got ${JSON.stringify(retention.max_duration)}.`,
@@ -238,6 +238,26 @@ function streamViolations(stream: unknown, index: number): GrantSchemaViolation[
     ...streamNameViolations(stream.name, `${at}.name`),
     ...streamFieldsViolations(stream.fields, `${at}.fields`),
   ];
+
+  const { required_fields: requiredFields } = stream;
+  const fields = Array.isArray(stream.fields) ? stream.fields : [];
+  const validRequiredFields =
+    Array.isArray(requiredFields) &&
+    new Set(requiredFields).size === requiredFields.length &&
+    requiredFields.every((field) => isNonEmptyString(field) && field !== "*" && fields.includes(field));
+  if (!validRequiredFields) {
+    violations.push({
+      path: `${at}.required_fields`,
+      message: "Every stream requires an explicit array of unique required fields contained in fields.",
+    });
+  }
+
+  if (stream.sort_field !== undefined && !(isNonEmptyString(stream.sort_field) && fields.includes(stream.sort_field))) {
+    violations.push({
+      path: `${at}.sort_field`,
+      message: "A frozen sort_field must be a name in the fields allowlist.",
+    });
+  }
 
   const instances = stringListViolation(
     stream.instance_ids,
@@ -268,8 +288,90 @@ function streamViolations(stream: unknown, index: number): GrantSchemaViolation[
     if (resources) {
       violations.push(resources);
     }
+    if (Array.isArray(stream.instance_ids) && stream.instance_ids.length !== 1) {
+      violations.push({
+        path: `${at}.resources`,
+        message: "Resources may appear only when the stream grants exactly one instance handle.",
+      });
+    }
   }
 
+  return violations;
+}
+
+function purposeViolations(code: unknown, description: unknown): GrantSchemaViolation[] {
+  const violations: GrantSchemaViolation[] = [];
+  if (typeof code !== "string" || !ABSOLUTE_URI.test(code)) {
+    violations.push({
+      path: "purpose_code",
+      message: `Section 7 requires \`purpose_code\` as a URI. Got ${JSON.stringify(code)}.`,
+    });
+  }
+  if (
+    (description !== undefined && typeof description !== "string") ||
+    (typeof code === "string" && !PURPOSE_CODES.has(code) && (typeof description !== "string" || !description.trim()))
+  ) {
+    violations.push({
+      path: "purpose_description",
+      message: "A grant with a purpose outside Appendix A requires a non-empty purpose_description.",
+    });
+  }
+  return violations;
+}
+
+function processingPermissionViolations(
+  permissions: unknown,
+  description: unknown,
+  expiresAt: unknown
+): GrantSchemaViolation[] {
+  const violations: GrantSchemaViolation[] = [];
+  if (permissions !== undefined) {
+    if (
+      !Array.isArray(permissions) ||
+      permissions.length === 0 ||
+      !permissions.every((permission) => typeof permission === "string" && ABSOLUTE_URI.test(permission)) ||
+      new Set(permissions).size !== permissions.length
+    ) {
+      violations.push({
+        path: "processing_permissions",
+        message: "Processing permissions must be absent or a non-empty array of unique absolute URIs.",
+      });
+    } else if (permissions.includes(AI_TRAINING)) {
+      if (!isTemporalScalar(expiresAt)) {
+        violations.push({ path: "expires_at", message: "The AI training permission requires a grant expiry." });
+      }
+      if (typeof description !== "string" || !description.trim()) {
+        violations.push({
+          path: "purpose_description",
+          message: "The AI training permission requires a non-empty purpose_description.",
+        });
+      }
+    }
+  }
+  return violations;
+}
+
+function grantorViolations(grantors: unknown): GrantSchemaViolation[] {
+  const violations: GrantSchemaViolation[] = [];
+  if (grantors !== undefined) {
+    if (!Array.isArray(grantors) || grantors.length === 0) {
+      violations.push({ path: "grantors", message: "Grantors, when present, must list approving representatives." });
+    } else {
+      const ids = new Set<string>();
+      for (const [index, grantor] of grantors.entries()) {
+        const path = `grantors[${index}]`;
+        violations.push(
+          ...exactObjectViolation(grantor, path, ["id", "capacity"], [], "Each grantor is exactly { id, capacity }.")
+        );
+        if (isRecord(grantor) && typeof grantor.id === "string" && typeof grantor.capacity === "string") {
+          if (ids.has(grantor.id) || !ABSOLUTE_URI.test(grantor.capacity)) {
+            violations.push({ path, message: "Each grantor must have a distinct id and an absolute URI capacity." });
+          }
+          ids.add(grantor.id);
+        }
+      }
+    }
+  }
   return violations;
 }
 
@@ -283,12 +385,11 @@ function streamViolations(stream: unknown, index: number): GrantSchemaViolation[
  *
  * Known gaps, each because the constraint is semantic or the table states no
  * rule to enforce:
- * - ISO 8601 lexical form of `issued_at`, `expires_at`, `retention.max_duration`
+ * - ISO 8601 lexical form of `issued_at`, `expires_at`
  *   and the `time_constraint` bounds (see `isTemporalScalar`).
  * - Whether each field was DERIVED from the selection request, client
  *   registration, or AS policy, as AS-3's statement requires.
- * - `purpose_code` URI syntax and registry membership (membership is display-only
- *   per AS-6); only presence and string-ness are checked.
+ * - Registry validation of permission and extension definitions.
  * - `resources` canonical key string encoding.
  * - The internal layout of `client_display`, and whether it was resolved by the
  *   AS rather than echoed from unverified inline input.
@@ -365,18 +466,22 @@ export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaVi
     )
   );
 
-  if (!isNonEmptyString(artifact.purpose_code)) {
+  violations.push(...purposeViolations(artifact.purpose_code, artifact.purpose_description));
+  violations.push(
+    ...processingPermissionViolations(
+      artifact.processing_permissions,
+      artifact.purpose_description,
+      artifact.expires_at
+    )
+  );
+  violations.push(...grantorViolations(artifact.grantors));
+  if (
+    artifact.extensions !== undefined &&
+    (!isRecord(artifact.extensions) || Object.keys(artifact.extensions).some((key) => !ABSOLUTE_URI.test(key)))
+  ) {
     violations.push({
-      path: "purpose_code",
-      message: `Section 7 requires \`purpose_code\` as a URI. Got ${JSON.stringify(artifact.purpose_code)}.`,
-    });
-  }
-  // Type only. The row is `string | no | Human-readable purpose.` — it imposes no
-  // non-empty rule, so an empty string is not a violation to report.
-  if (artifact.purpose_description !== undefined && typeof artifact.purpose_description !== "string") {
-    violations.push({
-      path: "purpose_description",
-      message: `Section 7's optional \`purpose_description\` is a string when present. Got ${JSON.stringify(artifact.purpose_description)}.`,
+      path: "extensions",
+      message: "Grant extensions must be an object keyed by absolute profile URIs.",
     });
   }
   if (!ACCESS_MODES.has(artifact.access_mode as string)) {

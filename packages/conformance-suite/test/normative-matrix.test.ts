@@ -73,7 +73,7 @@ test("the matrix names only the adopted spec revision", () => {
 
 test("every catalogue requirement traces to at least one clause", () => {
   const mapped = new Set(clauses.flatMap((clause) => clause.requirementIds));
-  const orphans = REQUIREMENTS.map((requirement) => requirement.id).filter((id) => !mapped.has(id));
+  const orphans = REQUIREMENTS.filter((requirement) => !requirement.retired).map((requirement) => requirement.id).filter((id) => !mapped.has(id));
   assert.deepEqual(orphans, [], `Section 9 items with no underlying clause: ${orphans.join(", ")}.`);
 });
 

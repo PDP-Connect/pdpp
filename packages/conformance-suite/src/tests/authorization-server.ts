@@ -19,6 +19,7 @@
 // there is no introspection endpoint to call and the requirement is unsupported
 // rather than failed.
 
+import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -32,19 +33,7 @@ const TRAILING_SLASH = /\/$/u;
 /** The RFC 7662 + PDPP introspection response shape (Core Section 8). */
 interface IntrospectionBody {
   active?: boolean;
-  authorization_details?: {
-    type?: string;
-    access_mode?: string;
-    purpose_code?: string;
-    source?: { kind?: string; id?: string };
-    streams?: {
-      name?: string;
-      fields?: string[];
-      instance_ids?: string[];
-      time_constraint?: { field?: string; since?: string; until?: string };
-      resources?: string[];
-    }[];
-  }[];
+  authorization_details?: unknown;
   client_id?: string;
   exp?: number;
   grant_id?: string;
@@ -101,45 +90,6 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
     }
   }
   return await request(origin, wellKnown);
-}
-
-type IntrospectedStream = NonNullable<
-  NonNullable<IntrospectionBody["authorization_details"]>[number]["streams"]
->[number];
-
-/**
- * Validate one StreamGrant against Section 7's StreamGrant field table.
- * Returns a failure message, or null if the stream conforms.
- */
-function streamGrantSchemaViolation(s: IntrospectedStream): string | null {
-  if (typeof s.name !== "string" || s.name.length === 0 || s.name.includes("*")) {
-    return `Stream name ${JSON.stringify(s.name)} is absent or still a wildcard. Section 7's StreamGrant table requires \`name\` to be a concrete, non-wildcard string in an issued grant.`;
-  }
-  if (!Array.isArray(s.instance_ids) || s.instance_ids.length === 0) {
-    return `Stream "${s.name}" carries no resolved \`instance_ids\`. Section 7's StreamGrant table requires a non-empty, unique instance-handle list in an issued grant — an empty list means fan-in was never resolved.`;
-  }
-  if (new Set(s.instance_ids).size !== s.instance_ids.length) {
-    return `Stream "${s.name}" carries duplicate \`instance_ids\`. Section 7 requires unique instance handles.`;
-  }
-  if (!Array.isArray(s.fields) || s.fields.length === 0) {
-    return `Stream "${s.name}" carries no resolved fields allowlist. The RS enforces the fields list and cannot reconstruct it, so an empty list is an authorization defect rather than an unrestricted grant.`;
-  }
-  if (s.fields.includes("*")) {
-    return `Stream "${s.name}" carries a wildcard in its fields allowlist. Section 7 requires fields to be expanded before issuance.`;
-  }
-  if (s.time_constraint !== undefined) {
-    const tc = s.time_constraint;
-    if (typeof tc.field !== "string" || tc.field.length === 0) {
-      return `Stream "${s.name}" carries a \`time_constraint\` with no \`field\`. Section 7 requires \`field\` whenever \`time_constraint\` is present.`;
-    }
-    if (tc.since === undefined && tc.until === undefined) {
-      return `Stream "${s.name}" carries a \`time_constraint\` with neither \`since\` nor \`until\`. Section 7 requires at least one bound to be present.`;
-    }
-  }
-  if (s.resources !== undefined && (!Array.isArray(s.resources) || s.resources.length === 0)) {
-    return `Stream "${s.name}" carries a \`resources\` field that is present but not a non-empty array. Section 7 says \`resources\`, when present, is a non-empty authorized-record-id list; absent means all records.`;
-  }
-  return null;
 }
 
 /**
@@ -204,31 +154,53 @@ async function introspect(
   });
 }
 
-/**
- * The granted (stream, fields) pairs of an authorization_details array, as a
- * stable comparable string.
- *
- * Normalized — streams and fields sorted — because neither RFC 9396 nor Core
- * fixes an ordering for either, so two surfaces listing the same grant in
- * different orders are reporting the same thing. Comparing raw documents would
- * report an ordering difference as a conformance failure.
- */
-function grantedStreamFields(details: readonly unknown[]): string {
-  const streams = details.flatMap((detail) => {
-    const entry = (detail as { streams?: unknown }).streams;
-    return Array.isArray(entry) ? entry : [];
-  });
-  return JSON.stringify(
-    streams
-      .map((s) => {
-        const stream = s as { name?: unknown; fields?: unknown };
-        const fields = Array.isArray(stream.fields)
-          ? [...stream.fields].map(String).sort((a, b) => a.localeCompare(b))
-          : [];
-        return { name: String(stream.name), fields };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name))
-  );
+const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
+const AI_TRAINING_PERMISSION = "https://pdpp.dev/processing/ai_training";
+
+function dataAccessGrant(details: unknown): Record<string, unknown> | undefined {
+  if (!Array.isArray(details) || details.length !== 1) {
+    return;
+  }
+  const [detail] = details;
+  if (
+    detail?.type !== DATA_ACCESS_TYPE ||
+    !detail.grant ||
+    typeof detail.grant !== "object" ||
+    Array.isArray(detail.grant)
+  ) {
+    return;
+  }
+  return detail.grant;
+}
+
+function normalizeGrant(grant: Record<string, unknown>): Record<string, unknown> {
+  // Section 7 defines these fields as sets. The grant has already passed the
+  // schema checks, so the casts here only express that preceding validation.
+  const compare = (left: string, right: string) => {
+    if (left === right) {
+      return 0;
+    }
+    return left < right ? -1 : 1;
+  };
+  const sortStrings = (values: readonly string[]) => [...values].sort(compare);
+  const streams = (grant.streams as Record<string, unknown>[]).map((stream) => ({
+    ...stream,
+    name: stream.name as string,
+    fields: sortStrings(stream.fields as string[]),
+    required_fields: sortStrings(stream.required_fields as string[]),
+    instance_ids: sortStrings(stream.instance_ids as string[]),
+    ...(stream.resources === undefined ? {} : { resources: sortStrings(stream.resources as string[]) }),
+  }));
+  return {
+    ...grant,
+    streams: streams.sort((a, b) => compare(a.name, b.name)),
+    ...(Array.isArray(grant.processing_permissions)
+      ? { processing_permissions: sortStrings(grant.processing_permissions) }
+      : {}),
+    ...(Array.isArray(grant.grantors)
+      ? { grantors: [...grant.grantors].sort((a, b) => compare(String(a.id), String(b.id))) }
+      : {}),
+  };
 }
 
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
@@ -290,35 +262,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ---------------------------------------------------------------- AS-3 ---
-  // Section 9 item 3 requires an issued grant to conform to the Section 7
-  // field tables (`#grant`). This case is honest about a real observability
-  // ceiling: RFC 9396 `authorization_details` is a deliberately narrower
-  // projection of the full grant, not the grant itself. The reference
-  // path) drops `version`, `grant_id`, `issued_at`, `subject`, `client`,
-  // `source_declaration`, `retention`, `expires_at`, and `selection_preset`
-  // deliberately (`client_claims`/`retention` are policy metadata Section 6/7
-  // keep out of RS enforcement context) — and the flat `grant_id`/`client_id`/
-  // `subject_id` introspection carries live outside `authorization_details`,
-  // in a different shape (`client.client_id`, `subject.id`) than the Section 7
-  // grant table. So this case validates every StreamGrant sub-field the
-  // projection DOES carry (`name`, `instance_ids`, `fields`, `time_constraint`,
-  // `resources` — Section 7's StreamGrant table) plus the detail-level fields it
-  // carries (`source`, `purpose_code`, `access_mode`). It does not claim full
-  // Section 7 schema coverage; the sibling
-  // `AS-3/issued-grant-artifact-matches-section-7-schema` case takes the whole
-  // grant when a target's approval surface returns one.
-  // AS-3 is `applicability: "always"` (every grant, co-located or separated,
-  // must conform to the Section 7 grant schema); only this case's MECHANISM —
-  // reading the resolved grant back over RFC 7662 introspection — is
-  // separated-deployment-specific. A co-located AS without an introspection
-  // endpoint is missing evidence (`skip`), not exempt from the requirement, so
-  // this case must not gate on `separatedDeployment` via `appliesWhen`.
   {
     caseId: "AS-3/resolved-grant-matches-observable-schema-fields",
     requirementId: "AS-3",
     assertion:
-      "Every grant field observable through introspection (the RFC 9396 detail's source/purpose_code/access_mode, and each StreamGrant's name/instance_ids/fields/time_constraint/resources) matches Section 7's field tables. Top-level fields the projection never carries (version, grant_id, issued_at, subject, client, source_declaration, retention, expires_at) are reported as unobserved, not passed.",
+      "Introspection of a Core client token carries one complete Section 7 grant with its explicit required_fields.",
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
@@ -339,48 +287,18 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (response.status !== 200) {
         return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, [response.evidence]);
       }
-      const body = response.json as IntrospectionBody | undefined;
-      const details = body?.authorization_details;
-      if (!Array.isArray(details) || details.length === 0) {
+      const detail = dataAccessGrant((response.json as IntrospectionBody | undefined)?.authorization_details);
+      if (detail?.grant_id !== grant.grantId) {
+        return fail("Introspection must return one { type, grant } element containing the bound grant id.", [
+          response.evidence,
+        ]);
+      }
+      const violations = grantSchemaViolations(detail);
+      if (violations.length > 0) {
         return fail(
-          "Introspection of a client token carried no authorization_details. Section 8 requires the response to contain the complete context needed to enforce the request.",
+          `The introspected grant violates Section 7: ${violations.map((violation) => violation.path).join(", ")}.`,
           [response.evidence]
         );
-      }
-      const [detail] = details;
-      if (detail?.type !== "https://pdpp.dev/data-access") {
-        return fail(
-          `Expected authorization_details type "https://pdpp.dev/data-access", got ${JSON.stringify(detail?.type)}.`,
-          [response.evidence]
-        );
-      }
-      if (typeof detail.purpose_code !== "string" || detail.purpose_code.length === 0) {
-        return fail(
-          `Section 7 requires \`purpose_code\` as a required URI. Got ${JSON.stringify(detail.purpose_code)}.`,
-          [response.evidence]
-        );
-      }
-      if (detail.access_mode !== "single_use" && detail.access_mode !== "continuous") {
-        return fail(
-          `Section 7 requires \`access_mode\` to be exactly "single_use" or "continuous". Got ${JSON.stringify(detail.access_mode)}.`,
-          [response.evidence]
-        );
-      }
-      if (typeof detail.source?.id !== "string" || detail.source.id.length === 0) {
-        return fail(
-          `Section 7 requires \`source\` as \`{ kind, id }\` retained from the accepted SourceDeclaration. Got ${JSON.stringify(detail.source)}.`,
-          [response.evidence]
-        );
-      }
-      const grantStreams = detail.streams ?? [];
-      if (grantStreams.length === 0) {
-        return fail("The resolved authorization detail names no streams.", [response.evidence]);
-      }
-      for (const s of grantStreams) {
-        const violation = streamGrantSchemaViolation(s);
-        if (violation) {
-          return fail(violation, [response.evidence]);
-        }
       }
       return pass([response.evidence]);
     },
@@ -643,75 +561,69 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // --------------------------------------------------------------- AS-14 ---
-  // Section 9 AS item 14 / #ai-training-consent: the sole purpose code with a
-  // protocol-level (not merely advisory) consent requirement. An AS MUST
-  // obtain explicit affirmative consent before issuing ANY grant carrying
-  // `purpose_code: https://pdpp.dev/purpose/ai_training`; every other purpose
-  // code's consent properties remain advisory. The negative control below must
-  // therefore differ from the positive control ONLY in the consent flag, on
-  // the exact normative purpose code, so a pass cannot be read as "this AS
-  // requires extra consent for purposes in general".
   {
-    caseId: "AS-14/explicit-consent-required-for-ai-training",
+    caseId: "AS-14/reserved-ai-training-permission-refused",
     requirementId: "AS-14",
     assertion:
-      "An otherwise permitted ai_training request succeeds with explicit consent and returns a structured denial without it.",
+      "A detail requesting the reserved AI training processing permission is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       const [stream] = streams;
-      if (!stream) {
-        return skip("The adapter seeded no streams.");
-      }
-      if (!adapter.stageApproval) {
-        return skip(
-          "The adapter cannot stage an authorization request short of approval, so this suite has no hook to submit explicit_ai_training_consent separately from approval. This is a harness-coverage gap, not a target defect."
-        );
+      const submitSelection = adapter.submitSelection?.bind(adapter);
+      if (!(stream && submitSelection)) {
+        return skip("A seeded stream and submitSelection are needed to observe the reserved permission refusal.");
       }
 
-      const grantRequest = {
-        streams: [{ name: stream.name, fields: [...stream.fields] }],
-        purposeCode: "https://pdpp.dev/purpose/ai_training",
+      const ordinary = {
+        streams: [{ name: stream.name, fields: ["*"] }],
+        purposeCode: "https://pdpp.dev/purpose/research",
+        purposeDescription: "Fit a document classifier for the requester's private catalog.",
       };
-
-      // Negative control first: ordinary approval, with no explicit consent
-      // signal at all, must not issue a grant carrying this purpose code.
-      const stagedForDenial = await adapter.stageApproval(grantRequest);
-      if (!stagedForDenial) {
-        return skip("The target could not stage an ai_training authorization request.");
-      }
-      const denied = await stagedForDenial.approve(stagedForDenial.reviewRevision);
-      if (denied) {
-        return fail(
-          `An ai_training grant (${denied.grantId}) was issued by an ordinary approval that gave no explicit affirmative consent. Section 9 AS item 14 requires explicit affirmative consent before issuing ANY grant with purpose_code https://pdpp.dev/purpose/ai_training — this is the sole purpose code with a protocol-level consent requirement, so a bare approval must not be sufficient for it.`
-        );
-      }
-      const deniedError = stagedForDenial.lastApproveError?.();
-      if (!deniedError || deniedError.status < 400 || deniedError.status >= 500 || !deniedError.errorCode) {
+      const control = await arrange("ordinary selection (positive control)", () => submitSelection(ordinary));
+      if (!control || control.status < 200 || control.status >= 400) {
         return skip(
-          "The approval returned no grant, but the adapter supplied no structured client-error denial. Consent enforcement cannot be distinguished from transport or harness failure."
+          "The ordinary selection did not reach review, so a training-permission refusal would be inconclusive."
         );
       }
+      const denied = await submitSelection({
+        ...ordinary,
+        processingPermissions: [AI_TRAINING_PERMISSION],
+      });
+      if (!denied) {
+        return skip("The adapter did not observe a response to the training-permission detail.");
+      }
+      const evidence = [
+        {
+          request: { method: "POST", url: "selection: AI training processing permission", headers: {} },
+          response: { status: denied.status, headers: {}, body: JSON.stringify({ error: denied.errorCode }) },
+        },
+      ];
+      if (denied.status < 400 || denied.status >= 500 || denied.errorCode !== "invalid_authorization_details") {
+        return fail("The reserved training permission must be refused as invalid_authorization_details.", evidence);
+      }
+      return pass(evidence);
+    },
+  },
 
-      // Positive control: the identical request shape, differing only in the
-      // consent flag, must succeed. Without this, a target that refuses
-      // ai_training grants unconditionally would pass the negative check
-      // vacuously.
-      const stagedForApproval = await adapter.stageApproval(grantRequest);
-      if (!stagedForApproval) {
-        return skip("The target could not stage a second ai_training authorization request.");
+  {
+    caseId: "AS-14/reserved-ai-training-permission-not-advertised",
+    requirementId: "AS-14",
+    assertion: "Authorization server metadata omits the reserved AI training processing permission.",
+    async run({ adapter }) {
+      if (!adapter.authorizationServerUrl) {
+        return skip("The adapter has no authorization server URL for observing the permission advertisement.");
       }
-      const approved = await arrange("explicit-consent approval (positive control)", () =>
-        stagedForApproval.approve(stagedForApproval.reviewRevision, true)
-      );
-      if (!approved) {
-        const approvedError = stagedForApproval.lastApproveError?.();
-        return skip(
-          `The positive control could not obtain an otherwise permitted ai_training grant with explicit_ai_training_consent given${
-            approvedError ? ` (${approvedError.status} ${approvedError.errorCode ?? "no error code"})` : ""
-          }. Explicit consent is necessary, but does not override other issuance policies; this fixture cannot isolate the consent gate.`
-        );
+      const metadata = await fetchAsMetadata(adapter.authorizationServerUrl);
+      if (metadata.status !== 200 || typeof metadata.json !== "object" || metadata.json === null) {
+        return skip("The authorization server's metadata document is unobserved.");
       }
-      return pass();
+      const permissions = (metadata.json as { pdpp_processing_permissions_supported?: unknown })
+        .pdpp_processing_permissions_supported;
+      if (Array.isArray(permissions) && permissions.includes(AI_TRAINING_PERMISSION)) {
+        return fail("Metadata advertised AI training before its defining profile was published and registered.", [
+          metadata.evidence,
+        ]);
+      }
+      return pass([metadata.evidence]);
     },
   },
 
@@ -857,36 +769,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // --------------------------------------------- RFC 9396 Section 7 ---------
-  // NOT a Core clause, and deliberately not given one. Core adopts the RFC 9396
-  // `authorization_details` envelope by normative reference (Section 2,
-  // "Related standards": "PDPP uses the `authorization_details` envelope for
-  // selection requests") and describes both the selection request and the
-  // introspection response — but never restates RFC 9396 Section 7's
-  // token-response obligation:
-  //
-  //   "the AS MUST return the `authorization_details` as granted in the token
-  //    response"  — when the request carried them.
-  //
-  // So a deployment can satisfy every Core clause in the matrix and still fail
-  // an obligation it owes, because Core's own normative reference pulls it in.
-  // The matrix enumerates spec-core.md only (see its header section
-  // "Obligations from referenced standards"): adding a row here would mean
-  // inventing a Core clause id for text Core does not contain, which makes the
-  // matrix a worse record rather than a better one. The obligation is tracked
-  // on this case instead, which names the standard and section in its own
-  // assertion, and rides on AS-9 — the requirement that owns token issuance.
-  //
-  // Why it matters concretely: a client that cannot read what it was granted
-  // from the response that granted it must introspect to find out. On a
-  // separated deployment that endpoint authenticates resource servers, not
-  // clients, so the client may have no way to ask at all — and is left
-  // enforcing its own idea of the grant against a server enforcing another.
   {
-    caseId: "AS-9/token-response-carries-granted-authorization-details",
-    requirementId: "AS-9",
+    caseId: "AS-32/token-response-carries-granted-authorization-details",
+    requirementId: "AS-32",
     assertion:
-      "RFC 9396 Section 7 (adopted by Core's Section 2 normative reference, not restated in Core): the token response carries `authorization_details` as granted, agreeing with what introspection reports for the same grant.",
+      "A Core token response carries one complete { type, grant } authorization result that agrees with introspection.",
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
@@ -902,7 +789,8 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const tokenDetails = (grant.tokenResponseBody as { authorization_details?: unknown }).authorization_details;
+      const tokenDetails = (grant.tokenResponseBody as { authorization_details?: unknown } | null)
+        ?.authorization_details;
       const evidence = [
         {
           request: { method: "POST", url: "token endpoint", headers: {} },
@@ -918,41 +806,31 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           },
         },
       ];
-      if (!Array.isArray(tokenDetails) || tokenDetails.length === 0) {
+      const tokenGrant = dataAccessGrant(tokenDetails);
+      if (tokenGrant?.grant_id !== grant.grantId || grantSchemaViolations(tokenGrant).length > 0) {
         return fail(
-          "The token response carried no `authorization_details`. RFC 9396 Section 7 requires the AS to return the authorization_details as granted in the token response when the request carried them, and Core adopts that envelope by normative reference. Without it a client cannot learn what it was actually granted from the response that granted it — it must introspect, which on a separated deployment is an endpoint authenticated for resource servers rather than for clients.",
+          "The token response must carry one complete { type, grant } element for the bound grant.",
           evidence
         );
       }
 
-      // The comparison half. "As granted" is the obligation, so a response
-      // carrying SOMETHING under the right key is not enough: it has to agree
-      // with what this AS itself says the grant is. Introspection is the only
-      // other place that answer is published, so it is the oracle — and a
-      // target with no introspection surface reports skip rather than letting
-      // the presence check alone stand in for the clause.
       const introspection = await introspectByAnyRoute(adapter, grant.accessToken);
       if (introspection?.status !== 200) {
         return skip(
-          'The token response carries authorization_details, but this deployment publishes no introspection result to compare them against, so "as granted" is unverified. The presence check alone is not the obligation.'
+          "The token result carries the complete grant shape, but authenticated introspection was not available to compare grant facts."
         );
       }
       evidence.push(introspection.evidence);
-      const introspected = (introspection.json as IntrospectionBody | undefined)?.authorization_details;
-      if (!Array.isArray(introspected) || introspected.length === 0) {
-        return skip("Introspection reported no authorization_details for this grant, so there is nothing to compare.");
-      }
-
-      // Compared on the facts that decide enforcement — the granted streams and
-      // their fields — rather than by deep-equality of the two documents. Core
-      // fixes no requirement that the two surfaces serialize identically, and
-      // asserting that would test this suite's assumption rather than the
-      // standard's obligation.
-      const granted = grantedStreamFields(tokenDetails);
-      const reported = grantedStreamFields(introspected);
-      if (granted !== reported) {
+      const reported = dataAccessGrant((introspection.json as IntrospectionBody | undefined)?.authorization_details);
+      if (reported?.grant_id !== grant.grantId || grantSchemaViolations(reported).length > 0) {
         return fail(
-          `The token response's authorization_details do not match what introspection reports for the same grant. Token response granted ${granted}; introspection reports ${reported}. RFC 9396 Section 7 requires the token response to carry the authorization_details AS GRANTED — a response carrying some other shape tells the client it holds an authorization it does not, and the client then enforces one grant while the resource server enforces another.`,
+          "Authenticated introspection must carry the same complete { type, grant } element shape.",
+          evidence
+        );
+      }
+      if (!isDeepStrictEqual(normalizeGrant(tokenGrant), normalizeGrant(reported))) {
+        return fail(
+          "The token response and authenticated introspection report different resolved grant facts.",
           evidence
         );
       }

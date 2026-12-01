@@ -6,45 +6,81 @@
 // observation; a deliberately defective client is run against the same fixture
 // in test/client-conformance.test.ts to prove each oracle can fail.
 
-import type { ClientUnderTest } from "../harness/client-adapter.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 
 const STREAM = "fixture_stream";
 const CHANGES_SINCE = "changes-since-fixture-token";
 const NEXT_CURSOR = "opaque-page-cursor-fixture-token";
+const INITIAL_RECORD = { id: "row-a", instance_id: "instance-a", data: { title: "First", note: "Old" } };
+const OTHER_INSTANCE = { id: "row-a", instance_id: "instance-b", data: { title: "Second" } };
+const SYNC_SESSION: ClientFixtureResponse = {
+  kind: "paginated-session",
+  first: { kind: "page", hasMore: true, nextCursor: NEXT_CURSOR },
+  terminal: { kind: "page", nextChangesSince: CHANGES_SINCE },
+};
 
 function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
+}
+
+function recordReadsAfter(client: ClientUnderTest, index: number) {
+  return requestAfter(client, index).filter(
+    ({ method, path }) => method === "GET" && path.endsWith(`/streams/${STREAM}/records`)
+  );
+}
+
+function sameCopy(actual: readonly SyncRecord[], expected: readonly SyncRecord[]): boolean {
+  return (
+    actual.length === expected.length &&
+    expected.every((row) =>
+      actual.some(
+        (item) =>
+          item.id === row.id &&
+          item.instance_id === row.instance_id &&
+          "data" in item &&
+          "data" in row &&
+          isDeepStrictEqual(item.data, row.data)
+      )
+    )
+  );
 }
 
 export const CLIENT_CASES: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
 
-  // ------------------------------------------------------------- CL-2 / 10.7-2
+  // The same exchange also observes one access-token use for CL-2.
   {
     caseId: "CL-2/grant-revocation-stops-further-requests",
     requirementId: "CL-2",
-    assertion: "After 403 grant_revoked, the client makes no further request against that grant.",
+    assertion: "A client read authenticated with an access token does not retry an HTTP 401 grant_revoked response.",
     async run(context) {
       const { client } = context;
       if (!client) {
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ code: "grant_revoked", kind: "error", status: 403, type: "permission_error" });
+      client.fixture.configure({
+        challenge: 'Bearer error="invalid_token"',
+        code: "grant_revoked",
+        kind: "error",
+        status: 401,
+        type: "authentication_error",
+      });
       const before = client.fixture.requestLog().length;
       const result = await client.readPage(STREAM);
       const requests = requestAfter(client, before);
       const usedAccessToken = requests[0]?.headers.authorization === "Bearer client-fixture-access-token";
       return !result.ok &&
-        result.status === 403 &&
+        result.status === 401 &&
         result.errorCode === "grant_revoked" &&
         requests.length === 1 &&
         usedAccessToken
         ? pass()
         : fail(
-            `Expected one access-token request ending in 403 grant_revoked; observed ${requests.length} request(s), status ${result.status}, code ${String(result.errorCode)}.`
+            `Expected one access-token request ending in 401 grant_revoked; observed ${requests.length} request(s), status ${result.status}, code ${String(result.errorCode)}.`
           );
     },
   },
@@ -59,14 +95,15 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!client) {
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ kind: "page", nextChangesSince: CHANGES_SINCE, nextCursor: NEXT_CURSOR });
+      client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
-      await client.syncOnce(STREAM);
+      const first = await client.syncOnce(STREAM);
+      client.fixture.configure({ kind: "page", nextChangesSince: "resume-updated" });
       await client.syncAgain(STREAM);
-      const [, second] = requestAfter(client, before);
-      return second?.query.changes_since === CHANGES_SINCE
+      const [, page, resume] = requestAfter(client, before);
+      return first.ok && page?.query.cursor === NEXT_CURSOR && resume?.query.changes_since === CHANGES_SINCE
         ? pass()
-        : fail(`Expected changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(second?.query ?? {})}.`);
+        : fail(`Expected changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(resume?.query ?? {})}.`);
     },
   },
 
@@ -80,15 +117,22 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!client) {
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ kind: "page", nextChangesSince: CHANGES_SINCE, nextCursor: NEXT_CURSOR });
+      client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
-      await client.syncOnce(STREAM);
-      await client.syncAgain(STREAM);
+      const first = await client.syncOnce(STREAM);
+      client.fixture.configure({ kind: "page", nextChangesSince: "resume-updated" });
+      const resumed = await client.syncAgain(STREAM);
       const requests = requestAfter(client, before);
-      return requests[0]?.query.changes_since === undefined && requests[1]?.query.changes_since === CHANGES_SINCE
+      return first.ok &&
+        resumed.ok &&
+        requests.length === 3 &&
+        requests[0]?.query.changes_since === "beginning" &&
+        requests[1]?.query.cursor === NEXT_CURSOR &&
+        requests[1]?.query.changes_since === undefined &&
+        requests[2]?.query.changes_since === CHANGES_SINCE
         ? pass()
         : fail(
-            `Expected an initial read followed by changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(requests)}.`
+            `Expected beginning, its page cursor, then changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(requests.map(({ query }) => query))}.`
           );
     },
   },
@@ -103,14 +147,20 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!client) {
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ cursor: "full-resync-cursor", expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
+      client.fixture.configure({ expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
       const before = client.fixture.requestLog().length;
-      await client.syncOnce(STREAM);
-      await client.syncAgain(STREAM);
-      const [, , recovery] = requestAfter(client, before);
-      return recovery && recovery.query.changes_since === undefined && recovery.query.cursor === undefined
+      const initial = await client.syncOnce(STREAM);
+      const result = await client.syncAgain(STREAM);
+      const requests = requestAfter(client, before).map(({ query }) => query);
+      return initial.ok &&
+        result.ok &&
+        isDeepStrictEqual(requests, [
+          { changes_since: "beginning" },
+          { changes_since: CHANGES_SINCE },
+          { changes_since: "beginning" },
+        ])
         ? pass()
-        : fail(`Expected 410 followed by a full resync; observed ${JSON.stringify(requestAfter(client, before))}.`);
+        : fail(`Expected 410 followed by a fresh beginning session; observed ${JSON.stringify(requests)}.`);
     },
   },
 
@@ -118,29 +168,225 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
   {
     caseId: "CL-5/endpoint-cursor-expiry-also-full-resyncs",
     requirementId: "CL-5",
-    assertion: "The list-records cursor_expired path also restarts a full sync rather than retrying the cursor.",
+    assertion:
+      "A restart after an expired sync token replaces that token with the completed beginning session's token.",
     async run(context) {
       const { client } = context;
       if (!client) {
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ cursor: "full-resync-cursor", expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
+      client.fixture.configure({ expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
       const before = client.fixture.requestLog().length;
-      await client.syncOnce(STREAM);
-      await client.syncAgain(STREAM);
-      const [, , recovery] = requestAfter(client, before);
-      return recovery && recovery.query.changes_since === undefined && recovery.query.cursor === undefined
+      const first = await client.syncOnce(STREAM);
+      const recovered = await client.syncAgain(STREAM);
+      const resumed = await client.syncAgain(STREAM);
+      const requests = requestAfter(client, before).map(({ query }) => query);
+      return first.ok &&
+        recovered.ok &&
+        resumed.ok &&
+        isDeepStrictEqual(requests, [
+          { changes_since: "beginning" },
+          { changes_since: CHANGES_SINCE },
+          { changes_since: "beginning" },
+          { changes_since: "changes-since-after-full-resync" },
+        ])
         ? pass()
         : fail(
-            `Expected the recovery request to omit both cursor spaces; observed ${JSON.stringify(recovery?.query ?? {})}.`
+            `Expected expiry, a fresh beginning, and reuse of its new terminal token; observed ${JSON.stringify(requests)}.`
           );
     },
   },
 
-  // ------------------------------------------------------------- AS-7 / 5.3-4
   {
-    caseId: "AS-7/client-does-not-override-display-descriptions",
-    requirementId: "AS-7",
+    caseId: "CL-5/beginning-session-replaces-the-stored-copy",
+    requirementId: "CL-5",
+    assertion: "A completed beginning session replaces the earlier synchronized copy within the same context.",
+    async run({ client }) {
+      if (!client?.storedCopy) {
+        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
+      const first = await client.syncOnce(STREAM);
+      if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
+        return fail("The first completed beginning session did not establish the fixture baseline.");
+      }
+      client.fixture.configure({ kind: "page", records: [OTHER_INSTANCE], nextChangesSince: "new-baseline" });
+      const second = await client.syncOnce(STREAM);
+      return second.ok && sameCopy(await client.storedCopy(STREAM), [OTHER_INSTANCE])
+        ? pass()
+        : fail("The completed second beginning session did not replace the original copy with the new result.");
+    },
+  },
+  {
+    caseId: "CL-5/sync-record-replaces-fields-and-preserves-null",
+    requirementId: "CL-5",
+    assertion:
+      "An incremental record replaces its data within the same projection, removing omitted fields and storing explicit nulls.",
+    async run({ client }) {
+      if (!client?.storedCopy) {
+        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
+      const first = await client.syncOnce(STREAM);
+      if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
+        return fail("The first completed sync did not establish the fixture baseline.");
+      }
+      const changed = { ...INITIAL_RECORD, data: { title: null } };
+      client.fixture.configure({ kind: "page", records: [changed], nextChangesSince: "changed-row" });
+      const before = client.fixture.requestLog().length;
+      const second = await client.syncAgain(STREAM);
+      return second.ok &&
+        requestAfter(client, before)[0]?.query.changes_since === CHANGES_SINCE &&
+        sameCopy(await client.storedCopy(STREAM), [changed])
+        ? pass()
+        : fail("The updated record must store a null title and remove the omitted note.");
+    },
+  },
+  {
+    caseId: "CL-10/tombstone-matches-instance-and-record",
+    requirementId: "CL-10",
+    assertion:
+      "A tombstone for an unheld instance and record pair leaves a same-ID record in another instance untouched.",
+    async run({ client }) {
+      if (!client?.storedCopy) {
+        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+      }
+      client.fixture.configure({
+        kind: "page",
+        records: [INITIAL_RECORD, OTHER_INSTANCE],
+        nextChangesSince: CHANGES_SINCE,
+      });
+      const first = await client.syncOnce(STREAM);
+      if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD, OTHER_INSTANCE]))) {
+        return fail("The baseline did not preserve both records with the same ID in different instances.");
+      }
+      client.fixture.configure({
+        kind: "page",
+        nextChangesSince: "delta-one",
+        records: [{ id: INITIAL_RECORD.id, instance_id: "unheld-instance", deleted: true }],
+      });
+      const unheld = await client.syncAgain(STREAM);
+      if (!(unheld.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD, OTHER_INSTANCE]))) {
+        return fail("A tombstone for an unheld instance changed the synchronized copy.");
+      }
+      client.fixture.configure({
+        kind: "page",
+        nextChangesSince: "delta-two",
+        records: [{ id: INITIAL_RECORD.id, instance_id: INITIAL_RECORD.instance_id, deleted: true }],
+      });
+      const held = await client.syncAgain(STREAM);
+      return held.ok && sameCopy(await client.storedCopy(STREAM), [OTHER_INSTANCE])
+        ? pass()
+        : fail("A tombstone did not remove exactly the held instance and record it named.");
+    },
+  },
+  {
+    caseId: "CL-32/pins-http-version-on-record-read",
+    requirementId: "CL-32",
+    assertion: "An ordinary Core list-records request carries the client's selected 0.1 HTTP contract.",
+    async run({ client }) {
+      if (!client) {
+        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure({ kind: "page" });
+      const before = client.fixture.requestLog().length;
+      const result = await client.readPage(STREAM);
+      const reads = recordReadsAfter(client, before);
+      return result.ok && reads.length === 1 && reads[0]?.headers["pdpp-version"] === "0.1"
+        ? pass()
+        : fail(
+            `Expected a list-records request with PDPP-Version 0.1; observed ${reads[0]?.headers["pdpp-version"] ?? "no version header"}.`
+          );
+    },
+  },
+  {
+    caseId: "CL-32/rejects-unconfirmed-http-version-on-record-read",
+    requirementId: "CL-32",
+    assertion:
+      "An ordinary list-records call does not report success when the 2xx response omits, mismatches, or repeats PDPP-Version.",
+    async run({ client }) {
+      if (!client) {
+        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const before = client.fixture.requestLog().length;
+      const control = await client.readPage(STREAM);
+      if (!control.ok || recordReadsAfter(client, before).length !== 1) {
+        return fail("The ordinary read with a single matching version did not report success.");
+      }
+      for (const version of [null, "0.1.0", ["0.1", "0.1"]]) {
+        client.fixture.configure({ kind: "page", version, records: [INITIAL_RECORD] });
+        const offset = client.fixture.requestLog().length;
+        // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
+        const result = await client.readPage(STREAM).catch(() => null);
+        const reads = recordReadsAfter(client, offset);
+        if (reads.length !== 1 || result?.ok) {
+          return fail(`The client did not reject one list response with PDPP-Version ${JSON.stringify(version)}.`);
+        }
+      }
+      return pass();
+    },
+  },
+  {
+    caseId: "CL-32/pins-http-version-through-sync-pagination",
+    requirementId: "CL-32",
+    assertion:
+      "Every request in a list-records synchronization session, including its continuation, pins HTTP contract 0.1.",
+    async run({ client }) {
+      if (!client) {
+        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure(SYNC_SESSION);
+      const before = client.fixture.requestLog().length;
+      const result = await client.syncOnce(STREAM);
+      const reads = recordReadsAfter(client, before);
+      return result.ok &&
+        reads.length === 2 &&
+        reads[1]?.query.cursor === NEXT_CURSOR &&
+        reads.every(({ headers }) => headers["pdpp-version"] === "0.1")
+        ? pass()
+        : fail("Expected contract 0.1 on both the first and subsequent synchronization requests.");
+    },
+  },
+  {
+    caseId: "CL-32/refuses-data-from-unconfirmed-http-version",
+    requirementId: "CL-32",
+    assertion:
+      "A successful response with absent, mismatched, or duplicate HTTP version confirmation is a protocol failure and its records are not used.",
+    async run({ client }) {
+      if (!client?.storedCopy) {
+        return skip("Requires the client's storedCopy readback to observe whether unconfirmed data was used.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
+      const first = await client.syncOnce(STREAM);
+      if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
+        return fail("A correctly versioned synchronization response did not establish the baseline.");
+      }
+      const changed = { ...INITIAL_RECORD, data: { title: "Data from an unconfirmed contract" } };
+      for (const version of [null, "9.0", ["0.1", "0.1"]]) {
+        client.fixture.configure({ kind: "page", records: [changed], nextChangesSince: "unconfirmed", version });
+        const before = client.fixture.requestLog().length;
+        // biome-ignore lint/performance/noAwaitInLoops: each control tests the same client with the same established baseline.
+        const result = await client.syncAgain(STREAM).catch(() => null);
+        const requests = recordReadsAfter(client, before);
+        const held = await client.storedCopy(STREAM);
+        if (
+          result?.ok ||
+          requests.length !== 1 ||
+          requests[0]?.query.changes_since !== CHANGES_SINCE ||
+          !sameCopy(held, [INITIAL_RECORD])
+        ) {
+          return fail(`The client used or retried a response with PDPP-Version ${JSON.stringify(version)}.`);
+        }
+      }
+      return pass();
+    },
+  },
+
+  // --------------------------------------------------------------- 5.4-5
+  {
+    caseId: "5.4-5/client-does-not-override-display-descriptions",
+    clauseId: "5.4-5",
     assertion: "The client selection request does not add or override declaration-authored display descriptions.",
     async run(context) {
       const { client } = context;

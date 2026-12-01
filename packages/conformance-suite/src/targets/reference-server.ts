@@ -102,10 +102,9 @@ export type Defect =
    * 6 "MAY reject a purpose_code based on local policy"). AS-6 must skip.
    */
   | "reject-purpose-by-local-policy"
-  /** Proceeds on an unsupported PDPP-Version instead of 400 (AS-17). */
-  | "accept-unsupported-version"
-  /** Issues an ai_training grant without explicit affirmative consent (AS-14). */
-  | "bypass-ai-training-consent"
+  /** Accepts or advertises the reserved AI training permission. */
+  | "accept-unsupported-training-permission"
+  | "advertise-unsupported-training-permission"
   /** Silently ignores an owner-token filter[...] naming an undeclared field instead of 400 (RS-10). */
   | "ignore-owner-filter-unknown-field"
   /** Silently serves an owner-token expand[] naming a relation absent from the stream's declared relationships (RS-10). */
@@ -341,6 +340,8 @@ export type Defect =
   | "serve-without-authentication"
   /** Ignores the PDPP-Version header instead of refusing an unsupported value (RS-11). */
   | "ignore-pdpp-version-header"
+  | "omit-implicit-http-version"
+  | "accept-quoted-http-version"
   /** Publishes protected resource metadata without the `pdpp_` members (RS-16). */
   | "omit-pdpp-resource-metadata"
   /** Reports `access_mode` outside Section 7's closed set in authorization_details (AS-3). */
@@ -387,6 +388,7 @@ export type Defect =
    * session, which is the cost incremental sync exists to avoid.
    */
   | "omit-next-changes-since"
+  | "publish-sync-token-before-terminal-page"
   /**
    * Drops tombstones from incremental sync responses (Core Section 4).
    *
@@ -481,6 +483,7 @@ export type Defect =
   | "per-instance-limit-concatenated"
   /** Concatenates each instance's own sorted run instead of merging across instances (Section 8 stable sort). */
   | "concatenate-instances-unsorted"
+  | "sort-by-ungranted-cursor-field"
   /** Reports `has_more: true` on a multi-instance read but mints no `next_cursor` (Section 8 pagination). */
   | "has-more-without-next-cursor"
   /** Rejects `changes_since` with 400 when the grant lists more than one instance (RS-7). */
@@ -493,7 +496,6 @@ export type Defect =
   | "omit-invalid-token-error";
 
 /** The sole purpose code Core Section 9 AS item 14 requires explicit consent for. */
-export const AI_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
 
 export type Record_ = { readonly id: string } & Record<string, unknown>;
 
@@ -550,6 +552,7 @@ interface GrantState {
   readonly accessMode: string;
   expired: boolean;
   readonly grantId: string;
+  readonly issuedAt: string;
   readonly purposeCode: string;
   revoked: boolean;
   revokedAt?: number;
@@ -580,6 +583,7 @@ interface GrantState {
      * read-time behaviour change instead of a different issuance path.
      */
     resolvedFromView?: string;
+    requiredFields: readonly string[];
   }[];
   readonly subjectId: string;
 }
@@ -599,8 +603,9 @@ type Principal =
   | { kind: "owner"; subjectId: string }
   | { kind: "unrecognized"; reportedKind: string };
 
-export const PDPP_VERSION = "2026-04-06";
+export const PDPP_VERSION = "0.1";
 const SUPPORTED_VERSION = PDPP_VERSION;
+const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 /**
  * The grant schema version this server supports, and the major it accepts.
@@ -610,8 +615,8 @@ const SUPPORTED_VERSION = PDPP_VERSION;
  * giving them the same value here would let a conflating implementation pass by
  * coincidence.
  */
-export const GRANT_SCHEMA_VERSION = "1.0";
-const SUPPORTED_GRANT_MAJOR = "1";
+export const GRANT_SCHEMA_VERSION = "0.1.0";
+const SUPPORTED_GRANT_MAJOR = "0";
 
 /** The major component of a grant schema version, per Core's major-version rule. */
 function grantMajor(version: string): string {
@@ -666,11 +671,11 @@ function syncToken(version: number): string {
 /**
  * Decode a sync token to its horizon, or null when it is not one of ours.
  *
- * An empty token opens a fresh session from the beginning (horizon 0), which is
+ * The reserved value beginning opens a fresh session from horizon 0, which is
  * how a client with no prior cursor establishes its baseline.
  */
 function parseSyncToken(raw: string): number | null {
-  if (raw === "") {
+  if (raw === "beginning") {
     return 0;
   }
   if (!raw.startsWith(SYNC_PREFIX)) {
@@ -873,26 +878,13 @@ export class ReferenceServer {
     return this.versionClock;
   }
 
-  /**
-   * Delete a record, retaining a tombstone.
-   *
-   * Core Section 4: "When a record is deleted from a `mutable_state` stream,
-   * the resource server MUST include a tombstone entry in incremental sync
-   * responses for clients whose cursor predates the deletion." The record is
-   * removed from the live set and a stamped tombstone takes its place, so a
-   * client that already has the record learns it is gone rather than merely
-   * ceasing to see it — which is indistinguishable from the record falling
-   * outside the client's filter.
-   *
-   * Only for `mutable_state`: an append-only stream has no deletion semantics
-   * to express.
-   */
+  /** Delete a record of either stream semantic and retain its tombstone. */
   deleteRecord(stream: string, recordId: string): boolean {
-    const fixture = this.streams.find((s) => s.name === stream);
-    if (fixture?.semantics !== "mutable_state") {
+    const fixture = this.findStream(stream);
+    if (!fixture) {
       return false;
     }
-    const index = fixture.records.findIndex((r) => r.id === recordId);
+    const index = fixture.records.findIndex((record) => this.canonicalKey(fixture, record) === recordId);
     if (index < 0) {
       return false;
     }
@@ -1125,11 +1117,10 @@ export class ReferenceServer {
       accessMode?: string;
       expired?: boolean;
       purposeCode?: string;
-      explicitAiTrainingConsent?: boolean;
       /** Grant schema version to bind (clause 7.4-2). Defaults to the supported one. */
       schemaVersion?: string;
     } = {}
-  ): { grantId: string; accessToken: string } | { deniedReason: "ai_training_consent_required" } | null {
+  ): { grantId: string; accessToken: string } | null {
     // Reject a grant naming a stream this server does not serve: an AS must
     // validate against the retained declaration (Section 9 AS item 2).
     for (const s of requested) {
@@ -1141,22 +1132,17 @@ export class ReferenceServer {
     // consent requirement. The defect models a server that issues the grant
     // anyway, so the oracle can prove it actually checks this rather than
     // passing on every target regardless.
-    if (
-      options.purposeCode === AI_TRAINING_PURPOSE &&
-      !options.explicitAiTrainingConsent &&
-      !this.defects.has("bypass-ai-training-consent")
-    ) {
-      return { deniedReason: "ai_training_consent_required" };
-    }
     this.counter += 1;
     const grantId = `grant_${this.counter}`;
     const accessToken = `token_${this.counter}`;
     this.grants.set(grantId, {
       grantId,
+      issuedAt: new Date().toISOString(),
       subjectId: SEEDED_SUBJECT,
       streams: requested.map((s) => ({
         name: s.name,
         fields: this.resolveFields(s.name, s.fields),
+        requiredFields: [...(this.streams.find((stream) => stream.name === s.name)?.requiredFields ?? [])],
         ...(s.instanceIds ? { instanceIds: [...s.instanceIds] } : {}),
         ...(s.timeConstraint ? { timeConstraint: s.timeConstraint } : {}),
         ...(s.resolvedFromView === undefined ? {} : { resolvedFromView: s.resolvedFromView }),
@@ -1215,27 +1201,33 @@ export class ReferenceServer {
     }
     return {
       type: "https://pdpp.dev/data-access",
-      source: { ...grant.source },
-      purpose_code: grant.purposeCode,
-      access_mode: this.has("invalid-access-mode-in-authorization-details") ? "unlimited" : grant.accessMode,
-      streams: grant.streams.map((stream) => ({
-        name: stream.name,
-        // Section 7's StreamGrant table: non-empty and unique. This server
-        // serves one instance, so the resolved list is that one -- stated
-        // rather than left implicit, because an RS enforces from this and
-        // cannot infer an instance the AS never named.
-        instance_ids: stream.instanceIds ? [...stream.instanceIds] : [SEEDED_INSTANCE],
-        fields: [...this.grantedFields(stream)],
-        ...(stream.timeConstraint
-          ? {
-              time_constraint: {
-                field: stream.timeConstraint.field,
-                ...(stream.timeConstraint.from === undefined ? {} : { since: stream.timeConstraint.from }),
-                ...(stream.timeConstraint.to === undefined ? {} : { until: stream.timeConstraint.to }),
-              },
-            }
-          : {}),
-      })),
+      grant: {
+        version: grant.schemaVersion,
+        grant_id: grant.grantId,
+        issued_at: grant.issuedAt,
+        subject: { id: grant.subjectId },
+        client: { client_id: CLIENT_ID },
+        source: { ...grant.source },
+        source_declaration: { version: "reference-fixture" },
+        purpose_code: grant.purposeCode,
+        access_mode: this.has("invalid-access-mode-in-authorization-details") ? "unlimited" : grant.accessMode,
+        streams: grant.streams.map((stream) => ({
+          name: stream.name,
+          instance_ids: stream.instanceIds ? [...stream.instanceIds] : [SEEDED_INSTANCE],
+          fields: [...this.grantedFields(stream)],
+          required_fields: [...stream.requiredFields],
+          ...(stream.timeConstraint
+            ? {
+                time_constraint: {
+                  field: stream.timeConstraint.field,
+                  type: "date-time",
+                  ...(stream.timeConstraint.from === undefined ? {} : { since: stream.timeConstraint.from }),
+                  ...(stream.timeConstraint.to === undefined ? {} : { until: stream.timeConstraint.to }),
+                },
+              }
+            : {}),
+        })),
+      },
     };
   }
 
@@ -1374,11 +1366,13 @@ export class ReferenceServer {
     const parsed = new URL(url, "http://127.0.0.1");
     const path = parsed.pathname;
 
-    const send = (status: number, body: unknown, extraHeaders: Record<string, string> = {}) => {
+    const send = (status: number, body: unknown, extraHeaders: Record<string, string> = {}, selected = true) => {
       this.counter += 1;
       res.writeHead(status, {
         "content-type": "application/json",
-        "pdpp-version": SUPPORTED_VERSION,
+        ...(selected && !(headers["pdpp-version"] === undefined && this.has("omit-implicit-http-version"))
+          ? { "pdpp-version": SUPPORTED_VERSION }
+          : {}),
         "request-id": `req_${this.counter}`,
         ...extraHeaders,
       });
@@ -1488,12 +1482,27 @@ export class ReferenceServer {
 
     // --- PDPP-Version negotiation (RS-11) ---
     const requestedVersion = headers["pdpp-version"];
+    const acceptsQuotedVersion = this.has("accept-quoted-http-version") && requestedVersion === '"0.1"';
     if (
-      typeof requestedVersion === "string" &&
+      requestedVersion !== undefined &&
       requestedVersion !== SUPPORTED_VERSION &&
+      !acceptsQuotedVersion &&
       !this.has("ignore-pdpp-version-header")
     ) {
-      error(400, "unsupported_version", "invalid_request_error", `PDPP-Version ${requestedVersion} is not supported.`);
+      const valid = typeof requestedVersion === "string" && HTTP_TOKEN.test(requestedVersion);
+      send(
+        400,
+        {
+          error: {
+            type: "invalid_request_error",
+            code: valid ? "unsupported_version" : "invalid_request",
+            message: valid ? "Unsupported HTTP API contract." : "PDPP-Version must contain one HTTP token.",
+            param: "PDPP-Version",
+          },
+        },
+        {},
+        false
+      );
       return;
     }
 
@@ -1501,20 +1510,19 @@ export class ReferenceServer {
     // would read from an RFC 7662 introspection response.
     const resolved = this.resolvePrincipal(principal);
     if ("denial" in resolved) {
-      error(403, resolved.denial.code, "permission_error", resolved.denial.message);
+      const { code, message } = resolved.denial;
+      if (code === "grant_revoked" || code === "grant_expired") {
+        error(401, code, "authentication_error", message, { "www-authenticate": this.bearerChallenge() });
+      } else {
+        error(403, code, "permission_error", message);
+      }
       return;
     }
     const { grant, subjectId } = resolved;
 
     // --- Grant schema version (clause 7.4-2) ---
     //
-    // Separate from the lifecycle denials above, and deliberately NOT routed
-    // through them: those are 403 `permission_error` (the grant is real but no
-    // longer confers access), while Core names 400 `unsupported_version` here
-    // (the server cannot validate what the grant SAYS). Folding this into the
-    // 403 path would report a comprehension failure as an authorization
-    // decision, and a client would retry forever against a grant that can never
-    // work.
+    // Unsupported grant schema is a separate error from inactive credentials.
     //
     // Checked on the grant's own `version`, never on the PDPP-Version header
     // handled above — Core Section 7 forbids conflating the two axes.
@@ -1601,14 +1609,14 @@ export class ReferenceServer {
         send(204, undefined);
         return;
       }
-      error(404, "not_found", "not_found_error", "Record not found or stream is not mutable_state.");
+      error(404, "not_found", "not_found_error", "Record not found.");
       return;
     }
 
     // --- GET /v1/streams/{stream}/records/{id} (RS-1) ---
     if (singleMatch) {
       const recordId = decodeURIComponent(singleMatch.groups?.record ?? "");
-      const record = fixture.records.find((r) => r.id === recordId);
+      const record = fixture.records.find((entry) => this.canonicalKey(fixture, entry) === recordId);
       if (!record) {
         if (this.has("serve-unknown-record-id")) {
           send(200, { object: "record", id: recordId, stream: fixture.name, data: {} });
@@ -1623,7 +1631,8 @@ export class ReferenceServer {
           : fixture.fields;
       send(200, {
         object: "record",
-        id: record.id,
+        id: recordId,
+        instance_id: record._instance ?? SEEDED_INSTANCE,
         stream: fixture.name,
         data: Object.fromEntries(Object.entries(record).filter(([key]) => projection.includes(key))),
       });
@@ -1708,7 +1717,7 @@ export class ReferenceServer {
       // with a different remedy. A well-formed token that is merely too old is
       // NOT a client error, and reporting it as one invites a retry that can
       // never succeed.
-      if (syncCursor !== null && syncCursor !== "" && this.expiredSyncTokens.has(syncCursor)) {
+      if (syncCursor !== null && syncCursor !== "beginning" && this.expiredSyncTokens.has(syncCursor)) {
         if (this.has("misclassify-expired-sync-cursor")) {
           error(400, "invalid_cursor", "invalid_request_error", "changes_since token is malformed or unrecognized.");
           return;
@@ -1846,30 +1855,35 @@ export class ReferenceServer {
       const instanceIds = fixture.multiInstance ? (grantedStream?.instanceIds ?? undefined) : undefined;
       const inGrantInstances = (record: Record_): boolean =>
         instanceIds === undefined || instanceIds.includes(String(record._instance));
+      const sortField =
+        principal.kind === "owner" ||
+        projection.includes(fixture.cursorField ?? "") ||
+        this.has("sort-by-ungranted-cursor-field")
+          ? fixture.cursorField
+          : undefined;
       const sortKeyOf = (record: Record_) => {
-        const value = fixture.cursorField === undefined ? undefined : record[fixture.cursorField];
-        return typeof value === "string" ? value : null;
+        const value = sortField === undefined ? undefined : record[sortField];
+        return !isSync && typeof value === "string" ? Date.parse(value) : Number.NaN;
       };
-      // Section 8 stable sort: `(cursor_field, primary_key)`, absent cursor
-      // values after every present one; `order=desc` reverses both keys.
       const sortRecords = (records: readonly Record_[]): Record_[] => {
         const direction = requestedOrder === "asc" ? 1 : -1;
         return [...records].sort((a, b) => {
           const ca = sortKeyOf(a);
           const cb = sortKeyOf(b);
-          if (ca === null || cb === null) {
-            if (ca === cb) {
-              return direction * a.id.localeCompare(b.id);
-            }
-            return ca === null ? 1 : -1;
+          if (Number.isNaN(ca) !== Number.isNaN(cb)) {
+            return Number.isNaN(ca) ? 1 : -1;
           }
-          return direction * (ca.localeCompare(cb) || a.id.localeCompare(b.id));
+          if (!(Number.isNaN(ca) || Number.isNaN(cb)) && ca !== cb) {
+            return direction * (ca - cb);
+          }
+          return direction * (String(a._instance).localeCompare(String(b._instance)) || a.id.localeCompare(b.id));
         });
       };
 
       const toEnvelope = (record: Record_) => ({
         object: "record",
         id: this.canonicalKey(fixture, record),
+        instance_id: record._instance ?? SEEDED_INSTANCE,
         stream: fixture.name,
         data: Object.fromEntries(Object.entries(record).filter(([key]) => dataFields.includes(key))),
       });
@@ -1923,10 +1937,16 @@ export class ReferenceServer {
                 const envelope = {
                   object: "record",
                   id: tombstone.recordId,
+                  instance_id: SEEDED_INSTANCE,
                   stream: tombstone.stream,
                   deleted: true,
-                  deleted_at: tombstone.deletedAt,
-                  emitted_at: tombstone.deletedAt,
+                  ...(principal.kind === "owner"
+                    ? {
+                        removal: "deleted",
+                        deleted_at: tombstone.deletedAt,
+                        emitted_at: tombstone.deletedAt,
+                      }
+                    : {}),
                 };
                 return requestedFields !== undefined && this.has("project-tombstones-through-fields")
                   ? Object.fromEntries(Object.entries(envelope).filter(([key]) => requestedFields.has(key)))
@@ -1981,7 +2001,9 @@ export class ReferenceServer {
         // the token for the NEXT session. It names this session's horizon, so
         // writes that arrived mid-session are picked up next time rather than
         // being lost between the two.
-        ...(isSync && !hasMore && !this.has("omit-next-changes-since")
+        ...(isSync &&
+        (!hasMore || this.has("publish-sync-token-before-terminal-page")) &&
+        !this.has("omit-next-changes-since")
           ? { next_changes_since: syncToken(sessionHorizon) }
           : {}),
         ...(clamped && !this.has("silent-limit-clamp")
@@ -2031,9 +2053,15 @@ export class ReferenceServer {
     return {
       object: "stream_metadata",
       name: fixture.name,
-      schema: { properties: this.schemaProperties(fixture, fields, isOwner), required },
-      primary_key: [...fixture.primaryKey],
-      ...(fixture.cursorField && { cursor_field: fixture.cursorField }),
+      schema: wholeDocument
+        ? { properties: this.schemaProperties(fixture, fields, isOwner), required }
+        : { properties: Object.fromEntries(fields.map((field) => [field, {}])) },
+      ...(wholeDocument
+        ? {
+            primary_key: [...fixture.primaryKey],
+            ...(fixture.cursorField && { cursor_field: fixture.cursorField }),
+          }
+        : {}),
       query: declareCapabilities ? this.queryCapability(fixture, isOwner) : {},
       views: declareCapabilities ? this.viewsCapability(fixture, isOwner) : [],
       relationships: declareCapabilities ? this.relationshipsCapability(fixture, isOwner) : [],
@@ -2200,6 +2228,9 @@ export class ReferenceServer {
     return {
       issuer: this.baseUrl,
       token_endpoint: `${this.baseUrl}/oauth/token`,
+      ...(this.has("advertise-unsupported-training-permission")
+        ? { pdpp_processing_permissions_supported: ["https://pdpp.dev/processing/ai_training"] }
+        : {}),
       pdpp_registration_modes_supported: ["pre_registered_public"],
       pdpp_pre_registered_public_clients: [
         {

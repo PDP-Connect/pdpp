@@ -1,0 +1,350 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createRequire } from "node:module";
+import type { SourceDeclaration, SourceDeclarationStream } from "@pdpp/reference-contract/public/source";
+import { SourceDeclarationSchema, validateSourceDeclarationSemantics } from "@pdpp/reference-contract/public/source";
+import type { Ajv as AjvClass, Plugin, ValidateFunction } from "ajv";
+import type { FormatsPluginOptions } from "ajv-formats";
+import { parse } from "bcp-47";
+
+const requireCjs = createRequire(import.meta.url);
+const Ajv2020 = requireCjs("ajv/dist/2020.js") as typeof AjvClass;
+const addFormats = requireCjs("ajv-formats") as Plugin<FormatsPluginOptions>;
+
+export function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const nonEmptyString = { type: "string", minLength: 1 };
+const languageTag = { ...nonEmptyString, format: "bcp47" };
+const localizedText = {
+  anyOf: [
+    nonEmptyString,
+    { type: "object", minProperties: 1, propertyNames: languageTag, additionalProperties: nonEmptyString },
+  ],
+};
+
+function isLanguageTag(tag: string): boolean {
+  const language = parse(tag.toLowerCase(), { normalize: false });
+  return (
+    Boolean(language.language || language.irregular || language.regular || language.privateuse.length) &&
+    new Set(language.variants).size === language.variants.length &&
+    new Set(language.extensions.map(({ singleton }) => singleton)).size === language.extensions.length
+  );
+}
+
+// Use the reference schema for the common wire shape, with a narrow overlay
+// for the locked Core §5 fields that the checked-in reference shape predates.
+const base = SourceDeclarationSchema.properties;
+const stream = base.streams.items;
+const preset = base.selection_presets.items;
+const declarationSchema = {
+  ...SourceDeclarationSchema,
+  properties: {
+    ...base,
+    source: {
+      ...base.source,
+      properties: { ...base.source.properties, kind: nonEmptyString },
+    },
+    display: {
+      ...base.display,
+      properties: { name: localizedText, default_language: languageTag },
+    },
+    selection_presets: {
+      ...base.selection_presets,
+      items: {
+        ...preset,
+        properties: {
+          ...preset.properties,
+          label: localizedText,
+          streams: {
+            ...preset.properties.streams,
+            items: {
+              ...preset.properties.streams.items,
+              oneOf: [{ required: ["fields"] }, { required: ["view"] }],
+            },
+          },
+        },
+      },
+    },
+    streams: {
+      ...base.streams,
+      items: {
+        ...stream,
+        properties: {
+          ...stream.properties,
+          consent_time_content_may_exceed: { type: "boolean" },
+          description: localizedText,
+          display: {
+            ...stream.properties.display,
+            properties: {
+              label: localizedText,
+              detail: localizedText,
+              fields: {
+                type: "object",
+                additionalProperties: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: { label: localizedText, meaning: localizedText },
+                },
+              },
+            },
+          },
+          views: {
+            ...stream.properties.views,
+            items: {
+              ...stream.properties.views.items,
+              properties: { ...stream.properties.views.items.properties, label: localizedText },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+type LocalizedText = string | Record<string, string>;
+interface FieldDisplay {
+  label?: LocalizedText;
+  meaning?: LocalizedText;
+}
+type Stream = Omit<SourceDeclarationStream, "description" | "display" | "views"> & {
+  description?: LocalizedText;
+  display?: FieldDisplay & { detail?: LocalizedText; fields?: Record<string, FieldDisplay> };
+  views?: Array<{ fields: string[]; id: string; label: LocalizedText }>;
+};
+type Declaration = Omit<SourceDeclaration, "display" | "selection_presets" | "source" | "streams"> & {
+  display: { name: LocalizedText; default_language?: string };
+  selection_presets?: Array<
+    Omit<NonNullable<SourceDeclaration["selection_presets"]>[number], "label"> & {
+      label: LocalizedText;
+    }
+  >;
+  source: { kind: string; id: string };
+  streams: Stream[];
+};
+
+export interface Issue {
+  code: string;
+  path: string;
+}
+export type DeclarationCheck =
+  | {
+      status: "pass";
+      sourceId: string;
+      declarationVersion: string;
+      streams: Array<{ stream: Stream; validate: ValidateFunction }>;
+    }
+  | { status: "fail" | "not-tested"; issues: Issue[] };
+
+const shapeAjv = new Ajv2020({ allErrors: true, logger: false, ownProperties: true, strict: false });
+addFormats(shapeAjv);
+shapeAjv.addFormat("bcp47", isLanguageTag);
+const validateShape = shapeAjv.compile<Declaration>(declarationSchema);
+
+function checkDisplay(
+  text: LocalizedText | undefined,
+  language: string | undefined,
+  path: string,
+  issues: Issue[]
+): void {
+  if (!isObject(text)) {
+    return;
+  }
+  const keys = Object.keys(text).map((key) => key.toLowerCase());
+  if (new Set(keys).size !== keys.length) {
+    issues.push({ path, code: "duplicate-display-language" });
+  }
+  if (language === undefined || !keys.includes(language)) {
+    issues.push({ path, code: "missing-default-display-language" });
+  }
+}
+
+function streamIssues(member: Stream, index: number, language: string | undefined, issues: Issue[]): void {
+  const path = `/streams/${index}`;
+  const properties = isObject(member.schema.properties) ? member.schema.properties : {};
+  const required: unknown[] = Array.isArray(member.schema.required) ? member.schema.required : [];
+  if (required.some((field) => typeof field === "string" && !Object.hasOwn(properties, field))) {
+    issues.push({ path: `${path}/schema/required`, code: "required-field-not-declared" });
+  }
+  for (const field of member.primary_key) {
+    const property = Object.hasOwn(properties, field) ? properties[field] : undefined;
+    if (!isObject(property) || property.type !== "string" || !required.includes(field)) {
+      issues.push({ path: `${path}/primary_key`, code: "primary-key-must-be-required-string" });
+    }
+  }
+  if (member.consent_time_field !== undefined) {
+    const property = properties[member.consent_time_field];
+    if (!isConsentTimeSchema(property)) {
+      issues.push({ path: `${path}/consent_time_field`, code: "invalid-consent-time-field" });
+    }
+  }
+  checkDisplay(member.description, language, `${path}/description`, issues);
+  checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
+  checkDisplay(member.display?.detail, language, `${path}/display/detail`, issues);
+  for (const [field, fieldDisplay] of Object.entries(member.display?.fields ?? {})) {
+    if (!Object.hasOwn(properties, field)) {
+      issues.push({ path: `${path}/display/fields`, code: "display-field-not-declared" });
+    }
+    checkDisplay(fieldDisplay.label, language, `${path}/display/fields/label`, issues);
+    checkDisplay(fieldDisplay.meaning, language, `${path}/display/fields/meaning`, issues);
+  }
+  for (const [viewIndex, view] of (member.views ?? []).entries()) {
+    checkDisplay(view.label, language, `${path}/views/${viewIndex}/label`, issues);
+  }
+}
+
+function isConsentTimeSchema(value: unknown): boolean {
+  if (!isObject(value) || (value.format !== "date" && value.format !== "date-time")) {
+    return false;
+  }
+  const types: unknown[] = Array.isArray(value.type) ? value.type : [value.type];
+  // A schema can constrain the type through a referenced or composed schema.
+  return (
+    value.type === undefined ||
+    (types.includes("string") && types.every((type) => type === "string" || type === "null"))
+  );
+}
+
+// Visit schema-valued keywords. A property called "$ref", or a literal
+// containing one in an example or const, is ordinary data.
+function* schemaObjects(value: unknown): Generator<Record<string, unknown>> {
+  if (!isObject(value)) {
+    return;
+  }
+  yield value;
+  for (const key of ["$defs", "definitions", "properties", "patternProperties", "dependentSchemas"]) {
+    const map = value[key];
+    if (isObject(map)) {
+      for (const child of Object.values(map)) {
+        yield* schemaObjects(child);
+      }
+    }
+  }
+  for (const key of ["allOf", "anyOf", "oneOf", "prefixItems"]) {
+    const schemas = value[key];
+    if (Array.isArray(schemas)) {
+      for (const child of schemas) {
+        yield* schemaObjects(child);
+      }
+    }
+  }
+  for (const key of [
+    "additionalProperties",
+    "unevaluatedProperties",
+    "propertyNames",
+    "items",
+    "unevaluatedItems",
+    "contains",
+    "not",
+    "if",
+    "then",
+    "else",
+  ]) {
+    yield* schemaObjects(value[key]);
+  }
+}
+
+function checkRecordSchema(schema: Record<string, unknown>, path: string) {
+  // Core uses the 2020-12 dialect, whose format vocabulary is annotation.
+  // This Ajv instance is isolated per stream. Local IDs can repeat between streams.
+  const ajv = new Ajv2020({ logger: false, ownProperties: true, strict: false, validateFormats: false });
+  try {
+    for (const node of schemaObjects(schema)) {
+      for (const key of ["$ref", "$dynamicRef"]) {
+        const reference = node[key];
+        if (typeof reference === "string" && !reference.startsWith("#")) {
+          return { status: "fail", issue: { path, code: "nonlocal-schema-reference" } } as const;
+        }
+      }
+      // These Ajv extensions can change the meaning of a legal Core schema.
+      if (Object.hasOwn(node, "nullable") || Object.hasOwn(node, "$async")) {
+        return { status: "not-tested", issue: { path, code: "validator-specific-keyword" } } as const;
+      }
+    }
+    if (!ajv.validateSchema(schema)) {
+      return { status: "fail", issue: { path, code: "invalid-stream-metaschema" } } as const;
+    }
+    return { status: "pass", validate: ajv.compile(schema) } as const;
+  } catch {
+    // Compilation can fail on a schema this validator cannot evaluate, even
+    // though the metaschema passed. Never fetch a missing schema.
+    return { status: "not-tested", issue: { path, code: "stream-schema-cannot-be-evaluated" } } as const;
+  }
+}
+
+function declarationIssues(value: Declaration): Issue[] {
+  const language = value.display.default_language?.toLowerCase();
+  const issues: Issue[] = [];
+  checkDisplay(value.display.name, language, "/display/name", issues);
+
+  // The existing validator does not read display text or provenance kind.
+  // Apply only the Core rules here. Profile query semantics stay with profiles.
+  const semantics = validateSourceDeclarationSemantics(value as SourceDeclaration);
+  if (!semantics.ok) {
+    for (const { code, path, reference } of semantics.failures) {
+      if (
+        code.endsWith(".nonlocal_schema_reference") ||
+        code.endsWith(".invalid_query_field_type") ||
+        path.includes("/query/search") ||
+        path.includes("/query/aggregations") ||
+        (code.endsWith(".unknown_schema_field") && path.startsWith("/selection_presets/") && reference === "*")
+      ) {
+        continue;
+      }
+      issues.push({ code, path });
+    }
+  }
+  for (const [index, presetSelection] of (value.selection_presets ?? []).entries()) {
+    checkDisplay(presetSelection.label, language, `/selection_presets/${index}/label`, issues);
+    for (const [streamIndex, selection] of presetSelection.streams.entries()) {
+      if (selection.fields?.includes("*") && selection.fields.length !== 1) {
+        issues.push({
+          path: `/selection_presets/${index}/streams/${streamIndex}/fields`,
+          code: "mixed-wildcard-fields",
+        });
+      }
+    }
+  }
+  for (const [index, member] of value.streams.entries()) {
+    streamIssues(member, index, language, issues);
+  }
+  return issues;
+}
+
+export function checkDeclaration(value: unknown): DeclarationCheck {
+  if (!validateShape(value)) {
+    return {
+      status: "fail",
+      issues: (validateShape.errors ?? []).map(({ instancePath, keyword }) => ({ path: instancePath, code: keyword })),
+    };
+  }
+  const issues = declarationIssues(value);
+  const streams: Array<{ stream: Stream; validate: ValidateFunction }> = [];
+  const untested: Issue[] = [];
+  if (!base.source.properties.kind.enum.includes(value.source.kind)) {
+    untested.push({ path: "/source/kind", code: "unsupported-source-kind" });
+  }
+  for (const [index, member] of value.streams.entries()) {
+    const schema = checkRecordSchema(member.schema, `/streams/${index}/schema`);
+    if (schema.status === "pass") {
+      streams.push({ stream: member, validate: schema.validate });
+    } else if (schema.status === "fail") {
+      issues.push(schema.issue);
+    } else {
+      untested.push(schema.issue);
+    }
+  }
+  if (issues.length) {
+    return { status: "fail", issues: [...issues, ...untested] };
+  }
+  return untested.length
+    ? { status: "not-tested", issues: untested }
+    : {
+        status: "pass",
+        sourceId: value.source.id,
+        declarationVersion: value.declaration_version,
+        streams,
+      };
+}

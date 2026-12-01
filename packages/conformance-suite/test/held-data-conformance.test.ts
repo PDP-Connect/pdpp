@@ -1,0 +1,126 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { describe, it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { buildSection9ScenarioEvidence, SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
+import { runSuite } from "../src/suite.ts";
+import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
+import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
+import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
+import { HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
+
+const CASE_THREW = /Case threw/u;
+const UNVERIFIED = /^UNVERIFIED/u;
+const SCENARIO_ROWS = /^\| ((?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
+const SCENARIO_LABEL = /^[PCDO]\d+[a-z]?/u;
+
+const target: TargetAdapter = {
+  baseUrl: "https://fixture.invalid",
+  targetId: "held-data-proof",
+  targetVersion: "1",
+  roles: ["client"],
+  capabilities: {
+    blobs: false,
+    incrementalSync: false,
+    ownerTokens: false,
+    refreshTokens: false,
+    selfExport: false,
+    separatedDeployment: false,
+    singleUseGrants: false,
+    views: false,
+  },
+  issueGrant: () => Promise.resolve(null),
+  ownerToken: () => Promise.resolve(null),
+  revokeGrant: () => Promise.resolve(),
+  setup: () => Promise.resolve({ streams: [] }),
+  teardown: () => Promise.resolve(),
+};
+
+// Core §9 requires observing stores and sinks: response and report assertions
+// cannot detect an undeleted copy, transient restored read, or outbound leak.
+describe("held data and independent-recipient deployment probes", () => {
+  for (const scenario of [...HELD_DATA_CASES, ...HELD_DATA_RECONCILIATION_CASES, ...INDEPENDENT_RECIPIENT_CASES]) {
+    const probes = HELD_DATA_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
+    it(`${scenario.caseId} distinguishes observed conformance from its targeted defect`, async () => {
+      assert.ok(probes.length, "missing targeted defect");
+      const clean = await runCase(
+        scenario,
+        makeContext({ ...target, heldDataDeployment: createHeldDataDeployment() }, [])
+      );
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      assert.equal(clean.observation?.kind, "adapter-observed");
+      assert.ok(clean.observation.deployment?.failureDomains.length);
+
+      for (const [, defect] of probes) {
+        // biome-ignore lint/performance/noAwaitInLoops: keep mutation runs isolated from one another.
+        const defective = await runCase(
+          scenario,
+          makeContext({ ...target, heldDataDeployment: createHeldDataDeployment(defect) }, [])
+        );
+        assert.equal(defective.outcome, "fail", defective.detail ?? "");
+        assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
+      }
+    });
+  }
+
+  it("a missing deployment never counts as a pass or an unsupported optional capability", async () => {
+    const [witness] = HELD_DATA_CASES;
+    assert.ok(witness);
+    const result = await runCase(witness, makeContext(target, []));
+    assert.equal(result.outcome, "skip");
+    assert.match(result.detail ?? "", UNVERIFIED);
+  });
+
+  it("does not pass after a required observation hook is omitted", async () => {
+    const witness = HELD_DATA_CASES.find(({ caseId }) => caseId.endsWith("/C8-backup-restore-replays-erasure"));
+    assert.ok(witness);
+    const deployment = createHeldDataDeployment();
+    const missingRestore = {
+      ...deployment,
+      open: async (options: Parameters<typeof deployment.open>[0]) => {
+        const fixture = await deployment.open(options);
+        assert.ok(fixture);
+        const { restoreBackup: _restore, ...remaining } = fixture;
+        return remaining;
+      },
+    };
+    const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: missingRestore }, []));
+    assert.equal(result.outcome, "skip");
+    assert.match(result.detail ?? "", UNVERIFIED);
+  });
+});
+
+it("reports every case label from the locked Core Section 9 tables", async () => {
+  const source = await readFile(new URL("../../../spec-core.md", import.meta.url), "utf8");
+  const section = source.slice(source.indexOf("### Held-data conformance cases"));
+  const labels = [...section.matchAll(SCENARIO_ROWS)].flatMap((match) => match[1]?.match(SCENARIO_LABEL) ?? []);
+  assert.equal(labels.length, 36);
+  assert.deepEqual(
+    SECTION_9_SCENARIOS.map(({ id }) => id),
+    labels
+  );
+});
+
+it("explicitly reports omitted tests, missing deployment evidence, and evidenced processing inapplicability", async () => {
+  const role = new Set(["client"] as const);
+  const unknown = buildSection9ScenarioEvidence([], role).find(({ id }) => id === "O9a");
+  assert.equal(unknown?.assertions[0]?.verdict, "UNVERIFIED");
+  const [witness] = INDEPENDENT_RECIPIENT_CASES;
+  const report = await runSuite({ ...target, processingSupport: { profiles: [], source: "Fixture AS metadata" } }, [
+    witness,
+  ]);
+  const missing = report.section9Scenarios.find(({ id }) => id === "O1");
+  assert.equal(missing?.assertions[0]?.verdict, "UNVERIFIED");
+  assert.equal(missing?.assertions[0]?.kind, "adapter-observed");
+  const omitted = report.section9Scenarios.find(({ id }) => id === "O2");
+  assert.equal(omitted?.assertions.length, 5);
+  assert.ok(omitted.assertions.every(({ verdict }) => verdict === "UNVERIFIED"));
+  const unsupported = report.section9Scenarios.find(({ id }) => id === "O9a");
+  assert.equal(unsupported?.assertions[0]?.verdict, "NOT APPLICABLE");
+  assert.match(unsupported.assertions[0].detail ?? "", /Fixture AS metadata/u);
+});

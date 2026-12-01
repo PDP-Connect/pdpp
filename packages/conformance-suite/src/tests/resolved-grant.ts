@@ -45,7 +45,15 @@ export async function resolvedFieldAllowlist(
   const introspected = await arrange("introspection (prerequisite)", () =>
     introspectByAnyRoute(adapter, grant.accessToken)
   );
-  const details = (introspected?.json as { authorization_details?: { streams?: unknown }[] } | undefined)
-    ?.authorization_details;
-  return (details ?? []).map((detail) => fieldsOf(detail.streams, streamName)).find((fields) => fields !== undefined);
+  const details = (
+    introspected?.json as
+      | {
+          authorization_details?: ({ type?: string; grant?: { grant_id?: string; streams?: unknown } } | null)[];
+        }
+      | undefined
+  )?.authorization_details;
+  const detail = Array.isArray(details)
+    ? details.find((entry) => entry?.type === "https://pdpp.dev/data-access" && entry.grant?.grant_id === grant.grantId)
+    : undefined;
+  return fieldsOf(detail?.grant?.streams, streamName);
 }

@@ -53,10 +53,11 @@ function conformingGrant(): Record<string, unknown> {
         name: "top_artists",
         instance_ids: ["spotify-account-a"],
         fields: ["id", "name", "genres", "popularity", "source_updated_at"],
-        time_constraint: { field: "source_updated_at", since: "2025-09-28T00:00:00Z" },
+        required_fields: ["id"],
+        time_constraint: { field: "source_updated_at", type: "date-time", since: "2025-09-28T00:00:00Z" },
       },
     ],
-    retention: { max_duration: "P1Y", on_expiry: "delete" },
+    retention: { max_duration: "P365D", on_expiry: "delete" },
     expires_at: "2027-04-06T00:00:00Z",
   };
 }
@@ -184,7 +185,7 @@ const MUTANTS: readonly {
     rule: "`retention.on_expiry` excludes `archive` in v0.1",
     path: "retention.on_expiry",
     mutate: (g) => {
-      g.retention = { max_duration: "P1Y", on_expiry: "archive" };
+      g.retention = { max_duration: "P365D", on_expiry: "archive" };
     },
   },
   {
@@ -198,7 +199,7 @@ const MUTANTS: readonly {
     rule: "`retention` is an object, not a bare duration string",
     path: "retention",
     mutate: (g) => {
-      g.retention = "P1Y";
+      g.retention = "P365D";
     },
   },
   {
@@ -213,6 +214,28 @@ const MUTANTS: readonly {
     path: "client_claims",
     mutate: (g) => {
       g.client_claims = { attributed_to: "Music", commitments: ["we will be careful"] };
+    },
+  },
+  {
+    rule: "retention requires a positive day duration",
+    path: "retention.max_duration",
+    mutate: (g) => {
+      g.retention = { max_duration: "P1Y", on_expiry: "delete" };
+    },
+  },
+  {
+    rule: "unregistered purposes require a description",
+    path: "purpose_description",
+    mutate: (g) => {
+      g.purpose_code = "https://example.test/purpose";
+      without(g, "purpose_description");
+    },
+  },
+  {
+    rule: "processing permissions cannot be present as an empty array",
+    path: "processing_permissions",
+    mutate: (g) => {
+      g.processing_permissions = [];
     },
   },
   // --- StreamGrant fields table ---
@@ -277,6 +300,34 @@ const MUTANTS: readonly {
     path: "streams[0].fields",
     mutate: (g) => {
       firstStream(g).fields = ["id", "id"];
+    },
+  },
+  {
+    rule: "StreamGrant requires an explicit required_fields array",
+    path: "streams[0].required_fields",
+    mutate: (g) => {
+      without(firstStream(g), "required_fields");
+    },
+  },
+  {
+    rule: "required_fields forms a subset of fields",
+    path: "streams[0].required_fields",
+    mutate: (g) => {
+      firstStream(g).required_fields = ["other"];
+    },
+  },
+  {
+    rule: "sort_field is included in fields",
+    path: "streams[0].sort_field",
+    mutate: (g) => {
+      firstStream(g).sort_field = "other";
+    },
+  },
+  {
+    rule: "time constraints specify date or date-time",
+    path: "streams[0].time_constraint.type",
+    mutate: (g) => {
+      firstStream(g).time_constraint = { field: "source_updated_at", since: "2026-01-01" };
     },
   },
   {
@@ -376,10 +427,7 @@ describe("Section 7 grant schema oracle", () => {
         g.expires_at = "2027-W14-2T00:00:00+02:00";
       }),
       mutate((g) => {
-        g.retention = { max_duration: "P0.5Y", on_expiry: "delete" };
-      }),
-      mutate((g) => {
-        firstStream(g).time_constraint = { field: "source_updated_at", since: "not-a-date" };
+        firstStream(g).time_constraint = { field: "source_updated_at", type: "date-time", since: "not-a-date" };
       }),
     ]) {
       assert.deepEqual(

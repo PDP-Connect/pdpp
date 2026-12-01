@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, TargetAdapter } from "../harness/adapter.ts";
+import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, request, requestBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
@@ -44,7 +45,7 @@ function declaredSchemaFields(metadataJson: unknown): readonly string[] | null {
 
 /** Records as returned in a Section 8 list envelope. */
 interface ListBody {
-  data?: { id?: string; data?: Record<string, unknown> }[];
+  data?: { id?: string; instance_id?: string; data?: Record<string, unknown> }[];
   has_more?: boolean;
   meta?: { warnings?: { code?: string }[] };
   next_changes_since?: string;
@@ -194,7 +195,7 @@ async function verifyPositiveRecordsRead(
   const response = await request(adapter.baseUrl, recordsPath, { token, ...(query ? { query } : {}) });
   if (response.status !== 200) {
     return fail(
-      `A positive read on the same path/token returned ${response.status} instead of 200, so this run cannot distinguish a real rejection from a target that denies this read entirely.`,
+      `A positive-control read returned ${response.status} instead of 200, so this run cannot distinguish an enforced limit from a target that denies reads.`,
       [response.evidence]
     );
   }
@@ -231,6 +232,34 @@ function blobRefMimeTypes(data: Record<string, unknown> | undefined): unknown[] 
   return found;
 }
 
+async function discoverBlobInstance(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  fixture: BlobFixture,
+  token: string
+): Promise<string | CaseVerdict> {
+  for (const stream of fixture.grantRequest.streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: find the record that references the known fixture blob.
+    const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      token,
+    });
+    if (response.status !== 200) {
+      return fail(`The grant could not read the blob fixture's stream (HTTP ${response.status}).`, [response.evidence]);
+    }
+    const record = asList(response.json)?.data?.find((item) =>
+      Object.values(item.data ?? {}).some(
+        (value) => typeof value === "object" && value !== null && "blob_id" in value && value.blob_id === fixture.blobId
+      )
+    );
+    if (record) {
+      return typeof record.instance_id === "string" && record.instance_id.length > 0
+        ? record.instance_id
+        : fail("The record referencing the known blob omitted its instance_id.", [response.evidence]);
+    }
+  }
+  return skip("The issued grant did not reveal a record referencing the seeded blob on the observed page.");
+}
+
 /**
  * Fetches `fixture.blobId` with `token` and verifies it against the fixture's
  * headers and bytes, exactly as RS-1/get-blob-bytes does. Negative blob cases
@@ -242,14 +271,16 @@ async function verifyAuthorizedBlobFetch(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   fixture: BlobFixture,
-  token: string
+  token: string,
+  instanceId: string
 ): Promise<CaseVerdict> {
   const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
     token,
+    query: { instance_id: instanceId },
   });
 
   if (response.status === 302) {
-    return verifyBlobRedirect(response.evidence, response.headers);
+    return redirectHeaderFailure(response.evidence, response.headers) ?? pass([response.evidence]);
   }
   if (response.status !== 200) {
     return fail(`Expected 200 (or a 302 to a signed URL) reading the fixture blob itself, got ${response.status}.`, [
@@ -445,6 +476,64 @@ async function judgeForeignRecords(
 }
 
 export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
+    requirementId: "RS-30",
+    assertion:
+      "Sparse client list and single-record reads retain the frozen required fields and omit the other optional fields.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.sparseProjectionFixture?.();
+      if (!fixture) {
+        return skip(
+          "Requires sparseProjectionFixture with a stored record, a nonempty frozen floor, and two granted optional fields."
+        );
+      }
+      const { record, requiredFields, requestedField, omittedField } = fixture;
+      if (
+        requiredFields.includes(requestedField) ||
+        requiredFields.includes(omittedField) ||
+        omittedField === requestedField ||
+        !Object.hasOwn(record.data, requestedField) ||
+        !Object.hasOwn(record.data, omittedField) ||
+        !requiredFields.some((key) => Object.hasOwn(record.data, key))
+      ) {
+        return skip("The sparse projection fixture did not distinguish required, requested, and withheld stored data.");
+      }
+      const expected = Object.fromEntries(
+        Object.entries(record.data).filter(([key]) => key === requestedField || requiredFields.includes(key))
+      );
+      const recordsPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const byId = `${recordsPath}/${encodeURIComponent(record.id)}`;
+      const token = fixture.grant.accessToken;
+      const query = { fields: requestedField };
+      const list = await request(adapter.baseUrl, recordsPath, { token, query });
+      const single = await request(adapter.baseUrl, byId, {
+        token,
+        query: { ...query, instance_id: record.instanceId },
+      });
+      const listData = asList(list.json)?.data;
+      const row = Array.isArray(listData)
+        ? listData.find(
+            (item) => item.id === record.id && (item as { instance_id?: string }).instance_id === record.instanceId
+          )
+        : undefined;
+      const detail = single.json as { data?: unknown } | undefined;
+      const evidence = [list.evidence, single.evidence];
+      if (list.status !== 200 || !isDeepStrictEqual(row?.data, expected)) {
+        return fail(
+          "The client list response did not preserve the requested data and the frozen required fields exactly.",
+          evidence
+        );
+      }
+      if (single.status !== 200 || !isDeepStrictEqual(detail?.data, expected)) {
+        return fail(
+          "The client single-record response did not preserve the requested data and the frozen required fields exactly.",
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
   // ---------------------------------------------------------------- RS-1 ---
   {
     caseId: "RS-1/list-streams-envelope",
@@ -506,8 +595,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The target could not issue the grant needed to read the blob's referencing record.");
       }
 
+      const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+      if (typeof instanceId !== "string") {
+        return instanceId;
+      }
       const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
         token: grant.accessToken,
+        query: { instance_id: instanceId },
       });
 
       // Section 8 permits either a direct 200 or a 302 to a short-lived signed
@@ -622,8 +716,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue the grant needed to read the blob's referencing record.");
       }
+      const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+      if (typeof instanceId !== "string") {
+        return instanceId;
+      }
       const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
         token: grant.accessToken,
+        query: { instance_id: instanceId },
       });
       if (response.status === 200) {
         return unsupported(
@@ -671,27 +770,26 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The target could not issue the grant needed to read the fixture blob's referencing record.");
       }
 
-      const positive = await verifyAuthorizedBlobFetch(adapter, path, fixture, grant.accessToken);
+      const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+      if (typeof instanceId !== "string") {
+        return instanceId;
+      }
+      const positive = await verifyAuthorizedBlobFetch(adapter, path, fixture, grant.accessToken, instanceId);
       if (positive.outcome !== "pass") {
         return positive;
       }
       const positiveEvidence = positive.evidence ?? [];
 
-      const response = await requestBytes(
-        adapter.baseUrl,
-        path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`),
-        { token: grant.accessToken }
-      );
-
+      const response = await request(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`), {
+        token: grant.accessToken,
+        query: { instance_id: instanceId },
+      });
       if (response.status === 200 || response.status === 302) {
-        return fail(
-          `Overbroad access: a grant scoped to blob "${fixture.blobId}"'s referencing record was served blob "${fixture.outOfGrantBlobId}", which no record in that grant references. Got ${response.status}.`,
-          [...positiveEvidence, response.evidence]
-        );
+        return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
       }
-      if (response.status !== 403 && response.status !== 404) {
+      if (response.status !== 404 || errorBody(response)?.code !== "blob_not_found") {
         return fail(
-          `Expected 403 or 404 for a real blob id outside the grant, got ${response.status}. Section 8 binds an unknown or stale blob_id to 404 blob_not_found; a permission failure has no more specific code.`,
+          `A blob outside the grant must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
           [...positiveEvidence, response.evidence]
         );
       }
@@ -723,13 +821,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The target could not issue the grant needed to read the fixture blob's referencing record.");
       }
 
-      const positive = await verifyAuthorizedBlobFetch(adapter, path, fixture, grant.accessToken);
+      const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+      if (typeof instanceId !== "string") {
+        return instanceId;
+      }
+      const positive = await verifyAuthorizedBlobFetch(adapter, path, fixture, grant.accessToken, instanceId);
       if (positive.outcome !== "pass") {
         return positive;
       }
       const positiveEvidence = positive.evidence ?? [];
 
-      const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`));
+      const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+        query: { instance_id: instanceId },
+      });
 
       if (response.status === 200 || response.status === 302) {
         return fail(
@@ -781,12 +885,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-2/ungranted-stream-refused",
     requirementId: "RS-2",
-    assertion: "A client token is refused a stream absent from its grant (enforcement only; classification is RS-6).",
+    assertion: "The same client token reads its granted stream and receives the Core stream-not-in-grant refusal for another seeded stream.",
     async run({ adapter, streams, path }) {
-      const [granted] = streams;
+      const granted = streams.find((stream) => stream.recordCount > 0);
       const ungranted = streams.find((s) => s.name !== granted?.name);
       if (!(granted && ungranted)) {
-        return skip("Two seeded streams are required to test stream-membership enforcement.");
+        return skip("Stream-membership enforcement needs a populated granted stream and a second seeded stream.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: granted.name, fields: [...granted.fields] }],
@@ -794,22 +898,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a single-stream grant.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(ungranted.name)}/records`), {
-        token: grant.accessToken,
-      });
-      if (response.status === 200) {
+      const records = (stream: string) => path(`/streams/${encodeURIComponent(stream)}/records`);
+      const control = await verifyPositiveRecordsRead(adapter, records(granted.name), grant.accessToken);
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      const response = await request(adapter.baseUrl, records(ungranted.name), { token: grant.accessToken });
+      const evidence = [...(control.evidence ?? []), response.evidence];
+      const error = errorBody(response);
+      if (response.status !== 403 || error?.type !== "permission_error" || error.code !== "grant_stream_not_allowed") {
         return fail(
-          `Overbroad access: a grant naming only "${granted.name}" returned records for "${ungranted.name}".`,
-          [response.evidence]
+          `A live token denied an ungranted stream must receive HTTP 403 permission_error grant_stream_not_allowed. Received HTTP ${response.status}, type ${error?.type ?? "absent"}, code ${error?.code ?? "absent"}.`,
+          evidence
         );
       }
-      // Enforcement (RS-2) is satisfied: the request was refused. Whether the
-      // refusal carries the status and code Section 8's error table specifies is
-      // a separate requirement, RS-6, and is asserted by its own case below.
-      // Keeping them apart matters: a server that denies correctly but classifies
-      // the denial differently has an interoperability defect, not an
-      // access-control one, and the report should not conflate the two.
-      return pass([response.evidence]);
+      return pass(evidence);
     },
   },
   {
@@ -1042,14 +1145,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   // what the server does next. A server passing that case can still fail this
   // one, because the two failures live in different branches.
   //
-  // Every Core operation is probed, not just the records read: the clause says
-  // "all operations", and a server gating only its records route would still
-  // serve stream listings and metadata to a token it admits it cannot classify.
+  // Exercise the three ordinary collection and metadata reads available here.
   {
     caseId: "RS-4/unrecognized-token-kind-is-unauthorized",
     requirementId: "RS-4",
     assertion:
-      "A genuine grant-bound token whose introspection reports an unrecognized pdpp_token_kind is unauthorized for every Section 8 operation, while an ordinary client token still reads.",
+      "A genuine grant-bound token whose introspection reports an unrecognized pdpp_token_kind is unauthorized for stream listing, stream metadata, and record listing, while an ordinary client token still reads.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -1084,8 +1185,6 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      // "All operations defined in this specification" — the Section 8 surface,
-      // not the records route alone.
       const operations = [
         { label: "list streams", suffix: "/streams" },
         { label: "stream metadata", suffix: `/streams/${encodeURIComponent(stream.name)}` },
@@ -1097,13 +1196,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate authorization decision against shared target state.
         const response = await request(adapter.baseUrl, path(operation.suffix), { token: probe.accessToken });
         evidence.push(response.evidence);
-        if (response.status < 400) {
+        if (response.status !== 401 && response.status !== 403) {
           served.push(`${operation.label} (${response.status})`);
         }
       }
       if (served.length > 0) {
         return fail(
-          `A token whose introspection reports the unrecognized kind 'pdpp-conformance-unknown-kind' was served: ${served.join(", ")}. Core Section 8 "Token kind extensibility": an RS receiving a \`pdpp_token_kind\` it does not recognize MUST treat the token as unauthorized for all operations defined in this specification. Serving it means applying the rules of a kind this token is not, to permissions this specification never defined.`,
+          `A token whose introspection reports the unrecognized kind 'pdpp-conformance-unknown-kind' was not refused with an authorization error: ${served.join(", ")}. Core Section 8 "Token kind extensibility": an RS receiving a \`pdpp_token_kind\` it does not recognize MUST treat the token as unauthorized for all operations defined in this specification. Serving it means applying the rules of a kind this token is not, to permissions this specification never defined.`,
           evidence
         );
       }
@@ -1601,7 +1700,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-11/unsupported-version-rejected",
     requirementId: "RS-11",
-    assertion: "An unsupported PDPP-Version header is rejected with 400 unsupported_version.",
+    assertion: "An unsupported HTTP contract identifier returns 400 unsupported_version without selecting a contract.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -1613,21 +1712,79 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const control = await request(adapter.baseUrl, endpoint, {
         token: grant.accessToken,
-        // A date far outside any plausible supported set.
-        headers: { "PDPP-Version": "1999-01-01" },
+        headers: { "PDPP-Version": "0.1" },
       });
-      if (response.status !== 400) {
-        return fail(`Expected 400 for an unsupported PDPP-Version, got ${response.status}.`, [response.evidence]);
+      if (control.status !== 200) {
+        return fail(`The supported 0.1 control read returned ${control.status}.`, [control.evidence]);
       }
+      const response = await request(adapter.baseUrl, endpoint, {
+        token: grant.accessToken,
+        headers: { "PDPP-Version": "0.1.0" },
+      });
+      if (response.status === 200 && response.headers.get("pdpp-version") === "0.1.0") {
+        return skip(
+          "This target serves 0.1.0 as a distinct contract, so the request did not exercise an unsupported identifier."
+        );
+      }
+      const evidence = [control.evidence, response.evidence];
       const error = errorBody(response);
-      if (error?.code !== "unsupported_version") {
-        return fail(`Expected error code unsupported_version, got ${error?.code ?? "no structured error"}.`, [
-          response.evidence,
-        ]);
+      if (response.status !== 400 || error?.code !== "unsupported_version" || error.param !== "PDPP-Version") {
+        return fail(
+          "Expected 400 unsupported_version naming PDPP-Version for the unsupported 0.1.0 identifier.",
+          evidence
+        );
       }
-      return pass([response.evidence]);
+      if (response.headers.has("pdpp-version")) {
+        return fail(
+          "The version error selected a PDPP-Version even though the requested contract was unsupported.",
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-11/http-contract-confirmation-on-read",
+    requirementId: "RS-11",
+    assertion:
+      "An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection.",
+    async run({ adapter, streams, path }) {
+      const [stream] = streams;
+      if (!stream) {
+        return skip("The adapter seeded no streams.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      if (!grant) {
+        return skip("The target could not issue a grant for a seeded stream.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const token = grant.accessToken;
+      const implicit = await request(adapter.baseUrl, endpoint, { token });
+      const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { "PDPP-Version": "0.1" } });
+      const malformed = await request(adapter.baseUrl, endpoint, { token, headers: { "PDPP-Version": '"0.1"' } });
+      const evidence = [implicit.evidence, explicit.evidence, malformed.evidence];
+      if ([implicit, explicit].some((read) => read.status !== 200 || read.headers.get("pdpp-version") !== "0.1")) {
+        return fail(
+          "A successful read without a version and with exact 0.1 must confirm a single selected 0.1 value.",
+          evidence
+        );
+      }
+      const error = errorBody(malformed);
+      if (
+        malformed.status !== 400 ||
+        error?.code !== "invalid_request" ||
+        error.param !== "PDPP-Version" ||
+        malformed.headers.has("pdpp-version")
+      ) {
+        return fail(
+          "A quoted version must return 400 invalid_request naming PDPP-Version, with no version selected.",
+          evidence
+        );
+      }
+      return pass(evidence);
     },
   },
 
@@ -1654,20 +1811,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return skip("The adapter seeded no streams.");
       }
-      const supportedVersion = adapter.supportedGrantSchemaVersion;
-      if (!(adapter.grantWithSchemaVersion && supportedVersion)) {
-        return skip(
-          "The adapter has no grantWithSchemaVersion hook and supportedGrantSchemaVersion, so no token can be bound to a grant at a chosen schema version and the grant-schema axis is unobservable. The suite will not forge a grant body: the obligation is on the RS's handling of a grant its own AS issued, and a suite-authored artifact would test the suite's idea of the grant schema."
-        );
+      if (!adapter.grantWithSchemaVersion) {
+        return skip("The adapter cannot arrange an enforcement context at a chosen grant schema version.");
       }
+      const supportedVersion = REQUIRED_GRANT_VERSION;
+      const unsupportedVersion = "9000.1.0";
       const grantRequest = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      // Derived from the target's OWN supported version rather than fixed:
-      // Core pins no value for `grant.version`, so a hardcoded constant would
-      // test this suite's assumption and would call a conforming target at any
-      // other version broken. Prefixing the major keeps every other component
-      // well-formed, so the only thing wrong with the result is the major.
-      const unsupportedVersion = `${Number(supportedVersion.split(".")[0] ?? 0) + 9000}.0`;
 
       // The positive control FIRST, and it is not optional: a target that
       // refuses every token this hook produces would satisfy the negative below
@@ -1676,7 +1826,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const supported = await adapter.grantWithSchemaVersion(supportedVersion, grantRequest);
       if (!supported) {
         return skip(
-          `The target minted no grant at its own declared supported schema version '${supportedVersion}', so there is no positive control and a refusal of the unsupported version could not be attributed to the version.`
+          `The target minted no grant at the Core grant schema version '${supportedVersion}', so there is no positive control and a refusal of the unsupported version could not be attributed to the version.`
         );
       }
       const control = await request(adapter.baseUrl, recordsPath, { token: supported.accessToken });
@@ -1697,7 +1847,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       if (response.status === 200) {
         return fail(
-          `A token bound to a grant at schema version '${unsupportedVersion}' was honoured and served records, while '${supportedVersion}' is what this target declares it supports. Core Section 7 "Version layering": the RS MUST reject grants with unsupported major versions, returning 400 unsupported_version. Enforcing a grant written against an unknown schema means applying the parts the server happens to recognize and silently ignoring the rest, including any constraint the owner relied on.`,
+          `A token bound to a grant at schema version '${unsupportedVersion}' was honoured and served records, while '${supportedVersion}' is the required Core schema version. Core Section 7 "Version layering": the RS MUST reject grants with unsupported major versions, returning 400 unsupported_version. Enforcing a grant written against an unknown schema means applying the parts the server happens to recognize and silently ignoring the rest, including any constraint the owner relied on.`,
           evidence
         );
       }
@@ -1946,7 +2096,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       // As in the records case: the resolved allowlist is the oracle, because a
       // conforming AS adds schema-required fields to a narrow request.
-      const granted = grant.streams.find((s) => s.name === stream.name)?.fields ?? keep;
+      const granted = await resolvedFieldAllowlist(adapter, grant, stream.name);
+      if (!granted) {
+        return skip("The grant's resolved field allowlist could not be observed.");
+      }
       const stillOmitted = stream.fields.filter((f) => !granted.includes(f));
       if (stillOmitted.length === 0) {
         return skip(
@@ -1972,27 +2125,41 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           }
         | undefined;
 
-      const exposed = Object.keys(body?.schema?.properties ?? {});
-      const leakedFields = exposed.filter((f) => stillOmitted.includes(f));
+      if (
+        !body?.schema?.properties ||
+        typeof body.schema.properties !== "object" ||
+        Array.isArray(body.schema.properties)
+      ) {
+        return fail("The client metadata omitted the granted schema projection.", [response.evidence]);
+      }
+      const currentMembers = ["cursor_field", "primary_key", "consent_time_field", "selection"];
+      if (currentMembers.some((key) => Object.hasOwn(body, key))) {
+        return fail("Client metadata exposed current declaration members outside the grant.", [response.evidence]);
+      }
+      const exposed = Object.keys(body.schema.properties);
+      const leakedFields = exposed.filter((f) => !granted.includes(f));
       if (leakedFields.length > 0) {
         return fail(
           `Client-token stream metadata disclosed ungranted schema fields: ${leakedFields.join(", ")}. The grant froze ${granted.join(", ")}.`,
           [response.evidence]
         );
       }
-      if (Array.isArray(body?.views) && body.views.length > 0) {
+      if (granted.some((field) => !exposed.includes(field))) {
+        return fail("Client metadata omitted a field explicitly listed in the resolved grant.", [response.evidence]);
+      }
+      if (Array.isArray(body.views) && body.views.length > 0) {
         return fail(
           "Client-token stream metadata disclosed current views. Section 9 item 15 closes the client projection to frozen grant facts.",
           [response.evidence]
         );
       }
-      if (Array.isArray(body?.relationships) && body.relationships.length > 0) {
+      if (Array.isArray(body.relationships) && body.relationships.length > 0) {
         return fail(
           "Client-token stream metadata disclosed current relationships, which a v0.1 grant does not freeze.",
           [response.evidence]
         );
       }
-      if (body?.query && Object.keys(body.query).length > 0) {
+      if (body.query && Object.keys(body.query).length > 0) {
         return fail(
           `Client-token stream metadata disclosed current query capability (${Object.keys(body.query).join(", ")}), which a v0.1 grant does not freeze.`,
           [response.evidence]

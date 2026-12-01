@@ -12,12 +12,8 @@
 // visible rather than implied by omission. This module holds no opinion on
 // conformance status: it states what a `ConformanceReport` already recorded.
 
-import type {
-	ConformanceReport,
-	Outcome,
-	RequirementResult,
-	RoleCoverage,
-} from "./result.ts";
+import { exitCodeFor, type Outcome, type RequirementResult, type RoleCoverage } from "./result.ts";
+import type { ReportView } from "./shareable.ts";
 
 const OUTCOME_MARKER: Record<Outcome, string> = {
   advisory: "ADVISORY",
@@ -29,10 +25,15 @@ const OUTCOME_MARKER: Record<Outcome, string> = {
 };
 
 const DISCLAIMER =
-	"This report records observed behaviour only. It does not confer any " +
-	"status on the target. Conferring status is the technical committee's " +
-	"act under GOVERNANCE.md Section 5, and no output of this suite " +
-	"substitutes for it.";
+  "This report records technical evidence for the named target and scope. " +
+  "Status decisions follow the process in GOVERNANCE.md Section 5.";
+
+const MARKDOWN = /[\\`*_\[\]|!~]/gu;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
+
+function markdownText(value: string): string {
+  return value.replace(CONTROL, " ").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(MARKDOWN, "\\$&");
+}
 
 function formatPercent(numerator: number, denominator: number): string {
 	if (denominator === 0) {
@@ -41,7 +42,7 @@ function formatPercent(numerator: number, denominator: number): string {
 	return `${((numerator / denominator) * 100).toFixed(1)}%`;
 }
 
-function renderHeader(report: ConformanceReport): string {
+function renderHeader(report: ReportView): string {
 	const totalApplicable = report.coverage.reduce((sum, c) => sum + c.applicable, 0);
 	const totalTested = report.coverage.reduce((sum, c) => sum + c.tested, 0);
 	const totalPassed = report.coverage.reduce((sum, c) => sum + c.passed, 0);
@@ -49,15 +50,20 @@ function renderHeader(report: ConformanceReport): string {
 	const roles = report.target.roles.join(", ");
 
 	const lines = [
-		`# Conformance report: ${report.target.id}`,
+		`# Conformance report: ${markdownText(report.target.id)}`,
 		"",
 		`Suite: ${report.suite.name} v${report.suite.version}`,
 		`Spec: ${report.spec.document} ${report.spec.version}, Section ${report.spec.section} (${report.spec.path})`,
+    `Spec SHA-256: ${report.spec.sha256}`,
 		`Clause inventory: spec revision v${report.specVersion} (the adopted draft)`,
-		`Target: ${report.target.id} v${report.target.version} at ${report.target.baseUrl} (roles: ${roles})`,
+    "disclosure" in report
+      ? `Target ID, version and endpoint digests: ${report.target.id}, ${report.target.version}, ${report.target.baseUrl} (roles: ${roles})`
+      : `Target: ${markdownText(report.target.id)} v${markdownText(report.target.version)} at ${markdownText(report.target.baseUrl)} (roles: ${roles})`,
 		`Run: started ${report.run.startedAt}, finished ${report.run.finishedAt}` +
-			(report.run.reproducible ? " (reproducible)" : ""),
+			(report.run.timestampsFixed ? " (timestamps fixed)" : ""),
 		"",
+    `Technical result: ${["every applicable MUST passed executable cases", "failed MUST finding", "incomplete executable evidence"][exitCodeFor(report)]}`,
+    "",
 		"## Coverage",
 		"",
 		`Coverage (tested/applicable): ${totalTested}/${totalApplicable} (${formatPercent(totalTested, totalApplicable)})`,
@@ -128,23 +134,31 @@ function renderFailureEntry(result: RequirementResult): string {
 	];
 	const failedCases = result.cases.filter((c) => c.outcome === "fail");
 	for (const c of failedCases) {
-		lines.push(`- Case \`${c.caseId}\``);
-		lines.push(`  - Assertion: ${c.assertion}`);
-		lines.push(`  - Detail: ${c.detail ?? "(no detail recorded)"}`);
+		lines.push(`- Case \`${markdownText(c.caseId)}\``);
+		lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
+		if (c.detail) {
+      lines.push(`  - Detail: ${markdownText(c.detail)}`);
+    }
+    if (c.httpStatuses?.length) {
+      lines.push(`  - Observed HTTP statuses: ${c.httpStatuses.join(", ")}`);
+    }
 	}
 	lines.push("");
 	return lines.join("\n");
 }
 
-function renderFailures(requirements: readonly RequirementResult[]): string {
-	const failed = requirements.filter((r) => r.outcome === "fail");
+function renderFailures(report: ReportView): string {
+	const failed = report.requirements.filter((r) => r.outcome === "fail");
 	const mustFailures = failed.filter((r) => r.requirement.level === "must");
 	const shouldFailures = failed.filter((r) => r.requirement.level === "should");
 
 	const lines = ["## Failures", ""];
+  if (report.summary.failedMustClauses.length > 0) {
+    lines.push(`Failed MUST clauses: ${report.summary.failedMustClauses.map((id) => `\`${id}\``).join(", ")}`, "");
+  }
 
 	if (failed.length === 0) {
-		lines.push("No failed requirements in this run.", "");
+		lines.push("No failed Section 9 requirements in this run.", "");
 		return lines.join("\n");
 	}
 
@@ -176,9 +190,14 @@ function renderAdvisoryEntry(result: RequirementResult): string {
 	];
 	const advisoryCases = result.cases.filter((c) => c.outcome === "advisory");
 	for (const c of advisoryCases) {
-		lines.push(`- Case \`${c.caseId}\``);
-		lines.push(`  - Assertion: ${c.assertion}`);
-		lines.push(`  - Detail: ${c.detail ?? "(no detail recorded)"}`);
+		lines.push(`- Case \`${markdownText(c.caseId)}\``);
+		lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
+		if (c.detail) {
+      lines.push(`  - Detail: ${markdownText(c.detail)}`);
+    }
+    if (c.httpStatuses?.length) {
+      lines.push(`  - Observed HTTP statuses: ${c.httpStatuses.join(", ")}`);
+    }
 	}
 	lines.push("");
 	return lines.join("\n");
@@ -214,12 +233,12 @@ function renderNotTested(requirements: readonly RequirementResult[]): string {
 	const lines = [
 		"## Not tested",
 		"",
-		"Requirements below have no case in this suite version. The gap is " +
+		"Requirements below have no recorded cases for this run. The gap is " +
 			"listed here rather than left implicit.",
 		"",
 	];
 	if (notTested.length === 0) {
-		lines.push("None. Every applicable requirement has at least one case.");
+		lines.push("Every applicable requirement has at least one recorded case.");
 		return lines.join("\n");
 	}
 	lines.push("| Requirement | Role | Level | Spec anchor |", "| --- | --- | --- | --- |");
@@ -239,8 +258,9 @@ function renderAllResults(requirements: readonly RequirementResult[]): string {
 		"| --- | --- | --- | --- | --- |",
 	];
 	for (const r of requirements) {
+		const outcome = OUTCOME_MARKER[r.outcome] + (r.reason ? ` — ${markdownText(r.reason)}` : "");
 		lines.push(
-			`| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${OUTCOME_MARKER[r.outcome]} | ${r.requirement.specAnchor} |`,
+			`| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${outcome} | ${r.requirement.specAnchor} |`,
 		);
 	}
 	return lines.join("\n");
@@ -256,7 +276,7 @@ function renderAllResults(requirements: readonly RequirementResult[]): string {
  * exercised. Listing the clause IDs, and naming every uncovered MUST with the
  * gap that blocks it, makes the unexercised remainder as visible as the result.
  */
-function renderClauseInventory(report: ConformanceReport): string {
+function renderClauseInventory(report: ReportView): string {
 	const { requirements, specVersion } = report;
 	const inventoryFile = "conformance-normative-matrix.md";
 	const lines = [
@@ -288,6 +308,16 @@ function renderClauseInventory(report: ConformanceReport): string {
 		}
 		lines.push("");
 	}
+	if (report.clauseCases.length > 0) {
+		lines.push("### Cases for clauses outside Section 9", "");
+		for (const result of report.clauseCases) {
+			lines.push(`- \`${result.caseId}\` (${OUTCOME_MARKER[result.outcome]}) ${markdownText(result.assertion)}`);
+			if (result.detail) {
+				lines.push(`  - ${markdownText(result.detail)}`);
+			}
+		}
+		lines.push("");
+	}
 	if (report.unmappedMustClauses.length > 0) {
 		lines.push(
 			"### Uncovered MUST clauses under no Section 9 item",
@@ -307,24 +337,38 @@ function renderClauseInventory(report: ConformanceReport): string {
 	return lines.join("\n");
 }
 
-function renderReviewEvidence(report: ConformanceReport): string {
-	const lines = [
-		"## Review evidence",
-		"",
-		"These packets are human-review evidence for clauses the executable suite cannot observe. They do not create cases, change coverage, or count as tested.",
-		"",
-		"| Clause | Status | Claim | Evidence files | Reviewed by | Date |",
-		"| --- | --- | --- | --- | --- | --- |",
-	];
-	if (report.reviewEvidence.length === 0) {
-		lines.push("| — | — | No review evidence attached. | — | — | — |");
-		return lines.join("\n");
-	}
-	for (const packet of report.reviewEvidence) {
-		const files = packet.evidenceFiles.map((file) => `\`${file.path}\` — ${file.description}`).join("<br>");
-		lines.push(`| \`${packet.clauseId}\` | ${packet.status.toUpperCase()} | ${packet.claim} | ${files} | ${packet.reviewedBy} | ${packet.reviewedOn} |`);
-	}
-	return lines.join("\n");
+function renderReviewEvidence(report: ReportView): string {
+  const lines = [
+    "## Review evidence",
+    "",
+    "These packets record human findings for the specified role and deployment. Executable coverage counts cases only.",
+    "",
+    "| Clause | Role | Finding | Claim | Artifact SHA-256 | Reviewed by | Date |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  if (report.reviewEvidence.length === 0) {
+    lines.push("| — | — | — | No review evidence attached. | — | — | — |");
+  }
+  for (const packet of report.reviewEvidence) {
+    if ("artifactSha256" in packet) {
+      const hashes = packet.artifactSha256.map((hash) => `\`${hash}\``).join(", ");
+      lines.push(`| \`${packet.clauseId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`);
+    } else {
+      const files = packet.evidenceFiles.map((file) => `\`${file.path}\` \`${file.sha256}\` (${markdownText(file.description)})`);
+      lines.push(`| \`${packet.clauseId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`);
+    }
+  }
+  lines.push(
+    "",
+    "### MUST clause evidence by role",
+    "",
+    "| Role | Passed cases | Passed review | Inapplicable | Pending evidence | Failed |",
+    "| --- | --- | --- | --- | --- | --- |",
+  );
+  for (const counts of report.evidenceReadiness) {
+    lines.push(`| ${counts.role} | ${counts.tested} | ${counts.reviewed} | ${counts.notApplicable} | ${counts.pending} | ${counts.failed} |`);
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -335,18 +379,41 @@ function renderReviewEvidence(report: ConformanceReport): string {
  * news, so a reader cannot reach a pass count without first seeing how much of
  * the catalogue it covers.
  */
-export function renderMarkdown(report: ConformanceReport): string {
+function renderSection9Scenarios(report: ReportView): string {
+  const lines = ["## Held-data and independent-recipient scenarios", "",
+    "| Core case | Assertion | Observation | Verdict | Evidence or procedure |",
+    "| --- | --- | --- | --- | --- |",
+  ];
+  for (const { id, title, assertions } of report.section9Scenarios) {
+    for (const assertion of assertions) {
+      const deployment = assertion.observation?.deployment;
+      const evidence = deployment ? [
+        "Adapter " + deployment.adapterId,
+        "operations " + deployment.operationSurfaces.join(", "),
+        "storage " + deployment.storageSurfaces.join(", "),
+        "failure domains " + deployment.failureDomains.join(", "),
+        ...(deployment.unverified?.map((gap) => "unverified " + gap) ?? []),
+      ] : [];
+      const detail = [assertion.detail, ...evidence].filter(Boolean).join(". ");
+      lines.push(`| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${markdownText(detail)} |`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function renderMarkdown(report: ReportView): string {
 	const sections = [
 		renderHeader(report),
 		renderDisclaimer(),
 		renderLegend(),
 		renderCoverageTable(report.coverage),
-		renderFailures(report.requirements),
+		renderFailures(report),
 		renderAdvisories(report.requirements),
 		renderNotTested(report.requirements),
 		renderAllResults(report.requirements),
 		renderClauseInventory(report),
 		renderReviewEvidence(report),
+    renderSection9Scenarios(report),
 	];
 	return `${sections.join("\n\n")}\n`;
 }

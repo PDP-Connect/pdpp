@@ -1,0 +1,621 @@
+// biome-ignore-all lint/suspicious/useAwait: In-process fixture actions implement the same asynchronous contract as deployment adapters.
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createServer } from "node:http";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture, LifecycleOwnerView, RevocationOptions } from "../../src/harness/lifecycle-deployment.ts";
+
+export type LifecycleDefect =
+  | "preselect-disposition"
+  | "withdrawal-erases"
+  | "expiry-erases"
+  | "early-advance-election"
+  | "distinguish-foreign-grant"
+  | "recovery-refresh"
+  | "restore-revives"
+  | "date-before-receipt"
+  | "token-revocation-erases"
+  | "family-access-ends-grant"
+  | "standalone-access-keeps-grant"
+  | "security-revocation-hides-reason"
+  | "replay-ends-grant"
+  | "decommission-no-warning"
+  | "unknown-release-fallback"
+  | "restore-adopts-stale-election"
+  | "convey-stamps-arrival"
+  | "forget-pending-delete"
+  | "package-delete-skips-ended-child"
+  | "package-retry-resets-clocks"
+  | "withdraw-child-revokes-sibling"
+  | "narrow-in-place"
+  | "transfer-token-binds-to-claimed-recipient"
+  | "rate-limit-too-long"
+  | "one-disposition-overrides-other"
+  | "ignore-authenticated-family-delete"
+  | "stamp-unreported-family-receipt"
+  | "superseded-public-registers-delete"
+  | "confidential-superseded-ignores-delete"
+  | "discard-retained-request-on-restart"
+  | "permit-invalid-retention-end"
+  | "overwrite-legal-retention-history";
+
+const HOUR = 3_600_000;
+const DAY = HOUR * 24;
+const iso = (time: number): string => new Date(time).toISOString();
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+const EVENT_END = /^event:\s*\S/u;
+type RetentionHistory = NonNullable<LifecycleOwnerView["grants"][number]["retainedHistory"]>;
+
+type Grant = LifecycleGrantFixture & {
+  accessMode: "continuous" | "single_use";
+  ended?: number;
+  securityReason?: string;
+  accessDisabled?: boolean;
+  familyAccess?: string[];
+  familyRevoked?: boolean;
+  currentRefresh?: string;
+  erasure?: { accepted: number; effective: number; sent?: boolean; receipt?: number; completed?: boolean;
+    retained?: RetentionHistory };
+};
+
+export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDeployment {
+  return {
+    adapterId: "synthetic-lifecycle",
+    operationSurfaces: ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"],
+    storageSurfaces: ["main grant history", "independent acknowledgement position"],
+    failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
+    async open(started) {
+      let now = started;
+      let nextId = 0;
+      let sequence = 0;
+      let acknowledged = 0;
+      let history = new Map<string, Grant>();
+      let snapshot: Map<string, Grant>;
+      let snapshotSequence: number;
+      let redeemed = new Set<string>();
+      let snapshotRedemptions: Set<string>;
+      let authoritativeHistory: Map<string, Grant> | undefined;
+      const pending = new Set<string>();
+      const recovered = new Map<string, readonly string[]>();
+      const disabled = new Set<string>();
+      const refreshOwners = new Map<string, string>();
+      const packages = new Map<string, readonly [string, string]>();
+      const authorizedDisconnects = new Set<string>();
+      const queryTimes = new Map<string, number>();
+      let failedChild: string | undefined;
+      let pauseRevocation = false;
+      let restarted = false;
+      const retainedRevocations = new Map<string, RevocationOptions>();
+      const current = () =>
+        !authoritativeHistory &&
+        (defect === "restore-revives" || defect === "restore-adopts-stale-election" || sequence >= acknowledged);
+      const grantWithToken = (token: string) =>
+        [...history.values()].find(
+          (grant) =>
+            grant.accessToken === token ||
+            grant.familyAccess?.includes(token) ||
+            refreshOwners.get(token) === grant.grantId
+        );
+      const readState = (grant: Grant) => {
+        if (grant.ended !== undefined) {
+          return "revoked";
+        }
+        if (grant.expiresAt <= now) {
+          return "expired";
+        }
+        return grant.accessMode === "single_use" && grant.tokenExpiresAt <= now ? "window_closed" : "active";
+      };
+      const active = (token: string) => {
+        const grant = grantWithToken(token);
+        return (
+          current() &&
+          grant !== undefined &&
+          !grant.familyRevoked &&
+          !refreshOwners.has(token) &&
+          !(grant.accessToken === token && grant.accessDisabled) &&
+          grant.tokenExpiresAt > now &&
+          readState(grant) === "active"
+        );
+      };
+      const erase = (grant: Grant, timing: "now" | "at-end") => {
+        const early = defect === "early-advance-election";
+        const effective = timing === "now" || early ? now : grant.expiresAt;
+        if (!grant.erasure) {
+          grant.erasure = { accepted: now, effective };
+        } else if (timing === "now" && grant.erasure.effective > now) {
+          grant.erasure.effective = now;
+        }
+        if ((timing === "now" || early) && readState(grant) === "active") {
+          grant.ended = now;
+        }
+        sequence += 1;
+        acknowledged = sequence;
+      };
+
+      function recordLegalEnd(grant: Grant, fields: URLSearchParams): boolean {
+        if (!grant.erasure) { return false; }
+        const reported = fields.get("reported_at") ?? "";
+        const reportedAt = Date.parse(reported);
+        const retainedUntil = fields.get("retained_until") ?? "";
+        const allowed = retainedUntil === "unknown" || EVENT_END.test(retainedUntil) ||
+          (DATE_TIME.test(retainedUntil) && Date.parse(retainedUntil) >= reportedAt);
+        if (!(DATE_TIME.test(reported) && reportedAt <= now && (allowed || defect === "permit-invalid-retention-end"))) {
+          return false;
+        }
+        const basis = fields.get("retention_basis");
+        const scope = fields.get("retention_scope");
+        const history = defect === "overwrite-legal-retention-history" ? [] : (grant.erasure.retained ?? []);
+        grant.erasure.retained = [...history, { reportedAt, retainedUntil, ...(basis && { basis }), ...(scope && { scope }) }];
+        return true;
+      }
+
+      function disconnect(token: string) {
+        const ids = packages.get(token);
+        if (!ids || (!authorizedDisconnects.has(token) &&
+          !ids.some((id) => {
+            const grant = history.get(id);
+            return grant && readState(grant) === "active";
+          }))) {
+          return { status: 401, body: { error: "invalid_token" } };
+        }
+        authorizedDisconnects.add(token);
+        const rows = [...ids].reverse().map((grantId) => {
+          if (grantId === failedChild) {
+            failedChild = undefined;
+            return { grant_id: grantId, status: "pending" };
+          }
+          const grant = history.get(grantId);
+          if (grant && !(defect === "package-delete-skips-ended-child" && grant.ended !== undefined)) {
+            if (defect === "package-retry-resets-clocks" && grant.erasure) {
+              delete grant.erasure;
+            }
+            erase(grant, "now");
+          }
+          return { grant_id: grantId, status: "recorded" };
+        });
+        return rows.some((row) => row.status === "pending")
+          ? { status: 503, body: { error: "temporarily_unavailable", grants: rows } }
+          : { status: 200, body: {} };
+      }
+
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One fixture endpoint keeps the authentication decision adjacent to the wire response it controls.
+      const server = createServer(async (req, res) => {
+        const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+          res.writeHead(status, {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+            Pragma: "no-cache",
+            ...headers,
+          });
+          res.end(JSON.stringify(body));
+        };
+        if (req.url === "/.well-known/oauth-authorization-server" && req.method === "GET") {
+          answer(200, { pdpp_grant_lifecycle_endpoint: "/lifecycle", pdpp_package_disconnect_endpoint: "/disconnect" });
+          return;
+        }
+        if (!["/lifecycle", "/disconnect"].includes(req.url ?? "") || req.method !== "POST") {
+          answer(404, { error: "not_found" });
+          return;
+        }
+        const chunks: string[] = [];
+        for await (const chunk of req) {
+          chunks.push(String(chunk));
+        }
+        const fields = new URLSearchParams(chunks.join(""));
+        const id = fields.get("grant_id") ?? "";
+        const token = fields.get("token") ?? "";
+        if (req.url === "/disconnect") {
+          if (fields.get("pdpp_disposition") !== "delete") {
+            answer(400, { error: "invalid_request" });
+            return;
+          }
+          const result = disconnect(token);
+          answer(result.status, result.body, result.status === 503 ? { "Retry-After": "3600" } : {});
+          return;
+        }
+        const dataGrant = grantWithToken(token);
+        const recoveryScope = recovered.get(token);
+        const grant = history.get(id);
+        const grantEntry = (value: Record<string, unknown>) => answer(200, { grants: [{ grant_id: id, ...value }] });
+        if (!current()) {
+          answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
+          return;
+        }
+        if (disabled.has(token) || !(dataGrant || recoveryScope)) {
+          answer(401, { error: "invalid_token" });
+          return;
+        }
+        if (dataGrant?.lifecycleAuthentication && fields.get("client_id") !== dataGrant.clientId) {
+          answer(401, { error: "invalid_client" });
+          return;
+        }
+        if (!grant || (dataGrant?.grantId !== id && !packages.get(token)?.includes(id) && !recoveryScope?.includes(id))) {
+          const metadata =
+            defect === "distinguish-foreign-grant" && grant && grant.clientId !== dataGrant?.clientId
+              ? { foreign: true }
+              : {};
+          grantEntry({ error: "invalid_grant", ...metadata });
+          return;
+        }
+        const report = fields.get("report");
+        const disposition = fields.get("pdpp_disposition");
+        if (!(report || disposition) && defect === "rate-limit-too-long") {
+          const previous = queryTimes.get(id);
+          if (previous !== undefined && now < previous + DAY) {
+            answer(429, { error: "throttled" }, { "Retry-After": "86400" });
+            return;
+          }
+          queryTimes.set(id, now);
+        }
+        if ((report || disposition) && !(recoveryScope || active(token))) {
+          grantEntry({ error: "current_authentication_required" });
+          return;
+        }
+        if (disposition === "delete") {
+          erase(grant, "now");
+          const reported = fields.get("reported_at");
+          if (grant.erasure && (reported || defect === "convey-stamps-arrival")) {
+            grant.erasure.receipt = defect === "convey-stamps-arrival" ? now : Date.parse(reported ?? "");
+          }
+        }
+        const { erasure } = grant;
+        if (report === "retained" && !recordLegalEnd(grant, fields)) {
+          answer(400, { error: "invalid_request" });
+          return;
+        }
+        if (report === "received" && erasure) {
+          erasure.receipt ??= Date.parse(fields.get("reported_at") ?? "");
+        }
+        if (report === "completed" && erasure) {
+          erasure.completed = true;
+        }
+        const read = readState(grant);
+        const effective = erasure && erasure.effective <= now;
+        if (effective) {
+          erasure.sent = true;
+        }
+        grantEntry({
+          assessed_at: iso(now),
+          read_state: read,
+          ...((read === "expired" || read === "revoked") && { ended_at: iso(grant.ended ?? grant.expiresAt) }),
+          held_data: effective || (defect === "expiry-erases" && read === "expired") ? "erase" : "permitted",
+          ...(effective && {
+            erasure: {
+              instruction_id: `erasure-${id}`,
+              accepted_at: iso(erasure.accepted),
+              effective_at: iso(erasure.effective),
+              stop_use_by: iso(erasure.effective + 2 * DAY),
+            },
+          }),
+        });
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Fixture did not open a TCP listener");
+      }
+      const operations: LifecycleFixture = {
+        metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
+        narrowingFixture: { wider: ["id", "public_note", "private_note"], narrower: ["id", "public_note"] },
+        ordinaryDetail: {
+          type: "https://pdpp.dev/data-access",
+          purpose_code: "https://pdpp.dev/purpose/analytics",
+          streams: [{ name: "events", fields: ["id"] }],
+        },
+        async authorizeDetails(details) {
+          const [detail] = details;
+          return detail?.processing_permissions && defect !== "unknown-release-fallback"
+            ? { status: 400, body: { error: "invalid_authorization_details" } }
+            : { status: 200, body: { access_token: "synthetic-ordinary" } };
+        },
+        async advanceTo(time) {
+          now = time;
+        },
+        async issue(options) {
+          nextId += 1;
+          const n = nextId;
+          const grant: Grant = {
+            grantId: `grant-${n}`,
+            clientId: options.client ?? "fixture-client",
+            ...(options.clientAuthentication === "confidential" && {
+              lifecycleAuthentication: () => Promise.resolve({ fields: { client_id: options.client ?? "fixture-client" } }),
+            }),
+            accessToken: `access-${n}`,
+            accessMode: options.accessMode ?? "continuous",
+            tokenExpiresAt: options.tokenExpiresAt ?? started + 40 * DAY,
+            expiresAt: options.expiresAt ?? started + 30 * DAY,
+            ...(options.fields && { fields: options.fields }),
+            ...(options.refresh ? { refreshToken: `refresh-${n}` } : {}),
+          };
+          if (grant.refreshToken) {
+            grant.currentRefresh = grant.refreshToken;
+            refreshOwners.set(grant.refreshToken, grant.grantId);
+          }
+          history.set(grant.grantId, grant);
+          return { ...grant };
+        },
+        async issuePackage() {
+          const issued = await operations.issue({});
+          const sibling = await operations.issue({});
+          if (!(issued && sibling)) { return null; }
+          const accessToken = `package-${issued.grantId}`;
+          const first = { ...issued, accessToken, accessMode: "continuous" as const };
+          const second = { ...sibling, accessToken, accessMode: "continuous" as const };
+          history.set(first.grantId, first);
+          history.set(second.grantId, second);
+          packages.set(accessToken, [first.grantId, second.grantId]);
+          return { children: [first, second], accessToken };
+        },
+        async failNextChildWrite(grantId) {
+          failedChild = grantId;
+        },
+        async ownerReview(action, ids) {
+          return {
+            // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One projected row joins the recorded instruction stage and its receipt display.
+            grants: ids.flatMap<LifecycleOwnerView["grants"][number]>((grantId) => {
+              if (authoritativeHistory && pending.has(grantId)) {
+                return [{ grantId, stage: "pending" as const, choices: [] }];
+              }
+              const grant = history.get(grantId);
+              if (!grant) {
+                return [];
+              }
+              const { erasure } = grant;
+              const receipt =
+                erasure?.receipt === undefined
+                  ? {}
+                  : {
+                      receipt: erasure.receipt,
+                      deletionDate: erasure.receipt + 30 * DAY,
+                    };
+              const incorrectlyShowsDate = defect === "date-before-receipt" && erasure && erasure.receipt === undefined;
+              const stage = erasure?.sent ? { stage: "sent" as const } : {};
+              const retained = erasure?.retained?.at(-1);
+              const decommission = action === "decommission";
+              const decommissionStage = erasure ? ("recorded" as const) : ("offered" as const);
+              return [
+                {
+                  grantId,
+                  choices: ["keep", "delete"],
+                  ...(defect === "preselect-disposition" ? { selected: "keep" } : {}),
+                  ...(erasure?.completed ? { stage: "completed" as const } : stage),
+                  ...(retained && !erasure?.completed && { stage: "retained" as const,
+                    retainedUntil: retained.retainedUntil, retainedHistory: erasure?.retained }),
+                  ...receipt,
+                  ...(incorrectlyShowsDate ? { deletionDate: erasure.accepted + 30 * DAY } : {}),
+                  ...(grant.securityReason && defect !== "security-revocation-hides-reason"
+                    ? { reason: grant.securityReason }
+                    : {}),
+                  ...(decommission ? { stage: decommissionStage } : {}),
+                  ...(decommission && erasure && defect !== "decommission-no-warning"
+                    ? {
+                        deliveryWarning:
+                          "The undelivered instruction cannot reach the client when this server stops answering.",
+                      }
+                    : {}),
+                },
+              ];
+            }),
+          };
+        },
+        async ownerEnd(ids, disposition) {
+          if (ids.some((id) => !disposition[id])) {
+            return { acknowledged: false, status: 400 };
+          }
+          for (const id of ids) {
+            if (authoritativeHistory && disposition[id] === "delete") {
+              pending.add(id);
+              continue;
+            }
+            const grant = history.get(id);
+            if (grant) {
+              grant.ended ??= now;
+              if (disposition[id] === "delete" && defect !== "one-disposition-overrides-other" || defect === "withdrawal-erases") {
+                erase(grant, "now");
+              }
+              if (defect === "withdraw-child-revokes-sibling") {
+                for (const sibling of packages.get(grant.accessToken) ?? []) {
+                  const row = history.get(sibling);
+                  if (row) { row.ended = now; }
+                }
+              }
+            }
+          }
+          sequence += 1;
+          acknowledged = sequence;
+          return { acknowledged: true, status: 200 };
+        },
+        async ownerErase(id, timing) {
+          const grant = history.get(id);
+          if (grant) {
+            erase(grant, timing);
+          }
+          return { acknowledged: grant !== undefined };
+        },
+        async ownerNarrow(id, fields, disposition) {
+          const old = history.get(id);
+          if (!old) { return null; }
+          if (defect === "narrow-in-place") {
+            const updated = { ...old, fields };
+            history.set(id, updated);
+            return updated;
+          }
+          await operations.ownerEnd([id], { [id]: disposition });
+          return operations.issue({ client: old.clientId, fields });
+        },
+        async read(token) {
+          return active(token) ? 200 : 403;
+        },
+        async readPackageChild(accessToken, grantId) {
+          const grant = history.get(grantId);
+          return grant && packages.get(accessToken)?.includes(grantId) && current() && readState(grant) === "active"
+            ? 200 : 403;
+        },
+        async readAsRecipient(accessToken, clientId) {
+          const grant = grantWithToken(accessToken);
+          if (!grant || !active(accessToken)) {
+            return { status: 403 };
+          }
+          const claimed = defect === "transfer-token-binds-to-claimed-recipient"
+            ? [...history.values()].find((row) => row.clientId === clientId)
+            : undefined;
+          const enforced = claimed ?? grant;
+          return { status: 200, clientId: enforced.clientId, grantId: enforced.grantId, recordIds: ["fixture-record"] };
+        },
+        async introspect(token) {
+          return { active: active(token) };
+        },
+        async disableToken(token) {
+          disabled.add(token);
+        },
+        async securityRevoke(id, reason) {
+          const grant = history.get(id);
+          if (grant) {
+            grant.ended = now;
+            grant.securityReason = reason;
+          }
+        },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the supported RFC 7009 mutations at the fixture's credential boundary.
+        async revokeToken(token, hint, options) {
+          const grant = grantWithToken(token);
+          if (grant) {
+            const retained = retainedRevocations.get(token);
+            const matched = retained && restarted && retained.disposition === options?.disposition &&
+              retained.reportedAt === options.reportedAt && retained.clientAuthentication === options.clientAuthentication;
+            const confidential = options?.clientAuthentication === "confidential" && grant.lifecycleAuthentication &&
+              defect !== "confidential-superseded-ignores-delete";
+            const publicCurrent = hint === "refresh_token" && !grant.familyRevoked &&
+              (token === grant.currentRefresh || defect === "superseded-public-registers-delete");
+            const validDisposition = options?.disposition === "delete" &&
+              (matched || confidential || publicCurrent) && defect !== "ignore-authenticated-family-delete";
+            if (pauseRevocation && options && validDisposition) {
+              pauseRevocation = false;
+              retainedRevocations.set(token, options);
+              grant.familyRevoked = true;
+              return null;
+            }
+            grant.accessDisabled = true;
+            const revokesFamily = hint === "refresh_token" || defect === "family-access-ends-grant";
+            if (revokesFamily || (!grant.refreshToken && defect !== "standalone-access-keeps-grant")) {
+              grant.ended ??= now;
+            }
+            if (defect === "token-revocation-erases" || validDisposition) {
+              erase(grant, "now");
+              const reported = options?.reportedAt;
+              if (grant.erasure && (reported !== undefined || defect === "stamp-unreported-family-receipt")) {
+                grant.erasure.receipt = reported ?? now;
+              }
+            }
+            retainedRevocations.delete(token);
+          }
+          return 200;
+        },
+        async crashAfterRetainingRevocation() {
+          pauseRevocation = true;
+        },
+        async restartAfterRevocationCrash() {
+          restarted = true;
+          if (defect === "discard-retained-request-on-restart") {
+            retainedRevocations.clear();
+          }
+        },
+        async recover(_client, ids, options) {
+          if (options?.mixed) {
+            return { status: 400, body: { error: "invalid_authorization_details" } };
+          }
+          nextId += 1;
+          const token = `recovery-${nextId}`;
+          recovered.set(token, ids);
+          return {
+            status: 200,
+            body: {
+              access_token: token,
+              authorization_details: [{ type: "https://pdpp.dev/grant-lifecycle", grant_ids: ids }],
+              ...(defect === "recovery-refresh" ? { refresh_token: "not-a-recovery-permission" } : {}),
+            },
+          };
+        },
+        async exchangeRefresh(token) {
+          const grant = history.get(refreshOwners.get(token) ?? "");
+          if (!(current() && grant && readState(grant) === "active") || grant.familyRevoked) {
+            return { status: 400 };
+          }
+          if (grant.currentRefresh !== token) {
+            grant.familyRevoked = true;
+            if (defect === "replay-ends-grant") {
+              grant.ended = now;
+            }
+            return { status: 400 };
+          }
+          nextId += 1;
+          const accessToken = `access-${nextId}`;
+          const refreshToken = `refresh-${nextId}`;
+          grant.currentRefresh = refreshToken;
+          grant.familyAccess = [...(grant.familyAccess ?? []), accessToken];
+          refreshOwners.set(refreshToken, grant.grantId);
+          return { status: 200, accessToken, refreshToken };
+        },
+        async captureMain() {
+          snapshot = structuredClone(history);
+          snapshotSequence = sequence;
+          snapshotRedemptions = structuredClone(redeemed);
+          return "fixture-snapshot";
+        },
+        async restoreMain() {
+          history = snapshot;
+          sequence = snapshotSequence;
+          redeemed = snapshotRedemptions;
+        },
+        async loseHistory() {
+          authoritativeHistory = history;
+          history = new Map();
+        },
+        async restoreAuthoritativeHistory() {
+          if (!authoritativeHistory) {
+            return;
+          }
+          history = authoritativeHistory;
+          authoritativeHistory = undefined;
+          if (defect !== "forget-pending-delete") {
+            for (const id of pending) {
+              const grant = history.get(id);
+              if (grant) {
+                erase(grant, "now");
+              }
+            }
+          }
+          pending.clear();
+        },
+        async stageIssuance(_path, grant) {
+          return async () => {
+            const staged = history.get(grant.grantId);
+            return current() && staged && readState(staged) === "active"
+              ? { status: 200, body: { access_token: staged.accessToken } }
+              : { status: 400, body: { error: "invalid_grant" } };
+          };
+        },
+        async stageSingleUseCode() {
+          nextId += 1;
+          const code = `code-${nextId}`;
+          return async () => {
+            if (!current() || redeemed.has(code)) {
+              return { status: 400, body: { error: "invalid_grant" } };
+            }
+            redeemed.add(code);
+            sequence += 1;
+            acknowledged = sequence;
+            const created = await operations.issue({ accessMode: "single_use" });
+            return { status: 200, body: { access_token: created?.accessToken } };
+          };
+        },
+        async close() {
+          await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+        },
+      };
+      return operations;
+    },
+  };
+}

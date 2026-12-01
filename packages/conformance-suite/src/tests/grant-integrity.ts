@@ -5,7 +5,7 @@
 // credentials that grant issues.
 //
 // The unifying idea: a grant is a frozen artifact, not a live query. Everything
-// convenient about a selection request — an omitted field list, a wildcard, an
+// convenient about a selection request — a wildcard field list, a wildcard stream, an
 // implied instance — has to be resolved before issuance, because after issuance
 // there is no one left to ask. A grant that still contains "whatever the
 // declaration says" silently widens when the declaration changes, and the owner
@@ -30,7 +30,7 @@ function resolvedGrantEvidence(
   streams: readonly { readonly name: string; readonly fields: readonly string[] }[]
 ): Evidence {
   return {
-    request: { method: "POST", url: "stageApproval: stream requested with no field list", headers: {} },
+    request: { method: "POST", url: "stageApproval: stream requested with wildcard fields", headers: {} },
     response: { status: 200, headers: {}, body: JSON.stringify({ streams }) },
   };
 }
@@ -82,17 +82,12 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   // Section 9 AS item 4: expand request-time conveniences into explicit stream
   // names, fields, instance handles and frozen time constraints BEFORE issuing.
   //
-  // The case sends a stream with no `fields` at all — the most common
-  // convenience — and requires the reviewed grant to name them explicitly. A
-  // server that stores the omission instead has written "all current fields" into
-  // a durable grant: add a field to the declaration next week and the grant
-  // silently covers it, having never been reviewed by the owner. Core Section 7
-  // is explicit that these conveniences "are not continuing authority in the
-  // grant".
+  // The explicit wildcard requests all permitted fields. Review must resolve it
+  // into concrete names to prevent future schema additions from widening the grant.
   {
-    caseId: "AS-4/omitted-fields-expanded-before-issuance",
+    caseId: "AS-4/wildcard-fields-expanded-before-issuance",
     requirementId: "AS-4",
-    assertion: "A stream requested with no field list is expanded to an explicit resolved field list before issuance.",
+    assertion: 'A stream requested with fields ["*"] is expanded to concrete declared fields before issuance.',
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -101,11 +96,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!adapter.stageApproval) {
         return skip("The adapter has no stageApproval hook, so the resolved grant cannot be read before approval.");
       }
-      // An empty `fields` array is this suite's representation of "the client
-      // named no fields"; the adapter omits the key entirely on the wire.
-      const staged = await adapter.stageApproval({ streams: [{ name: seeded.name, fields: [] }] });
+      const staged = await adapter.stageApproval({ streams: [{ name: seeded.name, fields: ["*"] }] });
       if (!staged) {
-        return skip("The target refused to stage a selection request naming no fields.");
+        return skip("The target refused to stage a selection request requesting wildcard fields.");
       }
 
       const reviewed = await adapter.reviewedStreams?.(staged.handle);
@@ -122,7 +115,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       if (stream.fields.length === 0) {
         return fail(
-          "A stream requested with no field list was carried into the grant still with no field list. Section 9 AS item 4 requires expansion before issuance: an unresolved field list is not a frozen authorization but a live reference to the current declaration, so the grant widens whenever the declaration does — over data the owner never reviewed.",
+          "A stream requested with wildcard fields was carried into the grant still with no field list. Section 9 AS item 4 requires expansion before issuance: an unresolved field list is not a frozen authorization but a live reference to the current declaration, so the grant widens whenever the declaration does — over data the owner never reviewed.",
           [resolvedGrantEvidence(reviewed)]
         );
       }
@@ -141,7 +134,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   },
 
   // ----------------------------------------------------------------- AS-4 ---
-  // The other half of item 4: a wildcard STREAM name, not an omitted field list.
+  // This case expands the wildcard stream name.
   //
   // Oracle is `reviewedStreams`, which reads the target's own resolved review
   // body (`review.data.streams`). That matters: `IssuedGrant.streams` is built
@@ -150,17 +143,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   // bookkeeping rather than target behaviour. The review body is the target's
   // output, so a literal `"*"` appearing there is the target's doing.
   //
-  // Requirement: either the target refuses the wildcard request outright (also
-  // conformant — Section 7 permits a wildcard as a request-time convenience but
-  // does not require supporting it), or it resolves it into concrete declared
-  // stream names. Carrying `"*"` through to the reviewed grant is the defect:
-  // the owner then reviews, and the RS later enforces, a name that means "the
-  // current declaration" rather than a frozen set.
+  // A staged wildcard must resolve into concrete declared streams.
+  // An arrangement that cannot reach review leaves the expansion unobserved.
   {
     caseId: "AS-4/wildcard-stream-name-expanded-before-issuance",
     requirementId: "AS-4",
     assertion:
-      'A selection request naming the wildcard stream "*" is resolved into concrete declared stream names before the grant is reviewed, or refused outright.',
+      'A selection request naming the wildcard stream "*" is resolved into concrete declared stream names before the grant is reviewed.',
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -169,11 +158,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!adapter.stageApproval) {
         return skip("The adapter has no stageApproval hook, so the resolved grant cannot be read before approval.");
       }
-      const staged = await adapter.stageApproval({ streams: [{ name: "*", fields: [] }] });
+      const staged = await adapter.stageApproval({ streams: [{ name: "*", fields: ["*"] }] });
       if (!staged) {
-        return skip(
-          'The target refused to stage a selection request naming the wildcard stream "*". Section 7 makes wildcards an optional request-time convenience, so refusing one is conformant and leaves nothing to expand.'
-        );
+        return skip("The target did not stage the wildcard-stream request, so review expansion was unobserved.");
       }
 
       const reviewed = await adapter.reviewedStreams?.(staged.handle);
@@ -182,10 +169,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           "The adapter cannot read the reviewed grant for a staged request, so wildcard expansion is not observable."
         );
       }
-      const literal = reviewed.filter((s) => s.name.includes("*"));
+      const literal = reviewed.filter((entry) => !streams.some((stream) => stream.name === entry.name));
       if (literal.length > 0) {
         return fail(
-          `The reviewed grant still names ${literal.map((s) => `"${s.name}"`).join(", ")}. Section 9 AS item 4 requires wildcards to be expanded into explicit stream names before issuance, and Section 7's StreamGrant table requires \`name\` to be concrete: a wildcard reaching the grant is a live reference to the current declaration, so the grant widens whenever the declaration does.`,
+          `The reviewed grant still names ${literal.map((s) => `"${s.name}"`).join(", ")}. Section 9 AS item 4 requires wildcards to expand to names in the retained declaration before issuance.`,
           [resolvedGrantEvidence(reviewed)]
         );
       }

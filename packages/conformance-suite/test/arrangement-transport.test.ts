@@ -23,7 +23,7 @@ import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
 const PATTERN_STAGED_APPROVE_FAILED_WHILE_AR = /staged\.approve failed while arranging/u;
 const PATTERN_GENUINE_CONTROL_ARRANGING = /genuine-revision approval \(positive control\) failed while arranging/u;
-const PATTERN_EXPLICIT_CONTROL_ARRANGING = /explicit-consent approval \(positive control\) failed while arranging/u;
+const PATTERN_SELECTION_CONTROL_ARRANGING = /ordinary selection \(positive control\) failed while arranging/u;
 
 const ARRANGE_SKIP = /ownerToken failed while arranging.*fetch failed/u;
 const ORACLE_FAIL = /Case threw: fetch failed/u;
@@ -77,17 +77,13 @@ const caseCalling = (hook: "ownerToken" | "submitSelection"): ConformanceCase =>
  * An authorization server with one staged approval whose `approve` the test
  * supplies, so each test decides which call throws and which is refused.
  */
-const approvalAdapter = (
-  approve: (revision?: string, explicitConsent?: boolean) => Promise<null>,
-  lastApproveError?: () => { status: number; errorCode: string }
-) =>
+const approvalAdapter = (approve: (revision?: string) => Promise<null>) =>
   ({
     targetId: "fake",
     targetVersion: "0",
     baseUrl: UNREACHABLE,
     roles: ["authorization-server"],
-    stageApproval: () =>
-      Promise.resolve({ handle: "staged", reviewRevision: "issued-revision", approve, lastApproveError }),
+    stageApproval: () => Promise.resolve({ handle: "staged", reviewRevision: "issued-revision", approve }),
   }) as unknown as TargetAdapter;
 
 describe("transport errors while arranging a case", () => {
@@ -163,7 +159,12 @@ describe("transport errors while arranging a case", () => {
   it("an oracle call (submitSelection) in a real case still fails on a transport error", async () => {
     const selection = SELECTION_VALIDATION_CASES.find((c) => c.caseId === "AS-2/undeclared-stream-refused");
     assert.ok(selection);
-    const result = await runCase(selection, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
+    const result = await runCase(
+      selection,
+      makeContext({ ...throwingAdapter, selectionCapabilitiesArePublic: true }, [
+        { name: "s", fields: ["id"] },
+      ] as never)
+    );
     assert.equal(result.outcome, "fail");
   });
 
@@ -181,18 +182,12 @@ describe("transport errors while arranging a case", () => {
     assert.match(result.detail ?? "", PATTERN_GENUINE_CONTROL_ARRANGING);
   });
 
-  it("a transport error from the AS-14 explicit-consent control reads skip, not fail", async () => {
-    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/explicit-consent-required-for-ai-training");
+  it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
+    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
-    // The ordinary approval is refused with a structured consent denial, so the
-    // throwing call is the explicit-consent control.
-    const adapter = approvalAdapter(
-      (_revision, explicitConsent) => (explicitConsent ? Promise.reject(transportError()) : Promise.resolve(null)),
-      () => ({ status: 400, errorCode: "ai_training_consent_required" })
-    );
-    const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
-    assert.match(result.detail ?? "", PATTERN_EXPLICIT_CONTROL_ARRANGING);
+    const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
+    assert.equal(result.outcome, "skip");
+    assert.match(result.detail ?? "", PATTERN_SELECTION_CONTROL_ARRANGING);
   });
 
   // The negative oracle calls are the judgement itself: a transport error there
@@ -205,10 +200,14 @@ describe("transport errors while arranging a case", () => {
     assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
   });
 
-  it("a transport error from the AS-14 ordinary approval stays fail", async () => {
-    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/explicit-consent-required-for-ai-training");
+  it("a transport error from the AS-14 permission probe stays fail", async () => {
+    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
-    const adapter = approvalAdapter(() => Promise.reject(transportError()));
+    const adapter: TargetAdapter = {
+      ...throwingAdapter,
+      submitSelection: (detail) =>
+        detail.processingPermissions ? Promise.reject(transportError()) : Promise.resolve({ status: 201 }),
+    };
     const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
   });

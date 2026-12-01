@@ -50,6 +50,12 @@ const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
 
+class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
+  override issueMultiInstanceGrant() {
+    return super.issueMultiInstanceGrant(false);
+  }
+}
+
 const CASES: readonly ConformanceCase[] = [
   ...RESOURCE_SERVER_CASES,
   ...AUTHORIZATION_SERVER_CASES,
@@ -69,6 +75,23 @@ function caseById(caseId: string): ConformanceCase {
   assert.ok(found, `No case with id ${caseId}`);
   return found;
 }
+
+it("RS-1 fan-in uses default descending key order when the temporal sort field is not granted", async () => {
+  for (const [defects, expected] of [
+    [new Set<Defect>(), "pass"],
+    [new Set<Defect>(["sort-by-ungranted-cursor-field"]), "fail"],
+  ] as const) {
+    const adapter = new MultiInstanceWithoutSortField(undefined, defects);
+    // biome-ignore lint/performance/noAwaitInLoops: fixtures start and close independently in both legs.
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(caseById("RS-1/list-sort-order-across-instances"), makeContext(adapter, streams));
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    } finally {
+      await adapter.teardown();
+    }
+  }
+});
 
 async function runAgainst(caseId: string, defects: readonly Defect[]): Promise<{ outcome: string; detail?: string }> {
   const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
@@ -372,123 +395,14 @@ describe("AS-10 cannot be satisfied by an unrelated new grant", () => {
   });
 });
 
-/**
- * Gives the reference adapter a `stageApproval`, built on its own `issueGrant`,
- * so AS-14 can drive it: the reference adapter has no separable review step of
- * its own (`issueGrant` resolves consent out of band in one call), but the
- * consent gate this proves lives in the reference SERVER, not in this shim —
- * the shim only exposes the same decision through the two-step shape AS-14
- * needs to submit `explicitAiTrainingConsent` independently of approval.
- */
-class AiTrainingStageableAdapter implements Omit<TargetAdapter, "stageApproval"> {
-  readonly capabilities: TargetAdapter["capabilities"];
-  private readonly inner: TargetAdapter;
-
-  constructor(inner: TargetAdapter) {
-    this.inner = inner;
-    this.capabilities = inner.capabilities;
-  }
-
-  get baseUrl(): string {
-    return this.inner.baseUrl;
-  }
-  get targetId(): string {
-    return this.inner.targetId;
-  }
-  get targetVersion(): string {
-    return this.inner.targetVersion;
-  }
-  get roles(): TargetAdapter["roles"] {
-    return this.inner.roles;
-  }
-  setup(): ReturnType<TargetAdapter["setup"]> {
-    return this.inner.setup();
-  }
-  teardown(): Promise<void> {
-    return this.inner.teardown();
-  }
-  ownerToken(): ReturnType<TargetAdapter["ownerToken"]> {
-    return this.inner.ownerToken();
-  }
-  issueGrant: TargetAdapter["issueGrant"] = (request) => this.inner.issueGrant(request);
-  revokeGrant(grantId: string): Promise<void> {
-    return this.inner.revokeGrant(grantId);
-  }
-
-  stageApproval = (wanted: GrantRequest): Promise<StagedApproval | null> => {
-    let lastError: { status: number; errorCode?: string } | null = null;
-    const approve = async (_revision?: string, explicitAiTrainingConsent?: boolean): Promise<IssuedGrant | null> => {
-      const issued = await this.inner.issueGrant({
-        ...wanted,
-        ...(explicitAiTrainingConsent === undefined ? {} : { explicitAiTrainingConsent }),
-      });
-      lastError = issued ? null : { status: 400, errorCode: "ai_training_consent_required" };
-      return issued;
-    };
-    return Promise.resolve({ handle: "ai-training-stage", approve, lastApproveError: () => lastError });
-  };
-}
-
-describe("AS-14 cannot be satisfied by silently issuing the ai_training grant", () => {
-  it("passes against a clean reference target that gates ai_training on explicit consent", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set());
-    const adapter = new AiTrainingStageableAdapter(inner);
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-14/explicit-consent-required-for-ai-training"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "pass", `expected pass, got ${result.outcome}: ${result.detail ?? ""}`);
-    } finally {
-      await adapter.teardown();
-    }
-  });
-
-  it("fails against a target that silently issues the ai_training grant without explicit consent", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set(["bypass-ai-training-consent"]));
-    const adapter = new AiTrainingStageableAdapter(inner);
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-14/explicit-consent-required-for-ai-training"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
-      assert.ok(result.detail && result.detail.length > 0, "failure must carry a detail");
-    } finally {
-      await adapter.teardown();
-    }
-  });
-});
-
-it("AS-14 does not pass without structured denial evidence", async () => {
-  const adapter = new AiTrainingStageableAdapter(new ReferenceTargetAdapter());
-  const original = adapter.stageApproval.bind(adapter);
-  adapter.stageApproval = async (request) => {
-    const staged = await original(request);
-    return staged ? { ...staged, lastApproveError: () => null } : null;
-  };
+it("AS-14 skips when the selection response is unobserved", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  const submit = adapter.submitSelection.bind(adapter);
+  adapter.submitSelection = async (detail) => (detail.processingPermissions ? (null as never) : submit(detail));
   const { streams } = await adapter.setup();
   try {
     const result = await runCase(
-      caseById("AS-14/explicit-consent-required-for-ai-training"),
-      makeContext(adapter, streams)
-    );
-    assert.equal(result.outcome, "skip");
-  } finally {
-    await adapter.teardown();
-  }
-});
-
-it("AS-14 does not require a policy to allow AI-training grants", async () => {
-  const inner = new ReferenceTargetAdapter();
-  inner.issueGrant = () => Promise.resolve(null);
-  const adapter = new AiTrainingStageableAdapter(inner);
-  const { streams } = await adapter.setup();
-  try {
-    const result = await runCase(
-      caseById("AS-14/explicit-consent-required-for-ai-training"),
+      caseById("AS-14/reserved-ai-training-permission-refused"),
       makeContext(adapter, streams)
     );
     assert.equal(result.outcome, "skip");
@@ -679,6 +593,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
   const UPLOAD_BYTES = Buffer.from("pdpp-conformance-blob-fixture-payload");
   const WRONG_BYTES = Buffer.from("this is not the blob you are looking for");
   const BLOB_ID = "blob_test_fixture";
+  const BLOB_INSTANCE_ID = "inst_blob_fixture";
   const MIME_TYPE = "application/octet-stream";
 
   const OUT_OF_GRANT_BLOB_ID = "blob_test_fixture_out_of_grant";
@@ -725,7 +640,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           })
           .end(UPLOAD_BYTES);
 
-      if (mode.startsWith("records-") && (req.url ?? "").startsWith("/v1/streams/")) {
+      if ((req.url ?? "").startsWith("/v1/streams/")) {
         // Clause 4.8-1 binds the `blob_ref` a served record carries.
         const ref = (mime?: unknown) => ({
           blob_ref: {
@@ -748,7 +663,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           JSON.stringify({
             object: "list",
             has_more: false,
-            data: rows.map((row, i) => ({ key: `r${i}`, data: { id: `r${i}`, ...row } })),
+            data: rows.map((row, i) => ({ id: `r${i}`, instance_id: BLOB_INSTANCE_ID, data: { id: `r${i}`, ...row } })),
           })
         );
         return;
@@ -759,7 +674,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         return;
       }
 
-      if (req.url === `/v1/blobs/${OUT_OF_GRANT_BLOB_ID}`) {
+      if (req.url === `/v1/blobs/${OUT_OF_GRANT_BLOB_ID}?instance_id=${BLOB_INSTANCE_ID}`) {
         // "enforces" refuses regardless of caller; "leaks" (the defect under
         // test) serves the out-of-grant blob to the SAME valid grant token
         // used for the in-grant fixture — Section 8 bullet 4's boundary is
@@ -769,11 +684,15 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           servePositiveBytes();
           return;
         }
-        res.writeHead(403).end();
+        res.writeHead(404, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            error: { type: "not_found_error", code: "blob_not_found", message: "Unknown blob." },
+          })
+        );
         return;
       }
 
-      if (req.url === `/v1/blobs/${BLOB_ID}`) {
+      if (req.url === `/v1/blobs/${BLOB_ID}?instance_id=${BLOB_INSTANCE_ID}`) {
         if (mode === "redirect-valid") {
           res.writeHead(302, { location: "/signed-url-target", "cache-control": "no-store" }).end();
           return;

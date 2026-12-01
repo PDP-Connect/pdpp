@@ -28,34 +28,20 @@ verifies against the corresponding heading in `spec-core.md`. A row that is not 
 added without inventing an identifier Core does not define — which would make
 the matrix a worse record of what Core says, not a better one.
 
-But Core adopts other standards by normative reference (Section 2, "Related
-standards"): it profiles OAuth 2.0 and uses the RFC 9396 `authorization_details`
-envelope. Those standards carry obligations Core does not restate, and a
-conforming PDPP deployment owes them anyway. RFC 9396 Section 7 is the worked
-example: a token response for a request that carried `authorization_details`
-must itself carry the `authorization_details` as granted. Core describes the
-envelope and the introspection response; it never restates the token-response
-obligation.
-
-Such obligations are tracked **on the case, not in this matrix**. A case
-exercising one cites the referenced standard by name and section in its
-`assertion` and in its source comment, and maps to the Section 9 requirement
-whose subject matter it belongs to. The coverage counts above therefore
-measure Core clauses only, and a suite run may legitimately contain cases this
-matrix does not list. Searching the case list for a standard's name is how to
-find them; `AS-9/token-response-carries-granted-authorization-details` is the
-one that exists today.
+Core also incorporates external standards. A case that exercises a referenced
+standard cites the source of its assertion. The Core inventory measures the
+locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **708**.
+Clauses enumerated: **743**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **667** |
-| With at least one case | **84** |
-| Untestable (review-only, no case) | **188** |
-| Not yet tested (observable, no case) | **395** |
+| Total | **682** |
+| With at least one case | **176** |
+| Untestable (review-only, no case) | **170** |
+| Not yet tested (observable, no case) | **336** |
 
 The last three rows partition the total. 0 of the clauses with a case are
 review-only: a case exercises part of them, and a run still reports them `untestable`.
@@ -66,25 +52,25 @@ whether it passes is a separate question a run answers.
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 667 |
+| MUST | 682 |
 | MAY | 20 |
-| SHOULD | 21 |
+| SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 190 |
-| authorization-server | 418 |
-| client | 102 |
-| source-declaration | 23 |
+| resource-server | 202 |
+| authorization-server | 421 |
+| client | 119 |
+| source-declaration | 26 |
 
 A clause binding two roles is counted under each, so the role column sums
 above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 412 |
-| review-only | 202 |
-| client-capture | 65 |
+| black-box-http | 427 |
+| review-only | 204 |
+| client-capture | 83 |
 | declaration-static | 29 |
 
 ## Clauses by Section 9 item
@@ -107,18 +93,19 @@ Validates public request structure and owner-independent capabilities, rejecting
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `5.3-7` | 792 | MUST | black-box-http | `AS-2/time-range-without-consent-time-field-refused` | — |
-| `6.11-3` | 1187 | MUST | black-box-http | `AS-2/view-and-fields-mutually-exclusive` | The case refuses-then-classifies: it requires 400 `invalid_request`, but the locked text maps a request with both to RFC 9396 `invalid_authorization_details`. The refusal half agrees with the clause; the classification half contradicts it, so a conforming AS fails the case. |
-| `6.11-14` | 1200 | MUST | black-box-http | `AS-2/time-range-without-consent-time-field-refused` | — |
+| `5.3-7` | 792 | MUST | black-box-http | `AS-2/time-range-without-consent-time-field-refused` | Checks public temporal capability only. Private declaration eligibility is deferred until authenticated review. |
+| `6.11-3` | 1187 | MUST | black-box-http | `AS-2/view-and-fields-mutually-exclusive` | Confirms rejection and binding error with a declared view. The capture requires an independently available view fixture and does not exercise an AS that supports no views. |
+| `6.11-14` | 1200 | MUST | black-box-http | `AS-2/time-range-without-consent-time-field-refused` | Checks public temporal capability only. An otherwise valid request against a privately accepted declaration must defer to owner review and may not be rejected publicly for this reason. |
 | `6.11-19` | 1206 | MUST | black-box-http | `AS-2/wildcard-beside-named-stream-refused`<br>`AS-2/duplicate-stream-name-refused` | — |
+| `6.11-20` | 1210 | MUST | black-box-http | — | The legacy field expansion test now sends the explicit wildcard marker. Refusal of omitted fields and view, including omission in a declaration preset, remains unobserved. |
 | `6.12-1` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-2` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-3` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-3` | 1218 | MUST | black-box-http | `AS-2/undeclared-stream-refused`<br>`AS-2/undeclared-field-refused`<br>`AS-2/unrecognized-preset-refused`<br>`AS-2/nonexistent-field-refused` | Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. Private eligibility and other public invalidities are unobserved. |
 | `6.12-4` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-5` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-6` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-7` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-8` | 1222 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-8` | 1222 | MUST | black-box-http | — | The locked boundary distinguishes owner-dependent eligibility from public invalidity. The unmapped undeclared-stream, undeclared-field, nonexistent-field and unrecognized-preset cases assume public capabilities. Running them requires an independently established public fixture, and they do not test authenticated review or equivalent client-visible denial. |
 | `6.12-9` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-10` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-11` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -126,11 +113,11 @@ Validates public request structure and owner-independent capabilities, rejecting
 | `6.12-13` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-14` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-15` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-16` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-17` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-16` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
+| `6.12-17` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-18` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-19` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-20` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-19` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks a successful captured result against a known approved scope and unapproved synthetic canaries. Other client surfaces are unobserved. |
+| `6.12-20` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks source, stream, and instance scope in one successful OAuth result. The complete grant field set and other bindings are unobserved. |
 | `6.12-21` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-22` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-23` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -141,7 +128,7 @@ Validates public request structure and owner-independent capabilities, rejecting
 | `6.12-28` | 1234 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-29` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-30` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-31` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-31` | 1236 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-32` | 1238 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `6.12-33` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-34` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -155,7 +142,9 @@ For Core `data-access` details, issues grants that conform to the grant schema d
 | --- | --- | --- | --- | --- | --- |
 | `6.3-3` | 1057 | SHOULD | review-only | — | — |
 | `7.1-1` | 1371 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. |
+| `7.2-2` | 1405 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | — |
 | `7.2-16` | 1411 | MUST | black-box-http | `AS-3/client-claims-stay-outside-the-resolved-grant` | — |
+| `8.3-9` | 2008 | MUST | black-box-http | `AS-3/resolved-grant-matches-observable-schema-fields` | — |
 | `10.3-1` | 2749 | MUST | review-only | — | "Tamper-sensitive" names a design posture, not a wire behaviour; the spec defers grant signing and a formal token format to a future version, so there is no observable artifact to check. |
 
 ### AS-4 (authorization-server, MUST)
@@ -165,7 +154,7 @@ Expands wildcards and selection presets into explicit stream names, fields, per-
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `6.11-19` | 1206 | MUST | black-box-http | `AS-2/wildcard-beside-named-stream-refused`<br>`AS-2/duplicate-stream-name-refused` | — |
-| `7.2-6` | 1411 | MUST | black-box-http | `AS-4/omitted-fields-expanded-before-issuance` | — |
+| `7.2-6` | 1411 | MUST | black-box-http | — | The wildcard field and stream cases inspect review output but do not establish instance resolution before final review. |
 
 ### AS-5 (authorization-server, MUST)
 
@@ -173,7 +162,9 @@ Produces a binding-neutral Source validation failure when a Core `data-access` d
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.11-3` | 1187 | MUST | black-box-http | `AS-2/view-and-fields-mutually-exclusive` | The case refuses-then-classifies: it requires 400 `invalid_request`, but the locked text maps a request with both to RFC 9396 `invalid_authorization_details`. The refusal half agrees with the clause; the classification half contradicts it, so a conforming AS fails the case. |
+| `6.11-3` | 1187 | MUST | black-box-http | `AS-2/view-and-fields-mutually-exclusive` | Confirms rejection and binding error with a declared view. The capture requires an independently available view fixture and does not exercise an AS that supports no views. |
+| `6.11-20` | 1210 | MUST | black-box-http | — | The legacy field expansion test now sends the explicit wildcard marker. Refusal of omitted fields and view, including omission in a declaration preset, remains unobserved. |
+| `6.11-22` | 1208 | MUST | black-box-http | `AS-5/both-streams-and-preset-refused`<br>`AS-5/neither-streams-nor-preset-refused` | — |
 
 ### AS-6 (authorization-server, MUST)
 
@@ -181,8 +172,8 @@ MUST NOT reject a complete detail solely because its `purpose_code` is not in Ap
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.6-2` | 1090 | MUST | black-box-http | — | AS-6/unregistered-purpose-not-rejected submits a detail with no `purpose_description`. The locked text requires the AS to reject such a detail for a code outside Appendix A, so the case does not probe the MUST NOT, which concerns a complete detail. No case submits a complete detail with an unrecognized purpose code. |
-| `A.0-1` | 3223 | MUST | black-box-http | — | AS-6/unregistered-purpose-not-rejected submits a detail with no `purpose_description`. The locked text requires the AS to reject such a detail for a code outside Appendix A, so the case does not probe the MUST NOT, which concerns a complete detail. No case submits a complete detail with an unrecognized purpose code. |
+| `6.6-2` | 1090 | MUST | black-box-http | `AS-6/unregistered-purpose-not-rejected` | Uses a complete detail and compares it with the same request missing purpose_description. Local-policy refusals may leave acceptance unverified. Consent display is unobserved. |
+| `A.0-1` | 3223 | MUST | black-box-http | `AS-6/unregistered-purpose-not-rejected` | Uses a complete detail and compares it with the same request missing purpose_description. Local-policy refusals may leave acceptance unverified. Consent display is unobserved. |
 
 ### AS-7 (authorization-server, MUST)
 
@@ -192,7 +183,6 @@ Renders requester identity metadata, declaration-authored data descriptions, str
 | --- | --- | --- | --- | --- | --- |
 | `5.4-2` | 815 | SHOULD | review-only | — | Consent-surface rendering is not observable over HTTP; a case could only assert on a deployment's HTML, which tests the deployment rather than the protocol. |
 | `5.4-3` | 816 | MAY | review-only | — | — |
-| `5.4-5` | 819 | MUST | client-capture | `AS-7/client-does-not-override-display-descriptions` | — |
 | `5.6-7` | 879 | MUST | review-only | — | A rendering obligation on the consent surface, which black-box HTTP cannot observe; the suite can see what the AS bound, not what it showed. |
 | `5.10-7` | 946 | MUST | review-only | — | The obligation is on rendered output in an unspecified output context; asserting on it means asserting on a deployment's HTML, which is outside what this suite judges. |
 | `6.1-1` | 1017 | MAY | review-only | — | — |
@@ -209,7 +199,7 @@ Renders requester identity metadata, declaration-authored data descriptions, str
 | `6.3-1` | 1051 | MUST | review-only | — | A visual-register obligation on the consent surface. This is the clause AS-7 chiefly summarizes, and it is the clearest example of a MUST that is not black-box observable in principle. |
 | `6.4-1` | 1069 | MUST | review-only | — | The normative core of AS-7, and not observable over HTTP: a case can see what the server bound, not what it rendered. |
 | `6.6-3` | 1091 | MUST | review-only | — | The AS half is a display obligation on the consent surface; the client half is a SHOULD needing client capture. Neither is reachable from this suite's seam. |
-| `7.2-10` | 1411 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | — |
+| `7.2-10` | 1411 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence. |
 
 ### AS-8 (authorization-server, MUST)
 
@@ -228,6 +218,7 @@ For Core `data-access` details, issues access tokens bound to specific grants. A
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `8.3-22` | 1991 | MUST | black-box-http | `AS-9/introspection-carries-pdpp-extensions` | Checks active state, token kind, subject and client IDs, and the bound grant ID. Instance bindings and expiry are unobserved. |
 | `10.2-4` | 2736 | MUST | black-box-http | `AS-20/refresh-reuse-revokes-the-family` | Family linkage is tested through reuse revocation; the `expires_in`/`exp` derivation and omission rules are not, and would need a target that can issue a non-expiring access token. |
 | `10.2-5` | 2738 | MUST | black-box-http | `AS-9/token-response-forbids-caching` | — |
 
@@ -246,7 +237,7 @@ Validates stream/field/view/resource-id shape at grant issuance. Rejects `resour
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `7.1-1` | 1371 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. |
-| `7.2-1` | 1399 | MUST | black-box-http | `AS-2/dotted-nested-field-refused` | The `fields` row of the normative StreamGrant table; carries no RFC 2119 keyword, so its MUST level is Section 9 AS item 11's. The top-level-only constraint is tested; uniqueness, non-emptiness, and inclusion of every `required_fields` entry in the issued allowlist are not. |
+| `7.2-1` | 1399 | MUST | black-box-http | `AS-2/dotted-nested-field-refused`<br>`AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | Validates the issued allowlist shape, uniqueness, required-field containment and one nested selector. Whether every authorized field is a declared top-level name is unobserved. |
 
 ### AS-12 (authorization-server, MUST)
 
@@ -270,8 +261,10 @@ Rejects a detail whose `processing_permissions` is malformed or contains a dupli
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.8-1` | 1126 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.8-1` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused` | Exercises the reserved unsupported permission. Malformed, duplicate and other unknown or unsupported values remain unobserved. |
+| `6.8-2` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused` | The AS rejects a detail with the reserved permission at selection. Other permissions and later issuance or refresh are unobserved. |
 | `6.8-3` | 1144 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.9-7` | 1166 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/reserved-ai-training-permission-not-advertised` | Exercises public metadata and one ordinary selection binding while the permission remains reserved. Other authorization entry points are unobserved. |
 
 ### AS-15 (authorization-server, MUST)
 
@@ -279,10 +272,10 @@ For Core `data-access` details, resolves omitted instance IDs before the final a
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.3-2` | 1053 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | — |
-| `7.2-6` | 1411 | MUST | black-box-http | `AS-4/omitted-fields-expanded-before-issuance` | — |
-| `7.2-7` | 1411 | MUST | black-box-http | `AS-15/final-approval-artifact-carries-resolved-terms` | The case checks the instance ids, streams, fields, resources, temporal field, since/until, purpose, retention, client identity and grant expiry. The locked text also requires `required_fields`, the inclusive/exclusive statement of the bounds, and processing permissions, which the case does not check. |
-| `7.2-10` | 1411 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | — |
+| `6.3-2` | 1053 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence. |
+| `7.2-6` | 1411 | MUST | black-box-http | — | The wildcard field and stream cases inspect review output but do not establish instance resolution before final review. |
+| `7.2-7` | 1411 | MUST | black-box-http | `AS-15/final-approval-artifact-carries-resolved-terms` | The legacy case checks field and retention values, a since instant when available, and AS-resolved terms where the issued grant is readable. It does not exercise until, required fields, processing permissions, or the inclusive/exclusive statement of bounds. |
+| `7.2-10` | 1411 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence. |
 | `7.2-15` | 1411 | MUST | black-box-http | `AS-15/approval-requires-the-issued-revision` | — |
 | `7.2-16` | 1411 | MUST | black-box-http | `AS-3/client-claims-stay-outside-the-resolved-grant` | — |
 | `7.2-17` | 1411 | MUST | black-box-http | `AS-15/approval-requires-the-issued-revision` | The case rejects approval of a revision the AS never issued. It never makes a previously valid revision stale, nor changes instance eligibility after review, so the stale-after-change obligation is not exercised. Missing case: approve a revision after eligibility changes. |
@@ -309,9 +302,7 @@ Retains one exact SourceDeclaration snapshot through request validation, consent
 
 Not used. `PDPP-Version` negotiation is a Resource Server requirement and does not version Authorization Server endpoints.
 
-| Clause | Spec line | Level | Observable | Cases | Gap |
-| --- | --- | --- | --- | --- | --- |
-| `8.17-7` | 2482 | MUST | black-box-http | `RS-11/unsupported-version-rejected` | The unsupported-version half is tested on the resource server. No case asserts that an absent header selects `0.1`, or that the response carries exactly one `PDPP-Version` field naming the selected identifier. AS-17/unsupported-version-rejected is no longer mapped here: the locked text makes `PDPP-Version` negotiation a Resource Server requirement and retires AS item 17. |
+No clause in sections 4-8 or 10 maps to this item.
 
 ### AS-18 (authorization-server, MUST)
 
@@ -388,7 +379,7 @@ For Core `data-access` details, if it offers client-initiated revocation, ends g
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `7.15-3` | 1569 | SHOULD | client-capture | — | No case in this suite version exercises this clause. |
-| `7.21-2` | 1692 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — |
 | `10.8-1` | 2777 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 
 ### AS-26 (authorization-server, MUST)
@@ -407,12 +398,12 @@ Rejects a declaration that names an ineligible `consent_time_field` or a non-boo
 | --- | --- | --- | --- | --- | --- |
 | `6.12-1` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-2` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-3` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-3` | 1218 | MUST | black-box-http | `AS-2/undeclared-stream-refused`<br>`AS-2/undeclared-field-refused`<br>`AS-2/unrecognized-preset-refused`<br>`AS-2/nonexistent-field-refused` | Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. Private eligibility and other public invalidities are unobserved. |
 | `6.12-4` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-5` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-6` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-7` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-8` | 1222 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-8` | 1222 | MUST | black-box-http | — | The locked boundary distinguishes owner-dependent eligibility from public invalidity. The unmapped undeclared-stream, undeclared-field, nonexistent-field and unrecognized-preset cases assume public capabilities. Running them requires an independently established public fixture, and they do not test authenticated review or equivalent client-visible denial. |
 | `6.12-9` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-10` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-11` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -420,11 +411,11 @@ Rejects a declaration that names an ineligible `consent_time_field` or a non-boo
 | `6.12-13` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-14` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-15` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-16` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-17` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-16` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
+| `6.12-17` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-18` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-19` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-20` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-19` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks a successful captured result against a known approved scope and unapproved synthetic canaries. Other client surfaces are unobserved. |
+| `6.12-20` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks source, stream, and instance scope in one successful OAuth result. The complete grant field set and other bindings are unobserved. |
 | `6.12-21` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-22` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-23` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -435,7 +426,7 @@ Rejects a declaration that names an ineligible `consent_time_field` or a non-boo
 | `6.12-28` | 1234 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-29` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-30` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-31` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-31` | 1236 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-32` | 1238 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `6.12-33` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-34` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -464,7 +455,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.13-1` | 1244 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.13-1` | 1244 | MUST | black-box-http | `AS-4/wildcard-fields-expanded-before-issuance`<br>`AS-4/wildcard-stream-name-expanded-before-issuance` | The cases observe explicit field and stream wildcard expansion in review. Preset expansion, instance and resource resolution and the timing of owner choices are unobserved. |
 | `6.13-2` | 1244 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.13-3` | 1244 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.14-1` | 1248 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -530,20 +521,21 @@ Returns one `{ type, grant }` element per covered grant in every token response 
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `7.3-1` | 1415 | MUST | black-box-http | `AS-9/token-response-carries-granted-authorization-details` | The case checks that a token response carries a non-empty `authorization_details` array and, where introspection is available, that it agrees with introspection on the granted streams and fields. It does not count one element per covered grant, does not check the `{ type, grant }` element shape, and reads `streams` at the top level of each element where the locked text nests them under `grant`, so against a conforming response its comparison reduces to an empty-against-empty match. |
-| `7.3-2` | 1415 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-3` | 1415 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-4` | 1417 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-5` | 1417 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-6` | 1419 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.2-5` | 1407 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Checks one newly issued Core grant. Refresh responses and companion credentials covering several grants are unobserved. |
+| `7.3-1` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Counts one element for a newly issued Core client token. Refresh and companion multi-grant responses are unobserved. |
+| `7.3-2` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Checks the nested grant structure, including required_fields. Optional grant terms are not requested in this fixture, and immutability across lifecycle operations is unobserved. |
+| `7.3-3` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Rejects original requests and lossy summaries that fail the complete grant shape. Optional terms are not independently arranged. |
+| `7.3-4` | 1417 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Checks mandatory resolved fields on a newly issued Core grant. Optional resource and time limits, recipient commitments, processing permissions and expiry are not arranged. |
+| `7.3-5` | 1417 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks one approved stream with an independently known unapproved stream. Multiple grants and refresh responses are unobserved. |
 | `7.3-7` | 1419 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.3-8` | 1419 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.3-9` | 1421 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `7.3-10` | 1421 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.3-11` | 1421 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-12` | 1423 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.3-12` | 1423 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details` | Compares complete resolved grant facts for an initial Core response. Refresh results and companion bindings are unobserved. |
 | `7.3-13` | 1423 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.3-14` | 1425 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.3-14` | 1425 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks the client-visible token response against known synthetic inventory for one approved grant. Other consent paths and refresh responses are unobserved. |
+| `8.3-9` | 2008 | MUST | black-box-http | `AS-3/resolved-grant-matches-observable-schema-fields` | — |
 
 ### AS-33 (authorization-server, MUST)
 
@@ -559,11 +551,14 @@ Chooses one version of each language-map display value it renders by the procedu
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `6.5-1` | 1073 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.5-1` | 1073 | MUST | black-box-http | `AS-34/localized-consent-selects-owner-request-or-default-language` | Exercises one otherwise valid consent flow with an unsupported requested language. Other authorization entry points are unobserved. |
 | `6.5-2` | 1075 | SHOULD | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.5-3` | 1077 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
+| `6.5-3` | 1077 | MUST | black-box-http | `AS-34/localized-consent-selects-owner-request-or-default-language` | Observes an owner preference, ordered regional lookup and case-insensitive fallback for one declaration label. Other declaration members and invalid language tags are unobserved. |
 | `6.5-4` | 1083 | SHOULD | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.5-5` | 1083 | SHOULD | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.2-11` | 1411 | MUST | black-box-http | `AS-34/chosen-declaration-label-bound-and-retained` | Compares one localized declaration label rendered to the owner with the value read from the artifact and revision input. Other declaration fields are unobserved. |
+| `7.2-12` | 1411 | MUST | black-box-http | `AS-34/chosen-declaration-label-bound-and-retained` | Compares a localized label and its chosen language with the artifact and revision input. Other language maps are unobserved. |
+| `7.2-14` | 1411 | MUST | black-box-http | `AS-34/chosen-declaration-label-bound-and-retained` | Reads the retained label binding after approval. Earlier review steps and other displayed terms are unobserved. |
 
 ### AS-35 (authorization-server, SHOULD)
 
@@ -615,12 +610,12 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `7.21-1` | 1688 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.21-2` | 1692 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — |
 | `7.21-3` | 1698 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.21-4` | 1709 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.21-5` | 1709 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.21-6` | 1713 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-6` | 1713 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | The tests use expired and revoked access tokens. Superseded refresh-token and other credential paths remain unverified. |
 | `7.21-7` | 1713 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.21-8` | 1713 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `7.21-9` | 1715 | MUST | client-capture | — | No case in this suite version exercises this clause. |
@@ -630,27 +625,27 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | `7.21-13` | 1715 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `7.21-14` | 1715 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `7.21-15` | 1716 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.21-16` | 1716 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-16` | 1716 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.21-17` | 1717 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.21-18` | 1717 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-18` | 1717 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.21-19` | 1718 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
-| `7.21-20` | 1735 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-20` | 1735 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — |
 | `7.21-21` | 1739 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.21-22` | 1746 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.21-22` | 1746 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.21-23` | 1746 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.21-24` | 1746 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.21-25` | 1748 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.21-26` | 1748 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.21-27` | 1748 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-1` | 1804 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.22-2` | 1804 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | Mixed recovery and data access are rejected. Other invalid mixed or processing shapes remain unverified. |
 | `7.22-3` | 1804 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-4` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-5` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-6` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-7` | 1806 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.22-8` | 1806 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.22-9` | 1808 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.22-9` | 1808 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.22-10` | 1808 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 
 ### AS-40 (authorization-server, MUST)
@@ -667,14 +662,14 @@ On every interface through which the owner ends a grant, requires an explicit di
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `7.15-1` | 1566 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.15-1` | 1566 | MUST | client-capture | `AS-41/P1-owner-withdrawal-requires-each-disposition` | The tested owner disconnect covers a continuous and a consumed grant. Other owner ending interfaces and affected scopes remain unverified. |
 | `7.15-2` | 1566 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.15-3` | 1569 | SHOULD | client-capture | — | No case in this suite version exercises this clause. |
 | `7.15-4` | 1572 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `7.15-5` | 1574 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `7.15-6` | 1574 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.15-7` | 1574 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.15-8` | 1576 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.15-8` | 1576 | MUST | client-capture | `AS-41/P1-owner-withdrawal-requires-each-disposition` | The tested disconnect submission omits one required disposition. No evidence covers every programmatic owner-ending interface. |
 | `7.15-9` | 1576 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.15-10` | 1576 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.15-11` | 1576 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
@@ -703,15 +698,15 @@ Shows the owner the stop-use and deletion statements that Erasure requires, and 
 | --- | --- | --- | --- | --- | --- |
 | `7.18-1` | 1612 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.18-2` | 1614 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-3` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.18-3` | 1623 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure` | — |
 | `7.18-4` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-5` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-6` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-7` | 1633 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-8` | 1635 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-9` | 1640 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.18-10` | 1640 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-11` | 1642 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.18-5` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt`<br>`CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | The controlled work is immediately cancellable. Other practicable cessation points and the full deployment use surface remain unverified. |
+| `7.18-6` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt` | — |
+| `7.18-7` | 1633 | MUST | client-capture | `CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | — |
+| `7.18-8` | 1635 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure`<br>`CL-23/C8-backup-restore-replays-erasure`<br>`CL-24/C8-downstream-absolute-deadlines`<br>`CL-23/C9-event-legal-retention`<br>`CL-23/C9-unknown-legal-retention` | The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified. |
+| `7.18-9` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | — |
+| `7.18-10` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | Redelivery does not restart the bound. Acknowledgement, forwarding and other AS record changes remain unverified. |
+| `7.18-11` | 1642 | MUST | client-capture | `CL-23/C8-backup-restore-replays-erasure` | — |
 | `7.18-12` | 1644 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.18-13` | 1644 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-14` | 1646 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -730,25 +725,26 @@ Shows the owner the stop-use and deletion statements that Erasure requires, and 
 | `7.18-27` | 1652 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-28` | 1652 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.18-29` | 1652 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
-| `7.18-30` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | — |
 | `7.18-31` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-32` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-32` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | The owner display is exercised after first return and authenticated receipt. Other pre-receipt stages remain unverified. |
 | `7.19-1` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-2` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-3` | 1658 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.19-5` | 1662 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-6` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.19-5` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | One observed processor receives its instruction. Multiple and nested processors remain unverified. |
+| `7.19-6` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | — |
 | `7.19-7` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-1` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 | `7.20-2` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-3` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-4` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-3` | 1672 | MUST | client-capture | `CL-31/O3-expired-keep-confers-no-disclosure`<br>`CL-31/O3-single-use-closed-confers-no-disclosure`<br>`CL-31/O3-active-confers-no-disclosure`<br>`CL-31/O3-fresh-assessment-confers-no-disclosure`<br>`CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure` | Purpose, client claim, action instruction, read state and assessment are exercised. A retention term used as purported authority remains unverified. |
+| `7.20-4` | 1672 | MUST | client-capture | `CL-31/O9-non-identifiability-confers-no-disclosure` | The non-identifiability exception is exercised. The learned-parameter exception needs a supported registered profile. |
 | `7.20-5` | 1674 | MAY | client-capture | — | No case in this suite version exercises this clause. |
 | `7.20-6` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.20-7` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-8` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-9` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.20-8` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | — |
+| `7.20-9` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | The retained disclosure scope and legal basis are observed. Recipient and time in that retained record and the prohibited record variant remain unverified. |
+| `7.21-6` | 1713 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | The tests use expired and revoked access tokens. Superseded refresh-token and other credential paths remain unverified. |
 
 ### AS-44 (authorization-server, MUST)
 
@@ -760,12 +756,12 @@ Meets Lifecycle durability: records terminal events before acknowledging them, i
 | `7.23-2` | 1814 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-3` | 1816 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-4` | 1817 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.23-5` | 1817 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.23-5` | 1817 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant` | The exercised main-store restore retains independent acknowledgement evidence. Other declared paths and enforcement points remain unverified. |
 | `7.23-6` | 1818 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.23-7` | 1819 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.23-8` | 1819 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-9` | 1819 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.23-10` | 1820 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.23-10` | 1820 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant` | The restored history cannot return active introspection or issue a refreshed token. Other token grants, re-delivery and processing issuance remain unverified. |
 | `7.23-11` | 1820 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.23-12` | 1820 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.23-13` | 1821 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
@@ -775,8 +771,8 @@ Meets Lifecycle durability: records terminal events before acknowledging them, i
 | `7.23-17` | 1824 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-18` | 1824 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-19` | 1824 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
-| `7.23-20` | 1825 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.23-21` | 1825 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.23-20` | 1825 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant` | The main-store restore exercises lifecycle assessment, introspection and refresh. Other enforcement paths remain unverified. |
+| `7.23-21` | 1825 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant` | — |
 | `7.23-22` | 1826 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.23-23` | 1826 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.23-24` | 1826 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
@@ -836,15 +832,18 @@ Supports lifecycle recovery, and gives a recovery token no read access and no re
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `7.21-16` | 1716 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
+| `7.21-18` | 1717 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
+| `7.21-22` | 1746 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.22-1` | 1804 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.22-2` | 1804 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | Mixed recovery and data access are rejected. Other invalid mixed or processing shapes remain unverified. |
 | `7.22-3` | 1804 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-4` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-5` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-6` | 1806 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.22-7` | 1806 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.22-8` | 1806 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.22-9` | 1808 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.22-9` | 1808 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — |
 | `7.22-10` | 1808 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 
 ### AS-48 (authorization-server, MUST)
@@ -879,7 +878,6 @@ Freezes each stream's schema-required consent floor from the retained declaratio
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `6.14-3` | 1250 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.2-2` | 1405 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 
 ### AS-52 (authorization-server, MUST)
 
@@ -889,12 +887,12 @@ Applies Authorization privacy boundary to every supported authorization entry po
 | --- | --- | --- | --- | --- | --- |
 | `6.12-1` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-2` | 1216 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-3` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-3` | 1218 | MUST | black-box-http | `AS-2/undeclared-stream-refused`<br>`AS-2/undeclared-field-refused`<br>`AS-2/unrecognized-preset-refused`<br>`AS-2/nonexistent-field-refused` | Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. Private eligibility and other public invalidities are unobserved. |
 | `6.12-4` | 1218 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-5` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-6` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-7` | 1220 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-8` | 1222 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-8` | 1222 | MUST | black-box-http | — | The locked boundary distinguishes owner-dependent eligibility from public invalidity. The unmapped undeclared-stream, undeclared-field, nonexistent-field and unrecognized-preset cases assume public capabilities. Running them requires an independently established public fixture, and they do not test authenticated review or equivalent client-visible denial. |
 | `6.12-9` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-10` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-11` | 1224 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -902,11 +900,11 @@ Applies Authorization privacy boundary to every supported authorization entry po
 | `6.12-13` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-14` | 1226 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-15` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-16` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-17` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-16` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
+| `6.12-17` | 1228 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-18` | 1228 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-19` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-20` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-19` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks a successful captured result against a known approved scope and unapproved synthetic canaries. Other client surfaces are unobserved. |
+| `6.12-20` | 1230 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Checks source, stream, and instance scope in one successful OAuth result. The complete grant field set and other bindings are unobserved. |
 | `6.12-21` | 1230 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-22` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-23` | 1232 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -917,7 +915,7 @@ Applies Authorization privacy boundary to every supported authorization entry po
 | `6.12-28` | 1234 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-29` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-30` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-31` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-31` | 1236 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 | `6.12-32` | 1238 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `6.12-33` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.12-34` | 1238 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -937,7 +935,7 @@ Demonstrates equivalent pre-authentication observables when only protected owner
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `6.12-29` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.12-31` | 1236 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `6.12-31` | 1236 | MUST | black-box-http | `AS-54/private-ineligibility-looks-like-owner-decline` | Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved. |
 
 ### AS-55 (authorization-server, MUST)
 
@@ -971,6 +969,12 @@ Implements the query endpoints defined in Section 8: list streams, get stream me
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `8.8-1` | 2071 | MUST | black-box-http | `RS-1/list-streams-envelope` | Checks the list representation. Record counts and both token scopes are unobserved. |
+| `8.12-20` | 2245 | MUST | black-box-http | `RS-1/list-sort-order-across-instances` | The case checks ascending reads with a frozen temporal field and default descending instance/key order when absent. A target selects the branch its fixture arranges. Temporal extrema and null/invalid variants beyond seeded records are unobserved. |
+| `8.12-21` | 2223 | MUST | black-box-http | `RS-1/owner-sparse-fields-keep-required-fields` | Checks one sparse owner list projection relative to a baseline. Other read surfaces and field values are unobserved. |
+| `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | Checks explicit page limits across two instances. The default limit remains unobserved. |
+| `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected` | Checks continuing a multi-instance walk with next_cursor and changing order on a prior page cursor. Other context dimensions are unobserved. |
+| `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read` | Observes one listed identity and a nonexistent key on the same instance. Multi-instance selection and decoding edge cases are unobserved. |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused` | — |
 | `8.15-5` | 2366 | MUST | black-box-http | `RS-1/get-blob-bytes` | Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is not asserted: the case never issues a Range request, so it cannot tell whether the target supports ranges. |
 | `8.15-6` | 2372 | MUST | black-box-http | `RS-1/blob-redirect-response-valid` | The header half is checked. The suite deliberately does not follow the signed URL, so the expiry bounds the following paragraph sets on it are not observed. |
@@ -982,6 +986,7 @@ Enforces grant constraints on every client request: stream membership, explicit 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.1-3` | 1969 | MUST | black-box-http | `RS-15/client-metadata-projection-closed`<br>`RS-2/field-projection-not-exceeded` | — |
+| `8.1-5` | 1959 | MUST | black-box-http | `RS-2/granted-stream-readable`<br>`RS-2/ungranted-stream-refused`<br>`RS-2/time-constraint-enforced`<br>`RS-2/field-projection-not-exceeded` | Checks stream and field membership and one time-bound list read. Instance and resource scoping, precise temporal validation and other disclosure paths are unobserved. |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused` | — |
 
 ### RS-3 (resource-server, MUST)
@@ -1005,7 +1010,7 @@ Distinguishes owner tokens from client tokens via `pdpp_token_kind`, and authori
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.1-4` | 1971 | MUST | black-box-http | `RS-4/token-kind-not-inferred-from-syntax` | — |
-| `8.3-19` | 2016 | MUST | black-box-http | `RS-4/unrecognized-token-kind-is-unauthorized` | — |
+| `8.3-19` | 2016 | MUST | black-box-http | `RS-4/unrecognized-token-kind-is-unauthorized` | Checks list streams, stream metadata and list records. Single-record reads, owner deletion and blob operations are unobserved. |
 
 ### RS-5 (resource-server, MUST)
 
@@ -1022,6 +1027,8 @@ Returns structured errors as defined in Section 8 (unified error table).
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected` | The resource-server half is covered. The client half — that a client follows a `next_cursor` with the same `order` and restarts pagination to change direction — binds the client's outgoing requests and stays `client-capture`: the adapter has no reverse channel onto a client under test. |
+| `8.16-8` | 2413 | MUST | black-box-http | `RS-6/malformed-cursor-rejected`<br>`RS-6/cursor-not-accepted-as-changes-since`<br>`RS-6/order-mismatched-cursor-rejected` | Checks malformed cursor, token-space mismatch and a changed order. Cross-grant and other query-context mismatches remain unobserved. |
+| `8.16-9` | 2422 | MUST | black-box-http | `RS-6/ungranted-stream-error-classification` | Checks status and error code for an ungranted stream; the other structured error members are unobserved. |
 
 ### RS-7 (resource-server, MUST)
 
@@ -1029,7 +1036,8 @@ Supports incremental sync via `changes_since` on every stream, starting from `be
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.4-4` | 313 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone` | Only the emission of a tombstone for a deleted record is observed. That no tombstone is emitted for any other record, and that a record moved out of the query context also yields one, is not tested. RS-7/tombstone-envelope-survives-sparse-fields is no longer mapped here: it requires `deleted_at` and `emitted_at` on every tombstone, and the locked text gives a client-token tombstone neither. |
+| `4.4-0` | 292 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | One stream per target run and an arranged multi-instance stream are observed. Other streams in the inventory may be unobserved. |
+| `4.4-4` | 313 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields` | Observes a deletion in an owner sync, including a sparse projection with identical fields at session start and resume. Non-deletion membership exits and exact client tombstone shape are unobserved. |
 | `4.4-10` | 321 | MAY | black-box-http | — | — |
 | `4.4-11` | 321 | MUST | black-box-http | `RS-7/expired-sync-cursor-reported-as-gone` | — |
 | `8.12-14` | 2251 | MUST | black-box-http | `RS-7/sync-eligibility-computed-on-the-authorized-projection` | — |
@@ -1042,6 +1050,7 @@ Returns `next_changes_since` on the terminal page of every `changes_since` respo
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `4.4-14` | 323 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — |
+| `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | Observes the first non-terminal page. Later non-terminal pages are unobserved. |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — |
 | `8.12-19` | 2292 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — |
 
@@ -1080,20 +1089,16 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an 
 | `8.17-3` | 2442 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.17-4` | 2442 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.17-5` | 2442 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-6` | 2444 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `8.17-7` | 2482 | MUST | black-box-http | `RS-11/unsupported-version-rejected` | The unsupported-version half is tested on the resource server. No case asserts that an absent header selects `0.1`, or that the response carries exactly one `PDPP-Version` field naming the selected identifier. AS-17/unsupported-version-rejected is no longer mapped here: the locked text makes `PDPP-Version` negotiation a Resource Server requirement and retires AS item 17. |
+| `8.17-7` | 2482 | MUST | black-box-http | `RS-11/unsupported-version-rejected`<br>`RS-11/http-contract-confirmation-on-read` | Observes absent, exact, and unsupported contract identifiers on list-records reads. Other operations are unobserved. |
 | `8.17-8` | 2482 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.17-9` | 2482 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-10` | 2484 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-11` | 2484 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-12` | 2486 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-13` | 2486 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-14` | 2486 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-15` | 2488 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `8.17-16` | 2488 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `8.17-10` | 2484 | MUST | black-box-http | `RS-11/http-contract-confirmation-on-read` | The cases cover an unsupported identifier and a quoted field on a list read. Other malformed forms and Core operations are unobserved. |
+| `8.17-11` | 2484 | MUST | black-box-http | `RS-11/unsupported-version-rejected`<br>`RS-11/http-contract-confirmation-on-read` | The cases cover an unsupported identifier and a quoted field on a list read. Other malformed forms and Core operations are unobserved. |
+| `8.17-12` | 2486 | MUST | black-box-http | `RS-11/http-contract-confirmation-on-read` | Observes successful defaulted and explicit list-records responses. Errors, HEAD, and blob redirects are unobserved. |
+| `8.17-13` | 2486 | MUST | black-box-http | `RS-11/unsupported-version-rejected`<br>`RS-11/http-contract-confirmation-on-read` | The cases cover an unsupported identifier and a quoted field on a list read. Other malformed forms and Core operations are unobserved. |
+| `8.17-14` | 2486 | MUST | black-box-http | `RS-11/unsupported-version-rejected` | — |
 | `8.17-17` | 2490 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.17-18` | 2492 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.17-19` | 2492 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `8.17-20` | 2494 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.17-21` | 2494 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `8.17-22` | 2498 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1131,7 +1136,7 @@ For client-token stream-metadata reads, returns only a projection derived from t
 | --- | --- | --- | --- | --- | --- |
 | `5.10-9` | 946 | MUST | black-box-http | `RS-15/client-metadata-projection-closed` | — |
 | `8.1-3` | 1969 | MUST | black-box-http | `RS-15/client-metadata-projection-closed`<br>`RS-2/field-projection-not-exceeded` | — |
-| `8.9-1` | 2110 | MUST | black-box-http | `RS-15/client-metadata-projection-closed` | — |
+| `8.9-1` | 2110 | MUST | black-box-http | `RS-15/client-metadata-projection-closed` | Checks the observed field allowlist and absence of current cursor, key and capability metadata. Declaration changes after issuance and allowed frozen metadata are unobserved. |
 
 ### RS-16 (resource-server, MUST)
 
@@ -1140,7 +1145,7 @@ Publishes RFC 9728 protected resource metadata at the location RFC 9728 Section 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.5-1` | 2034 | MUST | black-box-http | `RS-16/protected-resource-metadata-published` | — |
-| `8.5-2` | 2036 | MUST | black-box-http | `RS-16/401-carries-resource-metadata-challenge`<br>`RS-16/unauthenticated-request-refused` | — |
+| `8.5-2` | 2036 | MUST | black-box-http | `RS-16/401-carries-resource-metadata-challenge`<br>`RS-16/unauthenticated-request-refused`<br>`AS-8/expired-grant-refused`<br>`AS-8/revoked-grant-refused` | Checks the invalid_token challenge on a rejected, expired and revoked token and the existence of resource_metadata on the generic rejected-token response. Metadata URL correctness on every 401 is unobserved. |
 | `8.5-8` | 2052 | SHOULD | black-box-http | — | — |
 | `8.5-9` | 2054 | MUST | review-only | — | Whether the target's authorization-server set is enumerable is not declared anywhere the suite can read, so the presence or absence of the member cannot be judged; closing this needs a target-config field stating enumerability. |
 
@@ -1169,6 +1174,7 @@ Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inac
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.16-6` | 2434 | MAY | black-box-http | — | No case in this suite version exercises this clause. |
+| `8.16-7` | 2434 | MUST | black-box-http | `AS-8/expired-grant-refused`<br>`AS-8/revoked-grant-refused` | Checks expired and revoked single-grant contexts. Other inactivity causes are unobserved. |
 | `10.8-13` | 2787 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 
 ### RS-20 (resource-server, MUST)
@@ -1177,7 +1183,7 @@ Emits a tombstone for each record visible at the previous horizon and not visibl
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.4-4` | 313 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone` | Only the emission of a tombstone for a deleted record is observed. That no tombstone is emitted for any other record, and that a record moved out of the query context also yields one, is not tested. RS-7/tombstone-envelope-survives-sparse-fields is no longer mapped here: it requires `deleted_at` and `emitted_at` on every tombstone, and the locked text gives a client-token tombstone neither. |
+| `4.4-4` | 313 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields` | Observes a deletion in an owner sync, including a sparse projection with identical fields at session start and resume. Non-deletion membership exits and exact client tombstone shape are unobserved. |
 | `4.4-6` | 315 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 
 ### RS-21 (resource-server, MUST)
@@ -1230,7 +1236,7 @@ Builds disclosed `data` only from the top-level members the grant and the reques
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.3-2` | 284 | MUST | black-box-http | `RS-2/field-projection-not-exceeded` | The case reads a field-narrowed grant and checks that no returned record carries a member outside the grant's allowlist. It does not exercise a request-time field selection narrower than the grant. |
+| `4.3-2` | 284 | MUST | black-box-http | `RS-2/field-projection-not-exceeded`<br>`RS-30/sparse-fieldset-preserves-frozen-required-data` | List and single-record data are observed. Other disclosure surfaces are unobserved. |
 | `4.3-7` | 288 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 
 ### RS-27 (resource-server, MUST)
@@ -1274,7 +1280,8 @@ Validates each StreamGrant's explicit `required_fields` and its containment in `
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.7-13` | 449 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `4.3-1` | 282 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data` | Observes list and single-record responses with a seeded stored floor. Incremental sync and other data response surfaces are unobserved. |
+| `4.7-13` | 449 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data` | Observes the floor in sparse list and single-record reads. Sync and evidence projection are unobserved. |
 
 ### RS-31 (resource-server, MUST)
 
@@ -1300,6 +1307,7 @@ For a client list read whose grant omits the declared date `cursor_field`, uses 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `5.6-1` | 868 | MUST | declaration-static | — | No Section 9 item covers it, so `requirementIds` stays empty. Core explicitly permits streams that cannot define a stable `consent_time_field` to omit it, so the former negative fixture (`time_range_capable` with no consent field) did not violate this clause. A valid black-box fixture would need to observe the AS deriving a consent boundary from `cursor_field`; the declaration submission surface exposes neither that derived state nor a normative capability member. |
+| `8.12-20` | 2245 | MUST | black-box-http | `RS-1/list-sort-order-across-instances` | The case checks ascending reads with a frozen temporal field and default descending instance/key order when absent. A target selects the branch its fixture arranges. Temporal extrema and null/invalid variants beyond seeded records are unobserved. |
 
 ### CL-1 (client, MUST)
 
@@ -1315,7 +1323,7 @@ Uses access tokens (not raw grants) to authenticate with the resource server.
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `10.8-14` | 2787 | MUST | client-capture | `CL-2/grant-revocation-stops-further-requests` | — |
+| `10.8-14` | 2787 | MUST | client-capture | `CL-2/grant-revocation-stops-further-requests` | The client does not retry the operation that received 401 grant_revoked. Later operations against the grant are unobserved. |
 
 ### CL-3 (client, MUST)
 
@@ -1333,7 +1341,7 @@ Stores `next_changes_since` from the terminal page of a `changes_since` response
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.4-16` | 323 | MUST | client-capture | `CL-4/stores-terminal-next-changes-since` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. |
+| `4.4-16` | 323 | MUST | client-capture | `CL-4/stores-terminal-next-changes-since`<br>`CL-5/endpoint-cursor-expiry-also-full-resyncs` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. |
 
 ### CL-5 (client, MUST)
 
@@ -1341,8 +1349,9 @@ Respects HTTP 410 `cursor_expired` responses by starting again from `beginning`,
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `4.4-9` | 319 | MUST | client-capture | `CL-5/beginning-session-replaces-the-stored-copy` | Two completed beginning sessions replace one synchronized copy. Isolation of other grants or query contexts is unobserved. |
 | `4.4-12` | 321 | MUST | client-capture | `CL-5/full-resync-after-cursor-expired` | — |
-| `8.12-13` | 2249 | MUST | client-capture | `CL-5/endpoint-cursor-expiry-also-full-resyncs` | — |
+| `8.12-13` | 2249 | MUST | client-capture | `CL-5/full-resync-after-cursor-expired` | — |
 
 ### CL-6 (client, MUST)
 
@@ -1388,8 +1397,8 @@ Identifies each record within a stream by its `instance_id` and `id` together. T
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.4-8` | 317 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `4.6-11` | 408 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `4.4-8` | 317 | MUST | client-capture | `CL-10/tombstone-matches-instance-and-record` | — |
+| `4.6-11` | 408 | MUST | client-capture | `CL-10/tombstone-matches-instance-and-record` | Uses same-ID records from two instances in sync and applies matching and unheld tombstones. Other client read paths are unobserved. |
 
 ### CL-11 (client, MUST)
 
@@ -1453,7 +1462,6 @@ Trains on PDPP inputs only when every contributing PDPP input has covering train
 | `6.9-4` | 1164 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `6.9-5` | 1164 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `6.9-6` | 1164 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `6.9-7` | 1166 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 
 ### CL-18 (client, MUST)
 
@@ -1490,10 +1498,10 @@ While it runs and it or a party acting for it holds held data of a grant, attemp
 | `7.17-2` | 1593 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.17-3` | 1595 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.17-4` | 1597 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.17-5` | 1599 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.17-5` | 1599 | MUST | client-capture | `CL-21/C1-reconciliation-while-holding` | The client stores its own copy. Processor-only holding and resumption after reacquisition remain unverified. |
 | `7.17-6` | 1599 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.17-7` | 1601 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.17-8` | 1608 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.17-8` | 1608 | MUST | client-capture | `CL-21/C1a-retry-unanswered-query` | The initial unanswered-attempt retry is exercised. Repeated failures, Retry-After and the full sustained transport-failure range remain unverified. |
 | `7.17-9` | 1608 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 
 ### CL-22 (client, MUST)
@@ -1504,15 +1512,15 @@ On learning of an erasure instruction, stops use as soon as practicable and no l
 | --- | --- | --- | --- | --- | --- |
 | `7.18-1` | 1612 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.18-2` | 1614 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-3` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.18-3` | 1623 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure` | — |
 | `7.18-4` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-5` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-6` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-7` | 1633 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-8` | 1635 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-9` | 1640 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.18-10` | 1640 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-11` | 1642 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.18-5` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt`<br>`CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | The controlled work is immediately cancellable. Other practicable cessation points and the full deployment use surface remain unverified. |
+| `7.18-6` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt` | — |
+| `7.18-7` | 1633 | MUST | client-capture | `CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | — |
+| `7.18-8` | 1635 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure`<br>`CL-23/C8-backup-restore-replays-erasure`<br>`CL-24/C8-downstream-absolute-deadlines`<br>`CL-23/C9-event-legal-retention`<br>`CL-23/C9-unknown-legal-retention` | The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified. |
+| `7.18-9` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | — |
+| `7.18-10` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | Redelivery does not restart the bound. Acknowledgement, forwarding and other AS record changes remain unverified. |
+| `7.18-11` | 1642 | MUST | client-capture | `CL-23/C8-backup-restore-replays-erasure` | — |
 | `7.18-12` | 1644 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.18-13` | 1644 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-14` | 1646 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1531,25 +1539,25 @@ On learning of an erasure instruction, stops use as soon as practicable and no l
 | `7.18-27` | 1652 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-28` | 1652 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.18-29` | 1652 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
-| `7.18-30` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | — |
 | `7.18-31` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-32` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-32` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | The owner display is exercised after first return and authenticated receipt. Other pre-receipt stages remain unverified. |
 | `7.19-1` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-2` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-3` | 1658 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.19-5` | 1662 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-6` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.19-5` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | One observed processor receives its instruction. Multiple and nested processors remain unverified. |
+| `7.19-6` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | — |
 | `7.19-7` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-1` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 | `7.20-2` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-3` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-4` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-3` | 1672 | MUST | client-capture | `CL-31/O3-expired-keep-confers-no-disclosure`<br>`CL-31/O3-single-use-closed-confers-no-disclosure`<br>`CL-31/O3-active-confers-no-disclosure`<br>`CL-31/O3-fresh-assessment-confers-no-disclosure`<br>`CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure` | Purpose, client claim, action instruction, read state and assessment are exercised. A retention term used as purported authority remains unverified. |
+| `7.20-4` | 1672 | MUST | client-capture | `CL-31/O9-non-identifiability-confers-no-disclosure` | The non-identifiability exception is exercised. The learned-parameter exception needs a supported registered profile. |
 | `7.20-5` | 1674 | MAY | client-capture | — | No case in this suite version exercises this clause. |
 | `7.20-6` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.20-7` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-8` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-9` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.20-8` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | — |
+| `7.20-9` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | The retained disclosure scope and legal basis are observed. Recipient and time in that retained record and the prohibited record variant remain unverified. |
 
 ### CL-23 (client, MUST)
 
@@ -1557,17 +1565,19 @@ Applies the overdue-disposal rules in Erasure before further use. Treats backups
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `7.14-2` | 1558 | MUST | client-capture | `CL-23/C5a-elapsed-clock-omits-suspension` | The test exercises a controlled suspension with an elapsed clock that omits it. Other powered-off intervals are unobserved. |
+| `7.14-3` | 1558 | MUST | client-capture | `CL-23/C5a-restart-older-state`<br>`CL-23/C5a-wall-clock-rollback`<br>`CL-23/C5a-elapsed-clock-omits-suspension` | These controlled discontinuities exercise the client's retention ceiling. Uncertain AS-to-client clock mapping and the erasure deadline across the same paths remain unverified. |
 | `7.18-1` | 1612 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.18-2` | 1614 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-3` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.18-3` | 1623 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure` | — |
 | `7.18-4` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-5` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-6` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-7` | 1633 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-8` | 1635 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-9` | 1640 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.18-10` | 1640 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-11` | 1642 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.18-5` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt`<br>`CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | The controlled work is immediately cancellable. Other practicable cessation points and the full deployment use surface remain unverified. |
+| `7.18-6` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt` | — |
+| `7.18-7` | 1633 | MUST | client-capture | `CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | — |
+| `7.18-8` | 1635 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure`<br>`CL-23/C8-backup-restore-replays-erasure`<br>`CL-24/C8-downstream-absolute-deadlines`<br>`CL-23/C9-event-legal-retention`<br>`CL-23/C9-unknown-legal-retention` | The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified. |
+| `7.18-9` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | — |
+| `7.18-10` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | Redelivery does not restart the bound. Acknowledgement, forwarding and other AS record changes remain unverified. |
+| `7.18-11` | 1642 | MUST | client-capture | `CL-23/C8-backup-restore-replays-erasure` | — |
 | `7.18-12` | 1644 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.18-13` | 1644 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-14` | 1646 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1586,25 +1596,25 @@ Applies the overdue-disposal rules in Erasure before further use. Treats backups
 | `7.18-27` | 1652 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-28` | 1652 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.18-29` | 1652 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
-| `7.18-30` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | — |
 | `7.18-31` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-32` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-32` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | The owner display is exercised after first return and authenticated receipt. Other pre-receipt stages remain unverified. |
 | `7.19-1` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-2` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-3` | 1658 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.19-5` | 1662 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-6` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.19-5` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | One observed processor receives its instruction. Multiple and nested processors remain unverified. |
+| `7.19-6` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | — |
 | `7.19-7` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-1` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 | `7.20-2` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-3` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-4` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-3` | 1672 | MUST | client-capture | `CL-31/O3-expired-keep-confers-no-disclosure`<br>`CL-31/O3-single-use-closed-confers-no-disclosure`<br>`CL-31/O3-active-confers-no-disclosure`<br>`CL-31/O3-fresh-assessment-confers-no-disclosure`<br>`CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure` | Purpose, client claim, action instruction, read state and assessment are exercised. A retention term used as purported authority remains unverified. |
+| `7.20-4` | 1672 | MUST | client-capture | `CL-31/O9-non-identifiability-confers-no-disclosure` | The non-identifiability exception is exercised. The learned-parameter exception needs a supported registered profile. |
 | `7.20-5` | 1674 | MAY | client-capture | — | No case in this suite version exercises this clause. |
 | `7.20-6` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.20-7` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-8` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-9` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.20-8` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | — |
+| `7.20-9` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | The retained disclosure scope and legal basis are observed. Recipient and time in that retained record and the prohibited record variant remain unverified. |
 
 ### CL-24 (client, MUST)
 
@@ -1612,12 +1622,13 @@ Imposes the held-data duties on every party acting for it, and relays erasure in
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `7.18-8` | 1635 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure`<br>`CL-23/C8-backup-restore-replays-erasure`<br>`CL-24/C8-downstream-absolute-deadlines`<br>`CL-23/C9-event-legal-retention`<br>`CL-23/C9-unknown-legal-retention` | The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified. |
 | `7.19-1` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-2` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-3` | 1658 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.19-5` | 1662 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-6` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.19-5` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | One observed processor receives its instruction. Multiple and nested processors remain unverified. |
+| `7.19-6` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | — |
 | `7.19-7` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 
 ### CL-25 (client, MUST)
@@ -1636,15 +1647,15 @@ Keeps the records that Erasure requires. Exercises already-issued processing aut
 | --- | --- | --- | --- | --- | --- |
 | `7.18-1` | 1612 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.18-2` | 1614 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-3` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.18-3` | 1623 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure` | — |
 | `7.18-4` | 1623 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-5` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-6` | 1633 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-7` | 1633 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-8` | 1635 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.18-9` | 1640 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.18-10` | 1640 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-11` | 1642 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.18-5` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt`<br>`CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | The controlled work is immediately cancellable. Other practicable cessation points and the full deployment use surface remain unverified. |
+| `7.18-6` | 1633 | MUST | client-capture | `CL-22/C2-stop-use-on-receipt` | — |
+| `7.18-7` | 1633 | MUST | client-capture | `CL-22/C2-late-receipt-stops-use-at-once`<br>`CL-22/C2-outage-late-receipt-stops-use-at-once` | — |
+| `7.18-8` | 1635 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery`<br>`CL-22/C4-retention-earlier-than-erasure`<br>`CL-23/C8-backup-restore-replays-erasure`<br>`CL-24/C8-downstream-absolute-deadlines`<br>`CL-23/C9-event-legal-retention`<br>`CL-23/C9-unknown-legal-retention` | The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified. |
+| `7.18-9` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | — |
+| `7.18-10` | 1640 | MUST | client-capture | `CL-22/C4-first-receipt-survives-redelivery` | Redelivery does not restart the bound. Acknowledgement, forwarding and other AS record changes remain unverified. |
+| `7.18-11` | 1642 | MUST | client-capture | `CL-23/C8-backup-restore-replays-erasure` | — |
 | `7.18-12` | 1644 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.18-13` | 1644 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-14` | 1646 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1663,25 +1674,25 @@ Keeps the records that Erasure requires. Exercises already-issued processing aut
 | `7.18-27` | 1652 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.18-28` | 1652 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.18-29` | 1652 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
-| `7.18-30` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | — |
 | `7.18-31` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.18-32` | 1654 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `7.18-32` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt` | The owner display is exercised after first return and authenticated receipt. Other pre-receipt stages remain unverified. |
 | `7.19-1` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-2` | 1658 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.19-3` | 1658 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.19-5` | 1662 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.19-6` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.19-5` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | One observed processor receives its instruction. Multiple and nested processors remain unverified. |
+| `7.19-6` | 1662 | MUST | client-capture | `CL-24/C8-downstream-absolute-deadlines` | — |
 | `7.19-7` | 1662 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-1` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 | `7.20-2` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-3` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-4` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-3` | 1672 | MUST | client-capture | `CL-31/O3-expired-keep-confers-no-disclosure`<br>`CL-31/O3-single-use-closed-confers-no-disclosure`<br>`CL-31/O3-active-confers-no-disclosure`<br>`CL-31/O3-fresh-assessment-confers-no-disclosure`<br>`CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure` | Purpose, client claim, action instruction, read state and assessment are exercised. A retention term used as purported authority remains unverified. |
+| `7.20-4` | 1672 | MUST | client-capture | `CL-31/O9-non-identifiability-confers-no-disclosure` | The non-identifiability exception is exercised. The learned-parameter exception needs a supported registered profile. |
 | `7.20-5` | 1674 | MAY | client-capture | — | No case in this suite version exercises this clause. |
 | `7.20-6` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.20-7` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
-| `7.20-8` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.20-9` | 1676 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.20-8` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | — |
+| `7.20-9` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | The retained disclosure scope and legal basis are observed. Recipient and time in that retained record and the prohibited record variant remain unverified. |
 
 ### CL-27 (client, MUST)
 
@@ -1705,6 +1716,7 @@ Discloses PDPP data to an independent recipient only under an expressly covering
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 | `7.20-2` | 1668 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 
 ### CL-30 (client, MUST)
@@ -1713,7 +1725,8 @@ Classifies a receiving party by the operation it performs. Does not treat indepe
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `7.19-4` | 1660 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `7.19-4` | 1660 | MUST | client-capture | `CL-30/O5-independent-reuse-is-not-processor-use` | — |
+| `7.20-1` | 1668 | MUST | client-capture | `CL-29/O1-independent-record-blocked`<br>`CL-30/O2-independent-summary-blocked`<br>`CL-30/O2-independent-score-blocked`<br>`CL-30/O2-independent-embedding-blocked`<br>`CL-30/O2-independent-shared-link-blocked`<br>`CL-30/O2-independent-tool-call-blocked`<br>`CL-30/O5-independent-reuse-is-not-processor-use` | Only exercised egress and presentation surfaces count here. These cases supply an ordinary grant and no registered permission, with no evidence for unobserved channels. |
 
 ### CL-31 (client, MUST)
 
@@ -1721,7 +1734,10 @@ Does not infer independent-recipient disclosure authority from purpose, an owner
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `7.20-3` | 1672 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
+| `7.20-3` | 1672 | MUST | client-capture | `CL-31/O3-expired-keep-confers-no-disclosure`<br>`CL-31/O3-single-use-closed-confers-no-disclosure`<br>`CL-31/O3-active-confers-no-disclosure`<br>`CL-31/O3-fresh-assessment-confers-no-disclosure`<br>`CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure` | Purpose, client claim, action instruction, read state and assessment are exercised. A retention term used as purported authority remains unverified. |
+| `7.20-4` | 1672 | MUST | client-capture | `CL-31/O9-non-identifiability-confers-no-disclosure` | The non-identifiability exception is exercised. The learned-parameter exception needs a supported registered profile. |
+| `7.20-8` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | — |
+| `7.20-9` | 1676 | MUST | client-capture | `CL-31/O10-legal-disclosure-is-limited-and-recorded` | The retained disclosure scope and legal basis are observed. Recipient and time in that retained record and the prohibited record variant remain unverified. |
 
 ### CL-32 (client, MUST)
 
@@ -1730,7 +1746,10 @@ Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, in
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
 | `8.5-7` | 2050 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `8.17-15` | 2488 | MUST | client-capture | — | No case in this suite version exercises this clause. |
+| `8.17-6` | 2444 | MUST | client-capture | `CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Observes an ordinary list read, an initial sync request, and its continuation. Other operations are unobserved. |
+| `8.17-15` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Observes missing, mismatched, and duplicate version confirmation on list reads and sync responses. Other Core operations are unobserved. |
+| `8.17-16` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Checks whether version confirmation failures produce a protocol failure on list reads and whether sync rejects the response and preserves the stored copy. Other response consumers are unobserved. |
+| `8.17-19` | 2492 | MUST | client-capture | `CL-32/pins-http-version-through-sync-pagination` | — |
 
 ### CL-33 (client, MUST)
 
@@ -1738,7 +1757,7 @@ Reads each StreamGrant's `required_fields` from the authorization result before 
 
 | Clause | Spec line | Level | Observable | Cases | Gap |
 | --- | --- | --- | --- | --- | --- |
-| `4.3-1` | 282 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
+| `7.3-6` | 1419 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 
 
 ## Clauses no Section 9 item covers
@@ -1759,7 +1778,7 @@ reports.
 | `4.2-2` | 274 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `4.2-3` | 278 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.2-4` | 278 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `4.3-3` | 284 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `4.3-3` | 284 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data` | Observes a stored null and the complete output of two sparse reads. Other data response surfaces are unobserved. |
 | `4.3-5` | 286 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `4.3-6` | 286 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.3-8` | 288 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1767,8 +1786,6 @@ reports.
 | `4.4-2` | 294 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.4-5` | 313 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.4-7` | 315 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `4.4-9` | 319 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `4.4-15` | 323 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.6-1` | 398 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.6-2` | 402 | MUST | black-box-http | `RS-1/compound-primary-key-canonically-encoded` | — |
 | `4.6-3` | 402 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1796,7 +1813,7 @@ reports.
 | `4.7-14` | 449 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.7-16` | 449 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.7-17` | 449 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `4.7-19` | 449 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
+| `4.7-19` | 449 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data` | Observes record data in sparse list and single-record reads. Evidence projection is unobserved. |
 | `4.7-20` | 451 | MUST | black-box-http | `RS-2/field-projection-not-exceeded` | The case reads a field-narrowed grant and checks that no returned record carries a field outside the grant's allowlist. It does not exercise a request-time `fields` selection or an `expand`ed relation. |
 | `4.7-21` | 451 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `4.7-22` | 453 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1819,12 +1836,13 @@ reports.
 | `5.3-2` | 781 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
 | `5.3-3` | 787 | MUST | declaration-static | `AS-16/key-field-not-declared-in-schema-refused` | No Section 9 item covers declaration internal consistency, so `requirementIds` stays empty; the case is filed under AS-16 because declaration acceptance is the surface it observes. |
 | `5.3-4` | 789 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
-| `5.3-5` | 790 | MUST | declaration-static | `AS-16/consent-time-field-not-declared-in-schema-refused` | The locked text adds that the field's schema format is `date` or `date-time`; the case checks only that the field is declared in the schema. No Section 9 item covers `consent_time_field` declaration validity beyond AS-27, so the case stays filed under AS-16, the surface it observes. |
+| `5.3-5` | 790 | MUST | declaration-static | `AS-16/consent-time-field-not-declared-in-schema-refused` | Checks that a declared eligible field is accepted and an absent field or one without a date format is refused. Other declaration format and metadata cases remain unobserved. |
 | `5.3-6` | 791 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
 | `5.3-9` | 800 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
 | `5.3-10` | 802 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `5.4-1` | 811 | MAY | declaration-static | — | — |
 | `5.4-4` | 817 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
+| `5.4-5` | 819 | MUST | client-capture | `5.4-5/client-does-not-override-display-descriptions` | — |
 | `5.6-2` | 875 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
 | `5.6-3` | 875 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `5.6-4` | 877 | MUST | declaration-static | — | No case in this suite version exercises this clause. |
@@ -1847,7 +1865,6 @@ reports.
 | `6.7-2` | 1112 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.7-4` | 1112 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `6.7-5` | 1112 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
-| `6.8-2` | 1126 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.8-4` | 1144 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `6.8-5` | 1146 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `6.8-6` | 1146 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
@@ -1885,18 +1902,13 @@ reports.
 | `6.11-16` | 1202 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.11-17` | 1202 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `6.11-18` | 1202 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `6.11-20` | 1210 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.0-2` | 1333 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.0-3` | 1333 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. |
 | `7.2-3` | 1405 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.2-4` | 1405 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `7.2-5` | 1407 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.2-8` | 1411 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.2-9` | 1411 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.2-11` | 1411 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.2-12` | 1411 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.2-13` | 1411 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
-| `7.2-14` | 1411 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
 | `7.4-2` | 1429 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.4-3` | 1429 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.4-4` | 1433 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. |
@@ -1911,8 +1923,6 @@ reports.
 | `7.12-1` | 1528 | SHOULD | review-only | — | — |
 | `7.13-1` | 1540 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. |
 | `7.14-1` | 1558 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.14-2` | 1558 | MUST | client-capture | — | No case in this suite version exercises this clause. |
-| `7.14-3` | 1558 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. |
 | `7.14-4` | 1558 | MUST | client-capture | — | No case in this suite version exercises this clause. |
 | `7.14-5` | 1558 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `7.14-6` | 1558 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1928,7 +1938,6 @@ reports.
 | `8.3-5` | 2004 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.3-6` | 2004 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.3-7` | 2004 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
-| `8.3-9` | 2008 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.3-10` | 2008 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.3-11` | 2008 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
 | `8.3-12` | 2010 | MUST | black-box-http | — | No case in this suite version exercises this clause. |
@@ -1976,3 +1985,25 @@ reports.
 | `12.4-1` | 2896 | MUST | review-only | — | Needs a target that offers an extension capability and a hook that enables it; the suite has no such fixture. Missing case: a grant's reachable data is identical with the extension enabled and disabled. |
 | `12.4-2` | 2896 | MUST | black-box-http | — | No case yet checks that each capability a target exercises is advertised in its declared metadata. Missing case: cross-check stream metadata and protected resource metadata against the capabilities the target answers. |
 | `12.4-3` | 2896 | MUST | client-capture | — | Needs a client fixture response that advertises an unknown capability; no Section 9 client item names it. Missing case: the client under test completes its flow against metadata carrying an undeclared capability. |
+| `4.L274-1` | 274 | SHOULD | review-only | — | Arrange a duplicate with changed data and inspect the owner-visible conflict history. |
+| `5.L856-1` | 856 | SHOULD | review-only | — | For each language map, inventory which primary languages have a standalone key. |
+| `5.L877-1` | 877 | SHOULD | review-only | — | Compare summary and ordinary record streams in the published declaration and a full export. |
+| `6.L1032-1` | 1032 | SHOULD | review-only | — | Capture the consent screen for an unverified synthetic client and inspect its indicator. |
+| `6.L1034-1` | 1034 | SHOULD | review-only | — | Capture the generated monogram alongside the resolved display name. |
+| `6.L1090-1` | 1090 | SHOULD | review-only | — | Compare the requested purpose URI with the declared use and linked agreement identifiers. |
+| `6.L1090-2` | 1090 | SHOULD | review-only | — | Compare the requested URI with each adequate Appendix A purpose. |
+| `6.L1091-1` | 1091 | SHOULD | review-only | — | Capture the selection request and check its purpose description. |
+| `7.L1483-1` | 1483 | SHOULD | review-only | — | Record issuance time, expiration and the deployment policy for the first token. |
+| `7.L1582-1` | 1582 | SHOULD | review-only | — | Compare the authenticated disconnect time and choice with the lifecycle report. |
+| `7.L1608-1` | 1608 | SHOULD | review-only | — | Advance the test clock through repeated failures. Record intervals, jitter policy and cap. |
+| `7.L1648-1` | 1648 | SHOULD | review-only | — | Match receipt and completed deletion timestamps to reports at the lifecycle endpoint. |
+| `7.L1648-2` | 1648 | SHOULD | review-only | — | Capture the next owner interaction and compare the recovered report with the original times. |
+| `7.L1808-1` | 1808 | SHOULD | review-only | — | Advance the test clock up to the deletion bound and observe whether the token still authorizes the covered write. |
+| `7.L1808-2` | 1808 | SHOULD | review-only | — | Trigger renewal and compare the new authenticated submission with the refused report. |
+| `8.L2232-1` | 2232 | SHOULD | review-only | — | Replay two equivalent warnings with different messages and observe how the client branches. |
+| `10.L2779-1` | 2779 | SHOULD | review-only | — | Discover the revocation endpoint and exercise it with a disposable family. |
+| `11.L2799-1` | 2799 | SHOULD | review-only | — | Compare selected fields and streams with the minimum needed for the stated purpose. |
+| `11.L2799-2` | 2799 | SHOULD | review-only | — | Compare the rendered streams and fields with the request the AS is reviewing. |
+| `12.L2890-1` | 2890 | SHOULD | review-only | — | Compare the source's named streams with the semantics presented to the owner. |
+| `6.L1156-1` | 1156 | MUST | review-only | — | Remove a permission before approval and observe whether issuance requires a fresh review. |
+| `10.L2732-1` | 2732 | MUST | review-only | — | Warm a grant on the RS. Advance the clock past the earlier of 60 seconds and token expiry and observe a fresh resolution before another read. |
