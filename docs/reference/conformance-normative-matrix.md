@@ -44,10 +44,10 @@ Clauses enumerated: **748**.
 | With an AS, RS or client case | **613** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
+| With a separate profile publisher check | **3** |
 | Without a case · specification-review | **26** |
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
-| Without a case · executable-coverage | **3** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **466** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
@@ -84,8 +84,8 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 375 |
-| adapter-observed | 143 |
+| black-box-http | 373 |
+| adapter-observed | 145 |
 | review-only | 84 |
 | declaration-static | 23 |
 | client-capture | 121 |
@@ -568,7 +568,7 @@ Returns one `{ type, grant }` element per covered grant in every token response 
 | `7.3-7` | 1419 | MUST | client-capture | `CL-13/authorization-is-not-inferred-from-token-syntax` | Observes a token shaped like a claim set naming an extra stream, with the result omitting it. An MCP tool listing, other token shapes and the original request as inference sources remain unobserved. | [client-grant-result](#client-grant-result) |
 | `7.3-9` | 1421 | MUST | black-box-http | `AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Both issue and refresh paths exercise a two-child package. Other supported companion bindings remain unobserved. | [multi-grant-delivery](#multi-grant-delivery) |
 | `7.3-10` | 1421 | MUST | black-box-http | `AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Both package exchanges preserve disjoint field, instance and resource scopes. Additional supported companion bindings remain unobserved. | [multi-grant-delivery](#multi-grant-delivery) |
-| `7.3-11` | 1421 | MUST | black-box-http | — | For a supported multi-grant binding, record the normal dispatch of each independently approved grant to its corresponding resource and the receiving client's identity. Compare these facts with both immutable grants. | [multi-grant-delivery](#multi-grant-delivery) |
+| `7.3-11` | 1421 | MUST | adapter-observed | Profile publisher: `child-source-client-association` | The separate publisher check compares two normal child dispatches to their frozen source, client and resource associations. Other child sets and bindings require their own evidence. | [multi-grant-delivery](#multi-grant-delivery) |
 | `7.3-12` | 1423 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Compares the original facts with authenticated introspection after ordinary refresh and the exercised package refresh. Other companion or initial issuance paths remain unobserved. | [oauth-grant-delivery](#oauth-grant-delivery) |
 | `7.3-13` | 1423 | MUST | adapter-observed | `AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange` | Compares one ordinary result trace, its callback, and a fresh code redeemed without the client's proof. Other delivery channels and client kinds are unobserved. | [oauth-grant-delivery](#oauth-grant-delivery) |
 | `7.3-14` | 1425 | MUST | black-box-http | `AS-32/client-result-contains-only-approved-inventory` | Tests synthetic inventory markers in one initial OAuth result. Add distinct unapproved-source, stream and instance markers to each supported initial, refresh and companion result channel. | [oauth-grant-delivery](#oauth-grant-delivery) |
@@ -1144,7 +1144,7 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an 
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.7-2` | 1473 | MUST | black-box-http | `RS-11/unsupported-grant-schema-version-rejected`<br>`RS-11/separated-grant-major-is-independent-of-request-contract` | Checks one unsupported major version in separated introspection independently of the HTTP contract version. | [independent-versions](#independent-versions) |
 | `8.17-1` | 2438 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
-| `8.17-2` | 2440 | MUST | adapter-observed | — | On the companion's actual Core call path, capture the requested and selected Core identifiers and compare the response semantics with a direct Core control. | [versioned-enforcement](#versioned-enforcement) |
+| `8.17-2` | 2440 | MUST | adapter-observed | Profile publisher: `companion-core-contract` | The separate publisher check compares in-scope projection and outside-grant denial with direct Core controls under one frozen grant. Other Core operations, contracts and bindings require their own evidence. | [versioned-enforcement](#versioned-enforcement) |
 | `8.17-3` | 2442 | MUST | black-box-http | `RS-11/implicit-and-explicit-contract-preserve-granted-projection`<br>`CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Captures individual response header lines and the trailer section for two ordinary RS list reads. The client cases require the received PDPP-Version value to equal 0.1 exactly, which refuses a request that repeated the field because the HTTP server joins repeated lines. Client request trailers are not observed: list reads carry no body. Other response forms and routes remain unobserved. | [http-version-selection](#http-version-selection) |
 | `8.17-4` | 2442 | MUST | black-box-http | `RS-11/exact-version-and-response-confirmation-variants`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | Sends the padded value using Fetch, whose HTTP header processing removes surrounding whitespace before transmission. A raw HTTP binding receipt must show padding at the receiver. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved. | [http-version-selection](#http-version-selection) |
 | `8.17-5` | 2442 | MUST | black-box-http | `RS-11/exact-version-and-response-confirmation-variants`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | Exercises numeric-looking and date-looking identifiers and permits an independently negotiated exact identifier. The client case refuses a response confirmed with a number, a semantic-version range or a date that parses to the requested identifier. Additional advertised contracts and operations require separate fixtures. | [http-version-selection](#http-version-selection) |
@@ -1987,7 +1987,7 @@ reports.
 | `7.4-5` | 1433 | MUST | adapter-observed | `7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes` | Compares subject.id across two approvals around an election change, starting from each election. It is skipped when the deployment offers no chosen identifier. | [pairwise-identity](#pairwise-identity) |
 | `7.4-6` | 1435 | MUST | black-box-http | `7.4-6/separated-client-records-omit-internal-subject` | Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved. | [pairwise-identity](#pairwise-identity) |
 | `7.7-1` | 1469 | MUST | adapter-observed | `RS-11/recognized-retained-grant-schema-survives-current-declaration-change`<br>`AS-51/separated-context-keeps-floor-after-declaration-change`<br>`AS-51/refresh-keeps-frozen-floor`<br>`CL-32/version-looking-query-base-does-not-select-the-http-contract`<br>`CL-32/pins-http-version-on-record-read` | The AS cases change the declaration revision while the grant schema version and HTTP contract stay fixed. The client cases show the pinned HTTP contract does not follow a version-looking base path. The document release axis, the client's use of grant.version and each role's version decision points still need independent variation and review. | [version-axis-independence](#version-axis-independence) |
-| `7.8-2` | 1483 | MUST | black-box-http | — | Pending evidence procedure: single-use-read-window. | [single-use-read-window](#single-use-read-window) |
+| `7.8-2` | 1483 | MUST | adapter-observed | Profile publisher: `successor-read-deadline` | The separate publisher check compares one successor's reads at the first token's deadline, including supported cache and signed URL paths. Other grants, artifact policies and bindings require their own evidence. | [single-use-read-window](#single-use-read-window) |
 | `7.10-2` | 1510 | MUST | black-box-http | `RS-22/separated-date-window-uses-introspected-constraint`<br>`RS-22/separated-date-time-window-uses-introspected-constraint`<br>`AS-27/date-time-range-shape`<br>`AS-27/instant-time-range-shape`<br>`AS-27/instant-bounds-retain-precision-and-offset` | The RS cases check separated list reads with calendar and fractional instant boundaries, invalid and missing values, and independently observed unbounded controls. The AS cases refuse an impossible calendar date and a malformed instant, and keep fractional precision and offset. Leap seconds, lowercase t and z, -00:00 and other RFC 3339 forms are unobserved for the AS, as are other time forms, host zones and read paths for the RS. | [typed-consent-bounds](#typed-consent-bounds) |
 | `7.10-3` | 1512 | SHOULD | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. | — |
 | `7.12-1` | 1528 | SHOULD | review-only | — | — | — |

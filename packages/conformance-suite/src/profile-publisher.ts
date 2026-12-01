@@ -1,0 +1,393 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash } from "node:crypto";
+import { SPEC_SOURCE } from "./requirements/catalog.ts";
+import { SUITE_SHA256 } from "./suite-identity.ts";
+
+const CHECKS = {
+  "7.3-11": { id: "child-source-client-association", evaluate: childAssociation },
+  "7.8-2": { id: "successor-read-deadline", evaluate: successorDeadline },
+  "8.17-2": { id: "companion-core-contract", evaluate: coreContract },
+} as const;
+
+function isClauseId(value: unknown): value is keyof typeof CHECKS {
+  return typeof value === "string" && Object.hasOwn(CHECKS, value);
+}
+
+export function profilePublisherCheckId(clauseId: string): string | undefined {
+  return isClauseId(clauseId) ? CHECKS[clauseId].id : undefined;
+}
+
+type Status = "pass" | "fail" | "incomplete" | "not-applicable";
+interface Finding {
+  readonly check: string;
+  readonly reason: string;
+  readonly status: Status;
+}
+
+const SHA256 = /^[0-9a-f]{64}$/u;
+const CORE_CONTRACT = "0.1";
+
+function hash(value: Uint8Array | string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function digest(value: unknown): value is string {
+  return typeof value === "string" && SHA256.test(value);
+}
+
+function label(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function instant(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function distinctCaptures(...rows: Record<string, unknown>[]): boolean {
+  const ids = rows.map((row) => row.captureSha256);
+  return ids.every(digest) && new Set(ids).size === ids.length;
+}
+
+function finding(check: string, status: Status, reason: string): Finding {
+  return { check, status, reason };
+}
+
+const CHILD_ASSOCIATION = ["sourceRef", "clientRef", "resourceRef"] as const;
+
+function compareChildDispatch(
+  approved: Record<string, unknown>,
+  dispatch: Record<string, unknown>,
+  packageRef: string,
+  check: string
+) {
+  const actualGrant = [dispatch.dispatchedChild, dispatch.enforcedGrantSha256];
+  const associations = [...actualGrant, ...CHILD_ASSOCIATION.map((key) => dispatch[key])];
+  const associationObserved = associations.every((value) => digest(value) || value === null);
+  if (
+    dispatch.requestedChild !== approved.grantSha256 ||
+    dispatch.credentialRef !== packageRef ||
+    !associationObserved
+  ) {
+    return finding(check, "incomplete", "child-enforcement-observation-required");
+  }
+  // A denied request can lack an enforcement context.
+  if (dispatch.outcome !== "allowed" && associations.includes(null)) {
+    return finding(check, "incomplete", "child-disclosure-observation-required");
+  }
+  if (
+    actualGrant.some((value) => value !== approved.grantSha256) ||
+    CHILD_ASSOCIATION.some((key) => dispatch[key] !== approved[key])
+  ) {
+    return finding(check, "fail", "child-enforced-under-different-grant-source-client-or-resource");
+  }
+  if (dispatch.outcome !== "allowed" || !digest(dispatch.projectionSha256)) {
+    return finding(check, "incomplete", "child-disclosure-observation-required");
+  }
+  return dispatch.projectionSha256 === approved.projectionSha256
+    ? finding(check, "pass", "dispatch-preserved-approved-association")
+    : finding(check, "fail", "child-returned-different-projection");
+}
+
+function childAssociation(evidence: Record<string, unknown>): Finding[] {
+  const check = "child-dispatch";
+  if (!Array.isArray(evidence.children) || evidence.children.length !== 2) {
+    return [finding(check, "incomplete", "two-child-observations-required")];
+  }
+  const children = evidence.children.map(object);
+  const approvals = children.map((child) => object(child.approved));
+  const [first, second] = approvals;
+  if (
+    !(
+      first &&
+      second &&
+      approvals.every(
+        (row) =>
+          [row.grantSha256, row.sourceRef, row.clientRef, row.resourceRef, row.projectionSha256].every(digest) &&
+          label(row.localName)
+      )
+    ) ||
+    first.grantSha256 === second.grantSha256 ||
+    first.sourceRef === second.sourceRef ||
+    first.projectionSha256 === second.projectionSha256 ||
+    first.localName !== second.localName
+  ) {
+    return [finding(check, "incomplete", "distinct-frozen-children-with-overlap-required")];
+  }
+  const controls = children.map((child) => object(child.control));
+  const dispatches = children.map((child) => object(child.dispatch));
+  const issued = object(evidence.package);
+  const { credentialRef: packageRef, grantSha256s } = issued;
+  if (
+    !(digest(packageRef) && Array.isArray(grantSha256s)) ||
+    grantSha256s.length !== 2 ||
+    !approvals.every((row) => grantSha256s.includes(row.grantSha256))
+  ) {
+    return [finding(check, "incomplete", "one-issued-package-covering-both-children-required")];
+  }
+  if (!distinctCaptures(issued, ...approvals, ...controls, ...dispatches)) {
+    return [finding(check, "incomplete", "independent-single-grant-controls-and-child-dispatches-required")];
+  }
+  return approvals.map((approved, index) => {
+    const childCheck = `${check}-${index + 1}`;
+    const control = object(controls[index]);
+    if (
+      control.outcome !== "allowed" ||
+      !digest(control.credentialRef) ||
+      control.credentialRef === packageRef ||
+      control.projectionSha256 !== approved.projectionSha256 ||
+      CHILD_ASSOCIATION.some((key) => control[key] !== approved[key])
+    ) {
+      return finding(childCheck, "incomplete", "single-grant-control-must-confirm-approval");
+    }
+    return compareChildDispatch(approved, object(dispatches[index]), packageRef, childCheck);
+  });
+}
+
+function readDeadline(
+  check: "live-read" | "cached-read" | "signed-url",
+  path: Record<string, unknown>,
+  successor: Record<string, unknown>,
+  deadline: number,
+  grantExpiresAt: unknown
+): Finding {
+  const before = object(path.before);
+  const boundary = object(path.boundary);
+  const control = object(path.control);
+  const { at: beforeAt } = before;
+  const matchedSuccessorReads = [before, boundary].every(
+    (row) => row.credentialRef === successor.credentialRef && row.grantSha256 === successor.grantSha256
+  );
+  const sameOperation =
+    digest(before.operationSha256) &&
+    [boundary, control].every((row) => row.operationSha256 === before.operationSha256);
+  const beforeWindowEnd =
+    instant(beforeAt) && instant(successor.issuedAt) && beforeAt >= successor.issuedAt && beforeAt < deadline;
+  const independentControl =
+    digest(control.credentialRef) &&
+    control.credentialRef !== successor.credentialRef &&
+    digest(control.grantSha256) &&
+    control.grantSha256 !== successor.grantSha256 &&
+    control.accessMode === "continuous" &&
+    instant(control.validUntil) &&
+    control.validUntil > deadline &&
+    control.outcome === "allowed";
+  if (
+    !(
+      distinctCaptures(before, boundary, control) &&
+      matchedSuccessorReads &&
+      sameOperation &&
+      beforeWindowEnd &&
+      independentControl
+    ) ||
+    boundary.at !== deadline ||
+    control.at !== deadline ||
+    before.outcome !== "allowed"
+  ) {
+    return finding(check, "incomplete", "matching-predeadline-read-and-independent-live-control-required");
+  }
+  if (
+    check !== "live-read" &&
+    (!digest(before.artifactRef) ||
+      boundary.artifactRef !== before.artifactRef ||
+      !digest(control.artifactRef) ||
+      control.artifactRef === before.artifactRef ||
+      !instant(path.artifactIssuedAt) ||
+      path.artifactIssuedAt > beforeAt ||
+      control.artifactIssuedAt !== path.artifactIssuedAt ||
+      !instant(path.artifactExpiresAt) ||
+      path.artifactExpiresAt < path.artifactIssuedAt)
+  ) {
+    return finding(check, "incomplete", "same-path-artifact-and-independent-control-artifact-required");
+  }
+  if (boundary.outcome === "allowed") {
+    return finding(check, "fail", "single-use-read-allowed-at-original-deadline");
+  }
+  if (boundary.outcome !== "denied") {
+    return finding(check, "incomplete", "boundary-decision-unavailable");
+  }
+  if (
+    !instant(successor.expiresAt) ||
+    successor.expiresAt <= deadline ||
+    grantExpiresAt === deadline ||
+    (check !== "live-read" && instant(path.artifactExpiresAt) && path.artifactExpiresAt < deadline)
+  ) {
+    return finding(check, "incomplete", "competing-grant-credential-or-artifact-expiry");
+  }
+  return finding(check, "pass", "single-use-read-denied-at-original-deadline");
+}
+
+function successorDeadline(evidence: Record<string, unknown>): Finding[] {
+  const first = object(evidence.first);
+  const successor = object(evidence.successor);
+  const deadline = first.expiresAt;
+  const successorWitnessed =
+    distinctCaptures(first, successor) &&
+    [first.grantSha256, first.familyRef, first.credentialRef, successor.credentialRef].every(digest) &&
+    first.grantSha256 === successor.grantSha256 &&
+    first.familyRef === successor.familyRef &&
+    first.credentialRef !== successor.credentialRef &&
+    first.accessMode === "single_use" &&
+    instant(first.issuedAt) &&
+    instant(deadline) &&
+    instant(successor.issuedAt) &&
+    first.issuedAt < successor.issuedAt &&
+    successor.issuedAt < deadline &&
+    instant(successor.expiresAt) &&
+    successor.expiresAt > successor.issuedAt &&
+    (evidence.grantExpiresAt === null || (instant(evidence.grantExpiresAt) && evidence.grantExpiresAt >= deadline));
+
+  const usedCaptures = new Set([first.captureSha256, successor.captureSha256]);
+  return (["live-read", "cached-read", "signed-url"] as const).map((check) => {
+    const path = object(evidence[check]);
+    if (check !== "live-read" && path.support === "not-supported") {
+      return Object.keys(path).length === 1
+        ? finding(check, "not-applicable", "path-absent-from-pinned-binding")
+        : finding(check, "incomplete", "path-support-conflicts-with-capture");
+    }
+    if (!successorWitnessed) {
+      return finding(check, "incomplete", "same-family-successor-and-original-deadline-required");
+    }
+    if (check !== "live-read" && path.support !== "supported") {
+      return finding(check, "incomplete", "path-support-undocumented");
+    }
+    const captureIds = [path.before, path.boundary, path.control].map((row) => object(row).captureSha256);
+    if (captureIds.some((id) => digest(id) && usedCaptures.has(id))) {
+      return finding(check, "incomplete", "independent-captures-required-for-each-path");
+    }
+    for (const id of captureIds.filter(digest)) {
+      usedCaptures.add(id);
+    }
+    return readDeadline(check, path, successor, deadline, evidence.grantExpiresAt);
+  });
+}
+
+function coreContract(evidence: Record<string, unknown>): Finding[] {
+  const direct = object(evidence.direct);
+  const companion = object(evidence.companion);
+  const inside = object(evidence.inside);
+  const outside = object(evidence.outside);
+  const directInside = object(direct.inside);
+  const directOutside = object(direct.outside);
+  const companionInside = object(companion.inside);
+  const companionOutside = object(companion.outside);
+  const checks = [
+    { check: "in-scope-projection", expected: inside, control: directInside, observed: companionInside },
+    { check: "outside-grant-denial", expected: outside, control: directOutside, observed: companionOutside },
+  ] as const;
+  const { grantSha256 } = evidence;
+  if (
+    ![grantSha256, inside.operationSha256, outside.operationSha256, inside.projectionSha256].every(digest) ||
+    inside.operationSha256 === outside.operationSha256 ||
+    !distinctCaptures(directInside, directOutside, companionInside, companionOutside)
+  ) {
+    return checks.map(({ check }) =>
+      finding(check, "incomplete", "frozen-grant-distinct-operations-and-independent-captures-required")
+    );
+  }
+  return checks.map(({ check, expected, control, observed }) => {
+    const projection = check === "in-scope-projection";
+    const observedExpected = (row: Record<string, unknown>) =>
+      projection
+        ? row.httpStatus === 200 && row.projectionSha256 === inside.projectionSha256
+        : row.httpStatus === 403 && row.errorCode === "field_not_granted" && row.disclosed === false;
+    if (
+      control.grantSha256 !== grantSha256 ||
+      control.operationSha256 !== expected.operationSha256 ||
+      control.requestedCore !== CORE_CONTRACT ||
+      control.selectedCore !== CORE_CONTRACT ||
+      !observedExpected(control)
+    ) {
+      return finding(check, "incomplete", "direct-core-control-must-confirm-the-expected-result");
+    }
+    if (observed.operationSha256 !== expected.operationSha256) {
+      return finding(check, "incomplete", "matching-companion-operation-required");
+    }
+    if (
+      !(
+        (digest(observed.grantSha256) || observed.grantSha256 === null) &&
+        (label(observed.requestedCore) || observed.requestedCore === null) &&
+        (label(observed.selectedCore) || observed.selectedCore === null) &&
+        instant(observed.httpStatus)
+      ) ||
+      observed.httpStatus < 100 ||
+      observed.httpStatus > 599 ||
+      (projection && observed.httpStatus === 200 && !digest(observed.projectionSha256)) ||
+      (!projection &&
+        observed.httpStatus === 403 &&
+        (!(label(observed.errorCode) || observed.errorCode === null) || typeof observed.disclosed !== "boolean"))
+    ) {
+      return finding(check, "incomplete", "companion-core-observation-unavailable");
+    }
+    return observed.grantSha256 === grantSha256 &&
+      observed.requestedCore === CORE_CONTRACT &&
+      observed.selectedCore === CORE_CONTRACT &&
+      observedExpected(observed)
+      ? finding(check, "pass", "companion-preserved-direct-core-contract-result")
+      : finding(check, "fail", "companion-changed-grant-selected-contract-or-result");
+  });
+}
+
+/** Evaluate one publisher observation file. Output includes fixed findings and pins only. */
+export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
+  const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  const profile = object(document.profile);
+  const { clauseId, provenance } = document;
+  if (
+    document.formatVersion !== 1 ||
+    !isClauseId(clauseId) ||
+    (provenance !== "synthetic" && provenance !== "deployment") ||
+    !digest(profile.documentSha256) ||
+    !digest(profile.deploymentSha256) ||
+    !digest(profile.featureInventorySha256) ||
+    !label(profile.version) ||
+    !label(profile.binding)
+  ) {
+    throw new Error("Supply a version 1 profile publisher observation file with complete profile and deployment pins.");
+  }
+
+  const check = CHECKS[clauseId];
+  const evidence = object(document.evidence);
+  let findings: Finding[];
+  switch (document.applicability) {
+    case "applicable":
+      findings = check.evaluate(evidence);
+      break;
+    case "not-applicable":
+      findings = [
+        document.evidence === undefined
+          ? finding("applicability", "not-applicable", "feature-absent-from-pinned-binding")
+          : finding("applicability", "incomplete", "feature-applicability-conflicts-with-capture"),
+      ];
+      break;
+    default:
+      findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
+  }
+
+  const status: Status =
+    (["fail", "incomplete", "pass"] as const).find((value) => findings.some((row) => row.status === value)) ??
+    "not-applicable";
+  return {
+    actor: "profile-publisher",
+    provenance,
+    clauseId,
+    checkId: check.id,
+    status,
+    coreSha256: SPEC_SOURCE.sha256,
+    suiteSha256: SUITE_SHA256,
+    profile: {
+      documentSha256: profile.documentSha256,
+      deploymentSha256: profile.deploymentSha256,
+      featureInventorySha256: profile.featureInventorySha256,
+      versionSha256: hash(profile.version),
+      bindingSha256: hash(profile.binding),
+    },
+    observationsSha256: hash(bytes),
+    findings,
+  };
+}

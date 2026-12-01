@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { profilePublisherCheckId } from "../profile-publisher.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { isCoreRole, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -65,6 +66,7 @@ export interface RequirementEntry {
   readonly externalActorEvidence?: {
     readonly actors: readonly ExternalClauseActor[];
     readonly evidenceProcedureId: string;
+    readonly profilePublisherCheckId?: string;
     readonly sourceCheckId?: string;
   };
   /** What the matrix says this clause's evidence does NOT establish; present even on a pass. */
@@ -286,6 +288,9 @@ function entryFor(
   const sourceCheckId = externalActors.includes("source-declaration")
     ? sourceDeclarationCheckId(clause.clauseId)
     : undefined;
+  const publisherCheckId = externalActors.includes("profile-publisher")
+    ? profilePublisherCheckId(clause.clauseId)
+    : undefined;
   const gapNote = evidenceGapNote(clause);
   return {
     clauseId: clause.clauseId,
@@ -304,6 +309,7 @@ function entryFor(
           externalActorEvidence: {
             actors: externalActors,
             evidenceProcedureId: procedure.id,
+            ...(publisherCheckId && { profilePublisherCheckId: publisherCheckId }),
             ...(sourceCheckId && { sourceCheckId }),
           },
         }

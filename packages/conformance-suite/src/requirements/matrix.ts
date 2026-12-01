@@ -5401,10 +5401,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "A binding supporting such tokens MUST preserve each grant's source and client association during enforcement.",
     specAnchor: "#authorization-result",
     applicability: "a companion binding supports multi-grant credentials",
-    observable: "black-box-http",
+    observable: "adapter-observed",
     caseIds: [],
     gapNote:
-      "For a supported multi-grant binding, record the normal dispatch of each independently approved grant to its corresponding resource and the receiving client's identity. Compare these facts with both immutable grants.",
+      "The separate publisher check compares two normal child dispatches to their frozen source, client and resource associations. Other child sets and bindings require their own evidence.",
   },
   {
     clauseId: "7.3-12",
@@ -5648,8 +5648,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
     specAnchor: "#access-modes",
     applicability: "a binding permits later tokens from the same refresh family inside a single-use read window",
-    observable: "black-box-http",
+    observable: "adapter-observed",
     caseIds: [],
+    gapNote:
+      "The separate publisher check compares one successor's reads at the first token's deadline, including supported cache and signed URL paths. Other grants, artifact policies and bindings require their own evidence.",
   },
   {
     clauseId: "7.8-3",
@@ -10139,7 +10141,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     caseIds: [],
     gapNote:
-      "On the companion's actual Core call path, capture the requested and selected Core identifiers and compare the response semantics with a direct Core control.",
+      "The separate publisher check compares in-scope projection and outside-grant denial with direct Core controls under one frozen grant. Other Core operations, contracts and bindings require their own evidence.",
   },
   {
     clauseId: "8.17-3",

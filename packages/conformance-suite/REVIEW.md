@@ -109,3 +109,55 @@ The `lifecycle-wire-observation` cases read only records the operator already ho
 Run `node --import tsx src/cli.ts --check-classification report.json` from the suite package. The check reads the shareable file offline and compares its held-data and independent-recipient assertions to the complete plan for its declared roles. Keep the resulting artifact digest and the separate publisher findings for Core clauses `9.4-1` and `9.5-1`. A passing classification establishes how the report labels its evidence. Registered admission requires passing role results and the Appendix A checks. Verified status also requires committee review and identity evidence.
 
 For AS-38, the AS operator can submit its reviewed training-use inventory under clause `6.9-6`. A passing AS finding appears under reviewed numbered MUSTs. The case outcome stays `not-tested`. The report evaluates the RS separately.
+
+## Check a companion binding
+
+Run one publisher check per file from the repository root.
+
+```sh
+node --import tsx packages/conformance-suite/src/profile-publisher-cli.ts --observations ./observations.json
+```
+
+The command reads the file offline and prints one JSON result. Exit `0` means pass or documented inapplicability. Exit `1` means an observed check failed. Exit `2` means incomplete evidence or invalid input. Keep the result beside the exact observation file and the pinned artifacts. Look up the check ID in `externalActorEvidence.profilePublisherCheckId`. These findings belong to the profile publisher and are outside AS, RS and client scoring.
+
+Each observation file is a JSON object with these members.
+
+| Member | Value |
+| --- | --- |
+| `formatVersion` | `1` |
+| `clauseId` | `"7.3-11"`, `"7.8-2"`, or `"8.17-2"` |
+| `provenance` | `"deployment"` for captures from the pinned deployment using synthetic records. Use `"synthetic"` for hand-built evaluator examples. |
+| `profile` | `documentSha256` of the exact companion document, its `version`, the `binding` name, `deploymentSha256` of the verified deployment manifest, and `featureInventorySha256` of the binding's feature inventory on that deployment. |
+| `applicability` | `"applicable"` with the relevant `evidence` below. Use `"not-applicable"` and omit `evidence` if the pinned feature inventory establishes that the clause's condition is absent. Missing or unknown applicability is incomplete. |
+
+Use lowercase SHA-256 digests of exact scrubbed artifact bytes. Give each independent observation its own `captureSha256`. Use the same deterministic normalization for comparisons. For credential, family and signed URL references, assign inert aliases at capture time and hash those aliases. Keep raw credentials, signed URLs and personal data out of the input and every hashed artifact. The result includes the Core and suite digests, the profile and deployment pins, hashes of the version and binding labels, and the digest of the observation file. The evaluator trusts supplied provenance and normalized facts. Reviewers verify the underlying artifacts and their link to the deployed build. Synthetic examples exercise the evaluator only.
+
+### 7.3-11 Child source and client association
+
+Provide an `evidence.children` array with two children. Freeze distinct grants and sources with the same local stream or record name and distinguishable approved projections. The child grants can share an approved client. Capture the issued multi-grant credential in `evidence.package` with `captureSha256`, its inert `credentialRef`, and the two `grantSha256s` from issuance. Each child has three independently captured objects.
+
+| Object | Required facts besides `captureSha256` |
+| --- | --- |
+| `approved` | `grantSha256` of the frozen grant, the overlapping `localName`, `sourceRef`, `clientRef`, `resourceRef`, and expected `projectionSha256`. Derive the association and expected fixture projection from owner approval and fixture data. |
+| `control` | The same source, client, resource and projection fields independently observed on a known-good single-grant read, with its own `credentialRef` and `outcome: "allowed"`. |
+| `dispatch` | The package `credentialRef` and `requestedChild` at the companion boundary, `dispatchedChild` on its actual dispatch, and `enforcedGrantSha256` at the resource. Identify each child by its frozen grant digest. Capture the actual `sourceRef`, `clientRef` and `resourceRef` used at enforcement, plus the observed `outcome` and successful `projectionSha256`. Use `null` for an explicitly observed absent association and omit it when unobserved. |
+
+Digest the nonsecret source, client and resource aliases consistently. Observe the resolved client association at the enforcement point. A package token may cover grants for the same client, and the comparison does not depend on sender-constrained credentials.
+
+### 7.8-2 Original single-use read deadline
+
+Record times as integer epoch milliseconds on one controlled deployment clock. Supply `evidence.first` and `evidence.successor` issuance observations with `captureSha256`, `grantSha256`, `familyRef`, `credentialRef`, `issuedAt` and `expiresAt`. Set `first.accessMode` to `"single_use"`. Record `evidence.grantExpiresAt` from the frozen grant, with `null` for no independent grant expiry. Keep grant and deployment state stable across the boundary.
+
+Provide an `evidence["live-read"]` path and explicitly scope the `"cached-read"` and `"signed-url"` paths. For each absent optional path, provide only `{ "support": "not-supported" }` backed by the pinned feature inventory. For each supported optional path, set `support` to `"supported"` and provide `artifactIssuedAt` and `artifactExpiresAt` for the positive introspection cache entry or signed URL used.
+
+- Each path has separate `before`, `boundary` and `control` observations. All three carry `captureSha256`, `operationSha256` of the same normalized read inputs, `grantSha256`, `credentialRef`, `at` and `outcome`. Observe the same successor and grant before and at the first token's expiry. Record `"allowed"` for actual disclosure and `"denied"` for an observed authorization denial. Leave unavailable outcomes out.
+- For a cache or URL path, capture `artifactRef` for the same entry or URL before and at the boundary. Observe that the read went through the relevant path. A live read alone cannot establish what the cache or URL path did.
+- At the boundary, observe a separate allowed read on that path under an independent `"continuous"` grant and credential. The control also carries `accessMode` and `validUntil`, the earliest independent expiry of its grant, credential and applicable artifact. For a cache or URL control, include its distinct `artifactRef` and matching `artifactIssuedAt` under the same artifact policy.
+
+The successor must still be within its own credential lifetime to attribute a denial to the original window. An independent grant expiry at the boundary or an artifact that expired earlier leaves the result incomplete. An artifact that ends exactly at the original deadline can demonstrate the observed cutoff with a comparable live control. The result does not establish the internal mechanism that enforced it.
+
+### 8.17-2 Selected Core contract
+
+Provide `evidence.grantSha256` for one frozen grant shared by both routes. Supply `evidence.inside` with `operationSha256` and the expected `projectionSha256` derived from the fixture and grant. Supply `evidence.outside.operationSha256` for the same type of read requesting a fixture field outside the grant.
+
+Record `evidence.direct` and `evidence.companion`, each with `inside` and `outside` observations. Each carries `captureSha256`, actual `grantSha256`, `operationSha256`, `requestedCore`, `selectedCore` and `httpStatus`. Capture the requested and selected identifiers from the effective Core call and the result from the caller-visible read. Use `null` for a witnessed absent grant or contract field. Omit an unobserved field. Capture `projectionSha256` for the in-scope result. For the outside-grant refusal, capture `errorCode` and whether record data was `disclosed` as a boolean. Normalize transport envelopes while preserving the status and denial code. The direct controls must confirm Core `0.1`, a `200` with the expected projection, and a `403 field_not_granted` without disclosure for the outside-grant request.

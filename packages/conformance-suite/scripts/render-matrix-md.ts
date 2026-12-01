@@ -14,6 +14,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { profilePublisherCheckId } from "../src/profile-publisher.ts";
 import { caseRole, readSpecText } from "../src/report/requirements.ts";
 import { CORE_ROLES, REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import {
@@ -58,9 +59,13 @@ function clauseRow(clause: ClauseEntry): string {
   const sourceCheck = clause.role.includes("source-declaration")
     ? sourceDeclarationCheckId(clause.clauseId)
     : undefined;
+  const profileCheck = clause.role.includes("profile-publisher") ? profilePublisherCheckId(clause.clauseId) : undefined;
   const cases =
-    [...clause.caseIds.map((id) => `\`${id}\``), ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : [])].join("<br>") ||
-    "—";
+    [
+      ...clause.caseIds.map((id) => `\`${id}\``),
+      ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
+      ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
+    ].join("<br>") || "—";
   const gap = evidenceGapNote(clause);
   const procedure = evidenceProcedureFor(clause);
   const evidence = procedure && unresolvedRoles(clause).length > 0 ? `[${procedure.id}](#${procedure.id})` : "—";
@@ -161,7 +166,10 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
     (clause) => clause.role.includes("source-declaration") && sourceDeclarationCheckId(clause.clauseId)
   );
   const publisherChecks = uncoveredMusts.filter(({ clauseId }) => ["9.4-1", "9.5-1"].includes(clauseId));
-  const externalChecks = new Set([...sourceChecks, ...publisherChecks]);
+  const profileChecks = uncoveredMusts.filter(
+    (clause) => clause.role.includes("profile-publisher") && profilePublisherCheckId(clause.clauseId)
+  );
+  const externalChecks = new Set([...sourceChecks, ...publisherChecks, ...profileChecks]);
   const withoutCheck = uncoveredMusts.filter((clause) => !externalChecks.has(clause));
   const procedures = countsByKey(withoutCheck, (clause) => evidenceProcedureFor(clause)?.method ?? "missing");
   const byLevel = countsByKey(clauses, (c) => c.level);
@@ -179,6 +187,7 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
     `| With an AS, RS or client case | **${coveredMusts.length}** |`,
     `| With a separate Source declaration check | **${sourceChecks.length}** |`,
     `| With a separate report publisher check | **${publisherChecks.length}** |`,
+    `| With a separate profile publisher check | **${profileChecks.length}** |`,
     ...[...procedures].map(([method, count]) => `| Without a case · ${method} | **${count}** |`),
     "",
     `These counts partition the MUST inventory. Of the clauses with deployment cases, **${coveredMusts.filter((clause) => clause.partial).length}** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.`,

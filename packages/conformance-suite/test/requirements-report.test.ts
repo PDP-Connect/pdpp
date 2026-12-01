@@ -509,7 +509,10 @@ test("Core role verdicts follow the locked antecedents and exclude external acto
     ["4.6-3", "source-declaration"],
     ["6.7-5", "profile-publisher"],
     ["6.8-5", "registry-maintainer"],
+    ["7.3-11", "profile-publisher"],
+    ["7.8-2", "profile-publisher"],
     ["8.3-20", "profile-publisher"],
+    ["8.17-2", "profile-publisher"],
     ["9.4-1", "conformance-report-publisher"],
     ["10.2-11", "specification-publisher"],
     ["10.4-1", "collection-runtime"],
@@ -530,6 +533,10 @@ test("Core role verdicts follow the locked antecedents and exclude external acto
   assert.equal(byId.get("4.6-3")?.externalActorEvidence?.sourceCheckId, "primary-key-string-types");
   assert.equal(byId.get("5.5-1")?.externalActorEvidence?.sourceCheckId, "language-tag-syntax");
   assert.equal(byId.get("5.6-4")?.externalActorEvidence?.sourceCheckId, "period-content-disclosure-flag");
+  assert.equal(byId.get("7.3-11")?.externalActorEvidence?.profilePublisherCheckId, "child-source-client-association");
+  assert.equal(byId.get("7.8-2")?.externalActorEvidence?.profilePublisherCheckId, "successor-read-deadline");
+  assert.equal(byId.get("8.17-2")?.externalActorEvidence?.profilePublisherCheckId, "companion-core-contract");
+  assert.equal(byId.get("8.17-23")?.externalActorEvidence?.profilePublisherCheckId, undefined);
   assert.deepEqual(rolesFor("5.3-4"), ["authorization-server"]);
   assert.equal(byId.get("5.3-4")?.externalActorEvidence, undefined);
 });
