@@ -73,7 +73,7 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
-      - name: Suite self-tests
+      - name: Suite self-tests (Core baseline and unadopted grant 0.2.0 candidate)
         run: pnpm --filter @pdpp/conformance-suite verify
 
       # Checked out after the self-tests and moved out of the workspace: inside

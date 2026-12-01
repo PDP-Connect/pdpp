@@ -1982,9 +1982,10 @@ Content-Type: application/json
           detail={
             <DetailPanel label="See the HTTP exchange" spec="§8 Resource Server">
               <p>
-                Client reads enforce the frozen grant constraints. A client filters only on granted fields that the
-                grant's frozen <span className="font-mono">filter_fields</span> lists; owner current-capability reads
-                may use supported filters.
+                Client reads enforce the frozen grant constraints. The draft client-filter proposal lets a client
+                with an opt-in 0.2.0 grant filter on the fields listed in its frozen{" "}
+                <span className="font-mono">filter_fields</span>. Owner reads may use filters supported by the current
+                declaration.
               </p>
               <pre
                 className="overflow-x-auto rounded-md p-3 font-mono text-xs"
@@ -2008,8 +2009,8 @@ PDPP-Version: 0.1
                   {'Bearer error="invalid_token"'}
                 </span>
                 <span>
-                  <span className="text-destructive">400 invalid_request</span> — client filter that the grant's frozen
-                  filter_fields does not allow
+                  <span className="text-destructive">400 invalid_request</span> — any client filter under a 0.1.0
+                  grant, or an invalid filter under a candidate grant
                 </span>
                 <span>
                   <span className="text-destructive">403 insufficient_scope</span> — stream not in grant

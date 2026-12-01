@@ -1,9 +1,11 @@
 # Personal Data Portability Protocol (PDPP) v0.1.0
 
 Status: Normative draft
-Date: 2026-11-30
+Date: 2026-12-01
 
 ---
+
+> **UNADOPTED candidate (#478).** This draft proposes client filters for opt-in `0.2.0` grants while retaining HTTP contract `0.1`. The locked Core v0.1.0 release continues to require `0.1.0` grants and to reject client filters.
 
 ## 1. Introduction {#introduction}
 
