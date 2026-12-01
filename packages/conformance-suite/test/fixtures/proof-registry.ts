@@ -942,6 +942,16 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "record-continuation.test.ts: serves a frozen copy of a record deleted after page one",
   },
   {
+    caseId: "RS-7/next-owner-session-returns-withheld-tombstone",
+    proof:
+      "passive-operator-evidence.test.ts: fails when the next owner sync omits the tombstone or returns a stale reinserted record",
+  },
+  {
+    caseId: "RS-7/next-owner-session-returns-withheld-reinserted-record",
+    proof:
+      "passive-operator-evidence.test.ts: fails when the next owner sync omits the tombstone or returns a stale reinserted record",
+  },
+  {
     caseId: "8.3-11/co-located-sparse-read-follows-the-local-required-field-set",
     proof: "record-continuation.test.ts: drops the required fields or adds a later-declared field to a sparse read",
   },

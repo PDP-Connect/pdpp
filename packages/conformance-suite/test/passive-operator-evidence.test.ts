@@ -34,6 +34,7 @@ import {
   POSITIVE_RESULT_MAX_MS,
   SIGNED_TOKEN_STATUS_CONTRACT,
 } from "../src/harness/signed-token-status.ts";
+import type { WithheldRecordCapture } from "../src/harness/withheld-record-evidence.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
@@ -920,6 +921,7 @@ it("passes each registered case on complete records and skips on none", async ()
     liveUpstreamScope: upstream(),
     grantIntegrity: integrity(),
     syncExpansion: syncTranscript(),
+    withheldRecord: { deleted: withheldCapture(false), reinserted: withheldCapture(true) },
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
     assert.equal(outcome, "pass", `${caseId}: ${detail}`);
@@ -978,4 +980,134 @@ it("scores each grant-integrity role from its own decisions", async () => {
   assert.equal(outcomeOf(rsServes, RS_INTEGRITY_CASE), "fail");
   const noControl = await outcomes({ grantIntegrity: grant((d) => d.rs.decisions.splice(2, 1)) });
   assert.equal(outcomeOf(noControl, RS_INTEGRITY_CASE), "skip");
+});
+
+const DELETED_CASE = "RS-7/next-owner-session-returns-withheld-tombstone";
+const REINSERTED_CASE = "RS-7/next-owner-session-returns-withheld-reinserted-record";
+
+function withheldCapture(reinserted: boolean) {
+  const context = {
+    ownerScopeSha256: sha("owner subject and scope"),
+    querySha256: sha("Core 0.1; order desc; limit 1"),
+    source: "synthetic-source",
+    stream: "items",
+  };
+  const identity = { object: "record", instanceId: "synthetic-instance", stream: context.stream };
+  const stable = { ...identity, id: "z-stable", dataSha256: sha('{"title":"stable"}'), emittedAt: T0 };
+  const victim = { ...identity, id: "a-victim", dataSha256: sha('{"title":"same"}'), emittedAt: T0 };
+  const current = { ...victim, emittedAt: T0 + 65 };
+  const mutation = { stream: victim.stream, id: victim.id, instanceId: victim.instanceId, source: context.source };
+  const tombstone = {
+    ...identity,
+    id: victim.id,
+    deleted: true,
+    removal: "deleted",
+    deletedAt: T0 + 60,
+    emittedAt: T0 + 60,
+  };
+  type Page = WithheldRecordCapture["unchanged"];
+  const page = (sentAt: number, rows: NonNullable<Page["rows"]>, extras: Partial<Page> = {}) => ({
+    sentAt: T0 + sentAt,
+    receivedAt: T0 + sentAt + 1,
+    context: { ...context },
+    status: 200,
+    checkpointSha256: sha("beginning"),
+    hasMore: false,
+    nextCheckpointSha256: sha(`checkpoint issued at ${sentAt}`),
+    rows: rows.map((row) => ({ ...row })),
+    ...extras,
+  });
+  const first = (at: number, cursor: string) => {
+    const { nextCheckpointSha256: _checkpoint, ...request } = page(at, [stable]);
+    return { ...request, hasMore: true, nextCursorSha256: sha(cursor) };
+  };
+  return {
+    namespace: "synthetic-disposable",
+    origin: "operator-ordinary-requests",
+    semantics: "mutable_state",
+    seed: {
+      context,
+      instanceId: identity.instanceId,
+      stableId: stable.id,
+      victimDataSha256: victim.dataSha256,
+      victimId: victim.id,
+    },
+    baseline: [first(10, "baseline"), page(20, [victim], { cursorSha256: sha("baseline") })],
+    unchanged: page(30, [], { checkpointSha256: sha("checkpoint issued at 20") }),
+    original: [first(50, "original"), page(70, [], { cursorSha256: sha("original") })],
+    mutations: {
+      from: T0,
+      through: T0 + 110,
+      entries: [
+        { ...mutation, operation: "delete" as const, committedAt: T0 + 60 },
+        ...(reinserted
+          ? [
+              {
+                ...mutation,
+                operation: "upsert" as const,
+                committedAt: T0 + 65,
+                dataSha256: current.dataSha256,
+                emittedAt: current.emittedAt,
+              },
+            ]
+          : []),
+      ],
+    },
+    next: [page(80, [reinserted ? current : tombstone], { checkpointSha256: sha("checkpoint issued at 70") })],
+    current: reinserted
+      ? [first(90, "fresh"), page(100, [current], { cursorSha256: sha("fresh") })]
+      : [page(90, [stable])],
+  } satisfies WithheldRecordCapture;
+}
+
+it("fails when the next owner sync omits the tombstone or returns a stale reinserted record", async () => {
+  const deleted = withheldCapture(false);
+  const reinserted = withheldCapture(true);
+  const clean = await outcomes({ withheldRecord: { deleted, reinserted } });
+  assert.equal(outcomeOf(clean, DELETED_CASE), "pass");
+  assert.equal(outcomeOf(clean, REINSERTED_CASE), "pass");
+
+  const wrong = await outcomes({
+    withheldRecord: {
+      deleted: edited(deleted, (draft) => Object.assign(draft.next[0] ?? {}, { rows: [] })),
+      reinserted: edited(reinserted, (draft) => Object.assign(draft.next[0] ?? {}, { rows: draft.baseline[1]?.rows })),
+    },
+  });
+  assert.equal(outcomeOf(wrong, DELETED_CASE), "fail");
+  assert.equal(outcomeOf(wrong, REINSERTED_CASE), "fail");
+
+  const otherInstance = edited(reinserted, (draft) =>
+    Object.assign(draft.next[0]?.rows?.[0] ?? {}, { instanceId: "same-key-in-another-instance" })
+  );
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: otherInstance } }), REINSERTED_CASE), "fail");
+});
+
+it("skips withheld-record evidence when the session link, scope or lifecycle controls are absent", async () => {
+  const deleted = withheldCapture(false);
+  const reinserted = withheldCapture(true);
+  const noTrial = await outcomes({ withheldRecord: {} });
+  assert.equal(outcomeOf(noTrial, DELETED_CASE), "skip");
+  assert.equal(outcomeOf(noTrial, REINSERTED_CASE), "skip");
+
+  const wrongCheckpoint = edited(deleted, (draft) =>
+    Object.assign(draft.next[0] ?? {}, { checkpointSha256: sha("checkpoint issued at 20") })
+  );
+  const wrongScope = edited(deleted, (draft) =>
+    Object.assign(draft.next[0]?.context ?? {}, { ownerScopeSha256: sha("another owner scope") })
+  );
+  const wrongSource = edited(deleted, (draft) =>
+    Object.assign(draft.mutations.entries[0] ?? {}, { source: "another source" })
+  );
+  const missingStable = { ...deleted, current: [] };
+  for (const capture of [wrongCheckpoint, wrongScope, wrongSource, missingStable]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each variant must independently be inconclusive.
+    const result = await outcomes({ withheldRecord: { deleted: capture } });
+    assert.equal(outcomeOf(result, DELETED_CASE), "skip");
+  }
+  const missingUpsert = { ...reinserted, mutations: deleted.mutations };
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: missingUpsert } }), REINSERTED_CASE), "skip");
+  const changedUpsert = edited(reinserted, (draft) =>
+    Object.assign(draft.mutations.entries[1] ?? {}, { dataSha256: sha("different projection") })
+  );
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: changedUpsert } }), REINSERTED_CASE), "skip");
 });

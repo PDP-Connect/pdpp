@@ -9928,10 +9928,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "The next session under the same still-authorized grant or owner scope and query context treats the withheld record as changed, even if its projection did not change. That session emits its tombstone, or its current state if the record was reinserted.",
     specAnchor: "#list-records",
     applicability: "a sync session withheld a record after deletion and the same query context remains authorized",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "RS-7/next-owner-session-returns-withheld-tombstone",
+      "RS-7/next-owner-session-returns-withheld-reinserted-record",
+    ],
     gapNote:
-      "RS-7 requires returning withheld records. The deletion cases observe only the original session. The next session's tombstone or current record after reinsertion, including an unchanged projection, is unobserved.",
+      "Archived owner captures observe the next session after withholding on a two-record disposable stream, with and without reinsertion. Client grants and other query contexts remain unobserved.",
   },
   {
     clauseId: "8.12-29",

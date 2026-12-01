@@ -44,6 +44,7 @@ import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
 import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
+import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
 export interface PassiveOperatorEvidence {
@@ -55,6 +56,11 @@ export interface PassiveOperatorEvidence {
   readonly signedTokenStatus?: SignedTokenStatusEvidence;
   /** Core 8.12-27: sanitized list exchanges comparing changes_since with and without expansion. */
   readonly syncExpansion?: SyncExpansionTranscript;
+  /** Core 8.12-28: two independently captured owner trials of deletion during pagination. */
+  readonly withheldRecord?: {
+    readonly deleted?: WithheldRecordCapture;
+    readonly reinserted?: WithheldRecordCapture;
+  };
 }
 
 /**
@@ -1291,11 +1297,8 @@ export interface TargetAdapter {
   ownerToken: () => Promise<string | null>;
 
   /**
-   * Sanitized records the operator already holds: a signed token's status
-   * history and a synthetic upstream's grant and request log. Reading them sends
-   * nothing and constructs no token. Fields follow explicit artifact contracts
-   * (`harness/signed-token-status.ts`, `harness/live-upstream-scope.ts`). Digests
-   * and labels only.
+   * Sanitized records the operator already holds. Reading them sends no request
+   * and constructs no token. Each passive evidence section has its own artifact contract.
    */
   passiveOperatorEvidence?: () => Promise<PassiveOperatorEvidence | null>;
   readonly processingSupport?: ProcessingSupportEvidence;

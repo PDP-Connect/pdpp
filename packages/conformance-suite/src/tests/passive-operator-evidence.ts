@@ -8,6 +8,7 @@
 //  - signed-token revocation (Core 2.2-3, 8.3-21, 10.2-2): `harness/signed-token-status.ts`
 //  - live upstream scope (Core 3.0-1): `harness/live-upstream-scope.ts`
 //  - sync expansion refusal (Core 8.12-27): `harness/sync-expansion-transcript.ts`
+//  - withheld record continuation (Core 8.12-28): `harness/withheld-record-evidence.ts`
 //  - grant integrity trial (Core 10.3-1): `harness/grant-integrity-audit.ts`
 //
 // A case never passes on missing, unusable or incomplete records. The AS and RS
@@ -21,6 +22,7 @@ import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runne
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
+import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
 import type { CaseScope } from "../report/result.ts";
 
 const SENTENCE_END = /\.$/u;
@@ -105,6 +107,24 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "In an archived audit of a synthetic corrupted grant, the RS's own reads serve the original and an independently authorized wider grant, and under the widened copy refuse and disclose nothing beyond the original scope. Integrity at every other boundary is left to review.",
     "grantIntegrity",
     evaluateRsGrantIntegrity
+  ),
+  passiveCase(
+    { requirementId: "RS-7" },
+    "next-owner-session-returns-withheld-tombstone",
+    "The next owner sync under the same scope and query returns a tombstone for a record withheld after deletion.",
+    "withheldRecord",
+    ({ deleted }) =>
+      deleted ? evaluateWithheldRecord(deleted, "deleted") : { problems: ["Missing deletion trial"], findings: [] }
+  ),
+  passiveCase(
+    { requirementId: "RS-7" },
+    "next-owner-session-returns-withheld-reinserted-record",
+    "The next owner sync under the same scope and query returns the current version of the withheld record after reinsertion with identical projected data.",
+    "withheldRecord",
+    ({ reinserted }) =>
+      reinserted
+        ? evaluateWithheldRecord(reinserted, "reinserted")
+        : { problems: ["Missing reinsertion trial"], findings: [] }
   ),
   passiveCase(
     { clauseId: "3.0-1" },

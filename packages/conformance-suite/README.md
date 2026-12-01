@@ -249,6 +249,22 @@ allowed downstream read. A read with no upstream request in its window is served
 from held data and is never judged. `grantIntegrity` covers the machine half of Core 10.3-1: an archived audit of one synthetic corrupted grant, with digests for the original, the corrupted and an independent wider grant, and each role's own decision per digest (`AS-3/corrupted-grant-...`, `RS-2/corrupted-grant-...`). A role fails only if it accepts or serves the corrupted record beyond the original scope. Clause 10.3-1 stays review-only: integrity at every other boundary is a review finding, and a passing trial earns no clause credit. All are partial: they show one token or
 route, and a missing control leaves the case unverified.
 
+For Core 8.12-28, return two independent owner trials in `withheldRecord` from
+`passiveOperatorEvidence()`. Start each trial with two eligible records on a fresh
+synthetic instance and keep the same query with one record per page. Save a
+complete baseline sync from `beginning` and an empty resume. Start the original
+session from `beginning` again. After page one, commit
+the deletion of the unseen record. In the reinsertion trial, restore the same
+projected data with a new emission instant before requesting the next page.
+Save the original session through its terminal page, the resume from that
+checkpoint, and a final fresh sync showing current state. Include the complete
+committed change log from the baseline through the final read and the
+independently resolved owner subject, scope, source and query context for each
+read. Preserve all rows in wire order. Supply digests for complete projected
+data and exact checkpoint and cursor strings. Derive the victim's expected
+projection separately from the seeded data and the committed upsert.
+[Capture contract](src/harness/withheld-record-evidence.ts)
+
 For clock probes, drive the client's time dependency with `setClockUncertainty`
 and derive disposal and use ordinals from the same observed event order.
 
