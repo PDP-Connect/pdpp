@@ -34,7 +34,8 @@ def request(method, path, form=None, headers=None):
 
 def authorize(selection):
     _, meta = request("GET", "/.well-known/oauth-authorization-server")
-    if selection["type"] not in meta["authorization_details_types_supported"]:
+    supported = meta.get("authorization_details_types_supported")
+    if not isinstance(supported, list) or selection["type"] not in supported:
         return {"ok": False, "status": 0}
     verifier = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe()
