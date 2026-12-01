@@ -16,6 +16,24 @@ export interface OperatorRead {
   };
 }
 
+/** Seed one record per value on a stable synthetic stream. */
+export const RECORD_LIST_TIME_WINDOW = {
+  since: "2026-01-01T01:00:00.123456789+01:00",
+  until: "2025-12-31T19:00:00.123456791-05:00",
+  before: "2026-01-01T00:00:00.123456788Z",
+  atSince: "2026-01-01T00:00:00.123456789Z",
+  inside: "2026-01-01T00:00:00.123456790Z",
+  atUntil: "2026-01-01T00:00:00.123456791Z",
+} as const;
+
+interface RecordListCapture {
+  /** The actual Core grant issued for the client token used on this read. */
+  readonly grant: unknown;
+  readonly read: OperatorRead;
+  /** Stream named in the client request path. */
+  readonly stream: string;
+}
+
 export interface OperatorHttpFixture {
   /**
    * A supported public browser origin, chosen from the fixture configuration.
@@ -97,6 +115,14 @@ export interface OperatorHttpFixture {
     readonly explicit: OperatorRead;
     readonly implicit: OperatorRead;
     readonly rows: readonly unknown[];
+  };
+  /** Unfiltered ordinary client lists of RECORD_LIST_TIME_WINDOW's four records, with no intervening writes. */
+  readonly recordListTimeWindow?: {
+    /** Use the same client, source, stream, instance and fields for both grants. */
+    readonly bounded: RecordListCapture;
+    readonly unbounded: RecordListCapture;
+    /** The declared date-time consent field, independently recorded during fixture provisioning. */
+    readonly field: string;
   };
   /** Independently configured resource identifier (including any identifier path) on the disposable loopback server. */
   readonly resourceId?: string;

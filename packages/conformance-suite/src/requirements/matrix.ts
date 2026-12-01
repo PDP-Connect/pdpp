@@ -5785,11 +5785,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "RS-2/lookup-under-independent-stream-grants",
+      "RS-22/ordinary-date-time-window-selects-exact-record-list-membership",
       "RS-22/separated-date-window-uses-introspected-constraint",
       "RS-22/separated-date-time-window-uses-introspected-constraint",
     ],
     gapNote:
-      "Checks separated list reads with calendar and fractional instant boundaries, invalid and missing values, and independently observed unbounded controls. Other time forms, host zones, and read paths need separate evidence.",
+      "Checks ordinary client list membership at fractional instant edges with different offsets, and separated list reads with calendar and fractional instant boundaries, invalid and missing values, and unbounded controls. Other time forms, host zones and read paths need separate evidence.",
   },
   {
     clauseId: "7.10-2",
@@ -8503,10 +8504,11 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-2/granted-stream-readable",
       "RS-2/ungranted-stream-refused",
       "RS-2/time-constraint-enforced",
+      "RS-22/ordinary-date-time-window-selects-exact-record-list-membership",
       "RS-2/field-projection-not-exceeded",
     ],
     gapNote:
-      "Checks separate stream grants, field projection and time bounds on lists and detail. Instance, resource and other disclosure paths need separate evidence.",
+      "Checks separate stream grants and field projection, and checks exact instant membership in ordinary client lists. Other time-bounded read paths and further instance and resource restrictions need separate evidence.",
   },
   {
     clauseId: "8.2-1",

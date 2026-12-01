@@ -14,6 +14,7 @@ import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 
 const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
 const LIST = { object: "list", data: ROWS, has_more: false };
+const TIME_WINDOW_CASE = "ordinary-date-time-window-selects-exact-record-list-membership";
 const FRESHNESS_PAGE_CASE = "freshness-covers-instances-absent-from-record-pages";
 const COLLECTED = { instance_id: "instance-a", last_success_at: "2026-01-01T02:00:00Z" };
 const NEVER_COLLECTED = { instance_id: "instance-b", last_success_at: null };
@@ -343,6 +344,68 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
+it("judges precise date-time list membership from passive captures on a co-located deployment", async () => {
+  const testCase = caseFor(TIME_WINDOW_CASE);
+  const capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: false };
+  const scope = { ...GRANT.streams[0], fields: ["title", "event_at"] };
+  const window = {
+    field: "event_at",
+    type: "date-time",
+    since: "2026-01-01T01:00:00.123456789+01:00",
+    until: "2025-12-31T19:00:00.123456791-05:00",
+  };
+  const controlRows = [
+    ["last", "2026-01-01T00:00:00.123456791Z"],
+    ["middle", "2026-01-01T00:00:00.123456790Z"],
+    ["first", "2026-01-01T00:00:00.123456789Z"],
+    ["earlier", "2026-01-01T00:00:00.123456788Z"],
+  ].map(([id, event_at]) => ({
+    object: "record",
+    id,
+    instance_id: "instance-a",
+    stream: "items",
+    data: { title: id, event_at },
+  }));
+  const [last, middle, first, earlier] = controlRows;
+  const read = (data: unknown[], has_more = false) => observed({ ...LIST, data, has_more });
+  const unbounded = { grant: { ...GRANT, streams: [scope] }, read: read(controlRows), stream: "items" };
+  const bounded = {
+    grant: { ...GRANT, grant_id: "bounded", streams: [{ ...scope, time_constraint: window }] },
+    read: read([middle, first]),
+    stream: "items",
+  };
+  const capture = { field: window.field, bounded, unbounded };
+  const lexicalRows = controlRows.filter(({ data }) => {
+    const value = String(data.event_at);
+    return value >= window.since && value < window.until;
+  });
+  for (const [label, recordListTimeWindow, outcome] of [
+    ["exact membership", capture, "pass"],
+    ["exclusive start", { ...capture, bounded: { ...bounded, read: read([middle]) } }, "fail"],
+    ["inclusive end", { ...capture, bounded: { ...bounded, read: read([last, middle, first]) } }, "fail"],
+    ["rounded start", { ...capture, bounded: { ...bounded, read: read([middle, first, earlier]) } }, "fail"],
+    ["all instants collapse to one millisecond", { ...capture, bounded: { ...bounded, read: read([]) } }, "fail"],
+    ["compares as text", { ...capture, bounded: { ...bounded, read: read(lexicalRows) } }, "fail"],
+    ["duplicate record", { ...capture, bounded: { ...bounded, read: read([first, first]) } }, "fail"],
+    ["partial bounded list", { ...capture, bounded: { ...bounded, read: read([middle], true) } }, "skip"],
+    ["partial bounded list leaks", { ...capture, bounded: { ...bounded, read: read([last], true) } }, "fail"],
+    ["missing frozen grant", { ...capture, bounded: { ...bounded, grant: undefined } }, "skip"],
+    ["mismatched request stream", { ...capture, bounded: { ...bounded, stream: "other" } }, "skip"],
+    [
+      "no control for start edge",
+      { ...capture, unbounded: { ...unbounded, read: read([last, middle, earlier]) } },
+      "skip",
+    ],
+    ["missing captures", undefined, "skip"],
+  ] as const) {
+    const options = recordListTimeWindow ? { recordListTimeWindow } : {};
+    const adapter = adapterWith(options, { capabilities });
+    // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, outcome, `${label}: ${result.detail ?? ""}`);
+  }
+});
+
 const FRESHNESS_PAGE_DEPARTURES = [
   ["omits the never-collected handle on a populated page", "populated", [COLLECTED]],
   ["omits the never-collected handle on an empty page", "empty", [COLLECTED]],
@@ -566,6 +629,6 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
 it("the proof fixtures account for every operator HTTP case", () => {
   assert.deepEqual(
     new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
-    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS)])
+    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS), TIME_WINDOW_CASE])
   );
 });

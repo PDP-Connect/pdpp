@@ -3,9 +3,11 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
+import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
+import { RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, skip } from "../harness/runner.ts";
 import { normalizeGrant } from "./authorization-server.ts";
@@ -79,6 +81,110 @@ function recordEnvelope(read: OperatorRead) {
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
 }
 
+function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {
+  const controlGrant = object(unbounded.grant);
+  const narrowedGrant = object(bounded.grant);
+  if (
+    !(controlGrant && narrowedGrant) ||
+    typeof narrowedGrant.grant_id !== "string" ||
+    grantSchemaViolations(controlGrant).length ||
+    grantSchemaViolations(narrowedGrant).length ||
+    controlGrant.grant_id === narrowedGrant.grant_id ||
+    ["client", "subject", "source", "source_declaration", "access_mode"].some(
+      (key) => !isDeepStrictEqual(controlGrant[key], narrowedGrant[key])
+    )
+  ) {
+    return;
+  }
+  const [control, extraControl] = normalizeGrant(controlGrant).streams as readonly Record<string, unknown>[];
+  const [narrowed, extraNarrowed] = normalizeGrant(narrowedGrant).streams as readonly Record<string, unknown>[];
+  const { since, until } = RECORD_LIST_TIME_WINDOW;
+  if (
+    !(control && narrowed) ||
+    extraControl ||
+    extraNarrowed ||
+    typeof control.name !== "string" ||
+    !Array.isArray(control.instance_ids) ||
+    control.instance_ids.length !== 1 ||
+    !Array.isArray(control.fields) ||
+    !control.fields.includes(field) ||
+    control.resources !== undefined ||
+    control.time_constraint !== undefined ||
+    !isDeepStrictEqual({ ...control, time_constraint: narrowed.time_constraint }, narrowed) ||
+    !frozenWindowMatches(bounded.grant, narrowedGrant.grant_id, control.name, "date-time", {
+      field,
+      from: since,
+      to: until,
+    })
+  ) {
+    return;
+  }
+  return { stream: control.name, instance: control.instance_ids[0] };
+}
+
+function boundedListMembership({ recordListTimeWindow }: OperatorHttpFixture): CaseVerdict {
+  if (!recordListTimeWindow) {
+    return skip("Requires ordinary unbounded and date-time-bounded client list captures.");
+  }
+  const scope = pairedTimeScope(recordListTimeWindow);
+  if (!scope) {
+    return skip("The issued grants did not establish matching client scope and the exact frozen date-time window.");
+  }
+  const { bounded, unbounded, field } = recordListTimeWindow;
+  const query = unbounded.read.query ?? {};
+  if (
+    unbounded.stream !== scope.stream ||
+    bounded.stream !== scope.stream ||
+    !isDeepStrictEqual(query, bounded.read.query ?? {}) ||
+    [unbounded.read, bounded.read].some((read) => (read.requestedVersion ?? CORE_HTTP_VERSION) !== CORE_HTTP_VERSION) ||
+    Object.keys(query).some((key) => key !== "limit" && key !== "order")
+  ) {
+    return skip("Requires matching ordinary Core list queries without a cursor, sync, filter or sparse fieldset.");
+  }
+  const { before, atSince, inside, atUntil } = RECORD_LIST_TIME_WINDOW;
+  const hasIdentity = (row: Record<string, unknown>) =>
+    row.object === "record" &&
+    typeof row.id === "string" &&
+    row.id.length > 0 &&
+    row.stream === scope.stream &&
+    row.instance_id === scope.instance &&
+    row.deleted !== true;
+  const controlPage = recordEnvelope(unbounded.read);
+  const inventory = rows(controlPage);
+  if (
+    !confirmed(unbounded.read) ||
+    controlPage?.has_more !== false ||
+    inventory?.length !== 4 ||
+    !inventory.every(hasIdentity) ||
+    new Set(inventory.map(({ id }) => id)).size !== inventory.length
+  ) {
+    return skip("The unbounded client list did not capture four distinct records in one complete Core page.");
+  }
+  const byTime = new Map(inventory.map((row) => [object(row.data)?.[field], row.id]));
+  if (![before, atSince, inside, atUntil].every((value) => byTime.has(value))) {
+    return skip("The unbounded client list did not establish the four exact consent-time witnesses.");
+  }
+
+  const page = recordEnvelope(bounded.read);
+  const result = rows(page);
+  const expected = new Set([byTime.get(atSince), byTime.get(inside)]);
+  if (!(confirmed(bounded.read) && page && result)) {
+    return fail("The granted bounded list did not return a successful Core records page.");
+  }
+  if (
+    result.some((row) => !(hasIdentity(row) && expected.has(row.id))) ||
+    new Set(result.map(({ id }) => id)).size !== result.length
+  ) {
+    return fail("The bounded list returned an out-of-window, unexpected or duplicate record.");
+  }
+  if (page.has_more) {
+    return skip("The bounded capture ended before its terminal page, so complete membership is unobserved.");
+  }
+  return result.length === expected.size
+    ? pass()
+    : fail("The bounded list omitted a record at the inclusive start or inside the window.");
+}
+
 function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<string, string | null> | undefined {
   const freshness = object(read.response.body)?.freshness;
   if (!Array.isArray(freshness) || freshness.length !== authorized.length) {
@@ -103,6 +209,12 @@ function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<st
 }
 
 export const OPERATOR_HTTP_CASES = [
+  operatorCase(
+    "RS-22",
+    "ordinary-date-time-window-selects-exact-record-list-membership",
+    "An ordinary client list includes exact instants at the start and inside the grant window and excludes instants before the start and at the end.",
+    boundedListMembership
+  ),
   operatorCase(
     "RS-16",
     "resource-discovery-matches-independent-identifier-and-issuer",
