@@ -17,6 +17,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type {
   DisclosureFacet,
+  DisclosureRetention,
   DisclosureStatement,
   DisclosureTemplate,
   RenderedField,
@@ -110,6 +111,7 @@ function safeRenderCase(
 // ------------------------------------------------------- final-review language
 
 type Variant = "with-retention" | "without-retention";
+const RETENTION_DAYS = /^P0*(?<days>[1-9][0-9]*)D$/u;
 
 const COMMON_HELD_DATA: readonly DisclosureFacet[] = [
   "keep-use-for-purpose",
@@ -172,48 +174,61 @@ async function observeExplanation(
     : { statements: [], gap: "The linked explanation was offered but could not be read." };
 }
 
+function retentionWording(template: DisclosureTemplate, retention: DisclosureRetention | undefined) {
+  const expected: string[] = [];
+  const conflicting: string[] = [];
+  const days = retention && RETENTION_DAYS.exec(retention.max_duration)?.groups?.days;
+  for (const { terms, wording } of template.retention ?? []) {
+    const agrees =
+      retention?.on_expiry === terms.on_expiry && days === RETENTION_DAYS.exec(terms.max_duration)?.groups?.days;
+    (agrees ? expected : conflicting).push(...wording);
+  }
+  return { expected, conflicting };
+}
+
 function judge(
   statements: readonly DisclosureStatement[],
   template: DisclosureTemplate,
   facets: readonly DisclosureFacet[],
   label: string,
-  explanationGap?: string
+  explanationGap?: string,
+  retention?: DisclosureRetention
 ): CaseVerdict {
   const texts = statements.filter((entry) => entry.language === template.language).map((entry) => entry.text);
-  const testedText = new Set([
-    ...Object.values(template.accepted).flat(),
-    ...Object.values(template.contradicting).flat(),
-    ...template.preventionClaims,
-    ...(template.nonPreventionClaims ?? []),
-  ]);
-  // A message-catalog tag can name one meaning of a combined statement. Only
-  // reviewed wording tells us whether the statement also covers another facet.
-  const unknown = texts.length !== statements.length || texts.some((text) => !testedText.has(text));
   const matches = (wording: readonly string[] | undefined) => texts.some((text) => wording?.includes(text));
-  const contradicted = facets.filter((facet) => matches(template.contradicting[facet]));
-  if (facets.includes("retention-limit-bounds") && matches(template.accepted["no-retention-limit"])) {
-    contradicted.push("retention-limit-bounds");
-  }
-  if (facets.includes("no-retention-limit") && matches(template.accepted["retention-limit-bounds"])) {
-    contradicted.push("no-retention-limit");
-  }
+  const { expected, conflicting } = retentionWording(template, retention);
+  const contradicted = facets.filter(
+    (facet) =>
+      matches(template.contradicting[facet]) ||
+      (facet === "retention-limit-bounds" &&
+        (matches(template.accepted["no-retention-limit"]) || matches(conflicting))) ||
+      (facet === "no-retention-limit" && matches(conflicting))
+  );
   if (contradicted.length > 0) {
-    return fail(`${label}: the display contradicts ${[...new Set(contradicted)].join(", ")}.`);
+    return fail(`${label}: the display contradicts ${contradicted.join(", ")}.`);
   }
-
-  const missing = facets.filter((facet) => !matches(template.accepted[facet]));
-  const withoutWording = missing.filter((facet) => !template.accepted[facet]?.length);
-  const unmatched = missing.filter((facet) => template.accepted[facet]?.length);
-  if (unmatched.length > 0 && !unknown && !explanationGap) {
-    return fail(`${label}: the display omits ${unmatched.join(", ")}.`);
-  }
+  const omitted: DisclosureFacet[] = [];
   const unresolved: string[] = [];
-  if (unmatched.length > 0) {
-    const reason = [unknown ? "Wording needs human review." : undefined, explanationGap].filter(Boolean).join(" ");
-    unresolved.push(`Could not establish ${unmatched.join(", ")}. ${reason}`);
+  for (const facet of facets) {
+    const accepted = facet === "retention-limit-bounds" ? expected : template.accepted[facet];
+    if (matches(accepted)) {
+      continue;
+    }
+    if (!accepted?.length) {
+      unresolved.push(`No tested wording for ${facet}.`);
+      continue;
+    }
+    const safeToOmit = template.omissionSafe?.[facet];
+    const unknown = texts.length !== statements.length || texts.some((text) => !safeToOmit?.includes(text));
+    if (unknown || explanationGap) {
+      const reason = [unknown ? "Wording needs human review." : undefined, explanationGap].filter(Boolean).join(" ");
+      unresolved.push(`Could not establish ${facet}. ${reason}`);
+    } else {
+      omitted.push(facet);
+    }
   }
-  if (withoutWording.length > 0) {
-    unresolved.push(`No tested wording for ${withoutWording.join(", ")}.`);
+  if (omitted.length > 0) {
+    return fail(`${label}: the display omits ${omitted.join(", ")}.`);
   }
   return unresolved.length > 0 ? skip(`${label}: ${unresolved.join(" ")}`) : pass();
 }
@@ -273,7 +288,11 @@ function preventionCase(): ConformanceCase {
       if (explanation.gap) {
         return skip(explanation.gap);
       }
-      const safeText = new Set([...Object.values(template.accepted).flat(), ...(template.nonPreventionClaims ?? [])]);
+      const safeText = new Set([
+        ...Object.values(template.accepted).flat(),
+        ...(template.retention ?? []).flatMap(({ wording }) => wording),
+        ...(template.nonPreventionClaims ?? []),
+      ]);
       if (
         template.preventionClaims.length === 0 ||
         statements.some(({ language, text }) => language !== template.language || !safeText.has(text))
@@ -294,12 +313,18 @@ async function judgeHeldData(
   if ("verdict" in observed) {
     return { variant: undefined, verdict: observed.verdict };
   }
-  const retention = object(observed.retention);
+  const fields = object(observed.retention);
+  const duration = fields?.max_duration;
+  const action = fields?.on_expiry;
+  const retention: DisclosureRetention | undefined =
+    typeof duration === "string" && RETENTION_DAYS.test(duration) && (action === "delete" || action === "anonymize")
+      ? { max_duration: duration, on_expiry: action }
+      : undefined;
   let variant: Variant | undefined;
-  if (observed.retention === null) {
-    variant = "without-retention";
-  } else if (typeof retention?.max_duration === "string" && retention.on_expiry === "delete") {
+  if (retention) {
     variant = "with-retention";
+  } else if (observed.retention === null) {
+    variant = "without-retention";
   }
   // Score common facets even when the retention terms could not be read.
   const applicable = variant ? HELD_DATA[variant] : COMMON_HELD_DATA;
@@ -307,7 +332,14 @@ async function judgeHeldData(
     fixture.clientOffersDeletion === true ? [...applicable, "offered-deletion-instruction"] : applicable;
   const explanation = await observeExplanation(observed.openExplanation);
   const label = variant ? `Final review ${variant}` : "Final review with unobserved retention";
-  const verdict = judge([...observed.inline, ...explanation.statements], template, facets, label, explanation.gap);
+  const verdict = judge(
+    [...observed.inline, ...explanation.statements],
+    template,
+    facets,
+    label,
+    explanation.gap,
+    retention
+  );
   return {
     variant,
     verdict:

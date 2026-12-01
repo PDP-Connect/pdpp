@@ -164,16 +164,26 @@ export interface DisclosureStatement {
   readonly text: string;
 }
 
+export interface DisclosureRetention {
+  readonly max_duration: string;
+  readonly on_expiry: "delete" | "anonymize";
+}
+
 /** The deployer's tested wording for one language. Facets without wording stay open. */
 export interface DisclosureTemplate {
-  readonly accepted: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
+  readonly accepted: Readonly<Partial<Record<Exclude<DisclosureFacet, "retention-limit-bounds">, readonly string[]>>>;
   /** Exact tested wordings that contradict the facet. */
   readonly contradicting: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
   readonly language: string;
   /** Additional exact tested statements that do not describe the duty as technical prevention. */
   readonly nonPreventionClaims?: readonly string[];
+  /** Exact wording that was checked for the given facet and conveys none of it. Required to establish omission
+   * when this wording is visible. A catalog tag or a match for a different facet does not establish this. */
+  readonly omissionSafe?: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
   /** Exact tested statements that describe the client duty as technical prevention of onward disclosure. */
   readonly preventionClaims: readonly string[];
+  /** Exact wording that states the duration and action in these retention terms. */
+  readonly retention?: readonly { readonly terms: DisclosureRetention; readonly wording: readonly string[] }[];
 }
 
 export type IdentifierElection = "pairwise" | "chosen";

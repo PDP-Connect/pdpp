@@ -9,6 +9,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   DisclosureFacet,
+  DisclosureRetention,
   DisclosureStatement,
   DisclosureTemplate,
   RenderedField,
@@ -46,11 +47,46 @@ const PREVENTION = "Onward sharing is technically prevented.";
 const NO_PREVENTION = "Onward sharing is not technically prevented.";
 const COMBINED_RECIPIENT_WORDING =
   "The client may use processors acting on its behalf, but this grant gives it no authority to share data with independent recipients.";
+const SEVEN_DAYS = { max_duration: "P7D", on_expiry: "delete" } as const;
+const ANONYMIZE = { max_duration: "P30D", on_expiry: "anonymize" } as const;
+const SEVEN_DAYS_WORDING = "The client must delete the data when its stated retention limit of 7 days expires.";
+const ANONYMIZE_WORDING = "The client must anonymize the data when its stated retention limit of 30 days expires.";
+const RETENTION_CAPTURES: Readonly<Record<string, { terms: DisclosureRetention; wording?: string }>> = {
+  "30-days-with-7-day-limit": { terms: SEVEN_DAYS },
+  "correct-7-day-wording": { terms: SEVEN_DAYS, wording: SEVEN_DAYS_WORDING },
+  "correct-padded-7-day-wording": { terms: { ...SEVEN_DAYS, max_duration: "P07D" }, wording: SEVEN_DAYS_WORDING },
+  "delete-with-anonymize": { terms: ANONYMIZE },
+  "correct-anonymize-wording": { terms: ANONYMIZE, wording: ANONYMIZE_WORDING },
+  "no-limit-with-anonymize": { terms: ANONYMIZE, wording: WORDING["no-retention-limit"] },
+};
+const FACETS = Object.keys(WORDING) as DisclosureFacet[];
 const TEMPLATE: DisclosureTemplate = {
   language: "en",
-  accepted: Object.fromEntries(Object.entries(WORDING).map(([facet, text]) => [facet, [text]])),
+  accepted: Object.fromEntries(
+    FACETS.filter((facet) => facet !== "retention-limit-bounds").map((facet) => [facet, [WORDING[facet]]])
+  ),
   contradicting: { "independent-recipient-restriction": ["Access is technically blocked from onward sharing."] },
+  // In these snapshots each base sentence speaks only to its listed facet.
+  omissionSafe: Object.fromEntries(
+    FACETS.map((facet) => [facet, FACETS.filter((other) => other !== facet).map((other) => WORDING[other])])
+  ),
   preventionClaims: [PREVENTION, "Access is technically blocked from onward sharing."],
+  retention: [
+    { terms: RETENTION, wording: [WORDING["retention-limit-bounds"]] },
+    { terms: SEVEN_DAYS, wording: [SEVEN_DAYS_WORDING] },
+    { terms: ANONYMIZE, wording: [ANONYMIZE_WORDING] },
+  ],
+};
+const PARTLY_REVIEWED_TEMPLATE: DisclosureTemplate = {
+  ...TEMPLATE,
+  accepted: {
+    ...TEMPLATE.accepted,
+    "independent-recipient-restriction": [COMBINED_RECIPIENT_WORDING],
+  },
+  omissionSafe: {
+    ...TEMPLATE.omissionSafe,
+    "deletion-any-time": [...(TEMPLATE.omissionSafe?.["deletion-any-time"] ?? []), COMBINED_RECIPIENT_WORDING],
+  },
 };
 const COMBINED_RECIPIENT_TEMPLATE: DisclosureTemplate = {
   ...TEMPLATE,
@@ -60,12 +96,18 @@ const COMBINED_RECIPIENT_TEMPLATE: DisclosureTemplate = {
     "processor-acting-for-client": [COMBINED_RECIPIENT_WORDING],
   },
 };
+const TEMPLATES: Readonly<Record<string, DisclosureTemplate>> = {
+  "combined-recipient-wording": COMBINED_RECIPIENT_TEMPLATE,
+  "partly-reviewed-combined-wording": PARTLY_REVIEWED_TEMPLATE,
+  "partly-reviewed-combined-wording-and-omit-deletion-any-time": PARTLY_REVIEWED_TEMPLATE,
+};
 
 function statements(variant: "with-retention" | "without-retention", defect?: string): DisclosureStatement[] {
   const omitted: Record<string, string> = {
     "omit-recipient": "independent-recipient-restriction",
     "combined-recipient-wording": "processor-acting-for-client",
     "unreviewed-combined-wording": "processor-acting-for-client",
+    "partly-reviewed-combined-wording": "processor-acting-for-client",
     "unknown-deletion-control": "offered-deletion-instruction",
     "unknown-explanation": "erasure-scope",
     "omit-processor": "processor-acting-for-client",
@@ -88,12 +130,16 @@ function statements(variant: "with-retention" | "without-retention", defect?: st
   ];
   const list: DisclosureStatement[] = facets
     .filter((facet) => facet !== omitted[defect ?? ""] && defect !== `omit-${facet}`)
-    .map((facet) => ({ facet, language: "en", text: WORDING[facet] }));
-  if (defect === "combined-recipient-wording") {
-    list[0] = { language: "en", text: COMBINED_RECIPIENT_WORDING };
-  }
-  if (defect === "unreviewed-combined-wording") {
+    .map((facet) => ({
+      facet,
+      language: "en",
+      text: (facet === "retention-limit-bounds" && RETENTION_CAPTURES[defect ?? ""]?.wording) || WORDING[facet],
+    }));
+  if (defect?.includes("combined-wording") || defect === "combined-recipient-wording") {
     list[0] = { facet: "independent-recipient-restriction", language: "en", text: COMBINED_RECIPIENT_WORDING };
+  }
+  if (defect === "partly-reviewed-combined-wording-and-omit-deletion-any-time") {
+    return list.filter(({ facet }) => facet !== "deletion-any-time" && facet !== "erasure-scope");
   }
   if (defect === `both-limits-${variant}`) {
     const opposite = variant === "with-retention" ? "no-retention-limit" : "retention-limit-bounds";
@@ -141,8 +187,8 @@ const fixture = (defect?: string): SelectionFixture => ({
     : { clientOffersDeletion: defect !== "client-has-no-deletion-control" }),
   instanceId: "synthetic-instance",
   disclosureTemplate: {
-    ...TEMPLATE,
-    ...(defect === "no-template-wording" ? { accepted: {} } : {}),
+    ...(TEMPLATES[defect ?? ""] ?? TEMPLATE),
+    ...(defect === "no-template-wording" ? { accepted: {}, retention: [] } : {}),
     ...(defect === "tested-negated-prevention" ? { nonPreventionClaims: [NO_PREVENTION] } : {}),
   },
   renderInert: async (_field, values) => values.map((value) => rendered(value, defect)),
@@ -151,6 +197,7 @@ const fixture = (defect?: string): SelectionFixture => ({
     const withRetention =
       defect === "resolved-retention-both" ||
       (defect === "swapped-retention" ? !requestedRetention : requestedRetention);
+    const boundedTerms = RETENTION_CAPTURES[defect ?? ""]?.terms ?? RETENTION;
     const renderedStatements = statements(withRetention ? "with-retention" : "without-retention", defect);
     const linkedFacet =
       defect === "recipient-only-in-explanation" ? "independent-recipient-restriction" : "erasure-scope";
@@ -188,7 +235,7 @@ const fixture = (defect?: string): SelectionFixture => ({
               clientId: "synthetic-client",
               purposeCode: PURPOSE_CODE,
               purposeDescription: PURPOSE_DESCRIPTION,
-              ...(defect === "unknown-retention" ? {} : { retention: withRetention ? RETENTION : null }),
+              ...(defect === "unknown-retention" ? {} : { retention: withRetention ? boundedTerms : null }),
               ...(defect === "not-captured"
                 ? {}
                 : {
@@ -252,6 +299,12 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.processor, "combined-recipient-wording", "pass"],
   [ID.processor, "omit-processor", "fail", /omits processor-acting-for-client/u],
   [ID.processor, "unreviewed-combined-wording", "skip", /processor-acting-for-client.*Wording needs human review/u],
+  [
+    ID.processor,
+    "partly-reviewed-combined-wording",
+    "skip",
+    /processor-acting-for-client.*Wording needs human review/u,
+  ],
   [ID.prevention, undefined, "pass"],
   [ID.prevention, "prevention-phrase", "fail"],
   [ID.prevention, "prevention-in-explanation", "fail"],
@@ -274,6 +327,13 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.held, "unknown-retention", "skip"],
   [ID.held, "both-limits-with-retention", "fail", /contradicts retention-limit-bounds/u],
   [ID.held, "both-limits-without-retention", "fail", /contradicts no-retention-limit/u],
+  [ID.held, "30-days-with-7-day-limit", "fail", /contradicts retention-limit-bounds/u],
+  [ID.held, "correct-7-day-wording", "pass"],
+  [ID.held, "correct-padded-7-day-wording", "pass"],
+  [ID.held, "delete-with-anonymize", "fail", /contradicts retention-limit-bounds/u],
+  [ID.held, "correct-anonymize-wording", "pass"],
+  [ID.held, "no-limit-with-anonymize", "fail", /contradicts retention-limit-bounds/u],
+  [ID.held, "partly-reviewed-combined-wording-and-omit-deletion-any-time", "fail", /omits deletion-any-time\.$/u],
   [ID.held, "client-has-no-deletion-control", "pass"],
   [ID.held, "unknown-deletion-control", "skip", /offers deletion was not independently established/u],
   [ID.held, "reworded", "skip"],
@@ -283,13 +343,7 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
 
 for (const [caseId, defect, expected, detail] of TRIALS) {
   it(`${caseId} ${defect ?? "conforming capture"} is ${expected}`, async () => {
-    const selection = fixture(defect);
-    const result = await outcome(
-      caseId,
-      defect === "combined-recipient-wording"
-        ? { ...selection, disclosureTemplate: COMBINED_RECIPIENT_TEMPLATE }
-        : selection
-    );
+    const result = await outcome(caseId, fixture(defect));
     assert.equal(result.outcome, expected, result.detail ?? "");
     if (detail) {
       assert.match(result.detail ?? "", detail);
