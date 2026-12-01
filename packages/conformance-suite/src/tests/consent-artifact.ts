@@ -401,7 +401,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
     requirementId: "AS-34",
     assertion:
-      "The final consent label follows owner preference, ordered regional lookup, and declaration default fallback.",
+      "The final consent label follows owner preference, ordered lookup of parseable tags, and declaration default fallback.",
     async run({ adapter }) {
       if (!adapter.renderLocalizedConsent) {
         return skip("Requires the renderLocalizedConsent hook to read an actual final consent surface.");
@@ -410,6 +410,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         { label: "declaration default control", language: "FR", preferences: {} },
         { label: "owner preference", language: "en", preferences: { ownerLanguage: "en-GB", uiLocales: "es-MX fr" } },
         { label: "first matching request preference", language: "es", preferences: { uiLocales: "eo es-MX en-US" } },
+        {
+          label: "first matching request preference after a malformed request tag",
+          language: "en",
+          preferences: { uiLocales: "eo es-MX- en-US" },
+        },
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
       const evidence: Evidence[] = [];

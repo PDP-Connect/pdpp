@@ -2443,7 +2443,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-34/localized-consent-selects-owner-request-or-default-language"],
     gapNote:
-      "Observes an owner preference, ordered regional lookup and case-insensitive fallback for one declaration label. Other declaration members and invalid language tags are unobserved.",
+      "Observes an owner preference, ordered regional lookup, one malformed request tag and case-insensitive fallback for one declaration label. Other declaration members and malformed tag shapes are unobserved.",
   },
   {
     clauseId: "6.5-4",

@@ -590,7 +590,7 @@ Chooses one version of each language-map display value it renders by the procedu
 | --- | --- | --- | --- | --- | --- | --- |
 | `6.5-1` | 1073 | MUST | black-box-http | `AS-34/localized-consent-selects-owner-request-or-default-language` | Exercises one otherwise valid consent flow with an unsupported requested language. Other authorization entry points are unobserved. | [consent-language](#consent-language) |
 | `6.5-2` | 1075 | SHOULD | black-box-http | — | — | — |
-| `6.5-3` | 1077 | MUST | black-box-http | `AS-34/localized-consent-selects-owner-request-or-default-language` | Observes an owner preference, ordered regional lookup and case-insensitive fallback for one declaration label. Other declaration members and invalid language tags are unobserved. | [consent-language](#consent-language) |
+| `6.5-3` | 1077 | MUST | black-box-http | `AS-34/localized-consent-selects-owner-request-or-default-language` | Observes an owner preference, ordered regional lookup, one malformed request tag and case-insensitive fallback for one declaration label. Other declaration members and malformed tag shapes are unobserved. | [consent-language](#consent-language) |
 | `6.5-4` | 1083 | SHOULD | black-box-http | — | — | — |
 | `6.5-5` | 1083 | SHOULD | black-box-http | — | — | — |
 | `7.2-11` | 1411 | MUST | black-box-http | `AS-34/chosen-declaration-label-bound-and-retained` | Compares one localized declaration label rendered to the owner with the value read from the artifact and revision input. Other declaration fields are unobserved. | [grant-review-binding](#grant-review-binding) |

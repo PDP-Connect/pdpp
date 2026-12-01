@@ -1149,7 +1149,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
-    proof: "adapter-hook-proofs.test.ts: changes the rendered label under owner preference",
+    proof: "adapter-hook-proofs.test.ts: changes the rendered label under owner preference or a malformed tag",
   },
   {
     caseId: "AS-34/chosen-declaration-label-bound-and-retained",

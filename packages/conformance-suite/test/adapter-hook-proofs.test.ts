@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type {
   AuthorizationPrivacyFixture,
+  ConsentDisplayValue,
   GrantRequest,
   LocalizedConsentInput,
   LocalizedConsentReview,
@@ -92,8 +93,14 @@ describe("authorization privacy oracles distinguish ordinary synthetic consent t
   }
 });
 
+const REQUEST_LABEL_SNAPSHOTS: Readonly<Record<string, ConsentDisplayValue>> = {
+  "eo es-MX en-US": DISPLAY_BY_LANGUAGE.es,
+  "eo es-MX- en-US": DISPLAY_BY_LANGUAGE.en,
+  "es-MX": DISPLAY_BY_LANGUAGE.es,
+};
+
 function consentObservation(input: LocalizedConsentInput): LocalizedConsentReview {
-  const byRequest = input.uiLocales?.includes("es-MX") ? DISPLAY_BY_LANGUAGE.es : DISPLAY_BY_LANGUAGE.fr;
+  const byRequest = REQUEST_LABEL_SNAPSHOTS[input.uiLocales ?? ""] ?? DISPLAY_BY_LANGUAGE.fr;
   const label = input.ownerLanguage ? DISPLAY_BY_LANGUAGE.en : byRequest;
   return {
     rendered: [label],
@@ -135,6 +142,23 @@ describe("localized approval oracles use render and retained evidence independen
       assert.equal(violating.outcome, "fail", violating.detail ?? "");
     });
   }
+
+  it("fails when a malformed locale is shortened to a supported language", async () => {
+    const conformanceCase = ALL_CASES.find(
+      ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
+    );
+    assert.ok(conformanceCase);
+    const adapter = new ReferenceTargetAdapter() as TargetAdapter;
+    adapter.renderLocalizedConsent = (input) => {
+      const review = consentObservation(input);
+      return Promise.resolve(
+        input.uiLocales === "eo es-MX- en-US" ? { ...review, rendered: [DISPLAY_BY_LANGUAGE.es] } : review
+      );
+    };
+    const result = await runCase(conformanceCase, makeContext(adapter, []));
+    assert.equal(result.outcome, "fail");
+    assert.ok(result.detail?.includes("after a malformed request tag"), result.detail ?? "");
+  });
 });
 
 it("RS-30 sparse-fieldset oracle catches a single-record response that drops the required floor", async () => {
