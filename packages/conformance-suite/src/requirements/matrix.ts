@@ -1858,7 +1858,7 @@ const SECTION_5: readonly ClauseEntry[] = [
       "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
     ],
     gapNote:
-      "Checks declared meanings for an owner-entered date and a source-recorded event instant. A declaration without a meaning and equivalent or localized wording need review.",
+      "Checks declared meanings for an owner-entered date and a source-recorded event instant, plus controlled source-date wording when the date has no declared meaning. Equivalent or localized wording still needs review.",
   },
   {
     clauseId: "5.6-8",
@@ -1888,7 +1888,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-7/owner-review-shows-declared-budget-date-meaning"],
     gapNote:
-      "Checks presence of the declared owner-entered date meaning. Equivalent localized wording and its comprehensibility need human review.",
+      "Checks the declared owner-entered date meaning and a controlled source-date fallback when the date has no declared meaning. Equivalent localized wording and its comprehensibility need human review.",
   },
   {
     clauseId: "5.6-10",

@@ -279,9 +279,9 @@ export interface IdentityNames {
 }
 
 export interface SelectionFixture {
-  /** Read the fixture date-field description from the retained snapshot. In this vector the declared
-   * meaning is "The budget date you entered for the purchase." */
-  readonly budgetDateMeaning?: string;
+  /** Meaning of the fixture's declared consent-time date field, independently read from the retained
+   * declaration. Null when the field has no declared meaning. Omit when the declaration is unobserved. */
+  readonly budgetDateMeaning?: string | null;
   readonly clientId: string;
   /** Whether the synthetic client offers deletion inside the client, when independently known. */
   readonly clientOffersDeletion?: boolean;

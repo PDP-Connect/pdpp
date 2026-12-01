@@ -140,6 +140,9 @@ function fixture(defect?: string): SelectionFixture {
   const explanations: Record<string, string | null> = {
     "omit-date-meaning": null,
     "localized-date": "La date budgétaire que vous avez saisie pour cet achat.",
+    "source-recorded-date": "The date the source records.",
+    "localized-source-date": "La date enregistrée par la source.",
+    "unsupported-date-attribution": `The date the source records.\n${budgetDateMeaning}`,
     "unrecognized-extra-date-wording": `${budgetDateMeaning}\nThis selection also uses the account's date rules.`,
   };
   const dateExplanation =
@@ -257,7 +260,9 @@ function fixture(defect?: string): SelectionFixture {
           clientId: CLIENT,
           purposeCode: PURPOSE_CODE,
           purposeDescription: defect === "omit-custom-description" ? "" : request.purpose_description,
-          timeExplanation: instant ? instantExplanation(defect) : dateWording,
+          ...(defect !== "unread-time-explanation" && {
+            timeExplanation: instant ? instantExplanation(defect) : dateWording,
+          }),
           timeExplanationLanguage: "en",
           positiveTrustIndicator: trusted || defect === "always-verified" ? "Registry member" : null,
           claimPresentation: {
@@ -715,6 +720,32 @@ it("routes alternative budget-date wording to human review", async () => {
     assert.equal(result.outcome, "skip", result.detail ?? "");
     assert.ok(result.detail?.includes("Human review"));
   }
+});
+
+it("checks the source-date fallback only when the retained date field has no meaning", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/owner-review-shows-declared-budget-date-meaning")
+  );
+  assert.ok(testCase);
+  const trials = [
+    ["source-recorded-date", "pass"],
+    ["unsupported-date-attribution", "fail"],
+    ["unread-time-explanation", "skip"],
+    ["localized-source-date", "skip"],
+  ] as const;
+  for (const [snapshot, expected] of trials) {
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => ({ ...fixture(snapshot), budgetDateMeaning: null });
+    // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate local snapshot.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, expected, `${snapshot}: ${result.detail ?? ""}`);
+  }
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const { clientId, instanceId, submit } = fixture("source-recorded-date");
+  adapter.selectionFixture = async () => ({ clientId, instanceId, submit });
+  const unreadDeclaration = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(unreadDeclaration.outcome, "skip", unreadDeclaration.detail ?? "");
+  assert.ok(unreadDeclaration.detail?.includes("retained declaration"));
 });
 
 it("temporal disclosure rejects omitted or contradictory controlled wording and leaves alternatives for review", async () => {

@@ -593,20 +593,24 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-7",
     "owner-review-shows-declared-budget-date-meaning",
-    "The date-bounded owner review shows how the fixture source assigns its budget date.",
+    "The date-bounded owner review shows the declared budget date meaning or attributes the date to the source when the declaration omits a meaning.",
     async (fixture) => {
       const meaning = fixture.budgetDateMeaning;
-      if (meaning !== "The budget date you entered for the purchase.") {
-        return skip("Requires the retained declaration's owner-entered budget date description.");
+      const ownerEntered = "The budget date you entered for the purchase.";
+      if (meaning !== ownerEntered && meaning !== null) {
+        return skip("Requires the retained declaration's fixture date meaning or its observed absence.");
       }
       const review = await select(fixture, both, { streams: [exactMinimum] });
       if ("verdict" in review) {
         return review.verdict;
       }
-      if ("refusal" in review || review.review.shown.timeExplanation === undefined) {
+      if ("refusal" in review) {
         return skip("The date-bound explanation was not captured.");
       }
-      return checkTemporalWording(review.review.shown.timeExplanation, [meaning], []);
+      const { timeExplanation } = review.review.shown;
+      return meaning === null
+        ? checkTemporalWording(timeExplanation, ["The date the source records."], [ownerEntered])
+        : checkTemporalWording(timeExplanation, [meaning], []);
     }
   ),
   selectionCase(
