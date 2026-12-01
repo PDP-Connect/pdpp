@@ -41,14 +41,13 @@ Clauses enumerated: **774**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **705** |
-| With an AS, RS or client case | **628** |
+| With an AS, RS or client case | **629** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
 | Without a case · deployment-review | **33** |
 | Without a case · mixed-evidence | **1** |
-| Without a case · executable-coverage | **1** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
@@ -60,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 369 | 93 | 254 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
-| client | 119 | 29 | 84 | 6 |
+| client | 119 | 30 | 84 | 5 |
 
 | Level | Clauses |
 | --- | --- |
@@ -2046,7 +2045,7 @@ reports.
 | `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.12-24` | 2232 | MAY | black-box-http | — | — | — |
-| `8.12-26` | 2253 | MUST | client-capture | — | The client hooks exercise grant-based sync and checkpoint expiry. Owner-view sync needs its own client capture linking receipt of invalid_cursor for the old checkpoint to a subsequent changes_since=beginning request, without a cursor, from the same client for the same owner view. | [owner-view-sync-field-change](#owner-view-sync-field-change) |
+| `8.12-26` | 2253 | MUST | client-capture | `8.12-26/recorded-owner-view-sync-restart` | — | — |
 | `8.12-29` | 2245 | MUST | adapter-observed | `8.12-29/owner-list-uses-current-cursor-field` | Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-33` | 2228 | MAY | black-box-http | — | — | — |
 | `8.12-35` | 2239 | MAY | black-box-http | — | — | — |
@@ -4504,20 +4503,6 @@ own evidence record and leaves the automated result unchanged.
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
-
-### owner-view-sync-field-change
-
-**Method.** executable-coverage. **Profile scope.** Core 0.1.
-
-**Setup.** Supply archived owner sync reads across an ordinary change to the fields of a named view over synthetic records.
-
-**Controls.** Resume the original checkpoint before the change. Open and resume a fresh beginning session under the changed view.
-
-**Observe.** Check that the RS refuses the original, unexpired checkpoint with 400 invalid_cursor. For a client that syncs owner views, capture its receipt of that refusal and its subsequent beginning request for the same view without a cursor.
-
-**Applicability evidence.** Pin the active resolved field sets independently of the reads. Record the checkpoint's issuance deadline and independently establish that the server still holds its required history at replay. Use the same owner, effective scope, view name and HTTP contract on the evaluated server's list endpoint.
-
-- [`8.12-26` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client (the client syncs a named owner view and its resolved field set changes)
 
 ### single-record-instance
 
