@@ -301,8 +301,17 @@ export interface StagedApproval {
    * publishes no separable artifact, which reports the cases `skip`.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
-  /** Approve this staged request. Returns the grant, or null if refused. */
+  /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
+  /**
+   * Approve and capture the successful OAuth token response for this same
+   * attempt, even when the response cannot supply a usable grant. An absent
+   * capture means no HTTP 200 token response was observed.
+   */
+  readonly approveWithTokenResponse?: (revision?: string) => Promise<{
+    readonly grant: IssuedGrant | null;
+    readonly tokenResponseBody?: unknown;
+  }>;
   /** Opaque handle for the pending request (a session id, request_uri, ...). */
   readonly handle: string;
   /**

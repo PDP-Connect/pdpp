@@ -11,7 +11,7 @@
 // declaration says" silently widens when the declaration changes, and the owner
 // approved the narrower thing.
 
-import type { IssuedGrant, RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
+import type { IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
@@ -69,9 +69,19 @@ function issuedStreamRows(artifact: unknown): readonly Record<string, unknown>[]
   return streams.map(object).filter((row) => row !== undefined);
 }
 
-function oauthGrant(issued: IssuedGrant) {
-  const grant = dataAccessGrant(object(issued.tokenResponseBody)?.authorization_details);
-  return grant?.grant_id === issued.grantId ? grant : undefined;
+function approveWildcard(staged: StagedApproval) {
+  return arrange("approve wildcard selection", async () => {
+    if (staged.approveWithTokenResponse) {
+      return staged.approveWithTokenResponse(staged.reviewRevision);
+    }
+    const grant = await staged.approve(staged.reviewRevision);
+    return { grant, tokenResponseBody: grant?.tokenResponseBody };
+  });
+}
+
+function approvalGrant(issued: IssuedGrant | null) {
+  const grant = object(issued?.rawGrant);
+  return issued?.grantId && grant?.grant_id === issued.grantId ? grant : undefined;
 }
 
 function issuedWildcardFields(artifact: unknown, name: string, expected: readonly string[], surface: string) {
@@ -162,11 +172,12 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         return skip(trial.reason);
       }
       const { staged, name, expected } = trial;
-      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
-      if (issued?.rawGrant === undefined) {
-        return skip("No issued grant artifact was captured independently of OAuth token delivery.");
+      const { grant } = await approveWildcard(staged);
+      const artifact = approvalGrant(grant);
+      if (!artifact) {
+        return skip("No independently captured approval artifact identifies the issued grant.");
       }
-      return issuedWildcardFields(issued.rawGrant, name, expected, "issued grant from approval");
+      return issuedWildcardFields(artifact, name, expected, "issued grant from approval");
     },
   },
   {
@@ -178,12 +189,11 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!trial.staged) {
         return skip(trial.reason);
       }
-      const { staged } = trial;
-      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
-      if (issued?.tokenResponseBody === undefined) {
+      const { tokenResponseBody } = await approveWildcard(trial.staged);
+      if (tokenResponseBody === undefined) {
         return skip("No OAuth token response was captured for the wildcard selection.");
       }
-      const details = object(issued.tokenResponseBody)?.authorization_details;
+      const details = object(tokenResponseBody)?.authorization_details;
       const count = Array.isArray(details) ? details.length : 0;
       const evidence = [resolvedGrantEvidence({ authorizationDetailsCount: count }, "OAuth token response")];
       return count === 1
@@ -201,34 +211,49 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         return skip(trial.reason);
       }
       const { staged, name, expected } = trial;
+      const { grant: issued, tokenResponseBody } = await approveWildcard(staged);
+      if (tokenResponseBody === undefined) {
+        return skip("No OAuth token response was captured for the wildcard selection.");
+      }
+      const details = object(tokenResponseBody)?.authorization_details;
+      if (!Array.isArray(details) || details.length !== 1) {
+        return skip("There is no single authorization result to compare with the reviewed wildcard selection.");
+      }
+      const grant = dataAccessGrant(details);
+      if (!grant || typeof grant.grant_id !== "string" || !grant.grant_id || !Array.isArray(grant.streams)) {
+        return fail("The OAuth authorization result must contain a data-access grant with an ID and streams.", [
+          resolvedGrantEvidence(
+            {
+              dataAccessGrantPresent: grant !== undefined,
+              grantIdPresent: typeof grant?.grant_id === "string" && grant.grant_id.length > 0,
+              streamsPresent: Array.isArray(grant?.streams),
+            },
+            "OAuth token response"
+          ),
+        ]);
+      }
+      if (!issued?.grantId) {
+        return skip("No issued grant ID was available to associate with the OAuth authorization result.");
+      }
+      if (grant.grant_id !== issued.grantId) {
+        return fail(
+          "The OAuth authorization result identifies a different grant from the one issued for this approval.",
+          [resolvedGrantEvidence({ grantIdMatches: false }, "OAuth token response")]
+        );
+      }
       const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
       const fields = reviewed?.find((stream) => stream.name === name)?.fields;
       if (!fields || wildcardFieldMismatch("owner review", fields, expected)) {
         return skip("The complete unnarrowed field set was not observed in owner review.");
       }
-      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
-      if (issued?.tokenResponseBody === undefined) {
-        return skip("No OAuth token response was captured for the wildcard selection.");
-      }
       // A conflicting issuance capture makes the approved scope an ambiguous
       // oracle for delivery. The issuance and stream uniqueness cases judge it.
-      if (issued.rawGrant !== undefined) {
-        const issuance = issuedWildcardFields(issued.rawGrant, name, fields, "issued grant from approval");
+      const artifact = approvalGrant(issued);
+      if (artifact) {
+        const issuance = issuedWildcardFields(artifact, name, fields, "issued grant from approval");
         if (issuance.outcome === "fail" || issuance.outcome === "skip") {
           return skip("The independently captured grant did not establish the approved fields.", issuance.evidence);
         }
-      }
-      const details = object(issued.tokenResponseBody)?.authorization_details;
-      if (!Array.isArray(details) || details.length !== 1) {
-        return skip("There is no single authorization result to compare with the reviewed wildcard selection.");
-      }
-      const grant = oauthGrant(issued);
-      if (!grant) {
-        const [detail] = details;
-        const observed = { type: object(detail)?.type, grantId: object(object(detail)?.grant)?.grant_id };
-        return fail("The OAuth authorization result must contain the data-access grant for this approval.", [
-          resolvedGrantEvidence(observed, "OAuth token response"),
-        ]);
       }
       return issuedWildcardFields(grant, name, fields, "issued grant in the OAuth token response");
     },
@@ -242,15 +267,18 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!trial.staged) {
         return skip(trial.reason);
       }
-      const { staged } = trial;
-      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
-      if (!issued) {
+      const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
+      if (!issued?.grantId) {
         return skip("Approval yielded no grant for the wildcard selection.");
       }
+      const tokenGrant = dataAccessGrant(object(tokenResponseBody)?.authorization_details);
       const evidence: Evidence[] = [];
       const artifacts = [
-        { surface: "issued grant from approval", grant: issued.rawGrant },
-        { surface: "issued grant in the OAuth token response", grant: oauthGrant(issued) },
+        { surface: "issued grant from approval", grant: approvalGrant(issued) },
+        {
+          surface: "issued grant in the OAuth token response",
+          grant: tokenGrant?.grant_id === issued.grantId ? tokenGrant : undefined,
+        },
       ];
       for (const { surface, grant } of artifacts) {
         const rows = issuedStreamRows(grant);

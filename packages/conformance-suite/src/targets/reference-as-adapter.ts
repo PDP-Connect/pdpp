@@ -553,13 +553,15 @@ export class ReferenceAsAdapter implements TargetAdapter {
   }
 
   /**
-   * Approve a pending consent and redeem the resulting code. Returns the grant
-   * with the token endpoint's own response, plus the code for a later replay.
+   * Approve a pending consent and redeem the resulting code. Keep the HTTP 200
+   * response even when its body cannot supply a grant for later requests.
    */
   private async approveAndRedeem(
     staged: OAuthStaged,
     revision: string | undefined
-  ): Promise<{ readonly code: string; readonly grant: IssuedGrant } | ApprovalRefusal> {
+  ): Promise<
+    { readonly code: string; readonly grant: IssuedGrant | null; readonly tokenResponseBody: unknown } | ApprovalRefusal
+  > {
     const response = await postJson(`${this.config.asUrl}/consent/approve`, {
       request_uri: staged.requestUri,
       ...(revision ? { approval_review_revision: revision } : {}),
@@ -571,28 +573,30 @@ export class ReferenceAsAdapter implements TargetAdapter {
       return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
     }
     const redeemed = await this.redeemCode(staged, code);
-    const accessToken = redeemed.body?.access_token;
-    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
-    const [detail] = details as {
-      type?: string;
-      grant?: { grant_id?: string; streams?: { name?: string; fields?: string[] }[] };
-    }[];
-    const resolvedGrant = detail?.type === DATA_ACCESS_TYPE ? detail.grant : undefined;
-    // The legacy endpoint's separate grant_id remains usable for arranging
-    // unrelated cases. The conformance cases still inspect the actual body.
-    const grantId = resolvedGrant?.grant_id ?? redeemed.body?.grant_id;
-    if (redeemed.status !== 200 || typeof accessToken !== "string" || typeof grantId !== "string") {
+    if (redeemed.status !== 200) {
       const errorCode = errorCodeOf(redeemed.body);
       return { status: redeemed.status, ...(errorCode === undefined ? {} : { errorCode }) };
     }
-    const resolved = resolvedGrant?.streams ?? [];
+    const tokenResponseBody = redeemed.body;
+    const accessToken = redeemed.body?.access_token;
+    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
+    const [detail] = details as { type?: unknown; grant?: { grant_id?: unknown } }[];
+    const resolvedGrant = detail?.type === DATA_ACCESS_TYPE ? detail.grant : undefined;
+    // The legacy endpoint's separate grant_id remains usable for arranging
+    // unrelated cases. The conformance cases still inspect the actual body.
+    const nestedId = resolvedGrant?.grant_id;
+    const grantId = typeof nestedId === "string" && nestedId.length > 0 ? nestedId : redeemed.body?.grant_id;
+    if (typeof accessToken !== "string" || !accessToken || typeof grantId !== "string" || !grantId) {
+      return { code, grant: null, tokenResponseBody };
+    }
     return {
       code,
+      tokenResponseBody,
       grant: {
         grantId,
         accessToken,
-        streams: resolved.flatMap((r) => (r.name ? [{ name: r.name, fields: [...(r.fields ?? [])] }] : [])),
-        tokenResponseBody: redeemed.body,
+        streams: returnedGrantStreams(resolvedGrant, grantId) ?? [],
+        tokenResponseBody,
         tokenResponseHeaders: redeemed.headers,
       },
     };
@@ -617,18 +621,22 @@ export class ReferenceAsAdapter implements TargetAdapter {
     this.reviewedByHandle.set(started.requestUri, Array.isArray(resolvedStreams) ? resolvedStreams : []);
 
     let lastCode: string | null = null;
+    const approveWithTokenResponse = async (revision?: string) => {
+      const outcome = await this.approveAndRedeem(started, revision);
+      if ("status" in outcome) {
+        return { grant: null };
+      }
+      if (outcome.grant) {
+        lastCode = outcome.code;
+      }
+      return { grant: outcome.grant, tokenResponseBody: outcome.tokenResponseBody };
+    };
     const base = {
       handle: started.requestUri,
       issuanceBinding: "oauth-rar" as const,
       approvalArtifact: () => Promise.resolve(reviewed.body),
-      approve: async (revision?: string) => {
-        const outcome = await this.approveAndRedeem(started, revision);
-        if ("status" in outcome) {
-          return null;
-        }
-        lastCode = outcome.code;
-        return outcome.grant;
-      },
+      approve: async (revision?: string) => (await approveWithTokenResponse(revision)).grant,
+      approveWithTokenResponse,
       replayLastCode: async () => {
         if (lastCode === null) {
           return null;
@@ -768,7 +776,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         return {};
       }
       const approved = await this.approveAndRedeem(started, reviewed.revision);
-      if ("status" in approved) {
+      if ("status" in approved || !approved.grant) {
         return {};
       }
       return {

@@ -32,6 +32,7 @@ import { buildReport } from "../src/report/result.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import type { Defect } from "../src/targets/reference-server.ts";
 import { HOOKED_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
@@ -348,7 +349,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
   const complete = { grant_id: grantId, streams: [stream] };
   const incomplete = { ...complete, streams: [{ ...stream, fields: ["id", "title"] }] };
   const duplicate = { ...complete, streams: [...complete.streams, ...incomplete.streams] };
-  const oauth = (grant: typeof complete) => ({
+  const oauth = (grant: unknown) => ({
     authorization_details: [{ type: "https://pdpp.dev/data-access", grant }],
   });
   const reviewCase = "AS-4/wildcard-fields-expanded-before-issuance";
@@ -412,6 +413,17 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       tokenResponseBody: oauth(complete),
       outcomes: { [approvalCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "fail" },
       failedClauses: ["7.2-18"],
+    },
+    {
+      name: "approval artifact belongs to a different grant",
+      rawGrant: { ...complete, grant_id: "other-grant" },
+      tokenResponseBody: oauth(complete),
+      outcomes: { [approvalCase]: "skip" },
+    },
+    {
+      name: "duplicate streams in an unrelated approval artifact are not attributed",
+      rawGrant: { ...duplicate, grant_id: "other-grant" },
+      outcomes: { [approvalCase]: "skip", [countCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "skip" },
     },
     {
       name: "OAuth approval grant without a token response capture",
@@ -524,6 +536,137 @@ describe("wildcard field checks attribute each defect to the observed surface", 
         assert.deepEqual(clause?.role, ["authorization-server"]);
         assert.equal(clause?.cases.find(({ caseId }) => caseId === id)?.outcome, outcomes?.[id] ?? "pass");
       }
+    });
+  }
+
+  const tokenOnlyCases = CLAUSE_MATRIX.filter(({ clauseId }) => clauseId === "7.3-1" || clauseId === "7.3-2");
+  const wrongType = [{ type: "https://fixture.invalid/not-data-access", grant: complete }];
+  const tokenScenarios: readonly {
+    readonly name: string;
+    readonly body: unknown;
+    readonly failure?: "7.3-1" | "7.3-2";
+    readonly usable?: boolean;
+  }[] = [
+    { name: "missing details", body: { access_token: "fixture-token" }, failure: "7.3-1" },
+    { name: "null token body", body: null, failure: "7.3-1" },
+    {
+      name: "wrong type without a grant ID fallback",
+      body: { access_token: "fixture-token", authorization_details: wrongType },
+      failure: "7.3-2",
+    },
+    {
+      name: "wrong type with a grant ID fallback",
+      body: { access_token: "fixture-token", grant_id: grantId, authorization_details: wrongType },
+      usable: true,
+      failure: "7.3-2",
+    },
+    {
+      name: "missing result grant ID",
+      body: { access_token: "fixture-token", ...oauth({ ...complete, grant_id: undefined }) },
+      failure: "7.3-2",
+    },
+    {
+      name: "wrong result streams type",
+      body: { access_token: "fixture-token", ...oauth({ ...complete, streams: "notes" }) },
+      usable: true,
+      failure: "7.3-2",
+    },
+    {
+      name: "missing access token with valid result shape",
+      body: oauth(complete),
+    },
+    {
+      name: "valid result shape",
+      body: { access_token: "fixture-token", ...oauth(complete) },
+      usable: true,
+    },
+    { name: "refused approval", body: undefined },
+  ];
+  for (const { name, body, failure, usable } of tokenScenarios) {
+    it(`reports ${name} from the reference AS with no reviewed streams`, async (t) => {
+      const url = "https://as.fixture.invalid";
+      const fetchMock = t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+        const request = new URL(input);
+        assert.equal(request.origin, url);
+        switch (request.pathname) {
+          case "/oauth/register":
+            return Response.json({ client_id: "fixture-client" }, { status: 201 });
+          case "/oauth/authorize":
+            return Response.redirect(`${url}/consent?request_uri=urn:fixture:wildcard`, 302);
+          case "/consent/review":
+            return Response.json({ approval_review_revision: "fixture-revision" });
+          case "/consent/approve":
+            assert.deepEqual(await new Request(input, init).json(), {
+              request_uri: "urn:fixture:wildcard",
+              approval_review_revision: "fixture-revision",
+            });
+            return body === undefined
+              ? Response.json({ error: "access_denied" }, { status: 403 })
+              : Response.redirect(`${url}/callback?code=fixture-code`, 302);
+          case "/oauth/token":
+            assert.equal(new URLSearchParams(String(init?.body)).get("code"), "fixture-code");
+            return Response.json(body);
+          default:
+            assert.fail(`Unexpected request to ${request.pathname}`);
+        }
+      });
+      const adapter = new ReferenceAsAdapter({
+        asUrl: url,
+        rsUrl: url,
+        roles: ["authorization-server"],
+        capabilities: new ReferenceTargetAdapter().capabilities,
+        dcrInitialAccessToken: "fixture-dcr",
+        source: { kind: "connector", id: "https://source.fixture.invalid" },
+        streams: [
+          {
+            ...stream,
+            primaryKey: ["id"],
+            recordCount: 0,
+            semantics: "mutable_state",
+            expectedUnnarrowedWildcardFields: fields,
+          },
+        ],
+        subjectId: "fixture-owner",
+        targetId: "fixture",
+        targetVersion: "0",
+      });
+      const { streams } = await adapter.setup();
+      const staged = await adapter.stageApproval({ streams: [{ name: stream.name, fields: ["*"] }] });
+      assert.ok(staged);
+      const issued = await staged.approve(staged.reviewRevision);
+      if (usable) {
+        assert.equal(issued?.grantId, grantId);
+        assert.equal(issued?.accessToken, "fixture-token");
+      } else {
+        assert.equal(issued, null);
+      }
+
+      const context = makeContext(adapter, streams);
+      const cases = await Promise.all(
+        [countCase, tokenCase].map((id) => {
+          const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
+          assert.ok(conformanceCase, id);
+          return runCase(conformanceCase, context);
+        })
+      );
+      const report = buildReport({
+        suite: { name: "wildcard", version: "0" },
+        target: { id: "fixture", version: "0", baseUrl: url, roles: ["authorization-server"] },
+        run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
+        cases,
+      });
+      const { must } = buildRequirementsReport(report, readSpecText(), tokenOnlyCases);
+      assert.deepEqual(
+        must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
+        failure ? [failure] : []
+      );
+      const countOutcome = failure === "7.3-1" ? "fail" : "pass";
+      assert.equal(cases[0]?.outcome, body === undefined ? "skip" : countOutcome);
+      assert.equal(cases[1]?.outcome, failure === "7.3-2" ? "fail" : "skip");
+      const tokenCalls = fetchMock.mock.calls.filter(
+        ({ arguments: [input] }) => new URL(String(input)).pathname === "/oauth/token"
+      );
+      assert.equal(tokenCalls.length, body === undefined ? 0 : 3);
     });
   }
 });
