@@ -21,7 +21,7 @@ import { evaluateClientDetailExpansion, evaluateOwnerDetailExpansion } from "../
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
-import { evaluateOwnerViewSync } from "../harness/owner-view-sync-evidence.ts";
+import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
@@ -169,5 +169,17 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "The resource server refuses an existing owner sync checkpoint after the same named view resolves to different fields. The checkpoint works before the change and a fresh session works after it.",
     "ownerViewSync",
     evaluateOwnerViewSync
+  ),
+  passiveCase(
+    { clauseId: "8.12-26" },
+    "recorded-owner-view-sync-restart",
+    "After receiving invalid_cursor for an unexpired checkpoint after a named owner view changes, the same client sends changes_since=beginning for that view without a cursor.",
+    "ownerViewSyncClient",
+    (records, { adapter, path }) =>
+      evaluateOwnerViewSyncRestart(records, {
+        targetId: adapter.targetId,
+        targetVersion: adapter.targetVersion,
+        streamsUrl: new URL(path("/streams/"), adapter.baseUrl),
+      })
   ),
 ] as const;

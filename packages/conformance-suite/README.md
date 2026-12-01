@@ -268,8 +268,20 @@ the query and keep the same owner credential, effective scope and endpoint.
 Supply a populated beginning session and a terminal continuation on each side
 of the change, and capture the original checkpoint's replay before expiration.
 Hash credentials and checkpoints before supplying the capture. The suite reads
-these records without sending requests or changing view configuration. The
-client restart in Core 8.12-26 needs a client-side capture.
+these records without sending requests or changing view configuration.
+
+For Core 8.12-26, supply `passiveOperatorEvidence.ownerViewSyncClient` for the
+client that syncs a named view with an owner token. Include the same server
+trial and the exchange identifier from both the replay log and the client's
+capture. Bind the capture to the adapter's target ID, target version and query
+endpoint. Record when the client received the refusal and when it sent its next
+ordinary request for that view, using a common clock. Use adjacent ordinals
+from the complete request log for that client instance and view. Keep the
+changed-view control independent of the recovery request and record its final
+resume at or after the next client send. Capture the actual outgoing query,
+including a digest for any cursor sent, even an empty one. Omit trials with
+additional or repeated query parameters. Missing delivery, uncertain order or
+a broken control leaves the client result unverified.
 [Owner view sync evidence contract](src/harness/owner-view-sync-evidence.ts)
 
 For Core 8.12-28, return two independent owner trials in `withheldRecord` from

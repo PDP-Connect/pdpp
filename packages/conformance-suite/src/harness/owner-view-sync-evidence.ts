@@ -52,6 +52,16 @@ interface SyncRead {
   readonly viewRevision: string;
 }
 
+interface ClientSyncRequest {
+  readonly clientInstanceSha256: string;
+  readonly credentialSha256: string;
+  readonly ordinal: number;
+  readonly request: Omit<SyncRead["request"], "query"> & {
+    readonly query: SyncRead["request"]["query"] & { readonly cursorSha256?: string };
+  };
+  readonly sentAt: number;
+}
+
 export interface OwnerViewSyncEvidence {
   readonly changedOpen: SyncRead;
   readonly changedResume: SyncRead;
@@ -63,6 +73,24 @@ export interface OwnerViewSyncEvidence {
   readonly originalResume: SyncRead;
   readonly provenance: "operator-ordinary-owner-sync";
   readonly replay: SyncRead;
+}
+
+export interface OwnerViewSyncClientEvidence {
+  readonly capture: {
+    readonly origin: "ordinary-client-wire-capture";
+    readonly targetId: string;
+    readonly targetVersion: string;
+    readonly rejected: ClientSyncRequest & {
+      readonly exchangeSha256: string;
+      readonly deliveredAt: number;
+      readonly response: { readonly status: number; readonly code: string; readonly type: string };
+    };
+    /** Adjacent in the complete request log for this client instance and named view. */
+    readonly nextRequest: ClientSyncRequest;
+  };
+  /** Exchange identifier from the server's replay log, also recorded by the client capture. */
+  readonly replayExchangeSha256: string;
+  readonly trial: OwnerViewSyncEvidence;
 }
 
 const CONTEXT: ObjectContract = {
@@ -79,21 +107,23 @@ const RESOLUTION: ObjectContract = {
   otherConfigSha256: "sha256",
   revision: "label",
 };
+const QUERY: ObjectContract = {
+  changesSinceBeginning: { optional: { literal: "beginning" } },
+  changesSinceSha256: { optional: "sha256" },
+};
+const REQUEST: ObjectContract = {
+  context: { fields: CONTEXT },
+  method: { literal: "GET" },
+  tokenKind: { literal: "owner" },
+  version: { literal: "0.1" },
+};
 const READ: ObjectContract = {
   at: "epoch-ms",
   credentialSha256: "sha256",
   request: {
     fields: {
-      context: { fields: CONTEXT },
-      method: { literal: "GET" },
-      query: {
-        fields: {
-          changesSinceBeginning: { optional: { literal: "beginning" } },
-          changesSinceSha256: { optional: "sha256" },
-        },
-      },
-      tokenKind: { literal: "owner" },
-      version: { literal: "0.1" },
+      ...REQUEST,
+      query: { fields: QUERY },
     },
   },
   response: {
@@ -122,7 +152,41 @@ const CONTRACT: ObjectContract = {
   changedResume: { fields: READ },
 };
 
+const CLIENT_REQUEST: ObjectContract = {
+  clientInstanceSha256: "sha256",
+  ordinal: "integer",
+  sentAt: "epoch-ms",
+  credentialSha256: "sha256",
+  request: {
+    fields: {
+      ...REQUEST,
+      query: { fields: { ...QUERY, cursorSha256: { optional: "sha256" } } },
+    },
+  },
+};
+const CLIENT_CONTRACT: ObjectContract = {
+  trial: { fields: CONTRACT },
+  replayExchangeSha256: "sha256",
+  capture: {
+    fields: {
+      origin: { literal: "ordinary-client-wire-capture" },
+      targetId: "label",
+      targetVersion: "label",
+      rejected: {
+        fields: {
+          ...CLIENT_REQUEST,
+          exchangeSha256: "sha256",
+          deliveredAt: "epoch-ms",
+          response: { fields: { status: "integer", code: "label", type: "label" } },
+        },
+      },
+      nextRequest: { fields: CLIENT_REQUEST },
+    },
+  },
+};
+
 const LIST_PATH = /\/streams\/[^/]+\/records$/u;
+const STREAM_RECORDS_SUFFIX = /^[^/]+\/records$/u;
 
 function terminalCheckpoint({ response }: SyncRead): string | undefined {
   if (
@@ -164,6 +228,10 @@ export function evaluateOwnerViewSync(evidence: OwnerViewSyncEvidence): Evaluati
   if (problems.length) {
     return { problems, findings: [] };
   }
+  return evaluateTrial(evidence);
+}
+
+function evaluateTrial(evidence: OwnerViewSyncEvidence): Evaluation {
   const { originalOpen, originalResume, oldResolution, newResolution, replay, changedOpen, changedResume } = evidence;
   const reads = [originalOpen, originalResume, replay, changedOpen, changedResume];
   if (reads.some(({ response }) => response.recordCount < 0 || response.status < 200 || response.status > 599)) {
@@ -231,5 +299,68 @@ export function evaluateOwnerViewSync(evidence: OwnerViewSyncEvidence): Evaluati
         "old-checkpoint-rejection",
         `The old checkpoint returned HTTP ${replayResponse.status} without a clean invalid_cursor refusal.`
       );
+  return { problems: [], findings: settle(controls, [result]) };
+}
+
+export function evaluateOwnerViewSyncRestart(
+  evidence: OwnerViewSyncClientEvidence,
+  target: { readonly targetId: string; readonly targetVersion: string; readonly streamsUrl: URL }
+): Evaluation {
+  const problems = contractProblems(evidence, CLIENT_CONTRACT);
+  if (problems.length) {
+    return { problems, findings: [] };
+  }
+  const { trial, capture, replayExchangeSha256 } = evidence;
+  const comparison = evaluateTrial(trial);
+  if (comparison.problems.length) {
+    return comparison;
+  }
+
+  const { replay } = trial;
+  const { rejected, nextRequest } = capture;
+  const { origin, path } = replay.request.context;
+  const { status, code, type } = replay.response;
+  const controls = [
+    control(
+      "changed-view-refusal",
+      comparison.findings.every(({ state }) => state === "verified"),
+      "The independent view resolutions, working sync sessions and unexpired checkpoint establish the changed-view refusal."
+    ),
+    control(
+      "client-delivery",
+      capture.targetId === target.targetId &&
+        capture.targetVersion === target.targetVersion &&
+        origin === target.streamsUrl.origin &&
+        path.startsWith(target.streamsUrl.pathname) &&
+        STREAM_RECORDS_SUFFIX.test(path.slice(target.streamsUrl.pathname.length)) &&
+        new URL(path, target.streamsUrl).pathname === path &&
+        rejected.exchangeSha256 === replayExchangeSha256 &&
+        rejected.credentialSha256 === replay.credentialSha256 &&
+        isDeepStrictEqual(rejected.request, replay.request) &&
+        isDeepStrictEqual(rejected.response, { status, code, type }) &&
+        rejected.sentAt <= replay.at &&
+        replay.at < rejected.deliveredAt,
+      "The tested client's capture shows delivery of the archived replay's exact invalid_cursor refusal."
+    ),
+    control(
+      "next-same-view-request",
+      nextRequest.clientInstanceSha256 === rejected.clientInstanceSha256 &&
+        nextRequest.credentialSha256 === rejected.credentialSha256 &&
+        isDeepStrictEqual(nextRequest.request.context, rejected.request.context) &&
+        rejected.ordinal >= 0 &&
+        nextRequest.ordinal === rejected.ordinal + 1 &&
+        rejected.deliveredAt < nextRequest.sentAt &&
+        nextRequest.sentAt <= trial.changedResume.at,
+      "The next request is from the same client instance for the same owner view after delivery and within the trial."
+    ),
+  ];
+  const { query } = nextRequest.request;
+  const restarted =
+    query.changesSinceBeginning === "beginning" &&
+    query.changesSinceSha256 === undefined &&
+    query.cursorSha256 === undefined;
+  const result = restarted
+    ? verified("client-restart", "The client sent changes_since=beginning without a cursor.")
+    : violated("client-restart", "The client did not send a fresh changes_since=beginning request without a cursor.");
   return { problems, findings: settle(controls, [result]) };
 }

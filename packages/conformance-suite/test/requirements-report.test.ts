@@ -430,10 +430,6 @@ test("existing list and sync cases leave the unobserved §8.12 variants incomple
     byId.get("8.12-27")?.cases.map(({ caseId }) => caseId),
     ["RS-21/recorded-sync-expansion-refusals"]
   );
-  for (const id of ["8.12-26"]) {
-    assert.equal(byId.get(id)?.result, "not-tested", id);
-    assert.deepEqual(byId.get(id)?.cases, [], id);
-  }
 });
 
 test("owner view checkpoint rejection gives no credit to the client restart clause", () => {
@@ -445,10 +441,14 @@ test("owner view checkpoint rejection gives no credit to the client restart clau
   const outcomes = new Map(server.caseIds.map((id) => [id, { outcome: "pass" as const }]));
   const roles = new Set(["resource-server", "client"] as const);
   assert.equal(assessClause(server, outcomes, roles).result, "pass");
+  const clientCase = "8.12-26/recorded-owner-view-sync-restart";
+  assert.deepEqual(client.caseIds, [clientCase]);
   const restart = assessClause(client, outcomes, roles);
   assert.equal(restart.result, "not-tested");
-  assert.deepEqual(restart.cases, []);
-  assert.ok(restart.reason?.includes("subsequent changes_since=beginning"));
+  assert.deepEqual(restart.cases, [{ caseId: clientCase, outcome: "not-tested" }]);
+  outcomes.set(clientCase, { outcome: "pass" });
+  assert.equal(assessClause(client, outcomes, roles).result, "pass");
+  assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "not-applicable");
 });
 
 test("detail expansion reports the client obligation independently of the owner permission", () => {

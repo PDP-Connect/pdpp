@@ -24,7 +24,7 @@ import {
 } from "../src/harness/grant-integrity-audit.ts";
 import type { DownstreamRead, LiveUpstreamScopeEvidence } from "../src/harness/live-upstream-scope.ts";
 import { evaluateLiveUpstreamScope } from "../src/harness/live-upstream-scope.ts";
-import type { OwnerViewSyncEvidence } from "../src/harness/owner-view-sync-evidence.ts";
+import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
@@ -738,11 +738,12 @@ const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-o
 const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";
 const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
 const OWNER_VIEW_CASE = "RS-21/owner-view-field-change-invalidates-checkpoint";
+const OWNER_VIEW_RESTART_CASE = "8.12-26/recorded-owner-view-sync-restart";
 
-function ownerViewSync(): OwnerViewSyncEvidence {
+function ownerViewSync(path = PATH): OwnerViewSyncEvidence {
   const context = {
     origin: "https://rs.example",
-    path: PATH,
+    path,
     scopeSha256: sha("scope"),
     subjectSha256: sha("subject"),
     view: "summary",
@@ -795,6 +796,37 @@ function ownerViewSync(): OwnerViewSyncEvidence {
     ),
     changedOpen: syncRead(5, "new", { changesSinceBeginning: "beginning" }, terminal(changed, 1)),
     changedResume: syncRead(6, "new", { changesSinceSha256: changed }, terminal(sha("new continuation"))),
+  };
+}
+
+function ownerViewSyncClient(path = "/query/streams/items/records"): OwnerViewSyncClientEvidence {
+  const trial = ownerViewSync(path);
+  const adapter = target("absent");
+  const client = { clientInstanceSha256: sha("client instance"), credentialSha256: trial.replay.credentialSha256 };
+  const exchange = sha("replay exchange");
+  return {
+    trial,
+    replayExchangeSha256: exchange,
+    capture: {
+      origin: "ordinary-client-wire-capture",
+      targetId: adapter.targetId,
+      targetVersion: adapter.targetVersion,
+      rejected: {
+        ...client,
+        exchangeSha256: exchange,
+        ordinal: 18,
+        sentAt: T0 + 3,
+        deliveredAt: T0 + 5,
+        request: structuredClone(trial.replay.request),
+        response: { status: 400, code: "invalid_cursor", type: "invalid_request_error" },
+      },
+      nextRequest: {
+        ...client,
+        ordinal: 19,
+        sentAt: T0 + 6,
+        request: structuredClone(trial.changedOpen.request),
+      },
+    },
   };
 }
 
@@ -1198,6 +1230,7 @@ it("passes each registered case on complete records and skips on none", async ()
     syncExpansion: syncTranscript(),
     withheldRecord: { deleted: withheldCapture(false), reinserted: withheldCapture(true) },
     ownerViewSync: ownerViewSync(),
+    ownerViewSyncClient: ownerViewSyncClient(),
     detailExpansion: detailExpansionTranscript(),
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
@@ -1210,6 +1243,83 @@ it("passes each registered case on complete records and skips on none", async ()
       assert.ok(detail.startsWith("UNVERIFIED"), caseId);
     }
   }
+});
+
+it("judges the next sent owner sync request independently of the working server control", async () => {
+  // The locked sentence binds the caller. The inert server transcript remains
+  // successful while the caller's actual query varies.
+  const checkpoint = ownerViewSyncClient().trial.originalIssuance.checkpointSha256;
+  const queries = {
+    reusedCheckpoint: { changesSinceSha256: checkpoint },
+    missingSync: {},
+    carriedPageCursor: { changesSinceBeginning: "beginning", cursorSha256: sha("page cursor") },
+    mixedInputs: { changesSinceBeginning: "beginning", changesSinceSha256: checkpoint },
+  };
+  for (const [name, query] of Object.entries(queries)) {
+    const evidence = edited<Loose>(ownerViewSyncClient(), (draft) => {
+      draft.capture.nextRequest.request.query = query;
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: Each mutation runs the same inert registered cases.
+    const results = await outcomes({ ownerViewSync: evidence.trial, ownerViewSyncClient: evidence });
+    assert.equal(outcomeOf(results, OWNER_VIEW_RESTART_CASE), "fail", name);
+    assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "pass", name);
+  }
+});
+
+it("leaves the owner view restart unverified without a linked refusal, next request and working controls", async () => {
+  const serverOnly = await outcomes({ ownerViewSync: ownerViewSync() });
+  assert.equal(outcomeOf(serverOnly, OWNER_VIEW_RESTART_CASE), "skip");
+  const gaps: Record<string, (draft: Loose) => void> = {
+    missingDeliveryTime: (draft) => {
+      draft.capture.rejected.deliveredAt = undefined;
+    },
+    sentBeforeDelivery: (draft) => {
+      draft.capture.nextRequest.sentAt = T0 + 4;
+    },
+    missingNext: (draft) => {
+      draft.capture.nextRequest = undefined;
+    },
+    requestGap: (draft) => {
+      draft.capture.nextRequest.ordinal += 1;
+    },
+    wrongExchange: (draft) => {
+      draft.capture.rejected.exchangeSha256 = sha("another exchange");
+    },
+    wrongRefusal: (draft) => {
+      draft.capture.rejected.response.code = "cursor_expired";
+    },
+    wrongClient: (draft) => {
+      draft.capture.nextRequest.clientInstanceSha256 = sha("other client instance");
+    },
+    wrongTarget: (draft) => {
+      draft.capture.targetId = "another-client";
+    },
+    wrongView: (draft) => {
+      draft.capture.nextRequest.request.context.view = "another view";
+    },
+    wrongScope: (draft) => {
+      draft.capture.nextRequest.request.context.scopeSha256 = sha("other scope");
+    },
+    grantBasedRequest: (draft) => {
+      draft.capture.rejected.request.tokenKind = "client";
+    },
+    unchangedFields: (draft) => {
+      draft.trial.newResolution.fields = [...draft.trial.oldResolution.fields];
+    },
+    brokenControl: (draft) => {
+      draft.trial.changedResume.response.status = 400;
+    },
+  };
+  for (const [name, mutate] of Object.entries(gaps)) {
+    const evidence = edited<Loose>(ownerViewSyncClient(), mutate);
+    // biome-ignore lint/performance/noAwaitInLoops: Each mutation runs the same inert registered cases.
+    const results = await outcomes({ ownerViewSyncClient: evidence });
+    assert.equal(outcomeOf(results, OWNER_VIEW_RESTART_CASE), "skip", name);
+  }
+  const wrongEndpoint = await outcomes({
+    ownerViewSyncClient: ownerViewSyncClient("/elsewhere/streams/items/records"),
+  });
+  assert.equal(outcomeOf(wrongEndpoint, OWNER_VIEW_RESTART_CASE), "skip");
 });
 
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {

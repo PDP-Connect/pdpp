@@ -31,7 +31,7 @@ import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
 import type { OperatorHttpFixture } from "./operator-http.ts";
 import type { OwnerDeleteTranscript } from "./owner-delete-transcript.ts";
-import type { OwnerViewSyncEvidence } from "./owner-view-sync-evidence.ts";
+import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "./owner-view-sync-evidence.ts";
 import type { OpenProviderAction } from "./provider-action.ts";
 import type {
   EnvelopeConsentFixture,
@@ -61,6 +61,8 @@ export interface PassiveOperatorEvidence {
   readonly ownerDelete?: OwnerDeleteTranscript;
   /** Core 8.12-25: ordinary owner sync reads across a change to a named view's fields. */
   readonly ownerViewSync?: OwnerViewSyncEvidence;
+  /** Core 8.12-26: owner sync controls and a linked recording of the tested client's recovery. */
+  readonly ownerViewSyncClient?: OwnerViewSyncClientEvidence;
   /** Core 2.2-3, 8.3-21, 10.2-2: one signed token's issuance, revocation and status history. */
   readonly signedTokenStatus?: SignedTokenStatusEvidence;
   /** Core 8.12-27: sanitized list exchanges comparing changes_since with and without expansion. */

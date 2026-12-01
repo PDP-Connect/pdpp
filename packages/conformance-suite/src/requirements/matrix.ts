@@ -9915,9 +9915,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "the client syncs a named owner view and its resolved field set changes",
     observable: "client-capture",
-    caseIds: [],
-    gapNote:
-      "The client hooks exercise grant-based sync and checkpoint expiry. Owner-view sync needs its own client capture linking receipt of invalid_cursor for the old checkpoint to a subsequent changes_since=beginning request, without a cursor, from the same client for the same owner view.",
+    caseIds: ["8.12-26/recorded-owner-view-sync-restart"],
   },
   {
     clauseId: "8.12-27",
