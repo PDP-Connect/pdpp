@@ -70,11 +70,24 @@ export const SECTION_9_SCENARIOS = [
   defineScenario("C1", "Reconciliation interval", CL),
   defineScenario("C1a", "Retry after a failed attempt", AS_CL),
   defineScenario("C2", "Stop-use bound", CL),
-  defineScenario("C4", "Deletion bound", AS_CL, [
-    "received-report-clock",
-    P,
-    "Deliver, redeliver on a later day, and if the client sends a received report inspect reported_at on the wire. It must equal first authenticated receipt. Check the owner display before and after the report. A pre-receipt deletion date is forbidden.",
-  ]),
+  defineScenario(
+    "C4",
+    "Deletion bound",
+    AS_CL,
+    [
+      "received-report-clock",
+      P,
+      "Deliver an erasure instruction and redeliver it on a later day. Check that reported_at in the client's received report equals the first authenticated receipt.",
+      CL,
+      "The client sends a received report.",
+    ],
+    [
+      "owner-deletion-date",
+      A,
+      "Observe the AS owner display after delivery and before any received report. It shows no receipt-based deletion date. If a received report is sent, check that the displayed deletion date uses the reported first receipt.",
+      AS,
+    ]
+  ),
   defineScenario("C5a", "Clock discontinuity", CL),
   defineScenario("C6", "Retention ceiling", CL),
   defineScenario("C7", "Processing cessation", AS_CL, [

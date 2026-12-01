@@ -27,6 +27,7 @@ import { SUITE_SHA256 } from "../src/suite-identity.ts";
 const client = "client";
 const as = "authorization-server";
 const c4 = "C4.received-report-clock";
+const c4OwnerDisplay = "C4.owner-deletion-date";
 const c7 = "C7.each-supported-profile";
 const privateText = "synthetic-private";
 const reviewIdentity = {
@@ -78,9 +79,51 @@ function assertion(report: ReturnType<typeof buildReport>, id: string) {
   return row;
 }
 
+test("C4 records the on-wire receipt clock and the owner deletion date as independent observations", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const wire = { ...packet, procedureId: c4, role: client };
+  const display = { ...packet, procedureId: c4OwnerDisplay, role: as };
+  const cases: CaseResult[] = ALL_CASES.filter(({ caseId }) => caseId.includes("/C4-")).map((entry) => ({
+    ...entry,
+    outcome: "pass",
+    observation: {
+      kind: "adapter-observed",
+      deployment: {
+        adapterId: "synthetic",
+        operationSurfaces: ["erasure"],
+        storageSurfaces: ["held records"],
+        failureDomains: ["local store"],
+      },
+    },
+  }));
+
+  const wireOnly = build([wire], cases);
+  assert.equal(assertion(wireOnly, c4).kind, "protocol-visible");
+  assert.deepEqual(assertion(wireOnly, c4).evidenceByRole, [{ role: client, outcome: "reviewed" }]);
+  assert.equal(assertion(wireOnly, c4OwnerDisplay).kind, "adapter-observed");
+  assert.deepEqual(assertion(wireOnly, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+
+  const displayOnly = build([display], cases);
+  assert.deepEqual(assertion(displayOnly, c4).evidenceByRole, [{ role: client, outcome: "pending" }]);
+  assert.deepEqual(assertion(displayOnly, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "reviewed" }]);
+
+  const complete = build([wire, display], cases);
+  const deletion = complete.section9Scenarios.find(({ id }) => id === "C4");
+  assert.ok(deletion);
+  assert.deepEqual(
+    deletion.assertions.flatMap(({ evidenceByRole }) => evidenceByRole).map(({ outcome }) => outcome),
+    [...cases.map(() => "tested"), "reviewed", "reviewed"]
+  );
+  assert.equal(assertion(complete, c4OwnerDisplay).verdict, "UNVERIFIED");
+
+  const noReceiptReport = build([{ ...wire, outcome: "not-applicable" }]);
+  assert.equal(assertion(noReceiptReport, c4).verdict, "NOT APPLICABLE");
+  assert.deepEqual(assertion(noReceiptReport, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+});
+
 test("a procedure finding binds one role, retains only public receipts, and cannot override a failed case", (t) => {
   const { packet, build } = fixture(t, [as, client]);
-  const finding = { ...packet, procedureId: c4, role: as };
+  const finding = { ...packet, procedureId: c4OwnerDisplay, role: as };
   const observed: CaseResult = {
     requirementId: "CL-26",
     caseId: "CL-26/C4-synthetic",
@@ -88,11 +131,9 @@ test("a procedure finding binds one role, retains only public receipts, and cann
     assertion: "Synthetic clock check",
   };
   const report = build([finding], [observed]);
-  assert.deepEqual(assertion(report, c4).evidenceByRole, [
-    { role: as, outcome: "reviewed" },
-    { role: client, outcome: "pending" },
-  ]);
-  assert.equal(assertion(report, c4).verdict, "UNVERIFIED");
+  assert.deepEqual(assertion(report, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "reviewed" }]);
+  assert.deepEqual(assertion(report, c4).evidenceByRole, [{ role: client, outcome: "pending" }]);
+  assert.equal(assertion(report, c4OwnerDisplay).verdict, "UNVERIFIED");
   assert.equal(assertion(report, observed.caseId).verdict, "FAIL");
   assert.deepEqual(
     report.governanceReview.byRole.map(({ status }) => status),
@@ -100,14 +141,14 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   );
   assert.equal(report.governanceReview.status, "failed");
   assert.equal(exitCodeFor(report), 1);
-  const sameRole = build([{ ...finding, role: client }], [observed]);
+  const sameRole = build([{ ...finding, procedureId: c4, role: client }], [observed]);
   assert.equal(sameRole.governanceReview.status, "failed");
   assert.equal(assertion(sameRole, observed.caseId).verdict, "FAIL");
   assert.deepEqual(report.evidenceReadiness, build([], [observed]).evidenceReadiness);
   const shared = shareableReport(report);
   assert.deepEqual(shared.reviewEvidence, [
     {
-      procedureId: c4,
+      procedureId: c4OwnerDisplay,
       role: as,
       outcome: "pass",
       specSha256: SPEC_SOURCE.sha256,
@@ -125,17 +166,20 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   assert.ok(!JSON.stringify(shared).includes(privateText));
   const markdown = renderMarkdown(shared);
   assert.ok(!markdown.includes(privateText));
-  assert.ok(markdown.includes("authorization-server: reviewed, client: pending"));
+  assert.ok(
+    markdown.includes("| C4.owner-deletion-date | adapter-observed | UNVERIFIED | authorization-server: reviewed |")
+  );
+  assert.ok(markdown.includes("| C4.received-report-clock | protocol-visible | UNVERIFIED | client: pending |"));
   assert.ok(markdown.includes("Overall: **failed**"));
   const failure = build([{ ...finding, outcome: "fail" }]);
-  assert.equal(assertion(failure, c4).verdict, "UNVERIFIED");
+  assert.equal(assertion(failure, c4OwnerDisplay).verdict, "UNVERIFIED");
   assert.equal(failure.governanceReview.status, "failed");
   assert.equal(exitCodeFor(failure), 1);
 });
 
 test("review findings cannot be replayed across new deployments or fixtures that reuse target labels", (t) => {
   const { packet, build } = fixture(t, [as]);
-  const finding = { ...packet, procedureId: c4, role: as };
+  const finding = { ...packet, procedureId: c4OwnerDisplay, role: as };
   assert.equal(build([finding]).governanceReview.targetIdentity, "pinned");
   for (const key of ["deploymentSha256", "adapterFixtureSha256"] as const) {
     const nextIdentity = { ...reviewIdentity, [key]: createHash("sha256").update(key).digest("hex") };
@@ -181,6 +225,7 @@ test("only a conditional static procedure and its bound role can receive a justi
     { procedureId: "P3.owner-disposition-terms", outcome: "pass", role: client },
     { role: "resource-server" },
     { procedureId: c4 },
+    { procedureId: c4OwnerDisplay },
     { evidenceFiles: [] },
     { claim: " " },
     { target: { ...packet.target, version: "other" } },

@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "64b9cf6218adcc2e2e8fcb10fb80ef444662039fc19784c105b11d4ae0de16ec",
+    "suiteSha256": "a0e60b042ab2ce88007907fe8b69ee493aa9af84c7facc2eeea16abf74e5b0d7",
     "reportVersion": "2"
   },
   "numbered": {
@@ -1364,7 +1364,7 @@
     "AS-46/P9-decommission-distinguishes-four-disposition-stages": "UNVERIFIED",
     "AS-46/P9-decommission-shows-undelivered-erasure": "UNVERIFIED",
     "AS-47/D3-recovery-only-queries-and-writes-covered-grants": "UNVERIFIED",
-    "C4.received-report-clock": "UNVERIFIED",
+    "C4.owner-deletion-date": "UNVERIFIED",
     "C7.each-supported-profile": "UNVERIFIED",
     "D4.loss-across-other-enforcement-paths": "UNVERIFIED",
     "D4.outside-evidence-and-suffix": "UNVERIFIED",
