@@ -96,6 +96,55 @@ test("valid first page cannot hide a malformed served full record on a later pag
   assert.equal(report.records.streams[1]?.status, "pass");
 });
 
+test("a fresh cursor cannot turn a repeated owner record into a complete Source result", async (t) => {
+  for (const sameInstance of [true, false]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial has a separate owner enumeration.
+    await t.test(sameInstance ? "replayed identity" : "same key in another instance", async (context) => {
+      const fixture = await sourceFixture(context, {
+        serve(_request, response, url) {
+          if (url.pathname !== "/core/streams/books/records" || !url.searchParams.has("cursor")) {
+            return false;
+          }
+          const record = booksRecord();
+          if (!sameInstance) {
+            record.instance_id = url.searchParams.get("cursor") === CURSOR ? "second-instance" : "third-instance";
+          }
+          json(response, page([record], url.searchParams.get("cursor") === CURSOR ? "another-cursor" : undefined));
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      const [books] = report.records.streams;
+      assert.equal(report.status, sameInstance ? "not-tested" : "pass");
+      assert.equal(books?.code, sameInstance ? "repeated-record-identity" : undefined);
+      assert.equal(books?.pages_checked, 3);
+      assert.equal(books?.records_checked, sameInstance ? 1 : 3);
+    });
+  }
+});
+
+test("a malformed later page still fails after an owner record repeats", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records" || !url.searchParams.has("cursor")) {
+        return false;
+      }
+      const secondPage = url.searchParams.get("cursor") === CURSOR;
+      json(
+        response,
+        secondPage ? page([booksRecord()], "final-page") : page([booksRecord({ id: "book-1", title: 19 })])
+      );
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  assert.equal(report.status, "fail");
+  const [books] = report.records.streams;
+  assert.equal(books?.code, "record-data-schema-mismatch");
+  assert.equal(books?.page, 3);
+  assert.equal(books?.records_checked, 1);
+});
+
 test("every successful source record page confirms the exact Core HTTP contract", async (t) => {
   const thirdPageCursor = "source-fixture-third-page";
   const controls = [

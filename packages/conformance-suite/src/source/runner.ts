@@ -58,7 +58,10 @@ function outcome(checks: readonly Check[]): Status {
   return checks.every(({ status }) => status === "pass") ? "pass" : "not-tested";
 }
 
-function checkRecord(value: unknown, { stream, validate, consentTime }: CheckedStream): Check {
+function checkRecord(
+  value: unknown,
+  { stream, validate, consentTime }: CheckedStream
+): { status: "pass"; identity: string } | { status: "not-tested" | "fail"; code: string } {
   if (
     !isObject(value) ||
     value.object !== "record" ||
@@ -90,7 +93,9 @@ function checkRecord(value: unknown, { stream, validate, consentTime }: CheckedS
     return { status: "fail", code: "invalid-record-primary-key" };
   }
   try {
-    return validate(data) === true ? { status: "pass" } : { status: "fail", code: "record-data-schema-mismatch" };
+    return validate(data) === true
+      ? { status: "pass", identity: JSON.stringify([value.instance_id, value.id]) }
+      : { status: "fail", code: "record-data-schema-mismatch" };
   } catch {
     return { status: "not-tested", code: "record-validator-error" };
   }
@@ -129,6 +134,13 @@ async function readRecordPage(url: URL, ownerToken: string) {
     : ({ status: "fail", code: "invalid-record-page" } as const);
 }
 
+function enumerationOutcome(uniqueRecords: number, servedRecords: number): Check {
+  if (uniqueRecords !== servedRecords) {
+    return { status: "not-tested", code: "repeated-record-identity" };
+  }
+  return uniqueRecords > 0 ? { status: "pass" } : { status: "not-tested", code: "no-served-records" };
+}
+
 async function checkStream(
   checked: CheckedStream,
   base: URL | undefined,
@@ -149,6 +161,8 @@ async function checkStream(
   }
 
   const cursors = new Set<string>();
+  const identities = new Set<string>();
+  let servedRecords = 0;
   while (evidence.pages_checked < MAX_RECORD_PAGES) {
     // biome-ignore lint/performance/noAwaitInLoops: Each page needs the previous page's cursor.
     const read = await readRecordPage(url, ownerToken);
@@ -164,18 +178,17 @@ async function checkStream(
         return {
           ...evidence,
           ...result,
-          records_checked: evidence.records_checked + record,
           page: evidence.pages_checked,
           record: record + 1,
         };
       }
+      identities.add(result.identity);
+      evidence.records_checked = identities.size;
     }
-    evidence.records_checked += list.data.length;
+    servedRecords += list.data.length;
     const cursor = list.nextCursor;
     if (cursor === undefined) {
-      return evidence.records_checked > 0
-        ? { ...evidence, status: "pass" }
-        : { ...evidence, status: "not-tested", code: "no-served-records" };
+      return { ...evidence, ...enumerationOutcome(identities.size, servedRecords) };
     }
     if (cursors.has(cursor)) {
       return { ...evidence, status: "fail", code: "repeated-pagination-cursor" };
