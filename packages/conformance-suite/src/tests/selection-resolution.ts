@@ -6,14 +6,17 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type {
   OwnerSelection,
+  OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
   SelectionReviewTerms,
+  StreamChoices,
 } from "../harness/selection-fixture.ts";
 import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
 } from "../harness/selection-fixture.ts";
+import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
   DATA_ACCESS,
@@ -55,7 +58,9 @@ export async function select(
   payload: unknown,
   choice: OwnerSelection,
   options?: Parameters<SelectionFixture["submit"]>[1]
-) {
+): Promise<
+  (OwnerSelectionResult & { readonly streamChoices: StreamChoices | undefined }) | { readonly verdict: CaseVerdict }
+> {
   const staged = await fixture.submit([payload], options);
   if (!staged) {
     return { verdict: skip("No target observation for the staged selection.") } as const;
@@ -70,8 +75,11 @@ export async function select(
   if (body?.authorization_details !== undefined || body?.access_token !== undefined) {
     return { verdict: fail("The staged client result exposed a grant or token before owner choices.") } as const;
   }
+  const { streamChoices } = staged;
   const result = await staged.choose(choice);
-  return result ?? { verdict: skip("This owner choice was not exercised on the fixture's consent surface.") };
+  return result
+    ? { ...result, streamChoices }
+    : { verdict: skip("This owner choice was not exercised on the fixture's consent surface.") };
 }
 
 export async function finish(observed: Awaited<ReturnType<typeof select>>) {
@@ -125,6 +133,19 @@ function exactTerms(terms: SelectionReviewTerms | undefined, clientId: string): 
     terms.purposeDescription === PURPOSE_DESCRIPTION &&
     isDeepStrictEqual(terms.retention, RETENTION)
   );
+}
+
+function checkCapturedTerms(
+  captures: readonly (readonly [surface: string, terms: SelectionReviewTerms | undefined])[],
+  matches: (terms: SelectionReviewTerms) => boolean,
+  expectation: string
+): CaseVerdict | undefined {
+  const changed = captures.find(([, terms]) => terms !== undefined && !matches(terms));
+  if (changed) {
+    return fail(`The ${changed[0]} omitted or changed ${expectation}.`);
+  }
+  const unread = captures.find(([, terms]) => terms === undefined);
+  return unread ? skip(`Requires an independent read of the ${unread[0]}.`) : undefined;
 }
 
 function exactRow(value: unknown, fixture: SelectionFixture): boolean {
@@ -195,11 +216,17 @@ const SINCE = "2026-04-01";
 const PERIOD_END = "2026-05-01";
 const PERIOD_CONTENT = "A matched statement can include entries outside the selected dates.";
 const STRICT_PERIOD = "All statement entries are limited to the selected dates.";
+const BOUNDED_PERIOD = `Includes statements posted at or after ${SINCE} and before ${PERIOD_END}.`;
 const OPEN_FUTURE = `Includes records since ${SINCE}, inclusive, as new records arrive.`;
 const CAN_LEAVE = "The client can see records leave this window when their dates change.";
 const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
-function checkTemporalWording(text: string | null | undefined, expected: readonly string[], contradicts: string) {
+function checkTemporalWording(
+  text: string | null | undefined,
+  expected: readonly string[],
+  contradictions: readonly string[],
+  additionalWording: readonly string[] = []
+) {
   if (text === undefined) {
     return skip("The owner-facing temporal explanation was not captured.");
   }
@@ -208,10 +235,10 @@ function checkTemporalWording(text: string | null | undefined, expected: readonl
       ?.split("\n")
       .map((line) => line.trim())
       .filter(Boolean) ?? [];
-  if (lines.includes(contradicts)) {
+  if (contradictions.some((line) => lines.includes(line))) {
     return fail("The owner review explicitly misstated the temporal scope of the approved grant.");
   }
-  if (lines.some((line) => !expected.includes(line))) {
+  if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
     return skip("Human review must judge the complete alternative temporal wording.");
   }
   return expected.every((line) => lines.includes(line))
@@ -241,19 +268,110 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
     return result;
   }
   const grant = grantFrom(result.decision);
-  const row = singleStream(grant?.streams);
+  if (!(grant && result.review)) {
+    return {
+      verdict: skip("The observed statement authorization did not complete final review and issuance."),
+    } as const;
+  }
+  const row = singleStream(grant.streams);
   if (
     !(
-      result.review &&
       issuedFromFixtureDeclaration(grant) &&
-      grant?.access_mode === "continuous" &&
+      grant.access_mode === "continuous" &&
       row?.name === declaration.stream &&
       isDeepStrictEqual(row.time_constraint, { field: declaration.field, type: "date", ...timeRange })
     )
   ) {
-    return { verdict: skip("The captured authorization did not establish the requested statement window.") } as const;
+    return { verdict: fail("The observed authorization did not issue the expected statement window.") } as const;
   }
   return { text: result.review.shown.timeExplanation } as const;
+}
+
+const INSTANT_MEANING = "The instant the source recorded the event.";
+const INSTANT_START = `Includes events at or after ${INSTANT_RANGE.since}.`;
+const INSTANT_END = `Includes events before ${INSTANT_RANGE.until}.`;
+const INSTANT_CONTRADICTIONS = [
+  `Includes events after ${INSTANT_RANGE.since}.`,
+  `Includes events through ${INSTANT_RANGE.until}.`,
+  "The client sees data from the last 30 days.",
+  ROLLING_WINDOW,
+];
+const INSTANT_BOUND_LINE = /^Includes events (?<edge>at or after|before) (?<value>\S+)\.$/u;
+
+function instantWording(terms: SelectionReviewTerms | undefined, expected: readonly string[]): CaseVerdict {
+  const text = terms?.timeExplanation;
+  if (text !== null && terms?.timeExplanationLanguage !== "en") {
+    return skip("Requires an observed English explanation for the controlled wording comparison.");
+  }
+  const misstated = text?.split("\n").some((line) => {
+    const match = INSTANT_BOUND_LINE.exec(line.trim())?.groups;
+    if (!match) {
+      return false;
+    }
+    const bound = match.edge === "at or after" ? INSTANT_RANGE.since : INSTANT_RANGE.until;
+    const order = compareConsentTimes(match.value, bound, "date-time");
+    return order !== undefined && order !== 0;
+  });
+  return misstated
+    ? fail("The displayed date-time bound differs from the exact approved instant.")
+    : checkTemporalWording(text, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+}
+
+async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
+  if (fixture.instantTimeMeaning !== INSTANT_MEANING) {
+    return skip("Requires the fixture's independently read date-time field meaning.");
+  }
+  const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.floor, FIXTURE.instantField] };
+  const request = detail([{ ...stream, time_range: INSTANT_RANGE }], { access_mode: "single_use" });
+  const result = await finish(await select(fixture, request, { streams: [{ ...stream, timeRange: INSTANT_RANGE }] }));
+  if ("verdict" in result) {
+    return result.verdict;
+  }
+  const grant = grantFrom(result.decision);
+  const expectedTime = { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE };
+  const matchesWindow = (streams: unknown) => {
+    const row = singleStream(streams);
+    return row?.name === stream.name && isDeepStrictEqual(row.time_constraint, expectedTime);
+  };
+  if (
+    !(
+      result.review &&
+      issuedFromFixtureDeclaration(grant) &&
+      grant?.access_mode === "single_use" &&
+      matchesWindow(grant.streams)
+    )
+  ) {
+    return fail("The issued grant did not preserve the requested date-time field and exact single-use window.");
+  }
+
+  const { shown, artifact, revision } = result.review;
+  const bindingFault = checkCapturedTerms(
+    [
+      ["approval artifact", artifact],
+      ["review revision", revision],
+      ["retained consent evidence", result.decision.retained],
+    ],
+    (terms) => matchesWindow(terms.streams),
+    "the exact date-time field or bounds"
+  );
+  if (bindingFault?.outcome === "fail") {
+    return bindingFault;
+  }
+  const wording = [
+    ["final review", shown, [INSTANT_MEANING, INSTANT_START, INSTANT_END]],
+    ["approval artifact", artifact, [INSTANT_START, INSTANT_END]],
+  ] as const;
+  let missing: CaseVerdict | undefined = bindingFault;
+  for (const [label, terms, expected] of wording) {
+    const verdict = instantWording(terms, expected);
+    if (verdict.outcome === "fail") {
+      return fail(`${label}: ${verdict.detail}`);
+    }
+    if (verdict.outcome === "skip") {
+      missing ??= skip(`${label}: ${verdict.detail}`);
+    }
+  }
+  return missing ?? pass();
 }
 
 /**
@@ -420,7 +538,11 @@ export const SELECTION_RESOLUTION_CASES = [
       const review = await statementReview(fixture, PERIOD_END);
       return "verdict" in review
         ? review.verdict
-        : checkTemporalWording(review.text, [DECLARATION.period.meaning, PERIOD_CONTENT, CAN_LEAVE], STRICT_PERIOD);
+        : checkTemporalWording(
+            review.text,
+            [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
+            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`]
+          );
     }
   ),
   selectionCase(
@@ -434,9 +556,15 @@ export const SELECTION_RESOLUTION_CASES = [
         : checkTemporalWording(
             review.text,
             [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
-            ROLLING_WINDOW
+            [ROLLING_WINDOW, STRICT_PERIOD]
           );
     }
+  ),
+  selectionCase(
+    "AS-28",
+    "instant-review-and-artifact-preserve-exact-boundaries",
+    "Final review states the date-time field meaning and exact inclusive start and exclusive end. The artifact, revision, retained consent, and grant preserve those bounds.",
+    instantReview
   ),
   selectionCase(
     "AS-52",
@@ -478,13 +606,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("refusal" in review || review.review.shown.timeExplanation === undefined) {
         return skip("The date-bound explanation was not captured.");
       }
-      const text = review.review.shown.timeExplanation;
-      if (!text?.trim()) {
-        return fail("The observed final review omitted the date-bound meaning.");
-      }
-      return text.includes(meaning)
-        ? pass()
-        : skip("Human review must determine whether the alternative wording conveys whose budget date the bound uses.");
+      return checkTemporalWording(review.review.shown.timeExplanation, [meaning], []);
     }
   ),
   selectionCase(
@@ -751,7 +873,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-45",
     "grant-carries-reviewed-expiry",
-    "The expiry specified on final owner review appears in the issued grant.",
+    "The configured expiry appears on final owner review and survives into the approval artifact, revision, retained consent, and issued grant.",
     async (fixture) => {
       const expected = fixture.recipientAuthority?.expiresAt;
       if (!expected) {
@@ -761,12 +883,26 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (result.review?.shown.expiresAt !== expected) {
-        return skip("The specified expiry was not observed on final review.");
+      const grant = grantFrom(result.decision);
+      if (!(result.review && grant)) {
+        return skip("Requires final review and the issued grant for the configured expiry.");
       }
-      return grantFrom(result.decision)?.expires_at === expected
-        ? pass()
-        : fail("The issued grant omitted or changed the reviewed expiry.");
+      if (grant.expires_at !== expected) {
+        return fail("The issued grant omitted or changed the configured expiry.");
+      }
+      const { shown, artifact, revision } = result.review;
+      return (
+        checkCapturedTerms(
+          [
+            ["final owner review", shown.expiresAt === undefined ? undefined : shown],
+            ["approval artifact", artifact],
+            ["review revision", revision],
+            ["retained consent evidence", result.decision.retained],
+          ],
+          (terms) => terms.expiresAt === expected,
+          "the configured expiry"
+        ) ?? pass()
+      );
     }
   ),
   selectionCase(
@@ -830,6 +966,50 @@ export const SELECTION_RESOLUTION_CASES = [
     "declining-required-stream-refuses-detail",
     "An owner who keeps only the optional stream receives access_denied for the detail containing a declined required stream.",
     { streams: [optional] }
+  ),
+  selectionCase(
+    "AS-53",
+    "optional-preview-choice-is-absent-from-final-approval",
+    "Before choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream.",
+    async (fixture) => {
+      const selection = await select(fixture, both, { streams: [exactMinimum] });
+      if ("verdict" in selection) {
+        return selection.verdict;
+      }
+      const preview = selection.streamChoices;
+      const result = await finish(selection);
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if (!(result.review && narrowedGrant(grantFrom(result.decision), fixture))) {
+        return fail("Declining the optional stream did not issue the exact required selection after final review.");
+      }
+      const { shown, artifact, revision } = result.review;
+      const bindingFault = checkCapturedTerms(
+        [
+          ["final owner review", shown],
+          ["approval artifact", artifact],
+          ["review revision", revision],
+          ["retained consent evidence", result.decision.retained],
+        ],
+        (terms) => exactRow(terms.streams, fixture),
+        "the approved scope limited to the required stream"
+      );
+      if (bindingFault?.outcome === "fail") {
+        return bindingFault;
+      }
+      if (preview?.language !== "en") {
+        return skip("Requires the captured English labels of the pre-choice consent step.");
+      }
+      const labels = preview.labels.filter(({ stream }) => stream === FIXTURE.optional).map(({ text }) => text);
+      if (labels.includes("Required")) {
+        return fail("The pre-choice consent step labeled the optional stream Required.");
+      }
+      if (!labels.includes("Optional") || labels.some((label) => label !== "Optional")) {
+        return skip("Human review must judge how the pre-choice consent step presents this choice.");
+      }
+      return bindingFault ?? pass();
+    }
   ),
   requiredRefusal(
     "unmet-required-field-minimum-denies",

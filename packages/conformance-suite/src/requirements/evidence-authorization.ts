@@ -386,7 +386,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "Prepare a declaration with a wildcard, preset and view, plus AS limits on streams, fields, instances, resources and time. Narrow on final review and request approval while one constraint remains unresolved.",
     controls: "Use a fully resolved case within the ceiling, and change caller identity on a separate submission.",
     observe:
-      "Capture effective expansion and ceiling, owner choices, final review and issued or withheld credentials. Trace whether any preliminary grant could be used.",
+      "Capture effective expansion and ceiling, the labels shown before the owner chooses, final review and issued or withheld credentials. Trace whether any preliminary grant could be used.",
     applicabilityEvidence:
       "Capture enabled selection features and the exact request, independent local limits and final choices.",
   },
@@ -460,15 +460,15 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "recipient-reviewed-terms",
-    clauseIds: ["6.16-9", "6.16-10", "6.16-11", "6.16-12", "6.16-13", "7.2-8"],
+    clauseIds: ["6.16-9", "6.16-10", "6.16-11", "6.16-12", "6.16-13", "6.16-21", "7.2-8"],
     method: "executable-coverage",
     setup:
-      "Use a request with an opaque purpose URI plus description, explicit retention and expiration. In separate reviews change each term and record a case without optional retention or expiry.",
+      "Use a request with an opaque purpose URI plus description and explicit retention. Set grant expiry in the AS policy. In separate reviews change each term and record a case without optional retention or expiry.",
     controls: "Compare the original accepted terms and unmodified final approval with every changed or omitted term.",
     observe:
-      "Capture exact reviewed strings, times and policy values, immutable artifact, retained consent evidence and issued grant.",
+      "Capture exact reviewed strings, times and policy values, immutable artifact, revision input, retained consent evidence and issued grant.",
     applicabilityEvidence:
-      "Record source of each term and whether retention/expiry is present in the reviewed request.",
+      "Record the independent source of each term, including the configured expiry and the request or standing retention terms.",
   },
   {
     id: "onward-and-held-data-review",
@@ -529,7 +529,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     setup:
       "Review a selection spanning two eligible instances with language maps and prior-step declaration text. Submit an unchanged revision, then replay after independently changing instance eligibility, client metadata and a single displayed value.",
     controls:
-      "Use a one-instance case where no owner selection is needed and another requiring explicit choice. Hold request and policy otherwise constant.",
+      "Use a one-instance case where no owner selection is needed and another requiring explicit choice. Hold request and policy otherwise constant. Include a date-time approval with both bounds and a separately configured grant expiry.",
     observe:
       "Capture final displayed choices, resolved terms, digest/revision and retained evidence including selected language and earlier shown strings, and the stale-approval decision. When client claims are shown, vary the attributed claim after review and compare the normalized binding and absence from the resolved grant.",
     applicabilityEvidence:

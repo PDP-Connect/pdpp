@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **747**.
+Clauses enumerated: **748**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **686** |
-| With an AS, RS or client case | **612** |
+| Total | **687** |
+| With an AS, RS or client case | **613** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | Without a case · specification-review | **26** |
@@ -49,7 +49,7 @@ Clauses enumerated: **747**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **461** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **462** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -57,20 +57,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 367 | 93 | 251 | 23 |
+| authorization-server | 368 | 93 | 252 | 23 |
 | resource-server | 185 | 26 | 157 | 2 |
 | client | 118 | 32 | 81 | 5 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 686 |
+| MUST | 687 |
 | MAY | 20 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 199 |
-| authorization-server | 391 |
+| authorization-server | 392 |
 | client | 138 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -84,10 +84,10 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 377 |
-| adapter-observed | 139 |
+| black-box-http | 375 |
+| adapter-observed | 143 |
 | review-only | 84 |
-| declaration-static | 24 |
+| declaration-static | 23 |
 | client-capture | 121 |
 | artifact-static | 2 |
 
@@ -202,7 +202,7 @@ Renders requester identity metadata, declaration-authored data descriptions, str
 | --- | --- | --- | --- | --- | --- | --- |
 | `5.4-2` | 815 | SHOULD | review-only | — | Consent-surface rendering is not observable over HTTP; a case could only assert on a deployment's HTML, which tests the deployment rather than the protocol. | — |
 | `5.4-3` | 816 | MAY | review-only | — | — | — |
-| `5.6-7` | 879 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | Checks presence of the declared owner-entered date meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
+| `5.6-7` | 879 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning`<br>`AS-28/instant-review-and-artifact-preserve-exact-boundaries` | Checks declared meanings for an owner-entered date and a source-recorded event instant. A declaration without a meaning and equivalent or localized wording need review. | [owner-date-meaning](#owner-date-meaning) |
 | `5.10-7` | 946 | MUST | adapter-observed | `AS-49/declaration-label-renders-as-data-in-each-sink` | Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required. | [context-safe-rendering](#context-safe-rendering) |
 | `6.1-1` | 1017 | MAY | review-only | — | — | — |
 | `6.1-2` | 1023 | MUST | black-box-http | `AS-50/valid-url-hosted-client-identity-accepted`<br>`AS-50/malformed-url-hosted-client-identity-refused` | — | — |
@@ -298,7 +298,7 @@ For Core `data-access` details, resolves omitted instance IDs before the final a
 | --- | --- | --- | --- | --- | --- | --- |
 | `6.3-2` | 1053 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence. | [grant-review-binding](#grant-review-binding) |
 | `7.2-6` | 1411 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Checks resolution of one omitted, uniquely eligible handle before approval. Exercise multiple eligible handles, explicit owner choice and a resources request separately. | [grant-review-binding](#grant-review-binding) |
-| `7.2-7` | 1411 | MUST | black-box-http | `AS-15/final-approval-artifact-carries-resolved-terms` | The legacy case checks field and retention values, a since instant when available, and AS-resolved terms where the issued grant is readable. It does not exercise until, required fields, processing permissions, or the inclusive/exclusive statement of bounds. | [grant-review-binding](#grant-review-binding) |
+| `7.2-7` | 1411 | MUST | adapter-observed | `AS-15/final-approval-artifact-carries-resolved-terms`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence`<br>`AS-28/instant-review-and-artifact-preserve-exact-boundaries`<br>`AS-45/grant-carries-reviewed-expiry` | Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording. Explicit resources on a bounded stream, processing permissions, and other artifact wording need separate evidence. | [grant-review-binding](#grant-review-binding) |
 | `7.2-10` | 1411 | MUST | black-box-http | `AS-15/rendered-client-claims-bound-with-attribution` | The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence. | [grant-review-binding](#grant-review-binding) |
 | `7.2-15` | 1411 | MUST | black-box-http | `AS-15/approval-requires-the-issued-revision` | — | — |
 | `7.2-16` | 1411 | MUST | black-box-http | `AS-3/client-claims-stay-outside-the-resolved-grant`<br>`RS-2/client-claims-do-not-change-enforcement` | The AS case searches the issued grant for the claim text. The RS case compares a field-narrowed list read, and a read naming an omitted field that a claim also names, with and without claims. Other enforcement terms (time window, resources, instances) and bound display text are unobserved. | [grant-review-binding](#grant-review-binding) |
@@ -472,9 +472,9 @@ For each time-bounded stream, renders the exact bounds with their inclusive and 
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `5.6-5` | 877 | MUST | adapter-observed | `AS-28/period-review-explains-content-beyond-the-bound` | Matches a complete captured period explanation for an independently declared flag and approved date window. Alternative language and other period shapes need review. | [consent-time-presentation](#consent-time-presentation) |
+| `5.6-5` | 877 | MUST | adapter-observed | `AS-28/period-review-explains-content-beyond-the-bound` | Checks one whole-period date window for the exact inclusive start, exclusive end, matched day, and wider contents. Alternative language and other period shapes need review. | [consent-time-presentation](#consent-time-presentation) |
 | `5.6-6` | 877 | MUST | adapter-observed | `AS-28/period-review-explains-content-beyond-the-bound` | The captured period review detects controlled claims that all contents are inside the dates. Other presentations and equivalent language need review. | [consent-time-presentation](#consent-time-presentation) |
-| `5.6-8` | 881 | MAY | declaration-static | — | — | — |
+| `5.6-8` | 881 | MAY | adapter-observed | `AS-28/instant-review-and-artifact-preserve-exact-boundaries` | Rejects tested relative labels for one fixed one-nanosecond window. Other wording and verification of a correct relative label against the AS clock need separate evidence. | — |
 | `5.6-10` | 883 | MUST | adapter-observed | `AS-28/continuous-review-explains-fixed-start-and-movement` | Checks a fixed start and inclusion of future arrivals on a captured since-only date window. Other valid wording needs review. | [consent-time-presentation](#consent-time-presentation) |
 | `5.6-11` | 883 | MUST | adapter-observed | `AS-28/continuous-review-explains-fixed-start-and-movement` | The captured since-only review detects a controlled rolling-window claim. Other presentations and equivalent language need review. | [consent-time-presentation](#consent-time-presentation) |
 | `5.6-12` | 884 | MUST | adapter-observed | `AS-28/period-review-explains-content-beyond-the-bound`<br>`AS-28/continuous-review-explains-fixed-start-and-movement` | Checks bounded and since-only date reviews describing changed record dates. Other temporal formats and alternate language need review. | [consent-time-presentation](#consent-time-presentation) |
@@ -499,12 +499,12 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.14-1` | 1248 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Tests the effective ceiling before and after narrowing. Review the operation order showing expansion and floor inclusion before choices and minimum checks. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.14-2` | 1248 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Checks the exact narrowed fields, time bounds and sole eligible handle. Exercise multi-instance and resource narrowing, views and wildcards in separate fixtures. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.14-3` | 1250 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Checks the exact narrowed fields, time bounds and sole eligible handle. Exercise multi-instance and resource narrowing, views and wildcards in separate fixtures. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.14-4` | 1250 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies`<br>`AS-53/empty-stream-permission-minimum` | Checks that a schema-required field does not make its stream compulsory. Inspect optional labels and controls in each supported consent variant. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.14-4` | 1250 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies`<br>`AS-53/empty-stream-permission-minimum` | Checks that a schema-required field does not make its stream compulsory. Other required property and client minimum combinations need separate evidence. | [reviewed-required-fields](#reviewed-required-fields) |
 | `6.14-5` | 1250 | MUST | black-box-http | `AS-53/declining-required-stream-refuses-detail`<br>`AS-53/required-ineligible-stream-denies-and-optional-is-unapproved` | — | — |
 | `6.14-6` | 1252 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies` | — | — |
 | `6.14-7` | 1252 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-53/declining-required-stream-refuses-detail` | Checks no fields, streams, instance, source or resources are substituted in the issued example. Repeat with explicit instance and resource lists. | [stream-eligibility-and-necessity](#stream-eligibility-and-necessity) |
-| `6.14-8` | 1254 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
-| `6.14-9` | 1254 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies`<br>`AS-53/empty-stream-permission-minimum` | Checks that a schema-required field does not make its stream compulsory. Inspect optional labels and controls in each supported consent variant. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
+| `6.14-8` | 1254 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence`<br>`AS-53/optional-preview-choice-is-absent-from-final-approval` | Checks explicit scope and commitments, including removal of a declined stream between the choices and final review. Presets, views, representatives, and processing permissions need separate evidence. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
+| `6.14-9` | 1254 | MUST | adapter-observed | `AS-53/optional-preview-choice-is-absent-from-final-approval` | Checks controlled English labels for an optional stream whose schema has a required field. Inspect alternative wording, implicit choices, localized review, and other consent layouts. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.15-1` | 1258 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling` | — | — |
 | `6.15-2` | 1258 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling` | — | — |
 | `6.15-3` | 1258 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling` | — | — |
@@ -534,7 +534,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.16-10` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
 | `6.16-11` | 1282 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | The mapped case reads the actual final review for one explicit retention term. Exercise versioned standing retention and both expiry actions separately. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-12` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
-| `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares the specified expiry with the final owner review and the issued grant. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
+| `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares one configured expiry with the final review, approval artifact, revision, retained consent, and issued grant. Other expiry policies need separate evidence. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-14` | 1282 | MUST | adapter-observed | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
 | `6.16-15` | 1284 | MUST | adapter-observed | `AS-56/final-review-states-no-independent-recipient-disclosure-authority` | Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread. | [onward-and-held-data-review](#onward-and-held-data-review) |
 | `6.16-16` | 1284 | MUST | adapter-observed | `AS-45/final-review-distinguishes-processors-from-independent-recipients` | Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
@@ -855,7 +855,7 @@ Shows in final owner review what happens to held data after the grant ends, as R
 | `6.16-10` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
 | `6.16-11` | 1282 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | The mapped case reads the actual final review for one explicit retention term. Exercise versioned standing retention and both expiry actions separately. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-12` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
-| `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares the specified expiry with the final owner review and the issued grant. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
+| `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares one configured expiry with the final review, approval artifact, revision, retained consent, and issued grant. Other expiry policies need separate evidence. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-14` | 1282 | MUST | adapter-observed | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
 | `6.16-15` | 1284 | MUST | adapter-observed | `AS-56/final-review-states-no-independent-recipient-disclosure-authority` | Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread. | [onward-and-held-data-review](#onward-and-held-data-review) |
 | `6.16-16` | 1284 | MUST | adapter-observed | `AS-45/final-review-distinguishes-processors-from-independent-recipients` | Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
@@ -1953,7 +1953,7 @@ reports.
 | `6.8-23` | 1154 | MUST | black-box-http | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
 | `6.8-24` | 1156 | MUST | black-box-http | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
 | `6.8-25` | 1156 | MUST | adapter-observed | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
-| `6.11-1` | 1183 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-53/declining-required-stream-refuses-detail` | — | — |
+| `6.11-1` | 1183 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-53/declining-required-stream-refuses-detail`<br>`AS-53/optional-preview-choice-is-absent-from-final-approval` | — | — |
 | `6.11-2` | 1183 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies` | — | — |
 | `6.11-4` | 1188 | MUST | black-box-http | `6.11-4/wildcard-must-stand-alone` | — | — |
 | `6.11-5` | 1190 | MUST | black-box-http | `6.11-5/resources-require-single-instance` | — | — |
@@ -1970,6 +1970,7 @@ reports.
 | `6.11-17` | 1202 | MUST | black-box-http | `AS-27/date-time-range-shape`<br>`AS-27/instant-time-range-shape` | Checks public declarations for both bound types. Private declaration capability and additional RFC 3339 variants require separate authorized evidence. | [typed-consent-bounds](#typed-consent-bounds) |
 | `6.11-18` | 1202 | MUST | black-box-http | `AS-27/instant-bounds-retain-precision-and-offset`<br>`AS-27/separated-context-includes-exact-approved-time-type-and-bounds` | Checks syntax and exact bounds for selected Core calendar and fractional instant vectors. Other RFC 3339 and private-capability variants are unobserved. | [typed-consent-bounds](#typed-consent-bounds) |
 | `6.15-15` | 1268 | MUST | client-capture | `6.15-15/job-sufficiency-depends-on-returned-records` | One job requires a returned title under an unchanged grant. Other application requirements remain unobserved. | [client-application-sufficiency](#client-application-sufficiency) |
+| `6.16-21` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Checks a configured expiry on final review after narrowing the data time window. Other expiry policies and equivalent date wording need separate evidence. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `7.0-2` | 1333 | MUST | black-box-http | `AS-24/core-request-allows-only-one-data-access-detail` | — | — |
 | `7.0-3` | 1333 | MUST | review-only | — | For each supported companion that expands a detail, approve one permitted outcome and decline another. Compare each request identifier with its documented correlation in the recorded outcomes. | [companion-detail-correlation](#companion-detail-correlation) |
 | `7.2-3` | 1405 | MUST | black-box-http | `AS-51/staged-review-uses-retained-declaration`<br>`AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Checks a non-empty floor at initial issuance and an issuance after a declaration revision. A target that requires a fresh review on revision change still needs a capture of the fresh decision. | [reviewed-required-fields](#reviewed-required-fields) |
@@ -3193,7 +3194,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Controls.** Use a fully resolved case within the ceiling, and change caller identity on a separate submission.
 
-**Observe.** Capture effective expansion and ceiling, owner choices, final review and issued or withheld credentials. Trace whether any preliminary grant could be used.
+**Observe.** Capture effective expansion and ceiling, the labels shown before the owner chooses, final review and issued or withheld credentials. Trace whether any preliminary grant could be used.
 
 **Applicability evidence.** Capture enabled selection features and the exact request, independent local limits and final choices.
 
@@ -3280,17 +3281,18 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Use a request with an opaque purpose URI plus description, explicit retention and expiration. In separate reviews change each term and record a case without optional retention or expiry.
+**Setup.** Use a request with an opaque purpose URI plus description and explicit retention. Set grant expiry in the AS policy. In separate reviews change each term and record a case without optional retention or expiry.
 
 **Controls.** Compare the original accepted terms and unmodified final approval with every changed or omitted term.
 
-**Observe.** Capture exact reviewed strings, times and policy values, immutable artifact, retained consent evidence and issued grant.
+**Observe.** Capture exact reviewed strings, times and policy values, immutable artifact, revision input, retained consent evidence and issued grant.
 
-**Applicability evidence.** Record source of each term and whether retention/expiry is present in the reviewed request.
+**Applicability evidence.** Record the independent source of each term, including the configured expiry and the request or standing retention terms.
 
 - [`6.16-9` (line 1282)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server
 - [`6.16-11` (line 1282)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server (the condition the clause states holds)
-- [`6.16-13` (line 1282)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server
+- [`6.16-13` (line 1282)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server (the grant has a specified expiry)
+- [`6.16-21` (line 1282)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server (the grant has a specified expiry)
 
 ### onward-and-held-data-review
 
@@ -3317,7 +3319,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Setup.** Review a selection spanning two eligible instances with language maps and prior-step declaration text. Submit an unchanged revision, then replay after independently changing instance eligibility, client metadata and a single displayed value.
 
-**Controls.** Use a one-instance case where no owner selection is needed and another requiring explicit choice. Hold request and policy otherwise constant.
+**Controls.** Use a one-instance case where no owner selection is needed and another requiring explicit choice. Hold request and policy otherwise constant. Include a date-time approval with both bounds and a separately configured grant expiry.
 
 **Observe.** Capture final displayed choices, resolved terms, digest/revision and retained evidence including selected language and earlier shown strings, and the stale-approval decision. When client claims are shown, vary the attributed claim after review and compare the normalized binding and absence from the resolved grant.
 

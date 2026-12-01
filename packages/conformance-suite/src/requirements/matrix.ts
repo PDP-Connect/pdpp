@@ -1822,7 +1822,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-28/period-review-explains-content-beyond-the-bound"],
     gapNote:
-      "Matches a complete captured period explanation for an independently declared flag and approved date window. Alternative language and other period shapes need review.",
+      "Checks one whole-period date window for the exact inclusive start, exclusive end, matched day, and wider contents. Alternative language and other period shapes need review.",
   },
   {
     clauseId: "5.6-6",
@@ -1850,9 +1850,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "the grant carries a `time_constraint`",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-7/owner-review-shows-declared-budget-date-meaning"],
+    caseIds: [
+      "AS-7/owner-review-shows-declared-budget-date-meaning",
+      "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
+    ],
     gapNote:
-      "Checks presence of the declared owner-entered date meaning. Equivalent localized wording and its comprehensibility need human review.",
+      "Checks declared meanings for an owner-entered date and a source-recorded event instant. A declaration without a meaning and equivalent or localized wording need review.",
   },
   {
     clauseId: "5.6-8",
@@ -1863,8 +1866,11 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: 'The AS MAY show a relative label, such as "last 90 days", only if the AS has verified that the label is true for that stream\'s exact bounds.',
     specAnchor: "#consent-time-field",
     applicability: "always",
-    observable: "declaration-static",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-28/instant-review-and-artifact-preserve-exact-boundaries"],
+    gapNote:
+      "Rejects tested relative labels for one fixed one-nanosecond window. Other wording and verification of a correct relative label against the AS clock need separate evidence.",
   },
   {
     clauseId: "5.6-9",
@@ -3220,7 +3226,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/declining-required-stream-refuses-detail"],
+    caseIds: [
+      "AS-53/empty-stream-permission-minimum",
+      "AS-53/declining-required-stream-refuses-detail",
+      "AS-53/optional-preview-choice-is-absent-from-final-approval",
+    ],
   },
   {
     clauseId: "6.11-2",
@@ -4192,7 +4202,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-53/declining-all-optional-streams-denies", "AS-53/empty-stream-permission-minimum"],
     gapNote:
-      "Checks that a schema-required field does not make its stream compulsory. Inspect optional labels and controls in each supported consent variant.",
+      "Checks that a schema-required field does not make its stream compulsory. Other required property and client minimum combinations need separate evidence.",
   },
   {
     clauseId: "6.14-5",
@@ -4247,9 +4257,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-53/optional-preview-choice-is-absent-from-final-approval",
+    ],
     gapNote:
-      "Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants.",
+      "Checks explicit scope and commitments, including removal of a declined stream between the choices and final review. Presets, views, representatives, and processing permissions need separate evidence.",
   },
   {
     clauseId: "6.14-9",
@@ -4260,11 +4273,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "It MUST NOT present optional selections as compulsory.",
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
-    observable: "black-box-http",
+    observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-53/declining-all-optional-streams-denies", "AS-53/empty-stream-permission-minimum"],
+    caseIds: ["AS-53/optional-preview-choice-is-absent-from-final-approval"],
     gapNote:
-      "Checks that a schema-required field does not make its stream compulsory. Inspect optional labels and controls in each supported consent variant.",
+      "Checks controlled English labels for an optional stream whose schema has a required field. Inspect alternative wording, implicit choices, localized review, and other consent layouts.",
   },
   {
     clauseId: "6.15-1",
@@ -4717,11 +4730,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     role: ["authorization-server"],
     text: "It MUST include that expiry in the grant.",
     specAnchor: "#recipient-commitments",
-    applicability: "always",
+    applicability: "the grant has a specified expiry",
     observable: "adapter-observed",
     partial: true,
     caseIds: ["AS-45/grant-carries-reviewed-expiry"],
-    gapNote: "Compares the specified expiry with the final owner review and the issued grant.",
+    gapNote:
+      "Compares one configured expiry with the final review, approval artifact, revision, retained consent, and issued grant. Other expiry policies need separate evidence.",
   },
   {
     clauseId: "6.16-14",
@@ -4834,6 +4848,21 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: ["AS-30/unresolved-choices-cannot-issue-a-wider-field-grant"],
     gapNote:
       "Checks issuance history for a field later removed by its owner. Other temporary scope expansion needs separate evidence.",
+  },
+  {
+    clauseId: "6.16-21",
+    specVersion: "0.1",
+    requirementIds: [],
+    level: "must",
+    role: ["authorization-server"],
+    text: "If grant expiry is specified, the AS MUST include it in final owner review.",
+    specAnchor: "#recipient-commitments",
+    applicability: "the grant has a specified expiry",
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-45/grant-carries-reviewed-expiry"],
+    gapNote:
+      "Checks a configured expiry on final review after narrowing the data time window. Other expiry policies and equivalent date wording need separate evidence.",
   },
   {
     clauseId: "6.17-1",
@@ -5015,11 +5044,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The final approval artifact MUST include the exact resolved `instance_ids`, stream names, fields, `required_fields`, resources, temporal field, `since` stated as inclusive, `until` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.",
     specAnchor: "#streamgrant-fields",
     applicability: "always",
-    observable: "black-box-http",
+    observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-15/final-approval-artifact-carries-resolved-terms"],
+    caseIds: [
+      "AS-15/final-approval-artifact-carries-resolved-terms",
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
+      "AS-45/grant-carries-reviewed-expiry",
+    ],
     gapNote:
-      "The legacy case checks field and retention values, a since instant when available, and AS-resolved terms where the issued grant is readable. It does not exercise until, required fields, processing permissions, or the inclusive/exclusive statement of bounds.",
+      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording. Explicit resources on a bounded stream, processing permissions, and other artifact wording need separate evidence.",
   },
   {
     clauseId: "7.2-8",

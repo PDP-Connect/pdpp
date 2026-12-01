@@ -215,7 +215,8 @@ export interface SelectionReviewTerms {
   readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Declaration display values that retained consent evidence records from earlier consent steps. */
   readonly earlierDeclarationLabels?: readonly DeclarationLabel[];
-  readonly expiresAt?: string;
+  /** Exact expiry. On final review, null means observed absent and undefined means unreadable. */
+  readonly expiresAt?: string | null;
   /** Client trust indicator visible on final review; null means no positive indicator. */
   readonly positiveTrustIndicator?: string | null;
   readonly purposeCode?: string;
@@ -227,9 +228,17 @@ export interface SelectionReviewTerms {
   readonly streams?: unknown;
   /** The exact subject.id bound on this surface. Omit if the surface does not carry it. */
   readonly subjectId?: string;
-  /** Full owner-visible explanation associated with the requested time window. Null if the observed
-   * review contains no such explanation; undefined when the rendered surface cannot be captured. */
+  /** Full time-window wording from this surface, including the bounds. Null when observed absent,
+   * undefined when unobservable. Preserve the wording when reading the artifact independently. */
   readonly timeExplanation?: string | null;
+  /** Language actually observed for the time-window wording, when known. */
+  readonly timeExplanationLanguage?: string;
+}
+
+/** Complete per-stream labels captured on the authenticated choice step before choosing. */
+export interface StreamChoices {
+  readonly labels: readonly { readonly stream: string; readonly text: string }[];
+  readonly language: string;
 }
 
 export interface SelectionDecision {
@@ -300,6 +309,9 @@ export interface SelectionFixture {
   };
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
+  /** Date-time field meaning read independently from the retained fixture declaration.
+   * This vector declares "The instant the source recorded the event." */
+  readonly instantTimeMeaning?: string;
   /** Render the consent page for a client whose logo_uri points at a synthetic recorder host, in the stated
    * treatment, and return the renderer snapshot. */
   readonly logoRender?: (variant: ConsentLogoVariant) => Promise<ConsentLogoRender | null>;
@@ -375,6 +387,8 @@ export interface SelectionFixture {
   ) => Promise<{
     readonly outcome: SelectionOutcome;
     readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
+    /** Label text as shown, including any visible group label applying to each stream. */
+    readonly streamChoices?: StreamChoices;
   } | null>;
   readonly supportsFixtureStatement?: boolean;
   /** Exact declarations installed through the ordinary path, read back independently of the rendered approval. */

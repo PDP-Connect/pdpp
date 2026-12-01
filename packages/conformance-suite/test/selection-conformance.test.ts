@@ -140,6 +140,7 @@ function fixture(defect?: string): SelectionFixture {
   const explanations: Record<string, string | null> = {
     "omit-date-meaning": null,
     "localized-date": "La date budgétaire que vous avez saisie pour cet achat.",
+    "unrecognized-extra-date-wording": `${budgetDateMeaning}\nThis selection also uses the account's date rules.`,
   };
   const dateExplanation =
     defect && Object.hasOwn(explanations, defect) ? (explanations[defect] ?? null) : budgetDateMeaning;
@@ -153,10 +154,23 @@ function fixture(defect?: string): SelectionFixture {
     if (!canStage && defect !== "accept-invalid" && defect !== "accept-noncanonical-compound-resource") {
       return { outcome: INVALID };
     }
+    const optionalLabel = defect === "alternative-optional-label" ? "Share if you want" : "Optional";
     return {
       outcome: STAGED,
+      ...(defect !== "unobserved-preview" && {
+        streamChoices: {
+          language: "en",
+          labels: [
+            { stream: FIXTURE.stream, text: "Required" },
+            {
+              stream: FIXTURE.optional,
+              text: defect === "compulsory-optional-label" ? "Required" : optionalLabel,
+            },
+          ],
+        },
+      }),
       async choose(choice) {
-        const request = details[0] as { streams: readonly Json[]; purpose_description: string };
+        const request = details[0] as { access_mode: string; streams: readonly Json[]; purpose_description: string };
         const requestedOptional = request.streams.find((stream) => stream.name === FIXTURE.optional);
         if (choice.proposedCondition) {
           return {
@@ -232,18 +246,19 @@ function fixture(defect?: string): SelectionFixture {
           name: options.clientDisplay.name,
           policy_uri: options.clientDisplay.policy_uri,
         };
-        const shown: SelectionReviewTerms = {
+        const instant = choice.streams.some(({ name }) => name === FIXTURE.dateTime);
+        const period = choice.streams.find(({ name }) => name === statement.stream);
+        const dateWording = period
+          ? statementExplanation(period.timeRange?.until !== undefined, defect)
+          : dateExplanation;
+        const terms: SelectionReviewTerms = {
           ...(clientDisplay && { clientDisplay }),
           streams,
           clientId: CLIENT,
           purposeCode: PURPOSE_CODE,
           purposeDescription: defect === "omit-custom-description" ? "" : request.purpose_description,
-          timeExplanation: choice.streams.some(({ name }) => name === statement.stream)
-            ? statementExplanation(
-                choice.streams.some(({ timeRange }) => timeRange?.until !== undefined),
-                defect
-              )
-            : dateExplanation,
+          timeExplanation: instant ? instantExplanation(defect) : dateWording,
+          timeExplanationLanguage: "en",
           positiveTrustIndicator: trusted || defect === "always-verified" ? "Registry member" : null,
           claimPresentation: {
             claim: (details[0] as { client_claims?: { commitments: string[] } }).client_claims?.commitments[0] ?? null,
@@ -262,16 +277,36 @@ function fixture(defect?: string): SelectionFixture {
             options?.clientDisplay.name ??
             CLIENT,
           declarationLabel: { ...label, language: defect === "assume-language" ? "en" : null },
-          expiresAt: authority.expiresAt,
           retention: choice.proposedRetention ?? RETENTION,
         };
         return {
           review: {
-            shown,
-            artifact: shown,
-            revision: defect === "wrong-revision-binding" ? { ...shown, streams: [] } : shown,
+            shown: {
+              ...terms,
+              ...(defect !== "unread-shown-expiry" && {
+                expiresAt: defect === "omit-shown-expiry" ? null : authority.expiresAt,
+              }),
+              ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
+            },
+            ...(defect !== "unread-approval-artifact" && {
+              artifact: {
+                ...terms,
+                ...(instant && {
+                  timeExplanation: instantExplanation(
+                    defect === "inclusive-artifact-until" ? "inclusive-instant-until" : undefined
+                  ),
+                }),
+                ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
+                ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
+              },
+            }),
+            revision: {
+              ...terms,
+              expiresAt: authority.expiresAt,
+              ...(defect === "wrong-revision-binding" && { streams: [] }),
+            },
             async approve(): Promise<SelectionDecision> {
-              let result = grant(refused ? [row] : streams);
+              let result: Json = { ...grant(refused ? [row] : streams), access_mode: request.access_mode };
               if (clientDisplay) {
                 result = {
                   ...result,
@@ -297,7 +332,22 @@ function fixture(defect?: string): SelectionFixture {
               return {
                 outcome: oauthSuccess(result),
                 retained: {
-                  ...shown,
+                  ...terms,
+                  expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,
+                  ...(defect === "retain-preview-scope" && { streams: [...streams, optional] }),
+                  ...(defect === "change-retained-instant-until" && {
+                    streams: [
+                      {
+                        ...streams[0],
+                        time_constraint: {
+                          field: FIXTURE.instantField,
+                          type: "date-time",
+                          since: INSTANT_RANGE.since,
+                          until: "2026-01-01T00:00:00.123456791Z",
+                        },
+                      },
+                    ],
+                  }),
                   recipientTerms: {
                     id: authority.id,
                     version: defect === "old-terms" ? "revision-1" : authority.version,
@@ -334,6 +384,7 @@ function fixture(defect?: string): SelectionFixture {
       return { ...names };
     },
     budgetDateMeaning,
+    instantTimeMeaning: "The instant the source recorded the event.",
     temporalSortDeclarations: orderingDeclarations,
     statementDeclaration: statement,
     compoundResource: DECLARATION.compound,
@@ -381,6 +432,21 @@ function fixture(defect?: string): SelectionFixture {
   };
 }
 
+function instantExplanation(defect?: string): string {
+  if (defect === "alternative-instant-wording") {
+    return "The data starts with the specified event instant.";
+  }
+  const until =
+    defect === "change-shown-instant-until" ? "2026-01-01T00:00:00.123456791Z" : "2026-01-01T00:00:00.123456790Z";
+  const untilRelation = defect === "inclusive-instant-until" ? "through" : "before";
+  return [
+    "The instant the source recorded the event.",
+    "Includes events at or after 2026-01-01T01:00:00.123456789+01:00.",
+    ...(defect === "omit-instant-until" ? [] : [`Includes events ${untilRelation} ${until}.`]),
+    ...(defect === "false-relative-instant-label" ? ["The client sees data from the last 30 days."] : []),
+  ].join("\n");
+}
+
 function statementExplanation(bounded: boolean, defect?: string): string {
   const lines = [
     ...(defect === "omit-matched-day" ? [] : ["The statement's posted day."]),
@@ -390,6 +456,9 @@ function statementExplanation(bounded: boolean, defect?: string): string {
     ...(bounded || defect === "omit-future-arrivals"
       ? []
       : ["Includes records since 2026-04-01, inclusive, as new records arrive."]),
+    ...(bounded && defect !== "omit-period-bounds"
+      ? ["Includes statements posted at or after 2026-04-01 and before 2026-05-01."]
+      : []),
     ...(defect === "omit-window-exit" ? [] : ["The client can see records leave this window when their dates change."]),
     ...(defect === "claim-strict-period" ? ["All statement entries are limited to the selected dates."] : []),
     ...(defect === "claim-rolling-window" ? ["The client sees a rolling window of the last 30 days."] : []),
@@ -429,6 +498,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "unresolved-choices-cannot-issue-a-wider-field-grant": "temporary-wider-grant",
   "empty-stream-permission-minimum": "deny-empty",
   "declining-required-stream-refuses-detail": "issue-denied-choice",
+  "optional-preview-choice-is-absent-from-final-approval": "compulsory-optional-label",
   "unmet-required-field-minimum-denies": "issue-denied-choice",
   "unmet-required-time-minimum-denies": "issue-unmet-time",
   "declining-all-optional-streams-denies": "issue-denied-choice",
@@ -446,6 +516,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "issued-grant-records-the-declared-source-kind": "assume-connector-kind",
   "period-review-explains-content-beyond-the-bound": "omit-outside-period",
   "continuous-review-explains-fixed-start-and-movement": "claim-rolling-window",
+  "instant-review-and-artifact-preserve-exact-boundaries": "inclusive-instant-until",
 };
 
 for (const testCase of SELECTION_RESOLUTION_CASES) {
@@ -636,17 +707,21 @@ it("routes alternative budget-date wording to human review", async () => {
     c.caseId.endsWith("/owner-review-shows-declared-budget-date-meaning")
   );
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
-  adapter.selectionFixture = async () => fixture("localized-date");
-  const result = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(result.outcome, "skip", result.detail ?? "");
-  assert.ok(result.detail?.includes("Human review"));
+  for (const defect of ["localized-date", "unrecognized-extra-date-wording"]) {
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.ok(result.detail?.includes("Human review"));
+  }
 });
 
 it("temporal disclosure rejects omitted or contradictory controlled wording and leaves alternatives for review", async () => {
   const trials = [
     ["period-review-explains-content-beyond-the-bound", "omit-matched-day", "fail"],
     ["period-review-explains-content-beyond-the-bound", "claim-strict-period", "fail"],
+    ["period-review-explains-content-beyond-the-bound", "omit-period-bounds", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "skip"],
@@ -659,5 +734,39 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
     // biome-ignore lint/performance/noAwaitInLoops: Each controlled defect uses its own consent fixture.
     const result = await runCase(caseUnderTest, makeContext(adapter, []));
     assert.equal(result.outcome, expected, result.detail ?? "");
+  }
+});
+
+it("discriminates consent defects on one observed surface at a time", async () => {
+  const instant = "instant-review-and-artifact-preserve-exact-boundaries";
+  const optionalChoice = "optional-preview-choice-is-absent-from-final-approval";
+  const expiry = "grant-carries-reviewed-expiry";
+  const trials = [
+    [instant, "omit-instant-until", "fail", "final review"],
+    [instant, "change-shown-instant-until", "fail", "final review"],
+    [instant, "false-relative-instant-label", "fail", "final review"],
+    [instant, "inclusive-artifact-until", "fail", "approval artifact"],
+    [instant, "change-retained-instant-until", "fail", "retained consent evidence"],
+    [instant, "alternative-instant-wording", "skip", "Human review"],
+    [instant, "unread-approval-artifact", "skip", "approval artifact"],
+    [optionalChoice, "show-preview-scope-on-final-review", "fail", "final owner review"],
+    [optionalChoice, "artifact-includes-declined-stream", "fail", "approval artifact"],
+    [optionalChoice, "retain-preview-scope", "fail", "retained consent evidence"],
+    [optionalChoice, "alternative-optional-label", "skip", "Human review"],
+    [optionalChoice, "unobserved-preview", "skip", "pre-choice"],
+    [expiry, "omit-shown-expiry", "fail", "final owner review"],
+    [expiry, "unread-shown-expiry", "skip", "final owner review"],
+    [expiry, "omit-artifact-expiry", "fail", "approval artifact"],
+    [expiry, "change-retained-expiry", "fail", "retained consent evidence"],
+  ] as const;
+  for (const [suffix, defect, expected, diagnostic] of trials) {
+    const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(caseUnderTest);
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each mutant changes a single independent capture.
+    const result = await runCase(caseUnderTest, makeContext(adapter, []));
+    assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? ""}`);
+    assert.ok(result.detail?.includes(diagnostic), `${defect}: ${result.detail ?? ""}`);
   }
 });
