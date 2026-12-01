@@ -220,6 +220,43 @@ describe("build provenance: a failed or empty rebuild never inherits a stamp or 
 });
 
 describe("target provenance: reports describe what actually ran", () => {
+  it("supplies the startup issuer only for clean pinned builds with audited loopback startup", () => {
+    const older = "59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113";
+    const newer = "833207b332a36f3a81cee103a1f4b625a267c3ef";
+    const unknown = "1".repeat(40);
+    for (const [name, head, pin, installed, port, expected] of [
+      ["older", older, older, "0", "10000", ["http://localhost:10000"]],
+      ["newer", newer, newer, "0", "10002", ["http://localhost:10002"]],
+      ["unknown", unknown, unknown, "0", "10000", undefined],
+      ["off-pin", newer, older, "0", "10000", undefined],
+      ["dirty-or-unstamped", older, older, "1", "10000", undefined],
+    ] as const) {
+      const output = join(scratch, `issuer-${name}`);
+      mkdirSync(output);
+      const result = sh(
+        `
+        checkout_head() { printf '%s' "$FIXTURE_HEAD"; }
+        is_installed() { return "$FIXTURE_INSTALL_STATUS"; }
+        git() { printf 'fixture-tree'; }
+        OUT_DIR="$FIXTURE_OUT"; RUN_DIR="$FIXTURE_OUT"; AS_PORT="$FIXTURE_AS_PORT"; RS_PORT=10001
+        write_target_config
+        `,
+        {
+          PDPP_DC_REF: scratch,
+          PDPP_DC_PIN: pin,
+          FIXTURE_HEAD: head,
+          FIXTURE_INSTALL_STATUS: installed,
+          FIXTURE_OUT: output,
+          FIXTURE_AS_PORT: port,
+        }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const adapter = new ReferenceAsAdapter(JSON.parse(readFileSync(join(output, "target.json"), "utf8")));
+      assert.equal(adapter.authorizationServerUrl, `http://127.0.0.1:${port}`, name);
+      assert.deepEqual(adapter.expectedAuthorizationServers, expected, name);
+    }
+  });
+
   it("gives the real adapter wildcard fields from the registered fixture only on the audited checkout", async (t) => {
     const auditedHead = "833207b332a36f3a81cee103a1f4b625a267c3ef";
     const fixture = join(scratch, "registered-github.json");

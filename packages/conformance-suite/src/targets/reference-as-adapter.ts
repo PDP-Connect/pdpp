@@ -50,6 +50,8 @@ export interface ReferenceAsConfig {
   readonly capabilities: TargetCapabilities;
   /** RFC 7591 initial access token the AS requires for client registration. */
   readonly dcrInitialAccessToken: string;
+  /** Issuer inventory provisioned independently of protected resource metadata. */
+  readonly expectedAuthorizationServers?: readonly string[] | null;
   /** A second subject, so cross-subject isolation (RS-12) is demonstrable. */
   readonly foreignSubjectId?: string;
   /**
@@ -197,6 +199,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
   readonly targetVersion: string;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
+  readonly expectedAuthorizationServers?: readonly string[] | null;
   readonly reviewIdentity?: TargetReviewIdentity;
   private readonly config: ReferenceAsConfig;
   private clientId: string | null = null;
@@ -214,6 +217,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
     this.targetVersion = config.targetVersion;
     this.roles = config.roles;
     this.capabilities = config.capabilities;
+    if (config.expectedAuthorizationServers !== undefined) {
+      this.expectedAuthorizationServers = config.expectedAuthorizationServers;
+    }
     if (config.reviewIdentity !== undefined) {
       this.reviewIdentity = config.reviewIdentity;
     }

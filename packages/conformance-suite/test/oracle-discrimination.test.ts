@@ -1661,6 +1661,24 @@ describe("Core record evidence, references and freshness wire controls", () => {
     }
   });
 
+  it("requires exactly the independently configured enumerable issuers", async () => {
+    const resource = "https://fixture.invalid/resource";
+    const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";
+    const issuer = "http://localhost:10000";
+    const otherIssuer = "https://fixture.invalid/issuer";
+    const topology = { expectedAuthorizationServers: [issuer, otherIssuer] };
+    for (const [metadata, expected] of [
+      [{ resource, authorization_servers: [otherIssuer, issuer] }, "pass"],
+      [{ resource, authorization_servers: ["http://127.0.0.1:10000", otherIssuer] }, "fail"],
+      [{ resource, authorization_servers: [issuer] }, "fail"],
+      [{ resource }, "fail"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each response uses a separate loopback fixture.
+      const result = await runWireFixture(caseId, () => metadata, topology);
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
   it("omits issuer metadata when the issuer inventory cannot be enumerated", async () => {
     const resource = "https://fixture.invalid/resource";
     const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";

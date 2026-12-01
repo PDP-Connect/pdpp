@@ -637,6 +637,16 @@ package, checkout, out, run = map(Path, sys.argv[1:5])
 as_port, rs_port, version, commit, tree, wildcard_manifest = sys.argv[5:]
 config = json.loads((package / "targets/reference-implementation.json").read_bytes())
 config.pop("reviewIdentity", None)
+config.pop("expectedAuthorizationServers", None)
+
+# Both audited startServer implementations pass one issuer to the RS. With
+# ambient public URLs disabled and no explicit issuer, startup constructs the
+# issuer from the bound AS port and the hostname localhost.
+if tree and commit in (
+    "59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113",
+    "833207b332a36f3a81cee103a1f4b625a267c3ef",
+):
+    config["expectedAuthorizationServers"] = [f"http://localhost:{as_port}"]
 
 if wildcard_manifest:
     manifest = json.loads(Path(wildcard_manifest).read_bytes())
