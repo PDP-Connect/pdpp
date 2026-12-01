@@ -821,6 +821,14 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "RS-21/owner-page-cursor-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: owner page distinguishes unbound filter evidence",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: owner sync distinguishes unbound filter evidence",
+  },
+  {
     caseId: "RS-7/beginning-sync-returns-known-visible-records",
     proof: "incremental-sync-applicability.test.ts: RS-8 ordinary sync reports page two falsely claims to be terminal",
   },

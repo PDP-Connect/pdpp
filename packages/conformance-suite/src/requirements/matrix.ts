@@ -9690,10 +9690,11 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-6/order-mismatched-cursor-rejected",
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
       "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-page-cursor-binds-exact-filter",
       "CL-32/pins-http-version-through-sync-pagination",
     ],
     gapNote:
-      "Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart.",
+      "Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart.",
   },
   {
     clauseId: "8.12-13",
@@ -9740,9 +9741,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
       "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-sync-checkpoint-binds-exact-filter",
     ],
     gapNote:
-      "Varies client grant or owner subject, stream, fields, owner view selection, order, and a supported owner exact filter one at a time. Same-subject effective scope, other filter changes and a change of HTTP contract are unobserved. See 8.12-25 for changes to a named view's resolved field set.",
+      "Varies client grant or owner subject, stream, fields, owner view selection, order, and a supported owner exact filter one at a time. Same-subject effective scope, changing or removing filters, range or combined filters, and a change of HTTP contract are unobserved. See 8.12-25 for changes to a named view's resolved field set.",
   },
   {
     clauseId: "8.12-16",
@@ -9858,9 +9860,10 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-6/order-mismatched-cursor-rejected",
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
       "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-page-cursor-binds-exact-filter",
     ],
     gapNote:
-      "Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, other filter changes, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved.",
+      "Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved.",
   },
   {
     clauseId: "8.12-24",
@@ -10088,14 +10091,19 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-1/single-record-read", "RS-1/compound-primary-key-canonically-encoded"],
+    caseIds: [
+      "RS-1/single-record-read",
+      "RS-1/compound-primary-key-canonically-encoded",
+      "RS-23/owner-single-instance-read-allows-omitted-selector",
+      "RS-23/client-single-instance-read-allows-omitted-selector",
+    ],
     gapNote:
-      "Checks one listed identity, a nonexistent key on the same instance and an encoded compound key. The fixture does not exhaust canonical key encodings.",
+      "Checks one listed identity, a nonexistent key on the same instance, an encoded compound key, and single-instance owner and client reads with and without the selector. The fixture does not exhaust canonical key encodings.",
   },
   {
     clauseId: "8.13-5",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["RS-23"],
     level: "may",
     role: ["resource-server"],
     text: "Otherwise `instance_id` is OPTIONAL.",
@@ -10471,11 +10479,13 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-6/order-mismatched-cursor-rejected",
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
       "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-page-cursor-binds-exact-filter",
       "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
       "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-sync-checkpoint-binds-exact-filter",
     ],
     gapNote:
-      "Checks malformed page cursor, token-space mismatch and exact errors for ordinary context changes on fresh page cursors and sync checkpoints. Other malformed or unrecognized tokens, owner scope within one subject, and advanced query contexts remain unobserved.",
+      "Checks malformed page cursor, token-space mismatch and exact errors for ordinary context changes on fresh page cursors and sync checkpoints, including the addition of one supported owner exact filter. Other malformed or unrecognized tokens, owner scope within one subject, and advanced query contexts remain unobserved.",
   },
   {
     clauseId: "8.16-9",
