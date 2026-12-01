@@ -335,6 +335,131 @@ it("AS-4 fails when the wildcard review or issued grant omits one permitted fiel
   }
 });
 
+describe("AS-4 reads the frozen wildcard selection on each available issuance surface", () => {
+  const grantId = "fixture-grant";
+  const fields = ["id", "title", "note"];
+  const stream = { name: "notes", fields };
+  const complete = { grant_id: grantId, streams: [stream] };
+  const incomplete = { ...complete, streams: [{ ...stream, fields: ["id", "title"] }] };
+  const duplicate = { ...complete, streams: [...complete.streams, ...incomplete.streams] };
+  const tokenBody = (grant: typeof complete) => ({
+    authorization_details: [{ type: "https://pdpp.dev/data-access", grant }],
+  });
+
+  const scenarios: readonly {
+    readonly name: string;
+    readonly issuanceBinding?: StagedApproval["issuanceBinding"];
+    readonly rawGrant?: unknown;
+    readonly tokenResponseBody?: unknown;
+    readonly outcome: "pass" | "fail" | "skip";
+    readonly diagnostic?: readonly string[];
+  }[] = [
+    {
+      name: "a complete approval grant and complete token grant",
+      rawGrant: complete,
+      tokenResponseBody: tokenBody(complete),
+      outcome: "pass",
+    },
+    {
+      name: "a complete approval grant and incomplete token grant",
+      rawGrant: complete,
+      tokenResponseBody: tokenBody(incomplete),
+      outcome: "fail",
+      diagnostic: ["§7.3", 'Missing: ["note"]'],
+    },
+    {
+      name: "an incomplete approval grant and complete token grant",
+      rawGrant: incomplete,
+      tokenResponseBody: tokenBody(complete),
+      outcome: "fail",
+      diagnostic: ["approval", 'Missing: ["note"]'],
+    },
+    {
+      name: "a complete token row followed by an incomplete duplicate",
+      rawGrant: complete,
+      tokenResponseBody: tokenBody(duplicate),
+      outcome: "fail",
+      diagnostic: ["§7.3", "2 rows"],
+    },
+    {
+      name: "a complete approval row followed by an incomplete duplicate",
+      rawGrant: duplicate,
+      tokenResponseBody: tokenBody(complete),
+      outcome: "fail",
+      diagnostic: ["approval", "2 rows"],
+    },
+    {
+      name: "an OAuth approval grant with no token response capture",
+      issuanceBinding: "oauth-rar",
+      rawGrant: complete,
+      outcome: "skip",
+    },
+    {
+      name: "a non-OAuth approval grant with no OAuth token response",
+      issuanceBinding: "non-oauth",
+      rawGrant: complete,
+      outcome: "pass",
+    },
+    {
+      name: "a complete approval grant from an unidentified binding",
+      rawGrant: complete,
+      outcome: "skip",
+    },
+    {
+      name: "a captured OAuth response without authorization details",
+      issuanceBinding: "oauth-rar",
+      rawGrant: complete,
+      tokenResponseBody: {},
+      outcome: "fail",
+      diagnostic: ["§7.3", "one data-access result"],
+    },
+    {
+      name: "a token result for a different grant",
+      rawGrant: complete,
+      tokenResponseBody: tokenBody({ ...complete, grant_id: "other-grant" }),
+      outcome: "fail",
+      diagnostic: ["§7.3", "one data-access result"],
+    },
+  ];
+  for (const { name, issuanceBinding, rawGrant, tokenResponseBody, outcome, diagnostic } of scenarios) {
+    it(`reports ${outcome} for ${name}`, async () => {
+      const conformanceCase = ALL_CASES.find(
+        ({ caseId }) => caseId === "AS-4/wildcard-fields-expanded-before-issuance"
+      );
+      assert.ok(conformanceCase);
+      const adapter: TargetAdapter = new ReferenceTargetAdapter();
+      adapter.reviewedStreams = async () => [stream];
+      adapter.stageApproval = async () => ({
+        handle: "fixture-review",
+        ...(issuanceBinding === undefined ? {} : { issuanceBinding }),
+        approve: async () => ({
+          accessToken: "fixture-token",
+          grantId,
+          streams: [stream],
+          rawGrant,
+          tokenResponseBody,
+        }),
+      });
+      const result = await runCase(
+        conformanceCase,
+        makeContext(adapter, [
+          {
+            ...stream,
+            primaryKey: ["id"],
+            recordCount: 0,
+            semantics: "mutable_state",
+            expectedUnnarrowedWildcardFields: fields,
+          },
+        ])
+      );
+      assert.equal(result.outcome, outcome, result.detail ?? "No detail");
+      for (const text of diagnostic ?? []) {
+        assert.ok(result.detail?.includes(text), result.detail ?? "No detail");
+      }
+    });
+  }
+});
+
 describe("AS-20 reads the replay refusal as structured evidence", () => {
   const CASE = "AS-20/refresh-reuse-revokes-the-family";
 

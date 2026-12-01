@@ -613,6 +613,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     let lastCode: string | null = null;
     const base = {
       handle: started.requestUri,
+      issuanceBinding: "oauth-rar" as const,
       approvalArtifact: () => Promise.resolve(reviewed.body),
       approve: async (revision?: string) => {
         const outcome = await this.approveAndRedeem(started, revision);

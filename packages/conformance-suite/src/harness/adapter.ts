@@ -277,6 +277,12 @@ export interface StagedApproval {
   /** Opaque handle for the pending request (a session id, request_uri, ...). */
   readonly handle: string;
   /**
+   * Binding exercised by this staged approval. Declare it even when its
+   * issuance response cannot be captured. AS-4 needs the OAuth token result
+   * for OAuth/RAR, or the issued grant artifact for a non-OAuth flow.
+   */
+  readonly issuanceBinding?: "oauth-rar" | "non-oauth";
+  /**
    * Replay the token-endpoint redemption of the authorization code from the
    * most recent successful `approve`, with the same PKCE verifier, so AS-19
    * can observe what the token endpoint does on a genuine second redemption

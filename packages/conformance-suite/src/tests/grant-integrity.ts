@@ -11,7 +11,7 @@
 // declaration says" silently widens when the declaration changes, and the owner
 // approved the narrower thing.
 
-import type { RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
+import type { IssuedGrant, RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
@@ -46,6 +46,48 @@ function wildcardFieldMismatch(surface: string, actual: unknown, expected: reado
     return;
   }
   return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}.`;
+}
+
+function frozenWildcardMismatch(
+  artifact: unknown,
+  surface: string,
+  streamName: string,
+  expected: readonly string[],
+  evidence: Evidence[]
+): string | undefined {
+  const streams = object(artifact)?.streams;
+  const rows = Array.isArray(streams) ? streams.map(object).filter((row) => row?.name === streamName) : [];
+  evidence.push(
+    resolvedGrantEvidence(
+      rows.map((row) => ({ name: row?.name, fields: row?.fields })),
+      surface
+    )
+  );
+  if (rows.length !== 1) {
+    return `The ${surface} has ${rows.length} rows for "${streamName}". Section 7's grant fields require one.`;
+  }
+  return wildcardFieldMismatch(surface, rows[0]?.fields, expected);
+}
+
+function oauthWildcardMismatch(
+  issued: IssuedGrant,
+  streamName: string,
+  expected: readonly string[],
+  evidence: Evidence[]
+): string | undefined {
+  if (issued.tokenResponseBody === undefined) {
+    return;
+  }
+  const surface = "issued grant in the OAuth token response (§7.3)";
+  const details = object(issued.tokenResponseBody)?.authorization_details;
+  const tokenGrant = dataAccessGrant(details);
+  if (tokenGrant?.grant_id === issued.grantId) {
+    return frozenWildcardMismatch(tokenGrant, surface, streamName, expected, evidence);
+  }
+  evidence.push(
+    resolvedGrantEvidence({ authorizationDetailsCount: Array.isArray(details) ? details.length : 0 }, surface)
+  );
+  return "The OAuth token response (§7.3) must carry one data-access result for the issued grant.";
 }
 
 /**
@@ -129,26 +171,37 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
 
       const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
-      const grant =
-        issued?.rawGrant === undefined
-          ? dataAccessGrant(object(issued?.tokenResponseBody)?.authorization_details)
-          : issued.rawGrant;
-      if (grant === undefined) {
+      if (!issued) {
         return {
           outcome: "skip",
-          detail: "The issued grant artifact for the reviewed wildcard selection was unavailable.",
+          detail: "Approval yielded no issued grant for the reviewed wildcard selection.",
           evidence,
         };
       }
-      const issuedStreams = object(grant)?.streams;
-      const issuedStream = Array.isArray(issuedStreams)
-        ? issuedStreams.map(object).find((stream) => stream?.name === seeded.name)
-        : undefined;
-      evidence.push(
-        resolvedGrantEvidence(issuedStream ? [{ name: issuedStream.name, fields: issuedStream.fields }] : [], "approve")
-      );
-      const issuanceMismatch = wildcardFieldMismatch("issued grant", issuedStream?.fields, expected);
-      return issuanceMismatch ? fail(issuanceMismatch, evidence) : pass(evidence);
+
+      const approvalMismatch =
+        issued.rawGrant === undefined
+          ? undefined
+          : frozenWildcardMismatch(issued.rawGrant, "issued grant from approval", seeded.name, expected, evidence);
+      const oauthMismatch = oauthWildcardMismatch(issued, seeded.name, expected, evidence);
+      const mismatches = [approvalMismatch, oauthMismatch].filter(Boolean);
+      if (mismatches.length > 0) {
+        return fail(mismatches.join(" "), evidence);
+      }
+
+      // The captured token body establishes OAuth issuance for older adapters.
+      // A raw grant by itself does not identify the binding.
+      const issuanceObserved =
+        staged.issuanceBinding === "non-oauth" ? issued.rawGrant !== undefined : issued.tokenResponseBody !== undefined;
+      if (!issuanceObserved) {
+        return {
+          outcome: "skip",
+          detail:
+            "The issuance artifact required for this approval's binding was unavailable or the binding was unidentified.",
+          evidence,
+        };
+      }
+      return pass(evidence);
     },
   },
 
