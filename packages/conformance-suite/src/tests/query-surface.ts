@@ -71,7 +71,7 @@ function prematureSyncToken(body: ListBody, page: number): string | undefined {
  * Extracted from the 8.9-14 case so that case reads as its three steps — open,
  * write, drain — rather than interleaving pagination bookkeeping with the
  * assertion. `evidence` is appended in place because every page fetched is part
- * of the record. An optional non-terminal check reports a violation separately
+ * of the record. An optional page check reports a violation separately
  * from a walk that the caller could not complete.
  */
 async function drainSyncSession(options: {
@@ -81,9 +81,9 @@ async function drainSyncSession(options: {
   cursor: string;
   limit?: string;
   evidence: Evidence[];
-  checkNonTerminal?: (body: ListBody, page: number) => string | undefined;
+  checkPage?: (body: ListBody, page: number) => string | undefined;
 }): Promise<{ redelivered: Set<string>; terminalToken: string | undefined } | { fail: string; violatedCheck?: true }> {
-  const { adapter, recordsPath, token, evidence, limit, checkNonTerminal } = options;
+  const { adapter, recordsPath, token, evidence, limit, checkPage } = options;
   const redelivered = new Set<string>();
   const followed = new Set<string>();
   let { cursor } = options;
@@ -108,7 +108,7 @@ async function drainSyncSession(options: {
     if (!isSyncList(body)) {
       return { fail: "A continuation did not carry a list with data and has_more." };
     }
-    const violation = body.has_more && checkNonTerminal?.(body, hop + 2);
+    const violation = checkPage?.(body, hop + 2);
     if (violation) {
       return { fail: violation, violatedCheck: true };
     }
@@ -145,6 +145,108 @@ async function grantForFirstStream(
     return { skip: "The target could not issue a grant for a seeded stream." as const };
   }
   return { grant, stream };
+}
+
+/** Open and drain a beginning session, applying the same check to each observed page. */
+async function walkBeginningSync(
+  options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit">
+): Promise<{ paged: boolean; terminalToken: string | undefined } | { fail: string; violatedCheck?: true }> {
+  const { adapter, recordsPath, token, evidence, checkPage } = options;
+  try {
+    const response = await requestCore(adapter.baseUrl, recordsPath, {
+      token,
+      query: { changes_since: "beginning", limit: "1" },
+    });
+    evidence.push(response.evidence);
+    const first = asList(response.json);
+    if (response.status !== 200 || !isSyncList(first)) {
+      return { fail: "Opening the synchronization session did not return a valid list page." };
+    }
+    const violation = checkPage?.(first, 1);
+    if (violation) {
+      return { fail: violation, violatedCheck: true };
+    }
+    if (!first.has_more) {
+      return { paged: false, terminalToken: first.next_changes_since };
+    }
+    if (!isPresentToken(first.next_cursor)) {
+      return { fail: "The opening synchronization page did not carry a usable next_cursor." };
+    }
+    const drained = await drainSyncSession({ ...options, cursor: first.next_cursor, limit: "1" });
+    return "fail" in drained ? drained : { paged: true, terminalToken: drained.terminalToken };
+  } catch (error) {
+    if (error instanceof CoreContractUnavailable) {
+      evidence.push(error.evidence);
+    }
+    if (error instanceof PreconditionFailed) {
+      return { fail: error.message };
+    }
+    throw error;
+  }
+}
+
+function checkpointPlacementGap(paged: boolean, inventoryKnown: boolean, terminalToken: unknown): string | undefined {
+  if (!paged) {
+    return "No non-terminal synchronization page was returned at limit 1.";
+  }
+  if (!inventoryKnown) {
+    return "The observed pages omitted early checkpoints, but an independent record inventory for this grant was unavailable.";
+  }
+  if (!isPresentToken(terminalToken)) {
+    return "The terminal page did not supply the expected checkpoint control.";
+  }
+  return undefined;
+}
+
+function markDeliveredRecords(page: ListBody, stream: string, missing: Set<string>): void {
+  for (const record of rows(page) ?? []) {
+    if (record.stream === stream && record.deleted !== true && object(record.data)) {
+      missing.delete(JSON.stringify([record.instance_id, record.id]));
+    }
+  }
+}
+
+async function checkBeginningSync(
+  { adapter, streams, path }: Parameters<ConformanceCase["run"]>[0],
+  obligation: "checkpoint-placement" | "record-enumeration"
+): Promise<CaseVerdict> {
+  const evidence: Evidence[] = [];
+  const incomplete = (detail: string): CaseVerdict => ({ outcome: "skip", detail, evidence });
+  const got = await grantForFirstStream(adapter, streams);
+  if ("skip" in got) {
+    return skip(got.skip);
+  }
+  const { beginningSyncInventory, accessToken: token } = got.grant;
+  const inventory = beginningSyncInventory?.stream === got.stream.name ? beginningSyncInventory.records : [];
+  const missing = new Set(
+    inventory
+      .filter(({ id, instanceId }) => id && instanceId)
+      .map(({ id, instanceId }) => JSON.stringify([instanceId, id]))
+  );
+  const inventoryKnown = missing.size > 0 && missing.size === inventory.length;
+  if (!inventoryKnown && obligation === "record-enumeration") {
+    return incomplete("Requires an independent record inventory for the chosen stream and grant.");
+  }
+
+  const checkPage = (page: ListBody, number: number) => {
+    markDeliveredRecords(page, got.stream.name, missing);
+    return obligation === "checkpoint-placement" && page.has_more ? prematureSyncToken(page, number) : undefined;
+  };
+  const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
+  const walk = await walkBeginningSync({ adapter, recordsPath, token, evidence, checkPage });
+  if ("fail" in walk) {
+    return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);
+  }
+  const { paged, terminalToken } = walk;
+
+  if (inventoryKnown && missing.size > 0) {
+    const checkpoint = isPresentToken(terminalToken) ? " and supplied a checkpoint" : "";
+    const detail = `Beginning sync marked page ${evidence.length} terminal${checkpoint} with ${missing.size} of ${inventory.length} independently known visible records still missing.`;
+    return obligation === "checkpoint-placement" ? incomplete(detail) : fail(detail, evidence);
+  }
+  const gap =
+    obligation === "checkpoint-placement" ? checkpointPlacementGap(paged, inventoryKnown, terminalToken) : undefined;
+  return gap ? incomplete(gap) : pass(evidence);
 }
 
 /**
@@ -949,63 +1051,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     caseId: "RS-8/no-sync-token-before-terminal-page",
     requirementId: "RS-8",
     assertion: "Every non-terminal page in a complete synchronization walk omits next_changes_since.",
-    async run({ adapter, streams, path }) {
-      const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
-      }
-      const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
-      const token = got.grant.accessToken;
-      const evidence: Evidence[] = [];
-      const incomplete = (detail: string): CaseVerdict => ({ outcome: "skip", detail, evidence });
-      try {
-        const response = await requestCore(adapter.baseUrl, recordsPath, {
-          token,
-          query: { changes_since: "beginning", limit: "1" },
-        });
-        evidence.push(response.evidence);
-        const body = asList(response.json);
-        if (response.status !== 200 || !isSyncList(body)) {
-          return incomplete("Opening the synchronization session did not return a valid list page.");
-        }
-        if (!body.has_more) {
-          return incomplete("No non-terminal synchronization page was returned at limit 1.");
-        }
-        const violation = prematureSyncToken(body, 1);
-        if (violation) {
-          return fail(violation, evidence);
-        }
-        const cursor = body.next_cursor;
-        if (!isPresentToken(cursor)) {
-          return incomplete("The opening synchronization page did not carry a usable next_cursor.");
-        }
-        const drained = await drainSyncSession({
-          adapter,
-          recordsPath,
-          token,
-          cursor,
-          limit: "1",
-          evidence,
-          checkNonTerminal: prematureSyncToken,
-        });
-        if ("fail" in drained) {
-          return drained.violatedCheck ? fail(drained.fail, evidence) : incomplete(drained.fail);
-        }
-        const { terminalToken } = drained;
-        if (!isPresentToken(terminalToken)) {
-          return incomplete("The terminal page did not supply the expected checkpoint control.");
-        }
-        return pass(evidence);
-      } catch (error) {
-        if (error instanceof CoreContractUnavailable) {
-          evidence.push(error.evidence);
-        }
-        if (error instanceof PreconditionFailed) {
-          return incomplete(error.message);
-        }
-        throw error;
-      }
-    },
+    run: (context) => checkBeginningSync(context, "checkpoint-placement"),
+  },
+  {
+    caseId: "RS-7/beginning-sync-returns-known-visible-records",
+    requirementId: "RS-7",
+    assertion: "A completed beginning synchronization returns every independently known visible record for the grant.",
+    run: (context) => checkBeginningSync(context, "record-enumeration"),
   },
 
   // ---------------------------------------------------------------- RS-6 ---

@@ -208,6 +208,46 @@ function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<st
   return entries;
 }
 
+function comparePageFreshness({
+  instances,
+  collectedInstance,
+  neverCollectedInstance,
+  populated,
+  empty,
+}: NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>): CaseVerdict {
+  const successTimes: (number | null)[] = [];
+  for (const [label, capture] of [
+    ["populated", populated],
+    ["empty", empty],
+  ] as const) {
+    if (!Object.hasOwn(object(capture.response.body) ?? {}, "freshness")) {
+      continue;
+    }
+    const freshness = freshnessMap(capture, instances);
+    if (freshness?.get(neverCollectedInstance) !== null) {
+      return fail(
+        `The ${label} page did not report exactly the granted instances with null for the never-collected instance.`
+      );
+    }
+    const success = freshness.get(collectedInstance);
+    const time = success === null ? null : Date.parse(success ?? "");
+    if (time !== null && !Number.isFinite(time)) {
+      return fail(`The ${label} page contained an invalid success time for the collected instance.`);
+    }
+    successTimes.push(time);
+  }
+  if (successTimes.length !== 2) {
+    return skip("Both captured record pages must attach optional freshness.");
+  }
+  const [populatedTime, emptyTime] = successTimes;
+  if (populatedTime !== emptyTime) {
+    return fail("The captured pages disagreed on the collected instance's reportable success time.");
+  }
+  return populatedTime === null
+    ? skip("The captures did not show a reportable success time for the collected instance.")
+    : pass();
+}
+
 export const OPERATOR_HTTP_CASES = [
   operatorCase(
     "RS-22",
@@ -639,13 +679,25 @@ export const OPERATOR_HTTP_CASES = [
     "RS-25",
     "freshness-covers-instances-absent-from-record-pages",
     "Populated and empty client record pages that attach freshness include every granted instance, with null for a never-collected instance.",
-    ({ freshnessPageCoverage }) => {
+    ({ freshnessPageCoverage }, { adapter, path }) => {
       if (!freshnessPageCoverage) {
         return skip(
           "Requires independently inventoried grant instances and populated and empty client record captures."
         );
       }
-      const { instances, collectedInstance, neverCollectedInstance, populated, empty } = freshnessPageCoverage;
+      const { scope, instances, collectedInstance, neverCollectedInstance, populated, empty } = freshnessPageCoverage;
+      if (
+        !(
+          scope?.grantId &&
+          scope.stream &&
+          [populated, empty].every(
+            ({ clientRecordScope }) =>
+              clientRecordScope?.grantId === scope.grantId && clientRecordScope.stream === scope.stream
+          )
+        )
+      ) {
+        return skip("The captures were not both bound to the client grant and stream that supplied the inventory.");
+      }
       if (
         collectedInstance === neverCollectedInstance ||
         !instances.includes(collectedInstance) ||
@@ -659,53 +711,39 @@ export const OPERATOR_HTTP_CASES = [
       }
       const populatedPage = recordEnvelope(populated);
       const emptyPage = recordEnvelope(empty);
+      if (!(confirmed(populated) && confirmed(empty) && populatedPage && emptyPage)) {
+        return skip("Requires confirmed Core record-list captures.");
+      }
+      const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
+      if (
+        [populatedPage, emptyPage].some(
+          (page) =>
+            Object.hasOwn(page, "url") &&
+            (typeof page.url !== "string" || URL.parse(page.url, adapter.baseUrl)?.pathname !== recordsPath)
+        )
+      ) {
+        return skip("A captured list identified a different record endpoint from the inventoried stream.");
+      }
       const populatedRows = rows(populatedPage);
       if (
-        !(
-          confirmed(populated) &&
-          confirmed(empty) &&
-          emptyPage &&
-          rows(emptyPage)?.length === 0 &&
-          populatedRows?.some((row) => row.instance_id === collectedInstance) &&
-          !populatedRows.some((row) => row.instance_id === neverCollectedInstance)
+        populatedRows?.some(
+          (row) =>
+            row.stream !== scope.stream ||
+            typeof row.instance_id !== "string" ||
+            !instances.includes(row.instance_id) ||
+            row.instance_id === neverCollectedInstance
         )
+      ) {
+        return skip("The populated capture contained a record inconsistent with the inventoried stream or instances.");
+      }
+      if (
+        rows(emptyPage)?.length !== 0 ||
+        !populatedRows?.some((row) => row.instance_id === collectedInstance && row.deleted !== true)
       ) {
         return skip("The captures did not demonstrate a collected record and a separate empty Core record page.");
       }
-      const control = populatedPage?.freshness;
-      if (
-        !(
-          Array.isArray(control) &&
-          control
-            .map(object)
-            .some(
-              (entry) =>
-                entry?.instance_id === collectedInstance &&
-                typeof entry.last_success_at === "string" &&
-                Number.isFinite(Date.parse(entry.last_success_at))
-            )
-        )
-      ) {
-        return skip("The populated page did not show a positive freshness control for the collected instance.");
-      }
-      const expected = freshnessMap(populated, instances);
-      if (!expected || expected.get(neverCollectedInstance) !== null) {
-        return fail(
-          "The populated page did not report exactly the granted instances with null for the never-collected instance."
-        );
-      }
-      if (!Object.hasOwn(emptyPage, "freshness")) {
-        return skip("The empty page did not attach optional freshness.");
-      }
-      const actual = freshnessMap(empty, instances);
-      if (!actual || actual.get(neverCollectedInstance) !== null) {
-        return fail(
-          "The empty page did not report exactly the granted instances with null for the never-collected instance."
-        );
-      }
-      return Date.parse(actual.get(collectedInstance) ?? "") === Date.parse(expected.get(collectedInstance) ?? "")
-        ? pass()
-        : fail("The empty page did not retain the collected instance's reportable success time.");
+
+      return comparePageFreshness(freshnessPageCoverage);
     }
   ),
   operatorCase(

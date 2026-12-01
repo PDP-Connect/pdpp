@@ -4,8 +4,15 @@
 import type { ApprovedGrantTerms } from "./approved-grant-terms.ts";
 import type { IntrospectedRead } from "./separated-introspection.ts";
 
+interface ClientRecordScope {
+  readonly grantId: string;
+  readonly stream: string;
+}
+
 /** Verify the actual header section separately from trailers on a captured exchange. */
 export interface OperatorRead {
+  /** From the request's record endpoint and the grant bound to its client credential. */
+  readonly clientRecordScope?: ClientRecordScope;
   readonly query?: Readonly<Record<string, string>>;
   readonly requestedVersion?: string;
   readonly response: {
@@ -82,8 +89,10 @@ export interface OperatorHttpFixture {
     readonly protectedMetadata: OperatorRead["response"];
     readonly updatedInstance: string;
   };
-  /** Ordinary client record lists for the same stream and grant, with no intervening collection or interval change. */
+  /** Client record lists opened in the same freshness interval, with no intervening collection. */
   readonly freshnessPageCoverage?: {
+    /** Identity of the frozen grant and the stream from which the fixture took its inventory. */
+    readonly scope?: ClientRecordScope;
     /** Independently read from the frozen grant for this stream, before inspecting either response. */
     readonly instances: readonly string[];
     /** Established by the fixture's committed collection history, independently of the responses. */

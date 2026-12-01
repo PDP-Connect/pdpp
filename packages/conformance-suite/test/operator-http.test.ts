@@ -18,7 +18,13 @@ const TIME_WINDOW_CASE = "ordinary-date-time-window-selects-exact-record-list-me
 const FRESHNESS_PAGE_CASE = "freshness-covers-instances-absent-from-record-pages";
 const COLLECTED = { instance_id: "instance-a", last_success_at: "2026-01-01T02:00:00Z" };
 const NEVER_COLLECTED = { instance_id: "instance-b", last_success_at: null };
-const EMPTY_SYNC_PAGE = { ...LIST, data: [], next_changes_since: "current-checkpoint" };
+const FRESHNESS_SCOPE = { grantId: "freshness-client-grant", stream: "items" };
+const POPULATED_FRESHNESS_PAGE = {
+  ...LIST,
+  url: "/v1/streams/items/records",
+  data: ROWS.map((row) => ({ ...row, stream: FRESHNESS_SCOPE.stream })),
+};
+const EMPTY_SYNC_PAGE = { ...POPULATED_FRESHNESS_PAGE, data: [], next_changes_since: "current-checkpoint" };
 const CORE_TYPES = ["https://pdpp.dev/data-access", "https://pdpp.dev/grant-lifecycle"];
 const GRANT = {
   version: "0.1.0",
@@ -149,14 +155,19 @@ function fixture(): OperatorHttpFixture {
       protectedMetadata: { status: 200, headers: [], body: { pdpp_freshness_granularity_seconds: 3600 } },
     },
     freshnessPageCoverage: {
+      scope: FRESHNESS_SCOPE,
       // The synthetic grant and provisioning history provide these handles independently of the wire captures.
       instances: ["instance-a", "instance-b"],
       collectedInstance: "instance-a",
       neverCollectedInstance: "instance-b",
-      populated: observed({ ...LIST, freshness: [COLLECTED, NEVER_COLLECTED] }),
+      populated: {
+        ...observed({ ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] }),
+        clientRecordScope: FRESHNESS_SCOPE,
+      },
       empty: {
         ...observed({ ...EMPTY_SYNC_PAGE, freshness: [NEVER_COLLECTED, COLLECTED] }),
         query: { changes_since: "current-checkpoint" },
+        clientRecordScope: FRESHNESS_SCOPE,
       },
     },
     freshnessSnapshot: {
@@ -306,7 +317,10 @@ const FAULTS: Readonly<Record<string, Fault>> = {
       ...source,
       freshnessPageCoverage: {
         ...freshnessPageCoverage,
-        empty: observed({ ...EMPTY_SYNC_PAGE, freshness: [] }),
+        empty: {
+          ...freshnessPageCoverage.empty,
+          response: { ...freshnessPageCoverage.empty.response, body: { ...EMPTY_SYNC_PAGE, freshness: [] } },
+        },
       },
     };
   },
@@ -406,6 +420,30 @@ it("judges precise date-time list membership from passive captures on a co-locat
   }
 });
 
+it("RS-25 does not credit freshness when the populated page includes an unrelated record", async () => {
+  const { freshnessPageCoverage } = fixture();
+  assert.ok(freshnessPageCoverage);
+  const { populated } = freshnessPageCoverage;
+  const body = {
+    ...POPULATED_FRESHNESS_PAGE,
+    data: [...POPULATED_FRESHNESS_PAGE.data, { ...POPULATED_FRESHNESS_PAGE.data[0], instance_id: "outside" }],
+    freshness: [COLLECTED, NEVER_COLLECTED],
+  };
+  const result = await runCase(
+    caseFor(FRESHNESS_PAGE_CASE),
+    makeContext(
+      adapterWith({
+        freshnessPageCoverage: {
+          ...freshnessPageCoverage,
+          populated: { ...populated, response: { ...populated.response, body } },
+        },
+      }),
+      []
+    )
+  );
+  assert.equal(result.outcome, "skip", result.detail ?? "");
+});
+
 const FRESHNESS_PAGE_DEPARTURES = [
   ["omits the never-collected handle on a populated page", "populated", [COLLECTED]],
   ["omits the never-collected handle on an empty page", "empty", [COLLECTED]],
@@ -426,7 +464,7 @@ for (const [name, page, freshness] of FRESHNESS_PAGE_DEPARTURES) {
     const { freshnessPageCoverage } = fixture();
     assert.ok(freshnessPageCoverage);
     const capture = freshnessPageCoverage[page];
-    const body = page === "populated" ? LIST : EMPTY_SYNC_PAGE;
+    const body = page === "populated" ? POPULATED_FRESHNESS_PAGE : EMPTY_SYNC_PAGE;
     const result = await runCase(
       caseFor(FRESHNESS_PAGE_CASE),
       makeContext(
@@ -443,18 +481,9 @@ for (const [name, page, freshness] of FRESHNESS_PAGE_DEPARTURES) {
   });
 }
 
-const FRESHNESS_PAGE_MISSING_CONTROLS: Readonly<
-  Record<string, Partial<NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>>>
-> = {
+const FRESHNESS_PAGE_MISSING_CONTROLS = {
   "the authorized inventory omits the never-collected instance": { instances: ["instance-a"] },
-  "the populated page has only null success times": {
-    populated: observed({ ...LIST, freshness: [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED] }),
-  },
-  "the empty page does not attach optional freshness": { empty: observed(EMPTY_SYNC_PAGE) },
-  "the purported empty page contains a record": {
-    empty: observed({ ...LIST, freshness: [COLLECTED, NEVER_COLLECTED] }),
-  },
-};
+} satisfies Record<string, Partial<NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>>>;
 
 for (const [name, change] of Object.entries(FRESHNESS_PAGE_MISSING_CONTROLS)) {
   it(`RS-25 freshness stays unresolved when ${name}`, async () => {
@@ -465,6 +494,92 @@ for (const [name, change] of Object.entries(FRESHNESS_PAGE_MISSING_CONTROLS)) {
       makeContext(adapterWith({ freshnessPageCoverage: { ...freshnessPageCoverage, ...change } }), [])
     );
     assert.equal(result.outcome, "skip", result.detail ?? "");
+  });
+}
+
+for (const [name, capture] of [
+  ["the empty page is bound to a different grant", { grantId: "other-grant", stream: "items" }],
+  ["the empty page is bound to a different stream", { grantId: FRESHNESS_SCOPE.grantId, stream: "other" }],
+  ["the empty page is missing request identity", undefined],
+] as const) {
+  it(`RS-25 freshness stays unresolved when ${name}`, async () => {
+    const { freshnessPageCoverage } = fixture();
+    assert.ok(freshnessPageCoverage);
+    const { clientRecordScope: _scope, ...empty } = freshnessPageCoverage.empty;
+    const result = await runCase(
+      caseFor(FRESHNESS_PAGE_CASE),
+      makeContext(
+        adapterWith({
+          freshnessPageCoverage: {
+            ...freshnessPageCoverage,
+            empty: { ...empty, ...(capture && { clientRecordScope: capture }) },
+          },
+        }),
+        []
+      )
+    );
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+  });
+}
+
+const NULL_SUCCESS = [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED];
+
+for (const [name, populatedBody, emptyBody, outcome] of [
+  [
+    "neither page shows a reportable success time",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: NULL_SUCCESS },
+    { ...EMPTY_SYNC_PAGE, freshness: NULL_SUCCESS },
+    "skip",
+  ],
+  [
+    "only the empty page shows a reportable success time",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: NULL_SUCCESS },
+    { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    "fail",
+  ],
+  [
+    "the populated page reports a missing handle despite optional freshness being absent on the empty page",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED] },
+    EMPTY_SYNC_PAGE,
+    "fail",
+  ],
+  [
+    "the empty page does not attach optional freshness",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    EMPTY_SYNC_PAGE,
+    "skip",
+  ],
+  [
+    "the purported empty page contains a record",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    "skip",
+  ],
+  [
+    "the empty response identifies another record endpoint",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    { ...EMPTY_SYNC_PAGE, url: "/v1/streams/other/records", freshness: [COLLECTED, NEVER_COLLECTED] },
+    "skip",
+  ],
+] as const) {
+  it(`RS-25 freshness reports ${outcome} when ${name}`, async () => {
+    const { freshnessPageCoverage } = fixture();
+    assert.ok(freshnessPageCoverage);
+    const { populated, empty } = freshnessPageCoverage;
+    const result = await runCase(
+      caseFor(FRESHNESS_PAGE_CASE),
+      makeContext(
+        adapterWith({
+          freshnessPageCoverage: {
+            ...freshnessPageCoverage,
+            populated: { ...populated, response: { ...populated.response, body: populatedBody } },
+            empty: { ...empty, response: { ...empty.response, body: emptyBody } },
+          },
+        }),
+        []
+      )
+    );
+    assert.equal(result.outcome, outcome, result.detail ?? "");
   });
 }
 

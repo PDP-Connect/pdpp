@@ -172,6 +172,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "4.4-7",
       "4.4-14",
       "4.4-15",
+      "4.4-17",
       "8.12-14",
       "8.12-16",
       "8.12-17",
@@ -184,7 +185,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     controls:
       "Keep an unchanged run and a visible value change as controls. Compare empty terminal sessions before and after hidden-only changes.",
     observe:
-      "Save each page, tombstone, continuation, status and token relation. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.",
+      "Save each page, tombstone, continuation, status and token relation. Compare the beginning walk with the independently inventoried records for that grant. Compare the next session's tombstone or reinserted current record with the tracked mutations. Record visibility independently at both horizons and whether the original horizon remains available.",
     applicabilityEvidence:
       "Record stream semantics, grant or owner filter, history retention and the timestamps at which mutations occur relative to page 1.",
   },

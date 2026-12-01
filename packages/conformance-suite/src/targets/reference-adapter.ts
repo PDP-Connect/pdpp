@@ -931,9 +931,29 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // constant.
     const tokenResponse = await this.fetchTokenResponse(issued.grantId);
 
+    const [onlyStream] = resolved;
+    const fixture =
+      resolved.length === 1 &&
+      !request.timeConstraint &&
+      this.fixtures.find((stream) => stream.name === onlyStream?.name);
+
     return {
       grantId: issued.grantId,
       accessToken: issued.accessToken,
+      // This unfiltered fixture grant covers the whole seeded stream with the
+      // same identities as stored records. Compound keys and special fan-in
+      // grants need their own client-visible inventory.
+      ...(fixture &&
+        fixture.primaryKey.length === 1 &&
+        !fixture.multiInstance && {
+          beginningSyncInventory: {
+            stream: fixture.name,
+            records: fixture.records.map((record) => ({
+              id: record.id,
+              instanceId: String(record._instance ?? SEEDED_INSTANCE),
+            })),
+          },
+        }),
       ...(rawGrant === undefined ? {} : { rawGrant }),
       ...(tokenResponse === null
         ? {}

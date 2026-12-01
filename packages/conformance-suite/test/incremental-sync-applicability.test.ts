@@ -144,6 +144,11 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 for (const [scenario, pageCount, outcome, observedPages] of [
   ["complete three-page walk", 3, "pass", 3],
   ["premature field on page two of three", 3, "fail", 2],
+  ["page two falsely claims to be terminal", 3, "skip", 2],
+  ["page two drops a record and omits a checkpoint", 3, "skip", 2],
+  ["terminal page repeats an earlier record identity", 3, "skip", 3],
+  ["record inventory is unavailable", 3, "skip", 3],
+  ["premature field with no record inventory", 3, "fail", 2],
   ["walk exceeds the continuation budget", 52, "skip", 51],
   ["no non-terminal page", 1, "skip", 1],
   ["terminal page omits the checkpoint", 3, "skip", 3],
@@ -181,8 +186,13 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         response.writeHead(400).end(JSON.stringify({ error: { code: "invalid_cursor" } }));
         return;
       }
-      const hasMore = page < pageCount;
-      const id = `event-${String(pageCount - page + 1).padStart(2, "0")}`;
+      const earlyTerminal =
+        page === 2 &&
+        (scenario === "page two falsely claims to be terminal" ||
+          scenario === "page two drops a record and omits a checkpoint");
+      const hasMore = page < pageCount && !earlyTerminal;
+      const recordPage = page === 3 && scenario === "terminal page repeats an earlier record identity" ? 2 : page;
+      const id = `event-${String(pageCount - recordPage + 1).padStart(2, "0")}`;
       response.end(
         JSON.stringify({
           object: "list",
@@ -191,8 +201,12 @@ for (const [scenario, pageCount, outcome, observedPages] of [
           freshness: [{ instance_id: "fixture-instance", last_success_at: null }],
           has_more: hasMore,
           ...(hasMore && { next_cursor: `page-${page + 1}` }),
-          ...(!hasMore && scenario !== "terminal page omits the checkpoint" && { next_changes_since: "checkpoint" }),
-          ...(page === 2 && scenario === "premature field on page two of three" && { next_changes_since: null }),
+          ...(!hasMore &&
+            scenario !== "terminal page omits the checkpoint" &&
+            scenario !== "page two drops a record and omits a checkpoint" && { next_changes_since: "checkpoint" }),
+          ...(page === 2 &&
+            (scenario === "premature field on page two of three" ||
+              scenario === "premature field with no record inventory") && { next_changes_since: null }),
         })
       );
     });
@@ -201,6 +215,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
+    const visibleRecords = Array.from({ length: pageCount }, (_, i) => ({
+      id: `event-${String(i + 1).padStart(2, "0")}`,
+      instanceId: "fixture-instance",
+    }));
     const adapter: TargetAdapter = {
       baseUrl: `http://127.0.0.1:${address.port}`,
       targetId: "rs-8-sync-fixture",
@@ -224,6 +242,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
         Promise.resolve({
           accessToken: "fixture-grant",
           grantId: "fixture-grant-id",
+          ...(scenario !== "record inventory is unavailable" &&
+            scenario !== "premature field with no record inventory" && {
+              beginningSyncInventory: { stream: stream.name, records: visibleRecords },
+            }),
           streams: [{ name: stream.name, fields: stream.fields }],
         }),
     };
@@ -234,8 +256,36 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     assert.ok(clause);
     assert.equal(
       assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
-      outcome
+      outcome === "pass" ? "partial" : outcome
     );
+    if (
+      scenario === "complete three-page walk" ||
+      scenario === "page two falsely claims to be terminal" ||
+      scenario === "page two drops a record and omits a checkpoint" ||
+      scenario === "terminal page repeats an earlier record identity"
+    ) {
+      const enumeration = await runCase(
+        caseById("RS-7/beginning-sync-returns-known-visible-records"),
+        makeContext(adapter, [stream])
+      );
+      const complete = scenario === "complete three-page walk";
+      assert.equal(enumeration.outcome, complete ? "pass" : "fail", enumeration.detail ?? "");
+      assert.equal(enumeration.evidence?.length, observedPages);
+      const enumerationClause = clauseById("4.4-17");
+      assert.ok(enumerationClause);
+      assert.equal(
+        assessClause(enumerationClause, new Map([[enumeration.caseId, enumeration]]), new Set(["resource-server"]))
+          .result,
+        complete ? "partial" : "fail"
+      );
+      if (!complete) {
+        assert.ok(enumeration.detail?.includes("1 of 3 independently known visible records still missing"));
+        assert.equal(
+          enumeration.detail?.includes("supplied a checkpoint"),
+          scenario !== "page two drops a record and omits a checkpoint"
+        );
+      }
+    }
     if (outcome === "fail") {
       assert.ok(result.detail?.includes("page 2"), result.detail ?? "");
       assert.equal(new URL(result.evidence?.at(-1)?.request.url ?? "").searchParams.get("cursor"), "page-2");

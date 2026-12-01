@@ -24,7 +24,7 @@
 //     one would report a conforming implementation as non-conformant.
 //     Some clauses define wire behavior in declarative language. Record the
 //     defined behavior as required and permissions as optional. In particular,
-//     4.4-16, 5.8-3, 6.7-1, 7.1-1, 7.2-1, 7.24-1, 8.1-2 quote text that carries NO RFC 2119 keyword, yet a
+//     4.4-16, 4.4-17, 5.8-3, 6.7-1, 7.1-1, 7.2-1, 7.24-1, 8.1-2 quote text that carries NO RFC 2119 keyword, yet a
 //     Section 9 item states the same obligation as a MUST. Their level is the
 //     conformance list's, not the quoted text's, and the note records that
 //     provenance so a reader does not mistake it for a keyword this file invented.
@@ -619,6 +619,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["RS-8/no-sync-token-before-terminal-page"],
+    partial: true,
+    gapNote:
+      "Checks every non-terminal page of a beginning session at limit 1, with an independent record inventory to verify the walk. Other page sizes, streams and sessions resumed from checkpoints remain unobserved.",
   },
   {
     clauseId: "4.4-16",
@@ -632,6 +635,21 @@ const SECTION_4: readonly ClauseEntry[] = [
     observable: "client-capture",
     caseIds: ["CL-4/stores-terminal-next-changes-since", "CL-5/endpoint-cursor-expiry-also-full-resyncs"],
     gapNote: "The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's.",
+  },
+  {
+    clauseId: "4.4-17",
+    specVersion: "0.1",
+    requirementIds: ["RS-7"],
+    level: "must",
+    role: ["resource-server"],
+    text: "`beginning` stands for an empty horizon at which no record is visible, so the first session returns every visible record and no tombstones.",
+    specAnchor: "#incremental-sync",
+    applicability: "always",
+    observable: "black-box-http",
+    partial: true,
+    caseIds: ["RS-7/beginning-sync-returns-known-visible-records"],
+    gapNote:
+      "Section 9 RS item 7 requires enumeration from the empty horizon. Checks that one unfiltered client sync delivers the inventoried records for its grant. Other streams, grant scopes and absence of extra tombstones remain unobserved.",
   },
   {
     clauseId: "4.6-1",
@@ -9414,7 +9432,7 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-25/freshness-covers-instances-absent-from-record-pages",
     ],
     gapNote:
-      "Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. Populated and empty client pages exercise inclusion of a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved.",
+      "Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. The populated and empty lists are bound to the inventoried grant and stream and include a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved.",
   },
   {
     clauseId: "8.10-8",

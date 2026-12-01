@@ -191,6 +191,15 @@ export interface TargetCapabilities {
  */
 export interface IssuedGrant {
   readonly accessToken: string;
+  /**
+   * Complete live record inventory for an unfiltered beginning sync under this grant.
+   * Supply only from independent fixture state and consent, using client-visible
+   * identities. Capture it before the sync with no concurrent changes to visibility.
+   */
+  readonly beginningSyncInventory?: {
+    readonly stream: string;
+    readonly records: readonly { readonly id: string; readonly instanceId: string }[];
+  };
   readonly grantId: string;
   /**
    * The issued grant artifact exactly as the target's approval response carried
