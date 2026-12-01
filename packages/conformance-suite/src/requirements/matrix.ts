@@ -2680,7 +2680,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-14/unregistered-permission-not-advertised"],
+    gapNote:
+      "Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.",
   },
   {
     clauseId: "6.8-4",
@@ -2992,9 +2995,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: ["CL-17/training-contributing-inputs"],
+    partial: true,
+    caseIds: ["CL-17/training-contributing-inputs", "CL-17/legacy-purpose-confers-no-training-authority"],
     gapNote:
-      "Requires a registered, advertised defining profile and version with observed artifacts from the tested role.",
+      "The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence.",
   },
   {
     clauseId: "6.9-2",
@@ -3034,9 +3038,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    caseIds: ["CL-17/training-contributing-inputs"],
+    partial: true,
+    caseIds: ["CL-17/training-contributing-inputs", "CL-17/legacy-purpose-confers-no-training-authority"],
     gapNote:
-      "Requires a registered, advertised defining profile and version with observed artifacts from the tested role.",
+      "The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence.",
   },
   {
     clauseId: "6.9-5",

@@ -26,6 +26,8 @@ import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { unverified } from "./held-data.ts";
+import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
 /** Trailing slash on an issuer path, stripped before the well-known suffix. */
 const TRAILING_SLASH = /\/$/u;
@@ -90,6 +92,18 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
     }
   }
   return await request(origin, wellKnown);
+}
+
+/** Read the actual discovery document shared by the reserved and registration checks. */
+async function observeProcessingAdvertisement(asUrl: string) {
+  const { status, json, evidence } = await fetchAsMetadata(asUrl);
+  if (status !== 200 || typeof json !== "object" || json === null || Array.isArray(json)) {
+    return null;
+  }
+  const { pdpp_processing_permissions_supported: permissions } = json as {
+    pdpp_processing_permissions_supported?: unknown;
+  };
+  return { permissions, evidence };
 }
 
 /**
@@ -612,26 +626,55 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!adapter.authorizationServerUrl) {
         return skip("The adapter has no authorization server URL for observing the permission advertisement.");
       }
-      const metadata = await fetchAsMetadata(adapter.authorizationServerUrl);
-      if (
-        metadata.status !== 200 ||
-        typeof metadata.json !== "object" ||
-        metadata.json === null ||
-        Array.isArray(metadata.json)
-      ) {
+      const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+      if (!observed) {
         return skip("The authorization server's metadata document is unobserved.");
       }
-      const permissions = (metadata.json as { pdpp_processing_permissions_supported?: unknown })
-        .pdpp_processing_permissions_supported;
+      const { permissions, evidence } = observed;
       if (permissions !== undefined && !Array.isArray(permissions)) {
         return skip("The malformed permission advertisement cannot establish absence of the reserved permission.");
       }
       if (Array.isArray(permissions) && permissions.includes(AI_TRAINING_PERMISSION)) {
         return fail("Metadata advertised AI training before its defining profile was published and registered.", [
-          metadata.evidence,
+          evidence,
         ]);
       }
-      return pass([metadata.evidence]);
+      return pass([evidence]);
+    },
+  },
+
+  {
+    caseId: "AS-14/unregistered-permission-not-advertised",
+    requirementId: "AS-14",
+    assertion: "The authorization server advertises only independently registered processing permission identifiers.",
+    observation: { kind: "protocol-visible" },
+    async run({ adapter }) {
+      const inventory = adapter.processingSupport;
+      if (!(typeof inventory?.source === "string" && inventory.source.trim() && Array.isArray(inventory.profiles))) {
+        return unverified("No sourced processing profile inventory.");
+      }
+      if (!adapter.authorizationServerUrl) {
+        return unverified("No authorization server URL for observing the permission advertisement.");
+      }
+      const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+      if (!observed) {
+        return unverified("The authorization server's metadata document is unobserved.");
+      }
+      const { permissions, evidence } = observed;
+      if (permissions === undefined) {
+        return pass([evidence]);
+      }
+      if (!Array.isArray(permissions)) {
+        return unverified("The permission advertisement is malformed.");
+      }
+      const uris = permissions.filter((value): value is string => typeof value === "string" && URL.canParse(value));
+      if (uris.some((uri) => !isRegisteredProcessingPermission(uri))) {
+        return fail("Metadata advertised an unregistered processing permission.", [evidence]);
+      }
+      if (uris.length !== permissions.length) {
+        return unverified("The permission advertisement contains malformed identifiers.");
+      }
+      return pass([evidence]);
     },
   },
 

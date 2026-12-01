@@ -14,6 +14,7 @@ import { createFixtureAuthorization, FIXTURE_SELECTION } from "./client-oauth.ts
 import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
 
@@ -126,6 +127,7 @@ export interface ClientUnderTest {
   readonly heldDataDeployment?: HeldDataDeployment;
   /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+  readonly observeLegacyTraining?: ObserveLegacyTraining;
   /** Fresh application that discovers its record base from resource metadata. */
   readonly openDiscoveredReader?: OpenDiscoveredReader;
   /** Fresh application that uses each grant's issuer for refresh or lifecycle queries. */

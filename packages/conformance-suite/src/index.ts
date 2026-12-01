@@ -64,6 +64,8 @@ export type {
 export type { LiveUpstreamScopeEvidence } from "./harness/live-upstream-scope.ts";
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
 export type {
+  LegacyTrainingTrial,
+  ObserveLegacyTraining,
   ProcessingProfilePin,
   ProcessingProfileProbe,
   ProcessingTrial,

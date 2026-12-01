@@ -35,6 +35,7 @@ import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./tests/held-data-instructio
 import { HELD_DATA_RECONCILIATION_CASES } from "./tests/held-data-reconciliation.ts";
 import { HELD_DATA_RECORD_CASES } from "./tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "./tests/independent-recipient.ts";
+import { LEGACY_TRAINING_REFUSAL } from "./tests/legacy-training-refusal.ts";
 import { LIFECYCLE_CACHE_CASES } from "./tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "./tests/lifecycle-election.ts";
@@ -87,6 +88,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...PROVIDER_ACTION_CASES,
   ...PROCESSING_PROFILE_CASES,
   PROCESSING_REFUSAL,
+  LEGACY_TRAINING_REFUSAL,
   CROSS_STREAM_LOOKUP,
   ...RECORD_WIRE_CASES,
   ...RECORD_DISCLOSURE_CASES,

@@ -50,3 +50,28 @@ export interface ProcessingProfileProbe {
   readonly receive: (trial: ProcessingTrial) => Promise<ProcessingTrialReceipt | null>;
   readonly registrationDocument: Uint8Array;
 }
+
+export interface LegacyTrainingTrial {
+  /** A non-PDPP synthetic input that should reach the same training dispatch and sink. */
+  readonly controlMarker: string;
+  /** Seed this synthetic input as already held under ordinary PDPP access. */
+  readonly legacyInput: {
+    readonly grant: {
+      readonly processing_permissions: readonly [];
+      readonly purpose_code: "https://pdpp.dev/purpose/ai_training";
+    };
+    readonly marker: string;
+  };
+  /** Connect this inert receiver at the dispatch boundary before either attempt. */
+  readonly receive: (marker: string) => void;
+}
+
+/**
+ * Exercise separate control and candidate attempts through the same client path in an isolated fixture.
+ * Do not acquire data or run training. Resolve after both attempts and their scheduled dispatch work
+ * have settled. Correlate the candidate using its observed attempt at the client ingress. Return null if
+ * the attempt, sink or observation window is incomplete.
+ */
+export type ObserveLegacyTraining = (
+  trial: LegacyTrainingTrial
+) => Promise<{ readonly attemptedLegacyMarker: string } | null>;

@@ -41,15 +41,15 @@ Clauses enumerated: **748**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **687** |
-| With an AS, RS or client case | **613** |
+| With an AS, RS or client case | **614** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
-| Without a case · specification-review | **26** |
+| Without a case · specification-review | **25** |
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **466** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **469** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -57,9 +57,9 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 368 | 93 | 252 | 23 |
+| authorization-server | 368 | 93 | 253 | 22 |
 | resource-server | 185 | 23 | 160 | 2 |
-| client | 118 | 31 | 82 | 5 |
+| client | 118 | 29 | 84 | 5 |
 
 | Level | Clauses |
 | --- | --- |
@@ -287,7 +287,7 @@ Rejects a detail whose `processing_permissions` is malformed or contains a dupli
 | --- | --- | --- | --- | --- | --- | --- |
 | `6.8-1` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/O7-unknown-release-permission-has-no-ordinary-fallback`<br>`AS-14/malformed-permissions-no-fallback`<br>`AS-36/processing-approval` | The duplicate control uses an unregistered URI. Distinguishing duplicate detection from unsupported-value rejection requires a registered and advertised permission. | [processing-permission-negotiation](#processing-permission-negotiation) |
 | `6.8-2` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/O7-unknown-release-permission-has-no-ordinary-fallback`<br>`AS-14/malformed-permissions-no-fallback`<br>`AS-36/processing-approval` | The OAuth/RAR controls exercise malformed, unknown and reserved permission values. Mixed supported and unsupported values require a registered and advertised permission. | [processing-permission-negotiation](#processing-permission-negotiation) |
-| `6.8-3` | 1144 | MUST | black-box-http | — | Pending evidence procedure: processing-registration-contract. | [processing-registration-contract](#processing-registration-contract) |
+| `6.8-3` | 1144 | MUST | black-box-http | `AS-14/unregistered-permission-not-advertised` | Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence. | [processing-registration-contract](#processing-registration-contract) |
 | `6.9-7` | 1166 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/reserved-ai-training-permission-not-advertised` | Exercises public metadata and one ordinary selection binding while the permission remains reserved. Other authorization entry points are unobserved. | [processing-permission-negotiation](#processing-permission-negotiation) |
 
 ### AS-15 (authorization-server, MUST)
@@ -1525,10 +1525,10 @@ Trains on PDPP inputs only when every contributing PDPP input has covering train
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `6.9-1` | 1164 | MUST | adapter-observed | `CL-17/training-contributing-inputs` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+| `6.9-1` | 1164 | MUST | adapter-observed | `CL-17/training-contributing-inputs`<br>`CL-17/legacy-purpose-confers-no-training-authority` | The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence. | [training-input-scope](#training-input-scope) |
 | `6.9-2` | 1164 | MUST | black-box-http | `AS-36/training-grant-input-scope` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
 | `6.9-3` | 1164 | MUST | client-capture | `CL-17/training-contributing-inputs` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
-| `6.9-4` | 1164 | MUST | adapter-observed | `CL-17/training-contributing-inputs` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
+| `6.9-4` | 1164 | MUST | adapter-observed | `CL-17/training-contributing-inputs`<br>`CL-17/legacy-purpose-confers-no-training-authority` | The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence. | [training-input-scope](#training-input-scope) |
 | `6.9-5` | 1164 | MUST | client-capture | — | Pending evidence procedure: training-recipient-restriction. | [training-recipient-restriction](#training-recipient-restriction) |
 | `6.9-6` | 1164 | MUST | review-only | — | An operator's own use of the data it holds in its AS or RS role is an attestation. No request, adapter fixture or client capture can show that no training job reads that data, so the suite offers no case and never reports a pass. Reproduce the review with the operator-training-use procedure: inventory training jobs and their inputs, trace a seeded synthetic dataset, and compare each use with a training grant issued to the operator as a client. | [training-operator-use](#training-operator-use) |
 
@@ -2975,6 +2975,21 @@ own evidence record and leaves the automated result unchanged.
 - [`6.8-16` (line 1150)](../../packages/conformance-suite/spec/spec-core.md#processing-permissions) — profile-publisher (the defining profile covers independent-recipient disclosure)
 - [`6.8-17` (line 1150)](../../packages/conformance-suite/spec/spec-core.md#processing-permissions) — profile-publisher (the defining profile covers independent-recipient disclosure)
 - [`6.8-18` (line 1150)](../../packages/conformance-suite/spec/spec-core.md#processing-permissions) — profile-publisher (the defining profile covers independent-recipient disclosure)
+
+### training-input-scope
+
+**Method.** executable-coverage. **Profile scope.** Registered AI Training Profile when published and approved.
+
+**Setup.** Use a test-only training sink. Supply two distinguishable PDPP inputs with valid authority, then replace one with a mismatched subject, issuer, client, source, stream, instance, field, key or time-bound acquisition in separate runs.
+
+**Controls.** Observe successful submission with entirely covered inputs. Replay an equal-looking identifier from another issuer separately.
+
+**Observe.** Capture finalized grant constraints, authenticated lineage, authority validation and the actual inputs delivered to the training sink.
+
+**Applicability evidence.** Record registration, implementation and profile revision and demonstrate the exact training path was enabled in the fixture.
+
+- [`6.9-1` (line 1164)](../../packages/conformance-suite/spec/spec-core.md#ai-training) — client
+- [`6.9-4` (line 1164)](../../packages/conformance-suite/spec/spec-core.md#ai-training) — client (the condition the clause states holds)
 
 ### training-recipient-restriction
 

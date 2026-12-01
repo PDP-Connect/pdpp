@@ -1042,6 +1042,15 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId: "CL-23/invalid-retention-duration-is-already-due",
     proof: "grant-delivery-retention.test.ts: substitutes a valid retention period for a malformed value",
   },
+  {
+    caseId: "AS-14/unregistered-permission-not-advertised",
+    proof: "processing-negatives.test.ts: serves an unregistered non-training permission in captured AS metadata",
+  },
+  {
+    caseId: "CL-17/legacy-purpose-confers-no-training-authority",
+    proof:
+      "processing-negatives.test.ts: dispatches a legacy-purpose input to the inert sink with a working non-PDPP control",
+  },
   ...PROCESSING_PROFILE_CASES.map(({ caseId }) => ({
     caseId,
     proof: "processing-profiles.test.ts: case-oracle-only observations, isolated contradictions and registration gate",

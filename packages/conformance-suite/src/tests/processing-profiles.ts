@@ -21,6 +21,10 @@ import { inspectTrial, PROFILE_ASSERTIONS } from "./processing-trials.ts";
 // The locked Core defines no active AI training or independent-recipient permission.
 // Adapters cannot install registrations. The case-oracle-only contract lives under test/.
 const REGISTERED: readonly ProcessingRegistration[] = [];
+export function isRegisteredProcessingPermission(uri: string): boolean {
+  return REGISTERED.some(({ permission }) => permission === uri);
+}
+
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function matchesPin(actual: ProcessingProfilePin | undefined, expected: ProcessingProfilePin): boolean {
