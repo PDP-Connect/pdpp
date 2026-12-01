@@ -185,6 +185,23 @@ describe("RS-9 refusals require working list controls", () => {
   const ownerCase = "RS-9/owner-view-and-fields-are-mutually-exclusive";
   const clientCase = "RS-9/client-token-filter-rejected-whether-or-not-declared";
 
+  for (const error of [
+    { code: "unknown_field", type: "invalid_request_error" },
+    { code: "invalid_request", type: "permission_error" },
+  ]) {
+    it(`rejects 400 with the wrong owner selector error (${error.code}, ${error.type})`, async (t) => {
+      const { fetch } = globalThis;
+      t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const params = new URL(String(input)).searchParams;
+        return params.has("fields") && params.has("view")
+          ? Promise.resolve(Response.json({ error }, { status: 400, headers: { "PDPP-Version": "0.1" } }))
+          : fetch(input, init);
+      });
+      const result = await runAgainst(ownerCase, []);
+      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    });
+  }
+
   it("leaves owner exclusivity unverified when the view alone is refused", async () => {
     const result = await runAgainst(ownerCase, ["omit-owner-views"]);
     assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");

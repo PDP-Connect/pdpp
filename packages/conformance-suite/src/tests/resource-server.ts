@@ -1712,7 +1712,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-9",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens && adapter.capabilities.views,
     assertion:
-      "An owner list request with both a declared view and a field returns 400 after each selector alone returns records.",
+      "An owner list request with both a declared view and a field returns 400 invalid_request after each selector alone returns records.",
     async run({ adapter, streams, path }) {
       const owner = await adapter.ownerToken();
       const views = await adapter.declaredViews?.();
@@ -1754,9 +1754,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...query, view: view.view, fields: field },
       });
       const evidence = [viewOnly.evidence, fieldsOnly.evidence, both.evidence];
-      return both.status === 400
+      const error = errorBody(both);
+      return both.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error"
         ? pass(evidence)
-        : fail(`Expected 400 for an owner read with both view and fields, got ${both.status}.`, evidence);
+        : fail(
+            `Expected 400 invalid_request_error invalid_request for combined owner selectors, got ${both.status} ${error?.type ?? "(no type)"} ${error?.code ?? "(no code)"}.`,
+            evidence
+          );
     },
   },
 

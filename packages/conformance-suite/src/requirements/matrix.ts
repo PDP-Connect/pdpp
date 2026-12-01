@@ -9431,7 +9431,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["RS-9/client-token-view-rejected", "RS-9/owner-view-and-fields-are-mutually-exclusive"],
     gapNote:
-      "Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400 after each selector alone serves records. Other selector pairs and the owner error body remain unobserved.",
+      "Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400, the error type and invalid_request code after each selector alone serves records. Other selector pairs remain unobserved.",
   },
   {
     clauseId: "8.12-4",
