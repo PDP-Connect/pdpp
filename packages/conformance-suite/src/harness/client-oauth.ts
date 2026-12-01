@@ -18,14 +18,18 @@ export function requestedDetail(params: URLSearchParams): Detail | undefined {
   if (params.getAll("authorization_details").length !== 1) {
     return;
   }
+  const details = parseAuthorizationDetails(params.get("authorization_details") ?? "");
+  return details?.length === 1 ? details[0] : undefined;
+}
+
+export function parseAuthorizationDetails(raw: string): Detail[] | undefined {
   try {
-    const details: unknown = JSON.parse(params.get("authorization_details") ?? "");
-    if (!Array.isArray(details) || details.length !== 1) {
-      return;
-    }
-    const [value] = details;
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return value;
+    const details: unknown = JSON.parse(raw);
+    if (
+      Array.isArray(details) &&
+      details.every((value) => value && typeof value === "object" && !Array.isArray(value))
+    ) {
+      return details;
     }
   } catch {
     // An unreadable selection cannot establish the case precondition.

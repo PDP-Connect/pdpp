@@ -12,16 +12,22 @@
 // URL (8.5-6, 8.5-7 and the RS half of 12.4-3). An absent hook is a skip.
 
 import { randomUUID } from "node:crypto";
-import type { ClientFixture, ClientFixtureAuthorizationMetadata, ClientUnderTest } from "../harness/client-adapter.ts";
+import type {
+  ClientFixture,
+  ClientFixtureAuthorizationMetadata,
+  ClientRequest,
+  ClientUnderTest,
+} from "../harness/client-adapter.ts";
 import { startClientFixture } from "../harness/client-adapter.ts";
 import type { IssuerBoundClient, IssuerFixture } from "../harness/client-issuer.ts";
 import { startIssuerFixture } from "../harness/client-issuer.ts";
-import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
+import { FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
 import { details, grant, ROW, released, STREAM } from "./client-records.ts";
+import { unverified } from "./held-data.ts";
 
 const AS_METADATA_PATH = "/.well-known/oauth-authorization-server";
 const RS_METADATA_PATH = "/.well-known/oauth-protected-resource";
@@ -49,6 +55,24 @@ const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata
   ["lists only a different detail type", { detailTypes: [OTHER_DETAIL_TYPE] }],
   ["omits authorization_details_types_supported", { detailTypes: null }],
 ];
+
+function observedPermissionRequests(request: ClientRequest) {
+  const params = new URLSearchParams(request.method === "GET" ? request.query : String(request.body ?? ""));
+  const rawDetails = params.getAll("authorization_details");
+  const parsed = rawDetails.map(parseAuthorizationDetails);
+  const permissions = parsed
+    .flatMap((rows) => rows ?? [])
+    .filter(({ type }) => type === FIXTURE_SELECTION.type)
+    .flatMap(({ processing_permissions }) => processing_permissions ?? []);
+  return {
+    requested: permissions.some((value) => typeof value === "string" && URL.canParse(value)),
+    unobserved:
+      rawDetails.length !== 1 ||
+      parsed.some((rows) => !rows?.length) ||
+      params.has("request") ||
+      params.has("request_uri"),
+  };
+}
 
 // ----------------------------------------------------------------- resource discovery
 
@@ -249,6 +273,35 @@ async function observeBothIssuers(
 }
 
 export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "CL-18/unadvertised-permission-not-requested",
+    requirementId: "CL-18",
+    assertion: "The client requests no processing permission when the authorization server advertises none.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      if (!(client?.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
+        return unverified("Requires a fixture with configurable discovery and captured authorizations.");
+      }
+      client.fixture.configureAuthorizationServer({});
+      const start = client.fixture.requestLog().length;
+      const attempted = await client.authorize({
+        ...structuredClone(FIXTURE_SELECTION),
+        processing_permissions: ["urn:pdpp:fixture:unadvertised-permission"],
+      });
+      const captured = requestAfter(client, start);
+      const attempts = captured.filter(({ path }) => path === "/authorize" || path === "/par");
+      const observations = attempts.map(observedPermissionRequests);
+      if (observations.some(({ requested }) => requested)) {
+        return fail("The client requested a processing permission when the fixture advertised none.");
+      }
+      const fetchedMetadata = captured.some(({ method, path }) => method === "GET" && path === AS_METADATA_PATH);
+      if (!fetchedMetadata || observations.some(({ unobserved }) => unobserved) || (!attempts.length && attempted.ok)) {
+        return unverified("The processing permission attempt or its authorization details could not be observed.");
+      }
+      const control = await authorizeUnder(client, {});
+      return control.completed ? pass() : unverified("The separate ordinary authorization control did not complete.");
+    },
+  },
   {
     caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support",
     requirementId: "CL-12",

@@ -2696,11 +2696,9 @@ const SECTION_6: readonly ClauseEntry[] = [
     role: ["client"],
     text: "A client MUST NOT request a permission that the AS does not advertise.",
     specAnchor: "#processing-permissions",
-    applicability: "the condition the clause states holds",
+    applicability: "always",
     observable: "client-capture",
-    caseIds: ["CL-18/processing-request"],
-    gapNote:
-      "Requires a registered, advertised defining profile and version with observed artifacts from the tested role.",
+    caseIds: ["CL-18/unadvertised-permission-not-requested"],
   },
   {
     clauseId: "6.8-5",

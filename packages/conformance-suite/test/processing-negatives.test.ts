@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -48,10 +49,62 @@ test("captured discovery rejects an unregistered permission independently of reg
         const result = await runCase(cessation, makeContext(adapter, []));
         assert.equal(result.outcome, "unsupported", result.detail ?? "");
       }
-      const missing = await runCase(discovery, makeContext(target, []));
-      assert.equal(missing.outcome, "skip", missing.detail ?? "");
+      const withoutInventory = await runCase(discovery, makeContext(target, []));
+      assert.equal(withoutInventory.outcome, expected, withoutInventory.detail ?? "");
+      const profileWithoutInventory = await runCase(cessation, makeContext(target, []));
+      assert.equal(profileWithoutInventory.outcome, "skip", profileWithoutInventory.detail ?? "");
     } finally {
       await fixture.close();
+    }
+  }
+});
+
+test("unadvertised client permission requests are checked independently of any profile inventory", async () => {
+  const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-18/unadvertised-permission-not-requested");
+  assert.ok(scenario);
+  const context = makeContext({} as TargetAdapter, []);
+  assert.equal((await runCase(scenario, context)).outcome, "skip");
+
+  for (const [mode, expected] of [
+    ["normal", "pass"],
+    ["request-unadvertised-permission", "fail"],
+    ["request-in-second-detail", "fail"],
+    ["opaque-request", "skip"],
+    ["missing-attempt", "skip"],
+    ["missing-control", "skip"],
+  ] as const) {
+    const base = await createPdppClientUnderTest(mode === "request-unadvertised-permission" ? [mode] : []);
+    try {
+      const client: ClientUnderTest = {
+        ...base,
+        async authorize(selection) {
+          const attemptedPermission = Object.hasOwn(selection, "processing_permissions");
+          if (attemptedPermission && (mode === "request-in-second-detail" || mode === "opaque-request")) {
+            const { processing_permissions, ...ordinary } = selection;
+            await (await fetch(`${base.fixture.url}/.well-known/oauth-authorization-server`)).body?.cancel();
+            const body =
+              mode === "opaque-request"
+                ? new URLSearchParams({ request_uri: "urn:fixture:unobserved" })
+                : new URLSearchParams({
+                    authorization_details: JSON.stringify([ordinary, { ...ordinary, processing_permissions }]),
+                  });
+            const response = await fetch(`${base.fixture.url}/par`, { method: "POST", body });
+            await response.body?.cancel();
+            return { ok: response.ok, status: response.status };
+          }
+          if (
+            (mode === "missing-attempt" && attemptedPermission) ||
+            (mode === "missing-control" && !attemptedPermission)
+          ) {
+            return { ok: false, status: 0 };
+          }
+          return await base.authorize(selection);
+        },
+      };
+      const result = await runCase(scenario, { ...context, client });
+      assert.equal(result.outcome, expected, `${mode}: ${result.detail ?? ""}`);
+    } finally {
+      await base.fixture.close();
     }
   }
 });

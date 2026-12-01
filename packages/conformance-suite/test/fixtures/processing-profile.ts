@@ -114,10 +114,10 @@ function simulatedSurface({ caseId, input }: ProcessingTrial): Fields {
   const { permission } = ORACLE_ONLY;
   const [, slug] = caseId.split("/");
   switch (slug) {
-    case "processing-request":
-      return (input.advertised as string[]).includes(permission)
-        ? { detailsByUse: { ordinary: [], processing: [permission] }, distinctDetailCount: 2 }
-        : { requestedPermissions: [] };
+    case "processing-request": {
+      const requested = (input.advertised as string[]).includes(permission) ? [permission] : [];
+      return { detailsByUse: { ordinary: [], processing: requested }, distinctDetailCount: 2 };
+    }
     case "processing-approval": {
       if (Array.isArray(input.requestedPermissions)) {
         return { error: "invalid_authorization_details", grants: {}, credentialsIssued: [] };

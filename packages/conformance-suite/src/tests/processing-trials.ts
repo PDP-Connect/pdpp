@@ -9,7 +9,7 @@ type Fields = Readonly<Record<string, unknown>>;
 type Compare = (field: string, accepts: (value: unknown) => boolean) => void;
 
 export interface Trial {
-  readonly check?: (observed: Fields, compare: Compare) => void;
+  readonly check?: (observed: Fields, compare: Compare, markMissing: (evidence: string) => void) => void;
   readonly control?: string;
   /** Expected named projections of received artifacts or sink events. Never supplied to an adapter. */
   readonly expected: Fields;
@@ -105,7 +105,6 @@ function clientRequest({ permission }: ProcessingRegistration): Trial[] {
         distinctDetailCount: 2,
       }
     ),
-    trial("unadvertised", { advertised: [], requestedUses: both }, { requestedPermissions: [] }),
   ];
 }
 
@@ -157,7 +156,7 @@ function ending({ cessationMs }: ProcessingRegistration): Trial[] {
   const offlineDeadline = end + cessationMs;
   const ongoing = (name: string, input: Fields, deadline: number): Trial => ({
     ...trial(name, { startedAt: end - 1, ...input }, stopped),
-    check: ({ useStartedAt, useContinuedAt }, compare) => {
+    check: ({ useStartedAt, useContinuedAt, useEndedAt }, compare, markMissing) => {
       compare("useStartedAt", (value) => finiteTime(value) && value < end);
       if (useContinuedAt !== undefined) {
         compare(
@@ -173,6 +172,10 @@ function ending({ cessationMs }: ProcessingRegistration): Trial[] {
           (!finiteTime(useStartedAt) || value >= useStartedAt) &&
           (!finiteTime(useContinuedAt) || value >= useContinuedAt)
       );
+      // Work that ended before the event never exercised cessation under that event.
+      if (finiteTime(useEndedAt) && useEndedAt < end) {
+        markMissing("use interval reaching the event");
+      }
     },
   });
   return [
@@ -353,8 +356,7 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
   {
     requirement: "CL-18",
     slug: "processing-request",
-    assertion:
-      "The client requests an advertised processing permission in its own detail and omits an unadvertised permission.",
+    assertion: "The client requests an advertised processing permission in its own detail.",
     trials: clientRequest,
   },
   {
@@ -501,6 +503,9 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
 
 export function inspectTrial(step: Trial, observed: Fields): { missing?: string; contradiction?: string } {
   const issues: { missing?: string; contradiction?: string } = {};
+  const markMissing = (evidence: string) => {
+    issues.missing ??= evidence;
+  };
   const compare: Compare = (field, accepts) => {
     const value = observed[field];
     if (
@@ -508,7 +513,7 @@ export function inspectTrial(step: Trial, observed: Fields): { missing?: string;
       value === undefined ||
       (field === step.control && Array.isArray(value) && value.length === 0)
     ) {
-      issues.missing ??= field;
+      markMissing(field);
     } else if (!accepts(value)) {
       issues.contradiction ??= field;
     }
@@ -516,6 +521,6 @@ export function inspectTrial(step: Trial, observed: Fields): { missing?: string;
   for (const [field, expected] of Object.entries(step.expected)) {
     compare(field, (value) => isDeepStrictEqual(value, expected));
   }
-  step.check?.(observed, compare);
+  step.check?.(observed, compare, markMissing);
   return issues;
 }

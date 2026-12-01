@@ -115,6 +115,7 @@ export interface ClientFixture {
  * client internals.
  */
 export interface ClientUnderTest {
+  /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
   /**
    * Whether the client has local policy that depends on source provenance.
@@ -166,6 +167,7 @@ type ClientDefect =
   | "reuse-next-cursor-as-changes-since"
   | "retry-expired-cursor"
   | "retry-revoked-grant"
+  | "request-unadvertised-permission"
   | "throw-on-unknown-error";
 
 interface RsSuccessResponse<Body = unknown> {
@@ -683,6 +685,7 @@ export async function createPdppClientUnderTest(
       const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
         authorization_details_types_supported?: unknown;
         authorization_endpoint: string;
+        pdpp_processing_permissions_supported?: unknown;
         token_endpoint: string;
       };
       const knownMembers = new Set([
@@ -691,6 +694,7 @@ export async function createPdppClientUnderTest(
         "token_endpoint",
         "pushed_authorization_request_endpoint",
         "authorization_details_types_supported",
+        "pdpp_processing_permissions_supported",
         "response_types_supported",
         "grant_types_supported",
         "token_endpoint_auth_methods_supported",
@@ -706,6 +710,15 @@ export async function createPdppClientUnderTest(
         Array.isArray(metadata.authorization_details_types_supported) &&
         metadata.authorization_details_types_supported.includes(FIXTURE_SELECTION.type);
       if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
+        return { ok: false, status: 0 };
+      }
+      const { pdpp_processing_permissions_supported: permissions } = metadata;
+      const advertised = Array.isArray(permissions) ? permissions : [];
+      if (
+        !defectSet.has("request-unadvertised-permission") &&
+        Array.isArray(selection.processing_permissions) &&
+        selection.processing_permissions.some((permission) => !advertised.includes(permission))
+      ) {
         return { ok: false, status: 0 };
       }
       const verifier = randomBytes(32).toString("base64url");

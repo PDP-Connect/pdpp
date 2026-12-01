@@ -1060,6 +1060,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "processing-negatives.test.ts: serves an unregistered non-training permission in captured AS metadata",
   },
   {
+    caseId: "CL-18/unadvertised-permission-not-requested",
+    proof: "processing-negatives.test.ts: sends an unadvertised processing permission through ordinary authorization",
+  },
+  {
     caseId: "CL-17/legacy-purpose-confers-no-training-authority",
     proof:
       "processing-negatives.test.ts: dispatches a legacy-purpose input to the inert sink with a working non-PDPP control",

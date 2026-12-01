@@ -186,6 +186,11 @@ test("erasure cessation requires a live interval control and independent evidenc
     ["offline-effective-erasure", "continued", "fail"],
     ["offline-effective-erasure", "late-end", "fail"],
     ["offline-effective-erasure", "at-deadline-end", "pass"],
+    ["offline-effective-erasure", "active-at-event", "pass"],
+    ["offline-effective-erasure", "at-event-end", "pass"],
+    ["offline-effective-erasure", "before-event-end", "skip"],
+    ["learned-erasure", "at-event-end", "pass"],
+    ["learned-erasure", "before-event-end", "skip"],
     ["learned-erasure", "late-end", "fail"],
     ["earlier-retention", "late-end", "fail"],
   ] as const) {
@@ -215,6 +220,16 @@ test("erasure cessation requires a live interval control and independent evidenc
           case "continued-before-deadline":
             delete observed.useEndedAt;
             observed.useContinuedAt = Number(request.input.now) - 1;
+            break;
+          case "active-at-event":
+            observed.useContinuedAt = request.input.eventAt;
+            break;
+          case "at-event-end":
+            observed.useEndedAt = request.input.eventAt;
+            break;
+          case "before-event-end":
+            observed.useStartedAt = Number(request.input.eventAt) - 2;
+            observed.useEndedAt = Number(request.input.eventAt) - 1;
             break;
           default:
             observed.useEndedAt = Number(request.input.now) + (effect === "late-end" ? 1 : 0);

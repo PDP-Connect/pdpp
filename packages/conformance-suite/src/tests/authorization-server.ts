@@ -649,10 +649,6 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "The authorization server advertises only independently registered processing permission identifiers.",
     observation: { kind: "protocol-visible" },
     async run({ adapter }) {
-      const inventory = adapter.processingSupport;
-      if (!(typeof inventory?.source === "string" && inventory.source.trim() && Array.isArray(inventory.profiles))) {
-        return unverified("No sourced processing profile inventory.");
-      }
       if (!adapter.authorizationServerUrl) {
         return unverified("No authorization server URL for observing the permission advertisement.");
       }
