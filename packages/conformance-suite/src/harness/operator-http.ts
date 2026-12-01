@@ -36,9 +36,8 @@ export const RECORD_LIST_TIME_WINDOW = {
 interface RecordListCapture {
   /** The actual Core grant issued for the client token used on this read. */
   readonly grant: unknown;
+  /** Include the observed clientRecordScope and query. Use an empty object for a request without query parameters. */
   readonly read: OperatorRead;
-  /** Stream named in the client request path. */
-  readonly stream: string;
 }
 
 /** Seed these six records across two instances. Declare id as the key and both sort fields as dates, with current_at nullable and optional. */
@@ -180,11 +179,15 @@ export interface OperatorHttpFixture {
   };
   /** Unfiltered ordinary client lists of RECORD_LIST_TIME_WINDOW's four records, with no intervening writes. */
   readonly recordListTimeWindow?: {
-    /** Use the same client, source, stream, instance and fields for both grants. */
+    /** Use grants with identical frozen terms apart from the tested window, grant ID and issuance time. */
     readonly bounded: RecordListCapture;
     readonly unbounded: RecordListCapture;
     /** The declared date-time consent field, independently recorded during fixture provisioning. */
     readonly field: string;
+    /** The client-visible record IDs and stored times from seed or storage evidence independent of both lists. */
+    readonly seededRecords?: Readonly<
+      Record<"before" | "atSince" | "inside" | "atUntil", { readonly id: string; readonly time: string }>
+    >;
   };
   /** Independently configured resource identifier (including any identifier path) on the disposable loopback server. */
   readonly resourceId?: string;

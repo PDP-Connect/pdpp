@@ -359,7 +359,7 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
-it("judges precise date-time list membership from passive captures on a co-located deployment", async () => {
+it("judges precise date-time list membership from passive captures on a co-located deployment", async (t) => {
   const testCase = caseFor(TIME_WINDOW_CASE);
   const capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: false };
   const scope = { ...GRANT.streams[0], fields: ["title", "event_at"] };
@@ -382,42 +382,117 @@ it("judges precise date-time list membership from passive captures on a co-locat
     data: { title: id, event_at },
   }));
   const [last, middle, first, earlier] = controlRows;
-  const read = (data: unknown[], has_more = false) => observed({ ...LIST, data, has_more });
-  const unbounded = { grant: { ...GRANT, streams: [scope] }, read: read(controlRows), stream: "items" };
-  const bounded = {
-    grant: { ...GRANT, grant_id: "bounded", streams: [{ ...scope, time_constraint: window }] },
-    read: read([middle, first]),
-    stream: "items",
+  const seededRecords = {
+    before: { id: "earlier", time: "2026-01-01T00:00:00.123456788Z" },
+    atSince: { id: "first", time: "2026-01-01T00:00:00.123456789Z" },
+    inside: { id: "middle", time: "2026-01-01T00:00:00.123456790Z" },
+    atUntil: { id: "last", time: "2026-01-01T00:00:00.123456791Z" },
   };
-  const capture = { field: window.field, bounded, unbounded };
+  const listBody = (data: unknown[], has_more = false) => ({
+    ...LIST,
+    url: "/v1/streams/items/records",
+    data,
+    has_more,
+  });
+  const read = (grantId: string, data: unknown[], hasMore?: boolean): OperatorRead => ({
+    ...observed(listBody(data, hasMore)),
+    clientRecordScope: { grantId, stream: "items" },
+    query: {},
+  });
+  const unbounded = { grant: { ...GRANT, streams: [scope] }, read: read("issued", controlRows) };
+  const boundedRead = (data: unknown[], hasMore?: boolean) => read("bounded", data, hasMore);
+  const bounded = {
+    grant: {
+      ...GRANT,
+      grant_id: "bounded",
+      issued_at: "2026-01-02T00:00:00Z",
+      streams: [{ ...scope, fields: ["event_at", "title"], time_constraint: window }],
+    },
+    read: boundedRead([middle, first]),
+  };
+  const capture = { field: window.field, bounded, unbounded, seededRecords };
+  const { seededRecords: _seeds, ...withoutSeeds } = capture;
   const lexicalRows = controlRows.filter(({ data }) => {
     const value = String(data.event_at);
     return value >= window.since && value < window.until;
   });
   for (const [label, recordListTimeWindow, outcome] of [
     ["exact membership", capture, "pass"],
-    ["exclusive start", { ...capture, bounded: { ...bounded, read: read([middle]) } }, "fail"],
-    ["inclusive end", { ...capture, bounded: { ...bounded, read: read([last, middle, first]) } }, "fail"],
-    ["rounded start", { ...capture, bounded: { ...bounded, read: read([middle, first, earlier]) } }, "fail"],
-    ["all instants collapse to one millisecond", { ...capture, bounded: { ...bounded, read: read([]) } }, "fail"],
-    ["compares as text", { ...capture, bounded: { ...bounded, read: read(lexicalRows) } }, "fail"],
-    ["duplicate record", { ...capture, bounded: { ...bounded, read: read([first, first]) } }, "fail"],
-    ["partial bounded list", { ...capture, bounded: { ...bounded, read: read([middle], true) } }, "skip"],
-    ["partial bounded list leaks", { ...capture, bounded: { ...bounded, read: read([last], true) } }, "fail"],
+    ["exclusive start", { ...capture, bounded: { ...bounded, read: boundedRead([middle]) } }, "fail"],
+    ["inclusive end", { ...capture, bounded: { ...bounded, read: boundedRead([last, middle, first]) } }, "fail"],
+    ["rounded start", { ...capture, bounded: { ...bounded, read: boundedRead([middle, first, earlier]) } }, "fail"],
+    [
+      "all instants collapse to one millisecond",
+      { ...capture, bounded: { ...bounded, read: boundedRead([]) } },
+      "fail",
+    ],
+    ["compares as text", { ...capture, bounded: { ...bounded, read: boundedRead(lexicalRows) } }, "fail"],
+    ["duplicate record", { ...capture, bounded: { ...bounded, read: boundedRead([first, first]) } }, "fail"],
+    ["partial bounded list", { ...capture, bounded: { ...bounded, read: boundedRead([middle], true) } }, "skip"],
+    ["partial bounded list leaks", { ...capture, bounded: { ...bounded, read: boundedRead([last], true) } }, "fail"],
     ["missing frozen grant", { ...capture, bounded: { ...bounded, grant: undefined } }, "skip"],
-    ["mismatched request stream", { ...capture, bounded: { ...bounded, stream: "other" } }, "skip"],
     [
       "no control for start edge",
-      { ...capture, unbounded: { ...unbounded, read: read([last, middle, earlier]) } },
+      { ...capture, unbounded: { ...unbounded, read: read("issued", [last, middle, earlier]) } },
+      "skip",
+    ],
+    ["missing seed evidence", withoutSeeds, "skip"],
+    [
+      "control and bounded page agree on an unseeded ID",
+      {
+        ...capture,
+        bounded: { ...bounded, read: boundedRead([middle, { ...first, id: "substitute" }]) },
+        unbounded: { ...unbounded, read: read("issued", [last, middle, { ...first, id: "substitute" }, earlier]) },
+      },
       "skip",
     ],
     ["missing captures", undefined, "skip"],
   ] as const) {
-    const options = recordListTimeWindow ? { recordListTimeWindow } : {};
-    const adapter = adapterWith(options, { capabilities });
     // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
-    const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, outcome, `${label}: ${result.detail ?? ""}`);
+    await t.test(label, async () => {
+      const options = recordListTimeWindow ? { recordListTimeWindow } : {};
+      const result = await runCase(testCase, makeContext(adapterWith(options, { capabilities }), []));
+      assert.equal(result.outcome, outcome, result.detail ?? "");
+    });
+  }
+  const { clientRecordScope: _scope, ...withoutScope } = bounded.read;
+  const { query: _query, ...withoutQuery } = bounded.read;
+  for (const [label, captured, bodyPatch] of [
+    ["missing request scope", withoutScope, {}],
+    ["mismatched request grant", { ...bounded.read, clientRecordScope: { grantId: "issued", stream: "items" } }, {}],
+    ["mismatched request stream", { ...bounded.read, clientRecordScope: { grantId: "bounded", stream: "other" } }, {}],
+    ["missing request query", withoutQuery, {}],
+    ["sync request", { ...bounded.read, query: { changes_since: "beginning" } }, {}],
+    ["sync page", bounded.read, { next_changes_since: "checkpoint" }],
+    ["wrong list endpoint", bounded.read, { url: "/v1/streams/other/records" }],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: report each independent capture.
+    await t.test(label, async () => {
+      const recordListTimeWindow = {
+        ...capture,
+        bounded: {
+          ...bounded,
+          read: {
+            ...captured,
+            response: { ...captured.response, body: { ...listBody([middle, first]), ...bodyPatch } },
+          },
+        },
+      };
+      const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+    });
+  }
+  for (const [label, grantPatch] of [
+    ["different expiry", { expires_at: "2027-01-01T00:00:00Z" }],
+    ["different purpose", { purpose_description: "A different purpose" }],
+    ["different extension", { extensions: { "https://fixture.invalid/profile": { value: 1 } } }],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: report each independent grant pair.
+    await t.test(label, async () => {
+      const recordListTimeWindow = { ...capture, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
+      const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+    });
   }
 });
 

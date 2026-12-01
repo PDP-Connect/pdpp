@@ -211,28 +211,32 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
     : skip("Both owner directions require a confirmed terminal list containing all six seeded records.");
 }
 
+function frozenTerms(grant: Record<string, unknown>) {
+  const { grant_id: _id, issued_at: _issuedAt, ...terms } = grant;
+  return normalizeGrant(terms);
+}
+
 function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {
   const controlGrant = object(unbounded.grant);
   const narrowedGrant = object(bounded.grant);
   if (
     !(controlGrant && narrowedGrant) ||
+    typeof controlGrant.grant_id !== "string" ||
     typeof narrowedGrant.grant_id !== "string" ||
     grantSchemaViolations(controlGrant).length ||
     grantSchemaViolations(narrowedGrant).length ||
-    controlGrant.grant_id === narrowedGrant.grant_id ||
-    ["client", "subject", "source", "source_declaration", "access_mode"].some(
-      (key) => !isDeepStrictEqual(controlGrant[key], narrowedGrant[key])
-    )
+    controlGrant.grant_id === narrowedGrant.grant_id
   ) {
     return;
   }
-  const [control, extraControl] = normalizeGrant(controlGrant).streams as readonly Record<string, unknown>[];
-  const [narrowed, extraNarrowed] = normalizeGrant(narrowedGrant).streams as readonly Record<string, unknown>[];
+  const controlTerms = frozenTerms(controlGrant);
+  const narrowedTerms = frozenTerms(narrowedGrant);
+  const [control, extraControl] = controlTerms.streams as readonly Record<string, unknown>[];
+  const [narrowed] = narrowedTerms.streams as readonly Record<string, unknown>[];
   const { since, until } = RECORD_LIST_TIME_WINDOW;
   if (
     !(control && narrowed) ||
     extraControl ||
-    extraNarrowed ||
     typeof control.name !== "string" ||
     !Array.isArray(control.instance_ids) ||
     control.instance_ids.length !== 1 ||
@@ -240,7 +244,10 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
     !control.fields.includes(field) ||
     control.resources !== undefined ||
     control.time_constraint !== undefined ||
-    !isDeepStrictEqual({ ...control, time_constraint: narrowed.time_constraint }, narrowed) ||
+    !isDeepStrictEqual(
+      { ...controlTerms, streams: [{ ...control, time_constraint: narrowed.time_constraint }] },
+      narrowedTerms
+    ) ||
     !frozenWindowMatches(bounded.grant, narrowedGrant.grant_id, control.name, "date-time", {
       field,
       from: since,
@@ -249,10 +256,45 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
   ) {
     return;
   }
-  return { stream: control.name, instance: control.instance_ids[0] };
+  return {
+    stream: control.name,
+    instance: control.instance_ids[0],
+    unboundedGrantId: controlGrant.grant_id,
+    boundedGrantId: narrowedGrant.grant_id,
+  };
 }
 
-function boundedListMembership({ recordListTimeWindow }: OperatorHttpFixture): CaseVerdict {
+function contradictsOrdinaryList(body: unknown, recordsPath: string, baseUrl: string) {
+  const page = object(body);
+  if (page?.object !== "list") {
+    return false;
+  }
+  if (Object.hasOwn(page, "next_changes_since")) {
+    return true;
+  }
+  if (!Object.hasOwn(page, "url")) {
+    return false;
+  }
+  const url = typeof page.url === "string" ? URL.parse(page.url, baseUrl) : undefined;
+  return url?.pathname !== recordsPath || url.searchParams.has("changes_since");
+}
+
+function seededWindowTimes(seeds: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>["seededRecords"]) {
+  const times = new Map<string, string>();
+  for (const edge of ["before", "atSince", "inside", "atUntil"] as const) {
+    const seed = seeds?.[edge];
+    if (typeof seed?.id !== "string" || !seed.id || seed.time !== RECORD_LIST_TIME_WINDOW[edge] || times.has(seed.id)) {
+      return;
+    }
+    times.set(seed.id, seed.time);
+  }
+  return times;
+}
+
+function boundedListMembership(
+  { recordListTimeWindow }: OperatorHttpFixture,
+  { adapter, path }: CaseContext
+): CaseVerdict {
   if (!recordListTimeWindow) {
     return skip("Requires ordinary unbounded and date-time-bounded client list captures.");
   }
@@ -260,19 +302,37 @@ function boundedListMembership({ recordListTimeWindow }: OperatorHttpFixture): C
   if (!scope) {
     return skip("The issued grants did not establish matching client scope and the exact frozen date-time window.");
   }
-  const { bounded, unbounded, field } = recordListTimeWindow;
-  const query = unbounded.read.query ?? {};
+  const { bounded, unbounded, field, seededRecords } = recordListTimeWindow;
+  const reads = [
+    [unbounded.read, scope.unboundedGrantId],
+    [bounded.read, scope.boundedGrantId],
+  ] as const;
   if (
-    unbounded.stream !== scope.stream ||
-    bounded.stream !== scope.stream ||
-    !isDeepStrictEqual(query, bounded.read.query ?? {}) ||
-    [unbounded.read, bounded.read].some((read) => (read.requestedVersion ?? CORE_HTTP_VERSION) !== CORE_HTTP_VERSION) ||
+    reads.some(
+      ([{ clientRecordScope }, grantId]) =>
+        clientRecordScope?.grantId !== grantId || clientRecordScope.stream !== scope.stream
+    )
+  ) {
+    return skip("Each capture must identify its issued client grant and the granted record stream.");
+  }
+  const query = object(unbounded.read.query);
+  if (
+    !(query && isDeepStrictEqual(query, bounded.read.query)) ||
+    reads.some(([read]) => (read.requestedVersion ?? CORE_HTTP_VERSION) !== CORE_HTTP_VERSION) ||
     Object.keys(query).some((key) => key !== "limit" && key !== "order")
   ) {
     return skip("Requires matching ordinary Core list queries without a cursor, sync, filter or sparse fieldset.");
   }
-  const { before, atSince, inside, atUntil } = RECORD_LIST_TIME_WINDOW;
-  const hasIdentity = (row: Record<string, unknown>) =>
+  const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
+  if (reads.some(([{ response }]) => contradictsOrdinaryList(response.body, recordsPath, adapter.baseUrl))) {
+    return skip("A captured list identified a different endpoint or incremental sync.");
+  }
+
+  const seededTimes = seededWindowTimes(seededRecords);
+  if (!(seededRecords && seededTimes)) {
+    return skip("Requires four independently seeded records with distinct IDs and the prescribed exact times.");
+  }
+  const hasIdentity = (row: Record<string, unknown>): row is Record<string, unknown> & { id: string } =>
     row.object === "record" &&
     typeof row.id === "string" &&
     row.id.length > 0 &&
@@ -284,20 +344,21 @@ function boundedListMembership({ recordListTimeWindow }: OperatorHttpFixture): C
   if (
     !confirmed(unbounded.read) ||
     controlPage?.has_more !== false ||
-    inventory?.length !== 4 ||
-    !inventory.every(hasIdentity) ||
+    inventory?.length !== seededTimes.size ||
+    !inventory.every((row) => {
+      const time = object(row.data)?.[field];
+      return hasIdentity(row) && typeof time === "string" && seededTimes.get(row.id) === time;
+    }) ||
     new Set(inventory.map(({ id }) => id)).size !== inventory.length
   ) {
-    return skip("The unbounded client list did not capture four distinct records in one complete Core page.");
-  }
-  const byTime = new Map(inventory.map((row) => [object(row.data)?.[field], row.id]));
-  if (![before, atSince, inside, atUntil].every((value) => byTime.has(value))) {
-    return skip("The unbounded client list did not establish the four exact consent-time witnesses.");
+    return skip(
+      "The unbounded client list did not return all four independently seeded IDs and times in one Core page."
+    );
   }
 
   const page = recordEnvelope(bounded.read);
   const result = rows(page);
-  const expected = new Set([byTime.get(atSince), byTime.get(inside)]);
+  const expected = new Set([seededRecords.atSince.id, seededRecords.inside.id]);
   if (!(confirmed(bounded.read) && page && result)) {
     return fail("The granted bounded list did not return a successful Core records page.");
   }

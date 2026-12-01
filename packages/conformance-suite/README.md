@@ -69,6 +69,16 @@ For CL-26, implement `instructionRecords.read` against the client's stored erasu
 
 ### Record operator adapters
 
+For RS-22, supply `operatorHttpFixture.recordListTimeWindow` with the declared
+date-time field and the four client-visible record IDs and times from seed or
+storage evidence. Store the four times from `RECORD_LIST_TIME_WINDOW` and
+capture ordinary client lists with no intervening writes. Use two issued grants
+with the same frozen terms apart from grant ID, issuance time and the prescribed
+window on the bounded grant. Set `clientRecordScope` from each captured request
+and credential binding. Capture both queries explicitly, using `{}` for an
+unparameterized request. The unbounded control must return all four seeded
+records in one page. [Capture contract](src/harness/operator-http.ts)
+
 For RS-25, supply `operatorHttpFixture.freshnessPageCoverage` with an independent
 instance inventory from the frozen client grant and fixture collection history.
 Set `scope` to the inventoried stream and grant ID and set `clientRecordScope` on
