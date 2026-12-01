@@ -80,6 +80,7 @@ function last(values: readonly (number | undefined)[]): number | undefined {
 function expectation(
   state: HeldDataState,
   input: { id: string; marker: string },
+  instructionId: string,
   receivedAt: number,
   now: number
 ): InstructionRecordExpectation | undefined {
@@ -101,7 +102,9 @@ function expectation(
     lastDisposalAt,
     now,
     receivedAt,
-    relayed: [...new Set(state.relays.map(({ holder }) => holder))],
+    relayed: [
+      ...new Set(state.relays.filter((relay) => relay.instructionId === instructionId).map(({ holder }) => holder)),
+    ],
   };
 }
 
@@ -141,7 +144,7 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       if (holds(after, input.id) || holds(after, input.id, "processor")) {
         return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
       }
-      const expected = expectation(after, input, receivedAt, now);
+      const expected = expectation(after, input, erase.instructionId, receivedAt, now);
       if (!expected) {
         return unverified(
           "The fixture did not observe cessation of both covered uses and disposal of the covered data."

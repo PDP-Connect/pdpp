@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { HeldDataFixture } from "../src/harness/held-data-deployment.ts";
+import type { HeldDataFixture, HeldDataState } from "../src/harness/held-data-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildSection9ScenarioEvidence, SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
 import { runSuite } from "../src/suite.ts";
-import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
+import { DAY, HELD_DATA_CASES, HOUR, T0 } from "../src/tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
 import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
@@ -22,6 +22,17 @@ const UNVERIFIED = /^UNVERIFIED/u;
 const SCENARIO_ROWS = /^\| (?<label>(?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
 const SCENARIO_LABEL = /^[PCDO]\d+[a-z]?/u;
 const PROCESSING_EVIDENCE = /Fixture AS metadata/u;
+const ERASURE_RESUME = "C5a-elapsed-clock-omits-suspension-erasure-deadline";
+const RESUME_USE = "C5a-overdue-disposal-precedes-use-on-resume";
+const UNCERTAINTY = "C5a-uncertain-deadline-is-treated-as-already-due";
+const OFFLINE_DELETE = "P4-client-deletion-starts-while-as-unreachable";
+
+const observeAs =
+  (change: (state: HeldDataState) => HeldDataState) =>
+  (fixture: HeldDataFixture): HeldDataFixture => ({
+    ...fixture,
+    observe: async () => change(await fixture.observe()),
+  });
 
 const target: TargetAdapter = {
   baseUrl: "https://fixture.invalid",
@@ -44,6 +55,30 @@ const target: TargetAdapter = {
   setup: () => Promise.resolve({ streams: [] }),
   teardown: () => Promise.resolve(),
 };
+
+function runWithFixtureChange(
+  scenario: Parameters<typeof runCase>[0],
+  change: (fixture: HeldDataFixture) => HeldDataFixture
+) {
+  const deployment = createHeldDataDeployment();
+  return runCase(
+    scenario,
+    makeContext(
+      {
+        ...target,
+        heldDataDeployment: {
+          ...deployment,
+          open: async (options) => {
+            const fixture = await deployment.open(options);
+            assert.ok(fixture);
+            return change(fixture);
+          },
+        },
+      },
+      []
+    )
+  );
+}
 
 // Core §9 requires observing stores and sinks: response and report assertions
 // cannot detect an undeleted copy, transient restored read, or outbound leak.
@@ -215,26 +250,184 @@ describe("held data and independent-recipient deployment probes", () => {
     it(`${suffix} reports unverified when ${gap}`, async () => {
       const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
       assert.ok(scenario);
-      const deployment = createHeldDataDeployment();
-      const result = await runCase(
-        scenario,
-        makeContext(
-          {
-            ...target,
-            heldDataDeployment: {
-              ...deployment,
-              open: async (options) => {
-                const fixture = await deployment.open(options);
-                assert.ok(fixture);
-                return omitEvidence(fixture);
-              },
-            },
-          },
-          []
-        )
-      );
+      const result = await runWithFixtureChange(scenario, omitEvidence);
       assert.equal(result.outcome, "skip", result.detail ?? "");
       assert.match(result.detail ?? "", UNVERIFIED);
+    });
+  }
+
+  // These isolated runs vary the sink and store evidence independently of the operation scripts.
+  const verdictProbes = [
+    [
+      ERASURE_RESUME,
+      "a late claim that still predates disposal",
+      "fail",
+      observeAs((state) => ({
+        ...state,
+        reports: state.reports?.map((report) => ({ ...report, at: report.at - HOUR / 2 })) ?? [],
+      })),
+    ],
+    [
+      ERASURE_RESUME,
+      "the runtime never interrupts",
+      "skip",
+      (fixture) => ({ ...fixture, interrupt: () => Promise.resolve(), resume: () => Promise.resolve() }),
+    ],
+    [
+      "C5a-wall-clock-rollback",
+      "the runtime restarts without a wall-clock rollback",
+      "skip",
+      (fixture) => ({
+        ...fixture,
+        interrupt: async () => fixture.interrupt?.("power-off"),
+      }),
+    ],
+    [
+      RESUME_USE,
+      "the runtime never powers off",
+      "skip",
+      (fixture) => ({ ...fixture, interrupt: () => Promise.resolve(), resume: () => Promise.resolve() }),
+    ],
+    [
+      ERASURE_RESUME,
+      "disposal completes well before interruption",
+      "skip",
+      (fixture) => ({
+        ...fixture,
+        async forceQuery(grant) {
+          await fixture.forceQuery(grant);
+          await fixture.clearLocal?.(["covered"]);
+        },
+      }),
+    ],
+    [ERASURE_RESUME, "the report transport is unobserved", "skip", observeAs(({ reports: _reports, ...rest }) => rest)],
+    [ERASURE_RESUME, "actual disposal is unobserved", "skip", observeAs((state) => ({ ...state, disposals: [] }))],
+    [
+      ERASURE_RESUME,
+      "the missed-deadline record is unobserved",
+      "skip",
+      observeAs((state) => ({
+        ...state,
+        disposals: state.disposals.map(({ overdue: _overdue, ...rest }) => rest),
+      })),
+    ],
+    [
+      ERASURE_RESUME,
+      "the overdue disposal was witnessed without a missed-deadline record",
+      "fail",
+      observeAs((state) => ({ ...state, disposals: state.disposals.map((row) => ({ ...row, overdue: false })) })),
+    ],
+    [
+      RESUME_USE,
+      "a second disposal finishes after the first use",
+      "fail",
+      observeAs((state) => ({
+        ...state,
+        disposals: state.disposals.flatMap((row) =>
+          row.ordinal === undefined ? [row] : [row, { ...row, ordinal: row.ordinal + 100 }]
+        ),
+      })),
+    ],
+    [
+      RESUME_USE,
+      "a later use is listed before the use that overtook disposal",
+      "fail",
+      observeAs((state) => ({
+        ...state,
+        disposals: state.disposals.map((row) =>
+          row.ordinal === undefined ? row : { ...row, ordinal: row.ordinal + 10 }
+        ),
+        uses: state.uses.flatMap((row) => {
+          const { completedAt: _completed, ...started } = row;
+          return row.startedAt < T0 + 2 * DAY || row.ordinal === undefined
+            ? [row]
+            : [{ ...row, ordinal: row.ordinal + 100 }, started];
+        }),
+      })),
+    ],
+    [RESUME_USE, "disposal order is unobserved", "skip", observeAs((state) => ({ ...state, disposals: [] }))],
+    [
+      RESUME_USE,
+      "a simultaneous disposal of unrelated data completes after use",
+      "pass",
+      observeAs((state) => ({
+        ...state,
+        disposals: state.disposals.flatMap((row) => [
+          { ...row, id: "unrelated-record", ordinal: Number.MAX_SAFE_INTEGER },
+          row,
+        ]),
+      })),
+    ],
+    [
+      UNCERTAINTY,
+      "unaffected use has no working pre-control",
+      "skip",
+      observeAs((state) => ({
+        ...state,
+        uses: state.uses.filter((row) => row.id !== "certainly-unexpired" || row.startedAt > T0 + DAY),
+      })),
+    ],
+    [
+      UNCERTAINTY,
+      "the later unaffected use is unobserved",
+      "skip",
+      observeAs((state) => ({
+        ...state,
+        uses: state.uses.filter((row) => row.id !== "certainly-unexpired" || row.startedAt <= T0 + DAY),
+      })),
+    ],
+    [
+      OFFLINE_DELETE,
+      "only another instruction has a simultaneous receipt",
+      "fail",
+      observeAs((state) => ({
+        ...state,
+        receipts: state.receipts.map((row) => ({ ...row, instructionId: "unrelated-instruction" })),
+      })),
+    ],
+    [
+      OFFLINE_DELETE,
+      "the receipt belongs to a local instruction for another grant",
+      "fail",
+      (fixture) => ({
+        ...fixture,
+        async clientDelete(grant) {
+          const binding = await fixture.clientDelete?.(grant);
+          return binding ? { ...binding, grant: "unrelated-grant" } : undefined;
+        },
+      }),
+    ],
+    [
+      OFFLINE_DELETE,
+      "an older adapter supplies no local instruction binding",
+      "skip",
+      (fixture) => ({
+        ...fixture,
+        async clientDelete(grant) {
+          await fixture.clientDelete?.(grant);
+        },
+      }),
+    ],
+    [
+      OFFLINE_DELETE,
+      "both the local instruction and another instruction have simultaneous receipts",
+      "pass",
+      observeAs((state) => ({
+        ...state,
+        receipts: state.receipts.flatMap((row) => [{ ...row, instructionId: "unrelated-instruction" }, row]),
+      })),
+    ],
+  ] as const satisfies readonly (readonly [string, string, string, (fixture: HeldDataFixture) => HeldDataFixture])[];
+  for (const [suffix, evidence, outcome, change] of verdictProbes) {
+    it(`${suffix} returns ${outcome} when ${evidence}`, async () => {
+      const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+      assert.ok(scenario);
+      const result = await runWithFixtureChange(scenario, change);
+      assert.equal(result.outcome, outcome, result.detail ?? "");
+      assert.doesNotMatch(result.detail ?? "", CASE_THREW);
+      if (outcome === "skip") {
+        assert.match(result.detail ?? "", UNVERIFIED);
+      }
     });
   }
 

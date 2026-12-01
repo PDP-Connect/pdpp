@@ -390,11 +390,17 @@ test("AS-35: no behavior makes either case fail", async () => {
 interface Defects {
   readonly processorAbsent?: boolean;
   readonly record?: (record: InstructionRecord) => InstructionRecord | null;
+  readonly unrelatedRelay?: boolean;
   readonly withoutProbe?: boolean;
 }
 
 /** A synthetic client that deletes, stops use and relays correctly, and a durable record of what it did. */
-function heldDataAdapter({ record: mutate, withoutProbe, processorAbsent }: Defects = {}): Partial<TargetAdapter> {
+function heldDataAdapter({
+  record: mutate,
+  withoutProbe,
+  processorAbsent,
+  unrelatedRelay,
+}: Defects = {}): Partial<TargetAdapter> {
   let now = T0;
   const stored: HeldDataState["stored"][number][] = [];
   const state = {
@@ -434,6 +440,9 @@ function heldDataAdapter({ record: mutate, withoutProbe, processorAbsent }: Defe
       }
       received = now;
       state.receipts.push({ instructionId: erasure.instructionId, at: now });
+      if (unrelatedRelay) {
+        state.relays.push({ holder: "processor-2", instructionId: "other-instruction", stopUseBy: 0, deleteBy: 0 });
+      }
       for (const use of state.uses) {
         Object.assign(use, { cancelledAt: now });
       }
@@ -486,6 +495,13 @@ test("CL-26: a record with the observed times, parties and no data passes", asyn
   assert.equal(result.outcome, "pass", result.detail ?? "");
   const none = await run(instructionRecord, heldDataAdapter({ processorAbsent: true }));
   assert.equal(none.outcome, "pass", none.detail ?? "");
+});
+
+test("CL-26: a simultaneous relay for another instruction does not belong in this record", async () => {
+  for (const processorAbsent of [false, true]) {
+    const result = await run(instructionRecord, heldDataAdapter({ processorAbsent, unrelatedRelay: true }));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  }
 });
 
 const recordDefects: readonly [string, NonNullable<Defects["record"]>][] = [

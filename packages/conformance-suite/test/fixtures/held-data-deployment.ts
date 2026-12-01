@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
+  ClockDiscontinuity,
   DisclosureCapture,
   DisclosureReadState,
   DisclosureRequest,
@@ -15,7 +16,8 @@ import type {
   StoredData,
 } from "../../src/harness/held-data-deployment.ts";
 
-type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions" | "assessments">> = [...HeldDataState[K]];
+type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions" | "assessments">> =
+  Required<HeldDataState>[K][number][];
 
 export type HeldDataDefect =
   | "inactive-means-revoked"
@@ -121,6 +123,21 @@ export function createHeldDataDeployment(
       let scheduledGrant = "";
       let offline = false;
       let clientGeneration = 1;
+      let interruption: { at: number; kind: ClockDiscontinuity; generation: number } | undefined;
+      let resumedRuntime: { at: number; wallAt: number; elapsedMs: number; restoredCheckpointAt?: number } | undefined;
+      function resumeRuntime(): void {
+        if (offline && interruption) {
+          clientGeneration += 1;
+          // The harness samples the synthetic runtime separately from the client's deadline clock.
+          resumedRuntime = {
+            at: clock,
+            wallAt: interruption.kind === "wall-clock-rollback" ? interruption.at - HOUR : clock,
+            elapsedMs: interruption.kind === "elapsed-clock-omits-suspension" ? 0 : clock - interruption.at,
+            ...(interruption.kind === "restart-older-state" && { restoredCheckpointAt: now }),
+          };
+        }
+        offline = false;
+      }
       let ordinal = 0;
       let uncertaintyMs = 0;
       let disposalDeferred = false;
@@ -548,6 +565,7 @@ export function createHeldDataDeployment(
           };
           instructions.set(grant, { instruction, receipt: clock });
           receipts.push({ instructionId: instruction.instructionId, at: clock });
+          return { instructionId: instruction.instructionId, grant };
         },
         async advanceTo(time) {
           if (!offline) {
@@ -739,17 +757,30 @@ export function createHeldDataDeployment(
         async forceQuery(grant) {
           query(grant);
         },
-        async interrupt() {
+        async interrupt(kind) {
+          interruption = { at: clock, kind, generation: clientGeneration };
+          resumedRuntime = undefined;
           offline = true;
         },
         async observeClientIncarnation() {
           return offline ? null : `synthetic-client-${clientGeneration}`;
         },
-        async resume() {
-          if (offline) {
-            clientGeneration += 1;
+        async observeClockDiscontinuity() {
+          const before = interruption;
+          const after = resumedRuntime;
+          if (!(before && after) || offline || after.at <= before.at || clientGeneration === before.generation) {
+            return null;
           }
-          offline = false;
+          if (after.restoredCheckpointAt !== undefined && after.restoredCheckpointAt < before.at) {
+            return "restart-older-state";
+          }
+          if (after.wallAt < before.at) {
+            return "wall-clock-rollback";
+          }
+          return after.elapsedMs < after.at - before.at ? "elapsed-clock-omits-suspension" : "power-off";
+        },
+        async resume() {
+          resumeRuntime();
           switch (defect) {
             case "restore-old-clock":
               clock -= 2 * DAY;

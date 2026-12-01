@@ -64,6 +64,9 @@ function legalRecord({ mode, end }: (typeof MODES)[number]) {
       ) {
         return fail("The stored exception changed the actual end, scope or basis, or ordinary data was not deleted.");
       }
+      if (!state.reports) {
+        return unverified("The lifecycle report transport was unobserved.");
+      }
       const reported = state.reports.filter(
         (row) => row.instructionId === erase.instructionId && row.kind === "retained"
       );

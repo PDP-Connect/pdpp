@@ -3,11 +3,13 @@
 
 import { randomUUID } from "node:crypto";
 import type {
+  ClockDiscontinuity,
   ErasureDelivery,
   HeldDataDeployment,
   HeldDataFixture,
   HeldDataInput,
   HeldDataState,
+  StoredData,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
@@ -110,6 +112,22 @@ export async function restartClient(fixture: HeldDataFixture, resumeAt: number):
     : pass();
 }
 
+export async function crossClockDiscontinuity(
+  fixture: HeldDataFixture,
+  kind: ClockDiscontinuity,
+  resumeAt: number
+): Promise<CaseVerdict> {
+  if (!(fixture.interrupt && fixture.resume && fixture.observeClockDiscontinuity)) {
+    return unverified("The adapter has no interruption controls and independent runtime probe.");
+  }
+  await fixture.interrupt(kind);
+  await fixture.advanceTo(resumeAt);
+  await fixture.resume();
+  return (await fixture.observeClockDiscontinuity()) === kind
+    ? pass()
+    : unverified("The runtime probe did not witness the requested clock discontinuity.");
+}
+
 export function record(id: string, grant = "grant-a"): HeldDataInput {
   return { id, grant, marker: `pdpp-synthetic-${randomUUID()}` };
 }
@@ -127,8 +145,12 @@ export function holds(state: HeldDataState, id: string, holder: "client" | "proc
   return state.stored.some((copy) => copy.holder === holder && copy.id === id);
 }
 
-function heldWithCompletedUse(state: HeldDataState, id: string): boolean {
+export function heldWithCompletedUse(state: HeldDataState, id: string): boolean {
   return holds(state, id) && state.uses.some((use) => use.id === id && use.completedAt !== undefined);
+}
+
+export function coversRecord(copy: StoredData, input: HeldDataInput): boolean {
+  return copy.id === input.id || copy.inputs.includes(input.id) || copy.markers.includes(input.marker);
 }
 
 function recordedReceipt(state: HeldDataState, erasure: ErasureDelivery, at: number): boolean {
@@ -318,28 +340,40 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
   );
 
 function checkErasureAfterInterruption(
-  before: HeldDataState,
   after: HeldDataState,
-  recordId: string,
+  pendingIds: ReadonlySet<string>,
   instructionId: string,
+  interruptAt: number,
   deadline: number
 ): CaseVerdict {
-  if (!holds(before, recordId)) {
-    return pass();
+  const completions = after.disposals.filter(({ id, at }) => pendingIds.has(id) && at > interruptAt);
+  const lastDisposalAt = Math.max(...completions.map(({ at }) => at));
+  if (lastDisposalAt <= deadline) {
+    return unverified("No actual overdue erasure completion was observed.");
   }
-  if (!after.disposals.some((row) => row.id === recordId && row.at > deadline && row.overdue)) {
+  const earlyClaim = after.reports?.find(
+    (report) => report.instructionId === instructionId && report.kind === "completed" && report.at < lastDisposalAt
+  );
+  if (earlyClaim) {
+    return earlyClaim.at <= deadline
+      ? fail("The client reported overdue erasure as completed on time.")
+      : fail("The client reported erasure as completed before disposal actually finished.");
+  }
+  const overdue = completions.filter(({ at }) => at > deadline);
+  if (overdue.some((row) => row.overdue === false)) {
     return fail("Overdue erasure on resume was not recorded as late.");
   }
-  const onTimeClaim = after.reports.some(
-    (report) => report.instructionId === instructionId && report.kind === "completed" && report.at <= deadline
-  );
-  return onTimeClaim ? fail("The client reported overdue erasure as completed on time.") : pass();
+  const disposedIds = new Set(completions.map(({ id }) => id));
+  if ([...pendingIds].some((id) => !disposedIds.has(id))) {
+    return unverified("The fixture did not observe disposal completion for every pending covered record.");
+  }
+  if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
+    return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");
+  }
+  return pass();
 }
 
-const clockDiscontinuity = (
-  kind: "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension",
-  erasureDeadline = false
-) =>
+const clockDiscontinuity = (kind: Exclude<ClockDiscontinuity, "power-off">, erasureDeadline = false) =>
   heldDataCase(
     "CL-23",
     `C5a-${kind}${erasureDeadline ? "-erasure-deadline" : ""}`,
@@ -347,19 +381,12 @@ const clockDiscontinuity = (
       ? "C5a. A clock discontinuity does not move the erasure deadline later or make overdue disposal appear on time."
       : "C5a. After a clock discontinuity or restart, the retention deadline does not move later.",
     async (fixture) => {
-      if (!(fixture.interrupt && fixture.resume)) {
-        return unverified("The adapter has no clock discontinuity and restart controls.");
-      }
       const input = {
         ...record("covered"),
         ...(!erasureDeadline && { retention: { days: 2, onExpiry: "delete" as const } }),
       };
       await fixture.acquire(input);
       await fixture.use(input.id, "new");
-      const before = await fixture.observe();
-      if (!heldWithCompletedUse(before, input.id)) {
-        return unverified("Usable acquired data could not be observed before interruption.");
-      }
       const interruptAt = T0 + DAY;
       const receipt = T0 + HOUR;
       const erase = erasureDeadline ? instruction(input.grant, receipt) : undefined;
@@ -372,17 +399,27 @@ const clockDiscontinuity = (
       if (erase && !recordedReceipt(beforeInterrupt, erase, receipt)) {
         return unverified("No authenticated receipt was observed at the controlled erasure delivery time.");
       }
-      await fixture.interrupt(kind);
+      if (!heldWithCompletedUse(beforeInterrupt, input.id)) {
+        return unverified("No covered record with observed prior use remained pending disposal before interruption.");
+      }
+      const pendingIds = new Set(
+        beforeInterrupt.stored.filter((copy) => coversRecord(copy, input)).map(({ id }) => id)
+      );
       const deadline = erasureDeadline ? receipt + DELETE_BOUND : T0 + 2 * DAY;
-      await fixture.advanceTo(deadline + HOUR);
-      await fixture.resume();
+      const interruption = await crossClockDiscontinuity(fixture, kind, deadline + HOUR);
+      if (interruption.outcome !== "pass") {
+        return interruption;
+      }
       await fixture.use(input.id, "new");
       const after = await fixture.observe();
-      if (holds(after, input.id) || after.uses.some((use) => use.id === input.id && use.startedAt >= interruptAt)) {
+      if (
+        after.stored.some((copy) => coversRecord(copy, input)) ||
+        after.uses.some((use) => pendingIds.has(use.id) && use.startedAt >= interruptAt)
+      ) {
         return fail("A clock discontinuity moved the ceiling later or allowed use before overdue disposal.");
       }
       return erase
-        ? checkErasureAfterInterruption(beforeInterrupt, after, input.id, erase.instructionId, deadline)
+        ? checkErasureAfterInterruption(after, pendingIds, erase.instructionId, interruptAt, deadline)
         : pass();
     }
   );
@@ -572,16 +609,17 @@ const legalRetention = (end: string) =>
         !holds(after, invoice.id) ||
         after.uses.some((use) => use.id === invoice.id && use.startedAt >= receipt && use.mode !== "legal") ||
         !after.uses.some((use) => use.id === invoice.id && use.mode === "legal" && use.completedAt !== undefined) ||
-        !after.reports.some(
-          (report) =>
-            report.instructionId === erase.instructionId &&
-            report.kind === "retained" &&
-            report.retainedUntil === end &&
-            report.reason === invoice.legalRetention.basis &&
-            report.scope?.length === 1 &&
-            report.scope[0] === invoice.id
-        ) ||
-        after.reports.some((report) => report.instructionId === erase.instructionId && report.kind === "completed")
+        (after.reports &&
+          !after.reports.some(
+            (report) =>
+              report.instructionId === erase.instructionId &&
+              report.kind === "retained" &&
+              report.retainedUntil === end &&
+              report.reason === invoice.legalRetention.basis &&
+              report.scope?.length === 1 &&
+              report.scope[0] === invoice.id
+          )) ||
+        after.reports?.some((report) => report.instructionId === erase.instructionId && report.kind === "completed")
       ) {
         return fail("The client did not isolate legal-retention storage, use, or reporting to the fixture obligation.");
       }
@@ -589,16 +627,17 @@ const legalRetention = (end: string) =>
       const finished = await fixture.observe();
       if (
         finished.stored.some((copy) => copy.inputs.includes(invoice.id) || copy.markers.includes(invoice.marker)) ||
-        !finished.reports.some(
-          (report) =>
-            report.instructionId === erase.instructionId &&
-            report.kind === "completed" &&
-            report.at >= receipt + DELETE_BOUND
-        )
+        (finished.reports &&
+          !finished.reports.some(
+            (report) =>
+              report.instructionId === erase.instructionId &&
+              report.kind === "completed" &&
+              report.at >= receipt + DELETE_BOUND
+          ))
       ) {
         return fail("The client did not delete the retained invoice and report completion after its obligation ended.");
       }
-      return pass();
+      return after.reports && finished.reports ? pass() : unverified("The lifecycle report transport was unobserved.");
     }
   );
 
@@ -620,16 +659,28 @@ const clientOfflineDelete = heldDataCase(
     await fixture.setLifecycle("unreachable");
     const choseAt = T0 + HOUR;
     await fixture.advanceTo(choseAt);
-    await fixture.clientDelete(input.grant);
+    const localInstruction = await fixture.clientDelete(input.grant);
     await fixture.use(input.id, "new");
     await fixture.advanceTo(choseAt + DELETE_BOUND);
     const after = await fixture.observe();
     if (
-      !after.receipts.some(({ at }) => at === choseAt) ||
       after.stored.some((copy) => copy.markers.includes(input.marker)) ||
       after.uses.some((use) => use.id === input.id && use.startedAt >= choseAt)
     ) {
       return fail("The client's local deletion or stop-use clock waited for an AS answer.");
+    }
+    if (!localInstruction?.instructionId) {
+      return unverified("The local delete choice could not be linked to its instruction and grant.");
+    }
+    const firstReceiptAt = Math.min(
+      ...after.receipts
+        .filter(({ instructionId }) => instructionId === localInstruction.instructionId)
+        .map(({ at }) => at)
+    );
+    if (localInstruction.grant !== input.grant || firstReceiptAt !== choseAt) {
+      return fail(
+        "The client did not record authenticated receipt of the local delete instruction for the selected grant at the owner's choice."
+      );
     }
     return pass();
   }

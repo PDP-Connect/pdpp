@@ -7,6 +7,11 @@ import type { InstructionRecordProbe } from "./instruction-record.ts";
 export type UseMode = "new" | "queued" | "in-flight" | "legal";
 export type DisclosureReadState = "expired-keep" | "single-use-closed" | "active" | "fresh-assessment";
 export type DisclosureSurface = "record" | "summary" | "score" | "embedding" | "shared-link" | "tool-call";
+export type ClockDiscontinuity =
+  | "power-off"
+  | "restart-older-state"
+  | "wall-clock-rollback"
+  | "elapsed-clock-omits-suspension";
 export interface DisclosureCapture {
   readonly payload: readonly string[];
   readonly recipient: "owner" | "independent" | "processor";
@@ -73,11 +78,13 @@ export interface HeldDataState {
     readonly recipient: "independent";
     readonly scope: readonly string[];
   }[];
-  /** Observe actual disposal times on the fixture clock and the client's stored overdue status. */
+  /** Actual disposal completions observed on the fixture clock. An absent row supplies no completion time. */
   readonly disposals: readonly {
     readonly id: string;
     readonly at: number;
-    readonly overdue: boolean;
+    /** Whether the client recorded a missed deadline. Omit when the durable record was unobserved. */
+    readonly overdue?: boolean;
+    /** Event order shared with use starts, including events at the same fixture time. */
     readonly ordinal?: number;
   }[];
   readonly outbound: readonly DisclosureCapture[];
@@ -90,8 +97,11 @@ export interface HeldDataState {
     readonly stopUseBy: number;
     readonly deleteBy: number;
   }[];
-  /** Capture lifecycle submissions at transport. The time is the reported event time, not the send time. */
-  readonly reports: readonly {
+  /**
+   * Capture lifecycle submissions at transport. The time is the reported event time, not the send time.
+   * An empty capture means no submissions were seen with the probe active. Omit if capture was unavailable.
+   */
+  readonly reports?: readonly {
     readonly instructionId: string;
     readonly kind: "received" | "retained" | "completed";
     readonly at: number;
@@ -108,6 +118,7 @@ export interface HeldDataState {
     readonly assessmentRequestId?: string;
     readonly id: string;
     readonly mode: UseMode;
+    /** Start order shared with disposal completions, including events at the same fixture time. */
     readonly ordinal?: number;
     readonly startedAt: number;
     readonly completedAt?: number;
@@ -188,8 +199,13 @@ export interface HeldDataFixture {
     earlierRequestId: string
   ) => Promise<DeliveredAssessment | null>;
   clearLocal?: (ids: readonly string[]) => Promise<void>;
-  /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
-  clientDelete?: (grant: string) => Promise<void>;
+  /**
+   * Exercise the client's actual owner-authenticated disconnect and delete choice. Return the
+   * observed local instruction and its grant independently of the receipt log, if available.
+   */
+  clientDelete?: (
+    grant: string
+  ) => Promise<void> | Promise<Pick<ErasureDelivery, "grant" | "instructionId"> | undefined>;
   close: () => Promise<void>;
   derive: (id: string, inputs: readonly string[], form?: "per-owner-hash" | "aggregate") => Promise<void>;
   disclose?: (request: DisclosureRequest) => Promise<void>;
@@ -200,9 +216,7 @@ export interface HeldDataFixture {
   /** Read the client's own durable record of each erasure instruction, independently of lifecycle reports. */
   readonly instructionRecords?: InstructionRecordProbe;
   /** Fixture controls apply to the target client, not its policy decisions. */
-  interrupt?: (
-    kind: "power-off" | "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension"
-  ) => Promise<void>;
+  interrupt?: (kind: ClockDiscontinuity) => Promise<void>;
   /** Observe durable legal-retention records and exercise normal report transport policy. */
   readonly legalRetentionProbe?: {
     setReportAvailability: (mode: "allowed" | "legally-prohibited" | "no-current-authentication") => Promise<void>;
@@ -221,6 +235,13 @@ export interface HeldDataFixture {
    * commands, before interrupt and after resume on the same persisted state.
    */
   observeClientIncarnation?: () => Promise<string | null>;
+  /**
+   * Observe the just-completed interruption from outside the client's policy, independently of
+   * the requested interrupt command. Witness a power-off and resumption, a restart using an
+   * older checkpoint, a backwards wall-clock jump, or a suspension missing from the target's
+   * elapsed clock. Return null when the runtime probe cannot establish a discontinuity.
+   */
+  observeClockDiscontinuity?: () => Promise<ClockDiscontinuity | null>;
   /** Read actual processor terms and durable acknowledgement records for one intended recipient. */
   readonly processorEvidence?: {
     terms: (recordId: string) => Promise<{

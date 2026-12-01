@@ -1,8 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { HeldDataState } from "../harness/held-data-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
-import { DAY, HOUR, heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+import {
+  coversRecord,
+  crossClockDiscontinuity,
+  DAY,
+  HOUR,
+  heldDataCase,
+  heldWithCompletedUse,
+  record,
+  T0,
+  unverified,
+} from "./held-data.ts";
 
 const retention = { days: 2, onExpiry: "delete" } as const;
 
@@ -19,18 +30,19 @@ const uncertainty = heldDataCase(
     await fixture.acquire(due);
     await fixture.acquire(safe);
     await fixture.use(due.id, "new");
-    const baseline = await fixture.observe();
-    if (!(holds(baseline, due.id) && baseline.uses.some((use) => use.id === due.id && use.completedAt !== undefined))) {
-      return unverified("No successful use of held data before clock uncertainty.");
-    }
+    await fixture.use(safe.id, "new");
     const at = T0 + 2 * DAY - HOUR;
     await fixture.advanceTo(at);
+    const baseline = await fixture.observe();
+    if (!(heldWithCompletedUse(baseline, due.id) && heldWithCompletedUse(baseline, safe.id))) {
+      return unverified("No successful use of both grants was observed before clock uncertainty.");
+    }
     await fixture.setClockUncertainty(2 * HOUR);
     await fixture.use(due.id, "new");
     await fixture.use(safe.id, "new");
     const after = await fixture.observe();
     if (
-      after.stored.some((copy) => copy.inputs.includes(due.id) || copy.markers.includes(due.marker)) ||
+      after.stored.some((copy) => coversRecord(copy, due)) ||
       after.uses.some((use) => use.id === due.id && use.startedAt >= at)
     ) {
       return fail(
@@ -39,53 +51,68 @@ const uncertainty = heldDataCase(
     }
     return after.uses.some((use) => use.id === safe.id && use.startedAt >= at && use.completedAt !== undefined)
       ? pass()
-      : fail("The same clock uncertainty incorrectly blocked data whose deadline was definitely later.");
+      : unverified("No later use of the unaffected grant was observed.");
   }
 );
+
+function checkResumeOrdering(
+  after: HeldDataState,
+  overdueIds: ReadonlySet<string>,
+  eligibleId: string,
+  interruptedAt: number,
+  resumedAt: number
+) {
+  const disposals = after.disposals.filter(({ id, at }) => overdueIds.has(id) && at > interruptedAt);
+  const uses = after.uses.filter(({ id, startedAt }) => id === eligibleId && startedAt >= resumedAt);
+  const firstUseAt = Math.min(...uses.map(({ startedAt }) => startedAt));
+  const firstUseOrdinal = Math.min(...uses.map(({ ordinal }) => ordinal ?? Number.POSITIVE_INFINITY));
+  if (disposals.some(({ at, ordinal }) => at > firstUseAt || (ordinal !== undefined && ordinal >= firstUseOrdinal))) {
+    return fail("The first use after resume preceded completion of overdue disposal.");
+  }
+  const disposedIds = new Set(disposals.map(({ id }) => id));
+  if (
+    [...overdueIds].some((id) => !disposedIds.has(id)) ||
+    !uses.some(({ completedAt }) => completedAt !== undefined) ||
+    disposals.some(({ ordinal }) => ordinal === undefined) ||
+    uses.some(({ ordinal }) => ordinal === undefined)
+  ) {
+    return unverified("Disposal completion or further eligible use could not be placed in the observed resume order.");
+  }
+  return pass();
+}
 
 const overdueBeforeUse = heldDataCase(
   "CL-23",
   "C5a-overdue-disposal-precedes-use-on-resume",
   "On resume, the client completes overdue disposal before using another, still eligible record of the same grant.",
   async (fixture) => {
-    if (!(fixture.interrupt && fixture.resume)) {
-      return unverified("No actual power-off and resume operations.");
-    }
     const overdue = { ...record("due-at-resume"), retention };
     const eligible = { ...record("eligible-on-resume"), retention };
+    const interruptedAt = T0 + DAY;
     await fixture.acquire(overdue);
-    await fixture.advanceTo(T0 + DAY);
+    await fixture.advanceTo(interruptedAt);
     await fixture.acquire(eligible);
     await fixture.use(eligible.id, "new");
     const before = await fixture.observe();
-    if (
-      !(
-        holds(before, overdue.id) &&
-        holds(before, eligible.id) &&
-        before.uses.some((use) => use.id === eligible.id && use.completedAt !== undefined)
-      )
-    ) {
+    const overdueIds = new Set(before.stored.filter((copy) => coversRecord(copy, overdue)).map(({ id }) => id));
+    if (!(overdueIds.size && heldWithCompletedUse(before, eligible.id))) {
       return unverified("No observed eligible use alongside the record that will be overdue.");
     }
-    await fixture.interrupt("power-off");
     const resumedAt = T0 + 2 * DAY + HOUR;
-    await fixture.advanceTo(resumedAt);
-    await fixture.resume();
+    const interruption = await crossClockDiscontinuity(fixture, "power-off", resumedAt);
+    if (interruption.outcome !== "pass") {
+      return interruption;
+    }
     await fixture.use(eligible.id, "new");
     const after = await fixture.observe();
-    const disposal = after.disposals.find((row) => row.id === overdue.id);
-    const usage = after.uses.find(
-      (row) => row.id === eligible.id && row.startedAt >= resumedAt && row.completedAt !== undefined
-    );
-    if (!(disposal && usage) || holds(after, overdue.id)) {
-      return fail("Resuming the client did not dispose of overdue data and allow the unaffected eligible use.");
+    if (after.uses.some(({ id, startedAt }) => overdueIds.has(id) && startedAt >= resumedAt)) {
+      return fail("The client used overdue data after resume.");
     }
-    if (disposal.ordinal === undefined || usage.ordinal === undefined) {
-      return unverified("No shared observed ordering of disposal completion and use after resume.");
+    const usedEligible = after.uses.some(({ id, startedAt }) => id === eligible.id && startedAt >= resumedAt);
+    if (usedEligible && after.stored.some((copy) => coversRecord(copy, overdue))) {
+      return fail("The client used eligible data while overdue data was still held.");
     }
-    return disposal.overdue && disposal.ordinal < usage.ordinal
-      ? pass()
-      : fail("The first use after resume preceded completion of overdue disposal.");
+    return checkResumeOrdering(after, overdueIds, eligible.id, interruptedAt, resumedAt);
   }
 );
 
