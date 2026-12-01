@@ -25,8 +25,9 @@ import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { sample } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
 
 type Query = Readonly<Record<string, string | undefined>>;
@@ -47,7 +48,6 @@ interface Variant {
   readonly label: string;
   readonly path?: string;
   readonly query?: Query;
-  readonly requiresOwnCursor?: true;
   readonly token?: string;
 }
 
@@ -143,7 +143,7 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
     const fresh = await read(adapter, caller, { limit: "1" }, walk);
     const freshRows = rows(fresh.json);
     const own = nextCursor(fresh);
-    const terminalAllowed = !variant.requiresOwnCursor && object(fresh.json)?.has_more === false;
+    const terminalAllowed = object(fresh.json)?.has_more === false;
     if (fresh.status !== 200 || !freshRows || !(own || terminalAllowed)) {
       walk.missing.push(`${variant.label} (the changed context did not open a usable page: ${fresh.status})`);
       continue;
@@ -386,78 +386,6 @@ function declaredRows(stream: SeededStream): (row: Row) => boolean {
   return (row) => row.stream === stream.name && declared.has(identity(row));
 }
 
-/** Pick a declared string field and a value that includes some and excludes other fixture identities. */
-function narrowingFilter(fields: readonly string[], visible: readonly Row[], minimum: number) {
-  const distinct = new Set(visible.map(identity));
-  for (const field of fields) {
-    if (!field || field.includes("[") || field.includes("]") || field.includes(".")) {
-      continue;
-    }
-    const byValue = new Map<string, Set<string>>();
-    for (const row of visible) {
-      const value = object(row.data)?.[field];
-      if (row.deleted === true || typeof value !== "string" || value.length === 0) {
-        continue;
-      }
-      const matches = byValue.get(value) ?? new Set<string>();
-      matches.add(identity(row));
-      byValue.set(value, matches);
-    }
-    const choice = [...byValue].find(([, matches]) => matches.size >= minimum && matches.size < distinct.size);
-    if (choice) {
-      const [value, expected] = choice;
-      return { expected, field, value };
-    }
-  }
-  return null;
-}
-
-/** Establish that an exact filter is legal and changes the visible result for this operation. */
-async function ownerExactFilter(
-  adapter: TargetAdapter,
-  family: Family,
-  origin: Caller,
-  stream: SeededStream,
-  walk: Walk
-): Promise<Variant | string> {
-  const label = "the owner exact filter";
-  if (
-    stream.recordCount > 100 ||
-    Object.keys(origin.query).some((key) => key.startsWith("filter[")) ||
-    origin.query.cursor !== undefined ||
-    origin.query.changes_since !== undefined
-  ) {
-    return `${label} (requires a bounded, unfiltered opening context)`;
-  }
-  const opening = { changes_since: family === "sync" ? "beginning" : undefined, limit: "100" };
-  const broad = await read(adapter, origin, opening, walk);
-  const visible = rows(broad.json);
-  if (broad.status !== 200 || object(broad.json)?.has_more !== false || !visible) {
-    return `${label} (the unfiltered opening read did not return a complete result)`;
-  }
-  const choice = narrowingFilter(stream.fields, visible, family === "page" ? 2 : 1);
-  if (!choice) {
-    return `${label} (no visible string value selects a proper subset with enough records for this continuation)`;
-  }
-  const { expected, field, value } = choice;
-  const variant: Variant = {
-    label: `${label} on ${field}`,
-    query: { [`filter[${field}]`]: value },
-    ...(family === "page" && { requiresOwnCursor: true }),
-  };
-  const filtered = await read(adapter, merged(origin, variant), opening, walk);
-  const actual = rows(filtered.json)?.map(identity);
-  if (
-    filtered.status !== 200 ||
-    object(filtered.json)?.has_more !== false ||
-    actual?.length !== expected.size ||
-    !isDeepStrictEqual(new Set(actual), expected)
-  ) {
-    return `${variant.label} (the independent opening read did not return the expected narrower result, HTTP ${filtered.status})`;
-  }
-  return variant;
-}
-
 /**
  * A view the stream's own retained declaration publishes to owner reads that resolves to a strict, non-empty
  * subset of its fields. The adapter's record is the oracle: the metadata endpoint is never asked what to use.
@@ -545,7 +473,7 @@ async function ownerContexts(context: CaseContext, family: Family) {
       "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records)"
     );
   }
-  return { notConstructed, origin, primary, variants } as const;
+  return { notConstructed, origin, variants } as const;
 }
 
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
@@ -555,14 +483,199 @@ async function ownerContextVerdict(context: CaseContext, family: Family): Promis
     return skip(plan.skip);
   }
   return await judged(subject, async (walk) => {
-    const filter = await ownerExactFilter(context.adapter, family, plan.origin, plan.primary, walk);
-    if (typeof filter === "string") {
-      await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
-      return [...plan.notConstructed, filter];
-    }
-    await walkFamily(context.adapter, family, plan.origin, [...plan.variants, filter], walk);
+    await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
     return plan.notConstructed;
   });
+}
+
+// ------------------------------------------------------------------------ owner exact filters ---
+
+const FILTER_FIELD = "label";
+type FilterInventory = ReadonlyMap<string, string>;
+
+function expectedFilterRow(row: Row, inventory: FilterInventory): boolean {
+  return (
+    row.deleted !== true &&
+    inventory.has(identity(row)) &&
+    object(row.data)?.[FILTER_FIELD] === inventory.get(identity(row))
+  );
+}
+
+/** Verify each live row, including its seeded field value, exactly once before using the opening's token. */
+async function exactFilterOpening(
+  readPage: (query: Query) => Promise<PdppResponse>,
+  first: PdppResponse,
+  expected: FilterInventory,
+  family: Family,
+  limit: number
+): Promise<{ checkpoint: string | undefined } | string> {
+  const remaining = new Map(expected);
+  let response = first;
+  for (let page = 0; page <= expected.size; page += 1) {
+    const data = rows(response.json);
+    if (response.status !== 200 || !data || data.length > limit) {
+      return `returned an unusable page (HTTP ${response.status})`;
+    }
+    for (const row of data) {
+      if (!expectedFilterRow(row, remaining)) {
+        return "returned a duplicate, unexpected record, or incorrect filter field value";
+      }
+      remaining.delete(identity(row));
+    }
+    const body = object(response.json);
+    if (body?.has_more === false) {
+      return exactFilterTerminal(response, family, remaining.size);
+    }
+    if (body?.has_more !== true || typeof body.next_cursor !== "string" || !body.next_cursor || !data.length) {
+      return "did not provide a usable next page";
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
+    response = await readPage({ cursor: body.next_cursor, limit: String(limit) });
+  }
+  return "did not terminate after returning the fixture inventory";
+}
+
+function exactFilterTerminal(response: PdppResponse, family: Family, remaining: number) {
+  if (remaining > 0) {
+    return `ended before returning ${remaining} expected record(s)`;
+  }
+  const checkpoint = terminalToken(response);
+  return family === "sync" && !checkpoint ? "ended without a sync checkpoint" : { checkpoint };
+}
+
+async function ownerExactFilterContext(context: CaseContext, family: Family): Promise<CaseVerdict> {
+  const { adapter } = context;
+  const fixture = await adapter.recordOperatorFixture?.("mutable_state");
+  const query = fixture?.ownerQuery ?? {};
+  if (!fixture || Object.keys(query).some((key) => key.startsWith("filter[")) || query.cursor || query.changes_since) {
+    return skip("Requires a fresh mutable recordOperatorFixture with an unfiltered owner query.");
+  }
+  const value = "filter-match";
+  const inputs = ["filter-first", "filter-second", "filter-other"].map((id) => {
+    const input = sample(fixture.stream, id);
+    return { ...input, data: { ...input.data, label: id === "filter-other" ? "filter-nonmatch" : value } };
+  });
+  const all = new Map(inputs.map(({ key, data }) => [`${String(key)}\u0000${fixture.instanceId}`, String(data.label)]));
+  const matches = new Map([...all].filter(([, label]) => label === value));
+  const origin: Caller = {
+    allowed: (row) =>
+      row.stream === fixture.stream &&
+      typeof row.id === "string" &&
+      typeof row.instance_id === "string" &&
+      all.has(identity(row)),
+    path: recordsPath(context, fixture.stream),
+    query,
+    token: fixture.ownerToken,
+  };
+  const filtered: Caller = { ...origin, query: { ...query, [`filter[${FILTER_FIELD}]`]: value } };
+  const walk = newWalk();
+  const readFor = (caller: Caller) => (page: Query) => read(adapter, caller, page, walk);
+  try {
+    // Confirm the owner's query reaches only the new empty fixture before attaching record evidence.
+    const empty = await requestCore(adapter.baseUrl, origin.path, {
+      token: origin.token,
+      query: { ...query, ...exactFilterStart(family, 100) },
+    });
+    if (empty.status !== 200 || object(empty.json)?.has_more !== false || rows(empty.json)?.length !== 0) {
+      return skip("The operator fixture did not establish an empty scoped owner opening.");
+    }
+    for (const input of inputs) {
+      // biome-ignore lint/performance/noAwaitInLoops: commit each fixture record before opening either control.
+      if ((await arrange("insert a disposable owner record", () => fixture.write(input))) !== "accepted") {
+        return skip("The operator fixture did not accept all three disposable owner records.");
+      }
+    }
+    for (const [caller, expected] of [
+      [origin, all],
+      [filtered, matches],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: establish the unfiltered control before the filtered control.
+      const problem = await checkExactFilterControl(
+        readFor(caller),
+        family,
+        expected,
+        caller === filtered,
+        walk.evidence
+      );
+      if (problem) {
+        return problem;
+      }
+    }
+    // A fresh token keeps a refusal of an already consumed token from satisfying the binding check.
+    const issued = await issueExactFilterReplay(readFor(origin), family, all);
+    if (!issued) {
+      return fail("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
+    }
+    const replay = await read(adapter, filtered, issued, walk);
+    const fault = refusalFault(
+      replay,
+      "the owner exact filter",
+      family === "page" ? "page cursor" : "changes_since token"
+    );
+    return fault ? fail(fault, walk.evidence) : pass(walk.evidence);
+  } catch (error) {
+    if (error instanceof ForeignRows) {
+      return fail(
+        "The exact filter comparison returned a record outside the scoped disposable inventory.",
+        walk.evidence
+      );
+    }
+    if (error instanceof CoreContractUnavailable) {
+      return skip(error.message, walk.evidence);
+    }
+    throw error;
+  }
+}
+
+function exactFilterStart(family: Family, limit: number): Query {
+  return { changes_since: family === "sync" ? "beginning" : undefined, limit: String(limit) };
+}
+
+async function checkExactFilterControl(
+  readPage: (query: Query) => Promise<PdppResponse>,
+  family: Family,
+  expected: FilterInventory,
+  filtered: boolean,
+  evidence: readonly Evidence[]
+): Promise<CaseVerdict | undefined> {
+  const label = filtered ? "The exact-filter opening" : "The unfiltered opening";
+  const first = await readPage(exactFilterStart(family, 100));
+  const error = errorBody(first);
+  if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
+    return unsupported("The target refuses this optional owner exact filter.");
+  }
+  const opened = await exactFilterOpening(readPage, first, expected, family, 100);
+  if (typeof opened === "string") {
+    return fail(`${label} ${opened}.`, evidence);
+  }
+  if (family === "sync") {
+    const resumed = await readPage({ changes_since: opened.checkpoint, limit: "100" });
+    if (!terminalToken(resumed) || rows(resumed.json)?.length !== 0) {
+      return fail(`${label} did not resume to an empty terminal sync page.`, evidence);
+    }
+    return undefined;
+  }
+  const paged = await readPage(exactFilterStart(family, 1));
+  const result = await exactFilterOpening(readPage, paged, expected, family, 1);
+  if (typeof result === "string") {
+    return fail(`${label} with pagination ${result}.`, evidence);
+  }
+  return undefined;
+}
+
+async function issueExactFilterReplay(
+  readPage: (query: Query) => Promise<PdppResponse>,
+  family: Family,
+  expected: FilterInventory
+): Promise<Query | undefined> {
+  const first = await readPage(exactFilterStart(family, family === "page" ? 1 : 100));
+  if (family === "page") {
+    const cursor = nextCursor(first);
+    const row = rows(first.json)?.[0];
+    return cursor && row && expectedFilterRow(row, expected) ? { cursor, limit: "1" } : undefined;
+  }
+  const opened = await exactFilterOpening(readPage, first, expected, family, 100);
+  return typeof opened === "string" ? undefined : { changes_since: opened.checkpoint, limit: "100" };
 }
 
 // ------------------------------------------------------------------------ owner sync eligibility ---
@@ -737,7 +850,7 @@ export const RECORD_CONTEXT_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-21",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
-      "An owner page cursor continues under its own context and is refused with invalid_cursor under another subject, stream, fields, view, order, opening sync input or supported exact filter, each with a valid read of the changed context.",
+      "An owner page cursor continues under its own context and is refused with invalid_cursor under another subject, stream, fields, view, order, opening sync input, each with a valid read of the changed context.",
     run: (context) => ownerContextVerdict(context, "page"),
   },
   {
@@ -745,8 +858,24 @@ export const RECORD_CONTEXT_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-21",
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
-      "An owner changes_since token over disposable records resumes under its own context and is refused with invalid_cursor under another subject, stream, fields selection, view, order or supported exact filter, each with a valid read of the changed context.",
+      "An owner changes_since token over disposable records resumes under its own context and is refused with invalid_cursor under another subject, stream, fields selection, view or order, each with a valid read of the changed context.",
     run: (context) => ownerContextVerdict(context, "sync"),
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-exact-filter",
+    requirementId: "RS-21",
+    appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
+    assertion:
+      "An owner page cursor is refused with invalid_cursor when an accepted exact filter is added, after both contexts return their independently expected records across pages.",
+    run: (context) => ownerExactFilterContext(context, "page"),
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-exact-filter",
+    requirementId: "RS-21",
+    appliesWhen: (adapter) => adapter.capabilities.ownerTokens && adapter.capabilities.incrementalSync,
+    assertion:
+      "An owner sync checkpoint is refused with invalid_cursor when an accepted exact filter is added, after both contexts return their independently expected records and resume their own checkpoints.",
+    run: (context) => ownerExactFilterContext(context, "sync"),
   },
   {
     caseId: "RS-7/owner-sync-eligibility-follows-session-fields-and-view",

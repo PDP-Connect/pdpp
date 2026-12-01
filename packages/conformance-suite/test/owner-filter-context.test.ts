@@ -2,143 +2,228 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import type { TestContext } from "node:test";
 import { it } from "node:test";
-import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { FixtureRecordWrite } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
 
-const FILTER = "filter[group]";
-const FILTER_OBSERVATION = /exact filter/u;
-const ACCEPTED_FILTER_CHANGE = /exact filter.*returned 200/u;
-const records = ["kept", "kept", "other"].map((group, index) => ({
-  data: { group, id: index },
-  id: String(index),
-  instance_id: "fixture",
-  stream: "items",
-}));
-const stream: SeededStream = {
-  disposableOwnerRecords: records.map(({ id, instance_id }) => ({ id, instanceId: instance_id })),
-  fields: ["group", "id"],
-  name: "items",
-  primaryKey: ["id"],
-  recordCount: records.length,
-  semantics: "mutable_state",
-};
+const FILTER = "filter[label]";
+const INVALID_CURSOR = { error: { code: "invalid_cursor", type: "invalid_request_error" } };
+const SCOPE = { connector_id: "fixture-source", order: "asc" };
 
-type Behavior = "bound" | "unbound" | "unsupported" | "ignored" | "unusable" | "uniform";
+type Family = "page" | "sync";
+type Behavior =
+  | "bound"
+  | "unbound"
+  | "unsupported"
+  | "ignored"
+  | "wrong-refusal"
+  | "unusable"
+  | "missing-fixture"
+  | "unscoped"
+  | "truncated"
+  | "wrong-continuation"
+  | "wrong-value"
+  | "wrong-contract"
+  | "paged-sync";
 
-async function observe(family: "page" | "sync", behavior: Behavior) {
-  const caseId = family === "page" ? "owner-page-cursor" : "owner-sync-checkpoint";
-  const candidate = RECORD_CONTEXT_CASES.find((entry) => entry.caseId.startsWith(`RS-21/${caseId}-`));
+async function observe(t: TestContext, family: Family, behavior: Behavior) {
+  const subject = family === "page" ? "owner-page-cursor" : "owner-sync-checkpoint";
+  const candidate = RECORD_CONTEXT_CASES.find((entry) => entry.caseId === `RS-21/${subject}-binds-exact-filter`);
   assert.ok(candidate);
-  const issued = new Map<string, { context: string; filter: string | null; offset: number; sync: boolean }>();
-  const fixtureRows =
-    behavior === "uniform" ? records.map((row) => ({ ...row, data: { ...row.data, group: "kept" } })) : records;
-  let comparisons = 0;
-  const server = createServer((request, response) => {
-    const url = new URL(request.url ?? "/", "http://fixture.invalid");
+  const records: FixtureRecordWrite[] = [];
+  const issued = new Map<string, { filter: string | null; offset: number; sync: boolean }>();
+  const comparisons: string[] = [];
+  const fetch = t.mock.method(globalThis, "fetch", (url: URL) => {
     const params = url.searchParams;
     const filter = params.get(FILTER);
     const cursor = params.get("cursor");
     const since = params.get("changes_since");
     const previous = issued.get(cursor ?? since ?? "");
     const sync = since !== null || previous?.sync === true;
-    const context = JSON.stringify([url.pathname, params.get("fields"), params.get("order"), sync]);
-    response.setHeader("PDPP-Version", "0.1");
-    const reply = (status: number, body: unknown) => {
-      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    };
+    const reply = (status: number, body: unknown, version = "0.1") =>
+      Response.json(body, { headers: { "PDPP-Version": version }, status });
     if (filter !== null && behavior === "unsupported") {
-      reply(400, { error: { code: "invalid_request", type: "invalid_request_error" } });
-      return;
+      return reply(400, { error: { code: "invalid_request", type: "invalid_request_error" } });
+    }
+    if (filter !== null && behavior === "wrong-refusal") {
+      return reply(400, INVALID_CURSOR);
     }
     const filterChanged = previous !== undefined && previous.filter !== filter;
     if (filterChanged) {
-      comparisons += 1;
+      comparisons.push(url.toString());
     }
-    if (
-      previous &&
-      (previous.context !== context ||
-        (filterChanged && behavior !== "unbound") ||
-        (filter !== null && behavior === "unusable"))
-    ) {
-      reply(400, { error: { code: "invalid_cursor", type: "invalid_request_error" } });
-      return;
+    if ((filterChanged && behavior !== "unbound") || (previous && filter !== null && behavior === "unusable")) {
+      return reply(400, INVALID_CURSOR);
     }
     const visible =
       cursor === null && previous
         ? []
-        : fixtureRows.filter((row) => filter === null || behavior === "ignored" || row.data.group === filter);
-    if (params.get("order") === "desc" && !sync) {
-      visible.reverse();
-    }
+        : records.filter((row) => filter === null || behavior === "ignored" || row.data.label === filter);
     const offset = previous?.offset ?? 0;
-    const end = offset + Number(params.get("limit") ?? "25");
+    const limit = Number(params.get("limit") ?? "25");
+    const end = offset + (sync && behavior === "paged-sync" ? 1 : limit);
     const hasMore = end < visible.length;
     const next = `fixture-${issued.size + 1}`;
     if (hasMore || sync) {
-      issued.set(next, { context, filter, offset: hasMore ? end : 0, sync });
+      issued.set(next, { filter, offset: hasMore ? end : 0, sync });
     }
-    reply(200, {
-      data: visible.slice(offset, end),
-      has_more: hasMore,
-      ...(hasMore && { next_cursor: next }),
-      ...(!hasMore && sync && { next_changes_since: next }),
-    });
-  });
-  try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    const adapter: TargetAdapter = {
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      capabilities: {
-        blobs: false,
-        incrementalSync: true,
-        ownerTokens: true,
-        refreshTokens: false,
-        selfExport: true,
-        separatedDeployment: false,
-        singleUseGrants: false,
-        views: false,
+    let page = visible.slice(offset, end);
+    if (behavior === "truncated" && filter === null && !previous && limit === 100) {
+      page = page.slice(0, 2);
+    }
+    if (behavior === "wrong-continuation" && cursor && filter !== null) {
+      page = records.filter((row) => row.data.label !== filter);
+    }
+    if (behavior === "wrong-value" && cursor && filter !== null) {
+      page = page.map((row) => ({ ...row, data: { ...row.data, label: "wrong-value" } }));
+    }
+    const data = page.map(({ key, data: fields }) => ({
+      data: fields,
+      id: key,
+      instance_id: "fixture",
+      stream: "items",
+    }));
+    if (behavior === "unscoped") {
+      data.push({
+        data: { label: "unrelated-record" },
+        id: "unrelated-record",
+        instance_id: "unrelated",
+        stream: "items",
+      });
+    }
+    return reply(
+      200,
+      {
+        data,
+        has_more: hasMore,
+        ...(hasMore && { next_cursor: next }),
+        ...(!hasMore && sync && { next_changes_since: next }),
       },
-      issueGrant: () => Promise.resolve(null),
-      ownerToken: () => Promise.resolve("inert-owner"),
-      revokeGrant: () => Promise.resolve(),
-      roles: ["resource-server"],
-      setup: () => Promise.resolve({ streams: [stream] }),
-      targetId: "owner-filter-context-fixture",
-      targetVersion: "1",
-      teardown: () => Promise.resolve(),
-    };
-    const result = await runCase(candidate, makeContext(adapter, [stream]));
-    return { comparisons, result };
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+      behavior === "wrong-contract" && cursor && filter !== null ? "0.2" : "0.1"
+    );
+  });
+  const adapter: TargetAdapter = {
+    baseUrl: "http://fixture.invalid",
+    capabilities: {
+      blobs: false,
+      incrementalSync: true,
+      ownerTokens: true,
+      refreshTokens: false,
+      selfExport: true,
+      separatedDeployment: false,
+      singleUseGrants: false,
+      views: false,
+    },
+    issueGrant: () => Promise.resolve(null),
+    ownerToken: () => Promise.resolve(null),
+    ...(behavior !== "missing-fixture" && {
+      recordOperatorFixture: () =>
+        Promise.resolve({
+          instanceId: "fixture",
+          ownerQuery: SCOPE,
+          ownerToken: "inert-owner",
+          stream: "items",
+          write: (row) => {
+            records.push(row);
+            return Promise.resolve("accepted");
+          },
+        }),
+    }),
+    revokeGrant: () => Promise.resolve(),
+    roles: ["resource-server"],
+    setup: () => Promise.resolve({ streams: [] }),
+    targetId: "owner-filter-context-fixture",
+    targetVersion: "1",
+    teardown: () => Promise.resolve(),
+  };
+  const result = await runCase(candidate, makeContext(adapter, []));
+  return { calls: fetch.mock.callCount(), comparisons, result };
 }
 
 for (const family of ["page", "sync"] as const) {
-  for (const behavior of ["bound", "unbound", "unsupported", "ignored", "unusable", "uniform"] as const) {
-    it(`owner ${family} exact filter context with ${behavior} fixture behavior`, async () => {
-      const { comparisons, result } = await observe(family, behavior);
-      const detail = result.detail ?? "";
-      if (behavior === "unbound") {
-        assert.equal(result.outcome, "fail", detail);
-        assert.match(detail, ACCEPTED_FILTER_CHANGE);
-        assert.equal(comparisons, 1);
-        return;
-      }
-      assert.equal(result.outcome, "skip", detail);
-      const [observed, missing] = detail.split("Not observed: ");
-      if (behavior === "bound") {
-        assert.match(observed ?? "", FILTER_OBSERVATION);
-        assert.equal(comparisons, 1);
-      } else {
-        assert.match(missing ?? "", FILTER_OBSERVATION);
-        assert.equal(comparisons, 0);
+  for (const [behavior, outcome, detail] of [
+    ["unbound", "fail", /exact filter.*returned 200/u],
+    ["unsupported", "unsupported", /refuses this optional/u],
+    ["wrong-refusal", "fail", /exact-filter opening returned an unusable page/u],
+    ["ignored", "fail", /exact-filter opening.*unexpected record/u],
+    ["unusable", "fail", /exact-filter opening.*(?:unusable page|did not resume)/u],
+    ["missing-fixture", "skip", /recordOperatorFixture/u],
+    ["unscoped", "skip", /empty scoped owner opening/u],
+    ["truncated", "fail", /unfiltered opening ended before returning 1 expected/u],
+  ] as const) {
+    it(`owner ${family} distinguishes ${behavior} filter evidence`, async (t) => {
+      const { calls, comparisons, result } = await observe(t, family, behavior);
+      assert.equal(result.outcome, outcome, result.detail ?? "");
+      assert.match(result.detail ?? "", detail);
+      assert.equal(comparisons.length, behavior === "unbound" ? 1 : 0);
+      if (behavior === "missing-fixture" || behavior === "unscoped") {
+        assert.equal(calls, behavior === "missing-fixture" ? 0 : 1);
+        assert.equal(result.evidence, undefined);
       }
     });
   }
+}
+
+for (const [behavior, outcome, detail] of [
+  ["wrong-continuation", "fail", /exact-filter opening with pagination.*unexpected record/u],
+  ["wrong-value", "fail", /exact-filter opening with pagination.*incorrect filter field value/u],
+  ["wrong-contract", "skip", /Core HTTP 0.1 was not confirmed/u],
+] as const) {
+  it(`owner page rejects ${behavior} in the filtered control`, async (t) => {
+    const { comparisons, result } = await observe(t, "page", behavior);
+    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.match(result.detail ?? "", detail);
+    assert.equal(comparisons.length, 0);
+  });
+}
+
+for (const [family, behavior] of [
+  ["page", "bound"],
+  ["sync", "bound"],
+  ["sync", "paged-sync"],
+] as const) {
+  it(`owner ${family} captures both controls and the exact filter substitution with ${behavior} responses`, async (t) => {
+    const { comparisons, result } = await observe(t, family, behavior);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(comparisons.length, 1);
+    const evidence = result.evidence ?? [];
+    const replay = evidence.at(-1);
+    assert.ok(replay);
+    assert.equal(replay.request.url, comparisons[0]);
+    assert.equal(replay.response.status, 400);
+    assert.deepEqual(JSON.parse(replay.response.body ?? "{}"), INVALID_CURSOR);
+    const tokenParam = family === "page" ? "cursor" : "changes_since";
+    const tokenField = family === "page" ? "next_cursor" : "next_changes_since";
+    const filterQuery = new URL(replay.request.url).searchParams;
+    assert.equal(filterQuery.get(FILTER), "filter-match");
+    const issued = filterQuery.get(tokenParam);
+    assert.ok(issued);
+    const origin = evidence.find((entry) => JSON.parse(entry.response.body ?? "{}")[tokenField] === issued);
+    assert.ok(origin);
+    assert.equal(new URL(origin.request.url).searchParams.get(FILTER), null);
+    for (const { request } of evidence) {
+      const params = new URL(request.url).searchParams;
+      assert.equal(params.get("connector_id"), SCOPE.connector_id);
+      assert.equal(params.get("order"), SCOPE.order);
+      assert.equal(request.headers["pdpp-version"], "0.1");
+      assert.equal(request.headers.authorization, "<redacted>");
+    }
+    const filteredControlRows = evidence
+      .slice(0, -1)
+      .filter(({ request }) => {
+        const params = new URL(request.url).searchParams;
+        return params.has(FILTER) && (family === "sync" || params.get("limit") === "1");
+      })
+      .flatMap(({ response }) => {
+        const body = JSON.parse(response.body ?? "{}") as { data: { id: string; data: { label: string } }[] };
+        return body.data.map(({ id, data }) => [id, data.label]);
+      });
+    assert.deepEqual(filteredControlRows, [
+      ["filter-first", "filter-match"],
+      ["filter-second", "filter-match"],
+    ]);
+  });
 }
