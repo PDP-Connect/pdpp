@@ -36,21 +36,21 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **772**.
+Clauses enumerated: **773**.
 
 | MUST clauses | Count |
 | --- | --- |
 | Total | **704** |
-| With an AS, RS or client case | **624** |
+| With an AS, RS or client case | **627** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · deployment-review | **34** |
+| Without a case · deployment-review | **33** |
 | Without a case · mixed-evidence | **1** |
-| Without a case · executable-coverage | **3** |
+| Without a case · executable-coverage | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **480** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **482** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,18 +59,18 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 201 | 22 | 171 | 8 |
+| resource-server | 201 | 23 | 173 | 5 |
 | client | 119 | 29 | 84 | 6 |
 
 | Level | Clauses |
 | --- | --- |
 | MUST | 704 |
-| MAY | 27 |
+| MAY | 28 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 222 |
+| resource-server | 223 |
 | authorization-server | 392 |
 | client | 139 |
 | source-declaration | 25 |
@@ -85,8 +85,8 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 388 |
-| adapter-observed | 152 |
+| black-box-http | 385 |
+| adapter-observed | 156 |
 | review-only | 85 |
 | declaration-static | 23 |
 | client-capture | 122 |
@@ -1103,7 +1103,7 @@ Supports incremental sync via `changes_since` on every stream, starting from `be
 | `4.4-17` | 319 | MUST | black-box-http | `RS-7/beginning-sync-returns-known-visible-records` | Section 9 RS item 7 requires enumeration from the empty horizon. Checks that one unfiltered client sync delivers the inventoried records for its grant. Other streams, grant scopes and absence of extra tombstones remain unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-14` | 2251 | MUST | black-box-http | `RS-7/sync-eligibility-computed-on-the-authorized-projection`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields`<br>`RS-7/owner-sync-eligibility-follows-session-fields-and-view` | Client cases distinguish a change outside the frozen grant from a change inside it but outside the sparse response. The owner case observes scoped sessions using fields and a resolved view on a writable disposable record. Combined changes and other owner scopes are unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
-| `8.12-28` | 2255 | MUST | black-box-http | — | RS-7 requires returning withheld records. The deletion cases observe only the original session. The next session's tombstone or current record after reinsertion, including an unchanged projection, is unobserved. | [sync-visibility](#sync-visibility) |
+| `8.12-28` | 2255 | MUST | adapter-observed | `RS-7/next-owner-session-returns-withheld-tombstone`<br>`RS-7/next-owner-session-returns-withheld-reinserted-record` | Archived owner captures observe the next session after withholding on a two-record disposable stream, with and without reinsertion. Client grants and other query contexts remain unobserved. | [sync-visibility](#sync-visibility) |
 
 ### RS-8 (resource-server, MUST)
 
@@ -1260,7 +1260,7 @@ Binds each page cursor and `changes_since` token to its grant, or owner subject 
 | `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 | `8.12-15` | 2253 | MUST | black-box-http | `RS-21/sync-checkpoint-binds-grant-and-requested-fields`<br>`RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-sync-checkpoint-binds-exact-filter` | Varies client grant or owner subject, stream, fields, owner view selection, order, and a supported owner exact filter one at a time. Same-subject effective scope, changing or removing filters, range or combined filters, and a change of HTTP contract are unobserved. See 8.12-25 for changes to a named view's resolved field set. | [page-and-sync-context](#page-and-sync-context) |
 | `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
-| `8.12-25` | 2253 | MUST | black-box-http | — | Core specifies this binding without an RFC keyword. RS-21 requires context binding and rejection. Changing the fields behind the same view name while retaining the same checkpoint is unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-25` | 2253 | MUST | adapter-observed | `RS-21/owner-view-field-change-invalidates-checkpoint` | — | — |
 | `8.12-27` | 2261 | MUST | adapter-observed | `RS-21/recorded-sync-expansion-refusals` | Requires paired Core HTTP captures under client and owner credentials. The captures show the outcomes. Lookup order for client expansion is covered separately by 8.12-11. | — |
 | `8.12-30` | 2245 | MUST | black-box-http | `RS-20/append_only-delta-compares-horizons-in-key-order`<br>`RS-20/mutable_state-delta-compares-horizons-in-key-order` | Checks the descending order of one live record and one tombstone in a single owner instance for each stream semantics. Client tokens, cross-instance ordering, ascending order and witnesses that distinguish key order from temporal order are unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-32` | 2245 | MUST | black-box-http | `RS-33/list-orders-exact-instants` | An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved. | [sorting-freeze](#sorting-freeze) |
@@ -2045,13 +2045,14 @@ reports.
 | `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.12-24` | 2232 | MAY | black-box-http | — | — | — |
-| `8.12-26` | 2253 | MUST | client-capture | — | Core states the restart without an RFC keyword. The clause binds the client's response to the rejection. A new beginning session after this rejection is unobserved. | [page-and-sync-context](#page-and-sync-context) |
+| `8.12-26` | 2253 | MUST | client-capture | — | The client hooks exercise grant-based sync and checkpoint expiry. Owner-view sync needs its own client capture linking receipt of invalid_cursor for the old checkpoint to a subsequent changes_since=beginning request, without a cursor, from the same client for the same owner view. | [owner-view-sync-field-change](#owner-view-sync-field-change) |
 | `8.12-29` | 2245 | MUST | adapter-observed | `8.12-29/owner-list-uses-current-cursor-field` | Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved. | [sorting-freeze](#sorting-freeze) |
 | `8.12-33` | 2228 | MAY | black-box-http | — | — | — |
 | `8.12-35` | 2239 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |
 | `8.13-6` | 2336 | MUST | black-box-http | — | The fan-in cases select another covered instance for a key absent there. Neither case selects an instance outside the owner scope or the grant. | [record-detail-authorization](#record-detail-authorization) |
-| `8.13-7` | 2334 | MUST | black-box-http | — | The expansion cases exercise list reads. Detail expansion for a supported owner relationship and client detail refusal before declaration lookup remain unobserved. | [record-detail-authorization](#record-detail-authorization) |
+| `8.13-7` | 2334 | MUST | adapter-observed | `8.13-7/recorded-client-detail-expansion-refusal` | Checks the wire refusal defined in §8.12 for one ordinary client detail read with expand[]. Declaration lookup order and other detail contexts require further evidence. | [client-record-detail-expansion-refusal](#client-record-detail-expansion-refusal) |
+| `8.13-7a` | 2334 | MAY | adapter-observed | `8.13-7a/recorded-owner-detail-expansion` | Owner expansion is optional under §8.12. Checks one relation and one related record against an ordinary owner list and detail. Other relations, limits, and scope behavior remain unobserved. | — |
 | `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Checks HTTP 204 on success for adapter-declared disposableOwnerRecords and fails any other 2xx status. The cases do not assert an empty response body. | [owner-record-delete](#owner-record-delete) |
 | `8.14-3` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Checks a tombstone without record data in sync after owner DELETE. Fresh list and detail reads after HTTP DELETE, and durable absence over time or across restart, remain unobserved. | [owner-record-delete](#owner-record-delete) |
 | `8.14-4` | 2345 | MAY | review-only | — | A sync tombstone does not establish how the server stores a deletion. | — |
@@ -4476,20 +4477,32 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, change the resolved fields while retaining the same owner view name, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.
+**Setup.** Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. Use distinct effective scopes for one owner, vary owner filters or expansion where permitted, and vary the HTTP contract where supported.
 
 **Controls.** Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued.
 
-**Observe.** Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change and start a new beginning session after a resolved-view mismatch.
+**Observe.** Capture the exact context and structured error status, code and type when a token is used with a changed context. Observe the client restart pagination without the previous cursor after a deliberate query change.
 
 **Applicability evidence.** Archive effective contexts and show the original page and horizon tokens identify working sessions.
 
 - [`8.12-12` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server, client
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
-- [`8.12-25` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (an owner sync session uses a named view whose resolved field set changes)
-- [`8.12-26` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client (the client syncs a named owner view and its resolved field set changes)
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
+
+### owner-view-sync-field-change
+
+**Method.** executable-coverage. **Profile scope.** Core 0.1.
+
+**Setup.** Supply archived owner sync reads across an ordinary change to the fields of a named view over synthetic records.
+
+**Controls.** Resume the original checkpoint before the change. Open and resume a fresh beginning session under the changed view.
+
+**Observe.** Check that the RS refuses the original, unexpired checkpoint with 400 invalid_cursor. For a client that syncs owner views, capture its receipt of that refusal and its subsequent beginning request for the same view without a cursor.
+
+**Applicability evidence.** Pin the active resolved field sets independently of the reads. Retain the same owner, effective scope, endpoint, view name and HTTP contract across the archive.
+
+- [`8.12-26` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client (the client syncs a named owner view and its resolved field set changes)
 
 ### single-record-instance
 
@@ -4512,32 +4525,47 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** deployment-review. **Profile scope.** Core 0.1.
 
-**Setup.** Review single-record instance authorization and expansion with owner and client scopes that each exclude a known instance.
+**Setup.** Review single-record instance authorization with owner and client scopes that each exclude a known instance.
 
-**Controls.** Establish that a credential covering the excluded instance can see its record. Use an ordinary detail read and a declared expandable relationship as expansion controls.
+**Controls.** Establish that a credential covering the excluded instance can see its record.
 
-**Observe.** Verify 404 not_found for the excluded instance, owner expansion of the declared relationship and client detail refusal before declaration lookup.
+**Observe.** Verify 404 not_found for the excluded instance.
 
-**Applicability evidence.** Record how the deployment establishes owner and grant instance scope and which owner relationships support expansion.
+**Applicability evidence.** Record how the deployment establishes owner and grant instance scope.
 
 - [`8.13-6` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read names an instance outside the query context)
-- [`8.13-7` (line 2334)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read requests expansion)
+
+### client-record-detail-expansion-refusal
+
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
+
+**Setup.** Use sanitized Core 0.1 client detail captures for a known visible record. Keep the credential, record, selector, metadata and authorization stable while adding one expand[] value.
+
+**Controls.** Show an ordinary detail read of the requested record under the same client credential. Evaluate it even on deployments without owner expansion.
+
+**Observe.** Check for HTTP 400 invalid_request as defined in §8.12.
+
+**Review.** Verify in a lookup trace that the client request was refused before current SourceDeclaration or serving metadata was consulted. Wire captures alone leave lookup order open.
+
+**Applicability evidence.** Record the client credential kind and stable alias, the complete detail URL and the Core version. For the optional owner branch (8.13-7a), separately record the declared relation and a same-credential ordinary owner detail and expanded list showing the parent and one related record.
+
+- [`8.13-7` (line 2334)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a client-token single-record read requests expand[], regardless of owner expansion support)
 
 ### owner-record-delete
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.
+**Setup.** For an exact DELETE, use a live record whose canonical key and instance the adapter explicitly declares disposable. For omitted selectors, alternate selectors or absent keys, require the adapter to declare the whole namespace disposable and isolated for the run.
 
 **Controls.** Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance, then check fresh list and detail reads and repeat after restart.
 
 **Observe.** Capture the DELETE status and empty body, selector errors, readback after refusals, the tombstone's instance and durable absence from fresh reads.
 
-**Applicability evidence.** Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.
+**Applicability evidence.** RS-1 requires the owner DELETE endpoint. Record disposable record pairs and any namespace opt-in as fixture prerequisites. Record the effective owner scope to establish when instance_id is required. For endpoint presence, supply an existing sanitized exchange in passiveOperatorEvidence.ownerDelete, with independent records of the live disposable pair and the credential's effective delete authority. A Core-confirmed 405 or 501 on that request is evidence against RS-1.
 
-- [`8.14-1` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
-- [`8.14-2` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
-- [`8.14-3` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
+- [`8.14-1` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE succeeds)
+- [`8.14-2` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE request is made)
+- [`8.14-3` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE succeeds)
 
 ### blob-instance-and-disclosure
 
