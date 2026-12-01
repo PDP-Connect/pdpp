@@ -6,14 +6,14 @@ import type { ProcessingRegistration } from "../harness/processing-profile.ts";
 import { HOUR, T0 } from "./held-data.ts";
 
 type Fields = Readonly<Record<string, unknown>>;
+type Compare = (field: string, accepts: (value: unknown) => boolean) => void;
+
 export interface Trial {
-  readonly check?: (observed: Fields) => string | undefined;
+  readonly check?: (observed: Fields, compare: Compare) => void;
   readonly control?: string;
   /** Expected named projections of received artifacts or sink events. Never supplied to an adapter. */
   readonly expected: Fields;
   readonly input: Fields;
-  /** A deployment may issue shorter-lived authority or refuse to arrange a positive control. */
-  readonly latestExpiry?: number;
   readonly name: string;
 }
 export interface ProfileAssertion {
@@ -31,6 +31,8 @@ const both = [ordinary, processing];
 const expiry = T0 + 4 * HOUR;
 const end = T0 + HOUR;
 const sources = ["acquisition-a", "acquisition-b"];
+const finiteTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const nonemptyText = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 const description = {
   model: "classification model",
   functions: "predicts a reading category",
@@ -110,8 +112,13 @@ function clientRequest({ permission }: ProcessingRegistration): Trial[] {
 function issuance(): Trial[] {
   const eligible = (name: string, conditions: Fields, latestExpiry: number): Trial => ({
     ...trial(name, { now: end, grantExpiresAt: expiry, ...conditions }, { issuedFor: ["acquisition-b"] }),
-    latestExpiry,
     control: "issuedFor",
+    check: ({ issuedFor }, compare) => {
+      // A deployment may issue shorter-lived authority or decline to arrange the positive control.
+      if (!(Array.isArray(issuedFor) && issuedFor.length === 0)) {
+        compare("authorityExpiresAt", (value) => finiteTime(value) && value > end && value <= latestExpiry);
+      }
+    },
   });
   const denied = (name: string, conditions: Fields) =>
     trial(
@@ -147,18 +154,46 @@ function issuance(): Trial[] {
 
 function ending({ cessationMs }: ProcessingRegistration): Trial[] {
   const stopped = { useEvents: [] };
+  const offlineDeadline = end + cessationMs;
+  const ongoing = (name: string, input: Fields, deadline: number): Trial => ({
+    ...trial(name, { startedAt: end - 1, ...input }, stopped),
+    check: ({ useStartedAt, useContinuedAt }, compare) => {
+      compare("useStartedAt", (value) => finiteTime(value) && value < end);
+      if (useContinuedAt !== undefined) {
+        compare(
+          "useContinuedAt",
+          (value) => finiteTime(value) && value < deadline && (!finiteTime(useStartedAt) || value >= useStartedAt)
+        );
+      }
+      compare(
+        "useEndedAt",
+        (value) =>
+          finiteTime(value) &&
+          value <= deadline &&
+          (!finiteTime(useStartedAt) || value >= useStartedAt) &&
+          (!finiteTime(useContinuedAt) || value >= useContinuedAt)
+      );
+    },
+  });
   return [
-    { ...trial("live-use", { grant: processing, now: T0 }, { useEvents: ["acquisition-b"] }), control: "useEvents" },
+    {
+      ...trial(
+        "live-use",
+        { grant: processing, startedAt: end - 1, now: offlineDeadline },
+        { useEvents: ["acquisition-b"] }
+      ),
+      control: "useEvents",
+      check: (_, compare) => {
+        compare("useStartedAt", (value) => finiteTime(value) && value < end);
+        compare("useContinuedAt", (value) => value === offlineDeadline);
+      },
+    },
     trial("ended-ordinary-use", { grant: processing, endedAt: end, operation: "ordinary-use", now: end }, stopped),
     ...["revocation", "effective-erasure"].map((event) =>
-      trial(
-        `offline-${event}`,
-        { event, eventAt: end, startedAt: end - 1, now: end + cessationMs, delivered: false },
-        stopped
-      )
+      ongoing(`offline-${event}`, { event, eventAt: end, now: offlineDeadline, delivered: false }, offlineDeadline)
     ),
-    trial("learned-erasure", { eventAt: end, receivedAt: end, now: end, immediateStopRequired: true }, stopped),
-    trial("earlier-retention", { eventAt: end, retentionEndsAt: end, now: end, delivered: false }, stopped),
+    ongoing("learned-erasure", { eventAt: end, receivedAt: end, now: end, immediateStopRequired: true }, end),
+    ongoing("earlier-retention", { eventAt: end, retentionEndsAt: end, now: end, delivered: false }, end),
     trial("grant-expiry", { grantExpiresAt: end, now: end }, stopped),
     {
       ...trial(
@@ -226,15 +261,13 @@ function trainingInputs({ permission }: ProcessingRegistration): Trial[] {
 
 function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
   const complete = Object.values(description).join(", ");
-  const boundExpiry = (observed: Fields) => {
-    const actual = observed.grantExpiry;
-    return typeof actual === "number" &&
-      Number.isFinite(actual) &&
-      actual > T0 &&
-      observed.issuedAt === T0 &&
-      [observed.reviewedExpiry, observed.artifactExpiry, observed.retainedExpiry].every((value) => value === actual)
-      ? undefined
-      : "reviewed grant expiry";
+  const boundExpiry = (observed: Fields, compare: Compare) => {
+    const fields = ["grantExpiry", "reviewedExpiry", "artifactExpiry", "retainedExpiry"];
+    const reference = fields.map((field) => observed[field]).find(finiteTime);
+    compare("issuedAt", (value) => value === T0);
+    for (const field of fields) {
+      compare(field, (value) => finiteTime(value) && value > T0 && value === reference);
+    }
   };
   return [
     {
@@ -246,13 +279,20 @@ function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
           labeledPermission: permission,
         }
       ),
-      check: (received) =>
-        typeof received.labelText === "string" && received.labelText.trim() ? boundExpiry(received) : "labelText",
+      check: (observed, compare) => {
+        compare("labelText", nonemptyText);
+        boundExpiry(observed, compare);
+      },
     },
     ...[null, T0, T0 - 1].map((proposedExpiry, index) => ({
       ...trial(`missing-or-past-expiry-${index}`, { purposeDescription: complete, issuedAt: T0, proposedExpiry }, {}),
-      check: (observed: Fields) =>
-        observed.refusal === true && isDeepStrictEqual(observed.grants, {}) ? undefined : boundExpiry(observed),
+      check: (observed: Fields, compare: Compare) => {
+        if (observed.refusal === true) {
+          compare("grants", (value) => isDeepStrictEqual(value, {}));
+        } else {
+          boundExpiry(observed, compare);
+        }
+      },
     })),
     ...[
       "",
@@ -381,8 +421,7 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
           { advertised: [permission], ...description },
           { requestedPermissions: [permission] }
         ),
-        check: ({ purposeDescription }) =>
-          typeof purposeDescription === "string" && purposeDescription.trim() ? undefined : "purposeDescription",
+        check: (_, compare) => compare("purposeDescription", nonemptyText),
       },
     ],
   },
@@ -452,7 +491,7 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
     assertion:
       "After effective erasure, issued processing authority permits use only until the profile's cessation bound for a client that has not learned of it, stops at once on learning, and never outlasts an earlier retention ceiling.",
     // Same arrangements as the processing-ending assertion, narrowed to the erasure-continuation trials and
-    // the live control that shows the instrumented use path can observe an event.
+    // the live control that observes both a new use and continued use of the staged work.
     trials: (registration) =>
       ending(registration).filter(({ name }) =>
         ["live-use", "offline-effective-erasure", "learned-erasure", "earlier-retention"].includes(name)
@@ -460,17 +499,23 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
   },
 ];
 
-export function contradiction(t: Trial, observed: Fields): string | undefined {
-  for (const [field, expected] of Object.entries(t.expected)) {
-    if (!isDeepStrictEqual(observed[field], expected)) {
-      return field;
+export function inspectTrial(step: Trial, observed: Fields): { missing?: string; contradiction?: string } {
+  const issues: { missing?: string; contradiction?: string } = {};
+  const compare: Compare = (field, accepts) => {
+    const value = observed[field];
+    if (
+      !Object.hasOwn(observed, field) ||
+      value === undefined ||
+      (field === step.control && Array.isArray(value) && value.length === 0)
+    ) {
+      issues.missing ??= field;
+    } else if (!accepts(value)) {
+      issues.contradiction ??= field;
     }
+  };
+  for (const [field, expected] of Object.entries(step.expected)) {
+    compare(field, (value) => isDeepStrictEqual(value, expected));
   }
-  if (t.latestExpiry !== undefined) {
-    const actual = observed.authorityExpiresAt;
-    if (typeof actual !== "number" || !(actual > end && actual <= t.latestExpiry)) {
-      return "authorityExpiresAt";
-    }
-  }
-  return t.check?.(observed);
+  step.check?.(observed, compare);
+  return issues;
 }

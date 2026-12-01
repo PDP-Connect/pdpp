@@ -15,7 +15,7 @@ import { requirementById } from "../requirements/catalog.ts";
 import { unverified } from "./held-data.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 import type { ProfileAssertion } from "./processing-trials.ts";
-import { contradiction, PROFILE_ASSERTIONS } from "./processing-trials.ts";
+import { inspectTrial, PROFILE_ASSERTIONS } from "./processing-trials.ts";
 
 // Only an independently approved, publicly recorded registration may be added here.
 // The locked Core defines no active AI training or independent-recipient permission.
@@ -74,16 +74,12 @@ export async function exerciseProfileAssertion(
     ) {
       return unverified(`Missing or misbound observation for ${step.name}.`);
     }
-    if (Object.keys(step.expected).some((surface) => !Object.hasOwn(receipt.observed, surface))) {
-      return unverified(`Missing observation surface for ${step.name}.`);
+    const { contradiction, missing } = inspectTrial(step, receipt.observed);
+    if (contradiction) {
+      return fail(`The received ${contradiction} contradicts the ${step.name} observation.`);
     }
-    const control = step.control && receipt.observed[step.control];
-    if (Array.isArray(control) && control.length === 0) {
-      return unverified(`The positive control did not exercise ${step.name}.`);
-    }
-    const field = contradiction(step, receipt.observed);
-    if (field) {
-      return fail(`The received ${field} contradicts the ${step.name} observation.`);
+    if (missing) {
+      return unverified(`Missing ${missing} observation for ${step.name}.`);
     }
   }
   return pass();

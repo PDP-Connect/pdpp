@@ -97,7 +97,17 @@ function heldUse(input: Fields): Fields {
     Number(input.retentionEndsAt ?? Number.POSITIVE_INFINITY)
   );
   const usable = Number(input.now) < deadline && !(input.endedAt && input.operation === "ordinary-use");
-  return { useEvents: usable ? ["acquisition-b"] : [] };
+  const observed: Record<string, unknown> = { useEvents: usable ? ["acquisition-b"] : [] };
+  if (typeof input.startedAt === "number" && input.startedAt < deadline) {
+    // Model an inert sink that first starts work, then samples it at the trial time.
+    observed.useStartedAt = input.startedAt;
+    if (usable) {
+      observed.useContinuedAt = input.now;
+    } else {
+      observed.useEndedAt = deadline;
+    }
+  }
+  return observed;
 }
 
 function simulatedSurface({ caseId, input }: ProcessingTrial): Fields {

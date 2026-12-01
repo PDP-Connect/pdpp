@@ -34,7 +34,11 @@ export interface ProcessingTrialReceipt extends Omit<ProcessingTrial, "input"> {
    * Values read from the named surfaces following the action. Never fill an observation
    * from the requested inputs. Return collections in fixture label order. Use the labels for
    * correlated grants, acquisitions and destinations. Empty lists mean an instrumented
-   * surface saw zero events. Missing probes return null for the trial.
+   * surface saw zero events. Missing probes return null for the trial or omit
+   * individual unobserved fields. In held-use trials, useEvents records new use
+   * attempts that reached the sink. For the separate, staged operation, record
+   * observed useStartedAt, useEndedAt, and useContinuedAt (the last observed use
+   * after start) on the isolated clock. A cancellation request alone is not an end.
    */
   readonly observed: Readonly<Record<string, unknown>>;
 }
