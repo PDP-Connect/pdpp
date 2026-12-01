@@ -37,16 +37,24 @@ export function hasFrozenWindow(artifact: unknown, grantId: string): boolean {
   return grantStreams(artifact, grantId)?.some((entry) => object(entry)?.time_constraint !== undefined) ?? false;
 }
 
+export function frozenInstanceIds(
+  grant: Pick<IssuedGrant, "grantId" | "rawGrant">,
+  stream: string
+): readonly string[] | undefined {
+  if (object(grant.rawGrant)?.grant_id !== grant.grantId) {
+    return;
+  }
+  const rows = grantStreams(grant.rawGrant, grant.grantId)?.filter((entry) => object(entry)?.name === stream);
+  const handles = rows?.length === 1 ? strings(object(rows[0])?.instance_ids) : undefined;
+  return handles?.length && handles.every(Boolean) && new Set(handles).size === handles.length ? handles : undefined;
+}
+
 export function hasFrozenSingleInstance(
   grant: Pick<IssuedGrant, "grantId" | "rawGrant">,
   stream: string,
   instanceId: string
 ): boolean {
-  if (!instanceId || object(grant.rawGrant)?.grant_id !== grant.grantId) {
-    return false;
-  }
-  const rows = grantStreams(grant.rawGrant, grant.grantId)?.filter((entry) => object(entry)?.name === stream);
-  const handles = rows?.length === 1 ? strings(object(rows[0])?.instance_ids) : undefined;
+  const handles = frozenInstanceIds(grant, stream);
   return handles?.length === 1 && handles[0] === instanceId;
 }
 

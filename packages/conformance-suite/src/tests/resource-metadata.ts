@@ -1,16 +1,18 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, request, requestCore } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { object, rows } from "./record-wire.ts";
 
 const VERSION_HEADER = "PDPP-Version";
 const CORE_VERSION = "0.1";
 const TRAILING_SLASH = /\/$/u;
 
-function inspectFreshness(
+function inspectFreshnessTiming(
   freshness: unknown,
   intervalMs: number,
   receivedAt: number
@@ -18,14 +20,12 @@ function inspectFreshness(
   if (!Array.isArray(freshness)) {
     return { failure: "A freshness member was not an array." };
   }
-  const identifiers = new Set<string>();
   let observedTimestamp = false;
   for (const item of freshness) {
     const entry = object(item);
-    if (typeof entry?.instance_id !== "string" || !entry.instance_id || identifiers.has(entry.instance_id)) {
-      return { failure: "Client freshness lacked a nonempty instance_id or listed an instance more than once." };
+    if (!entry) {
+      return { failure: "A freshness entry was not an object." };
     }
-    identifiers.add(entry.instance_id);
     if (Object.hasOwn(entry, "last_failure_at")) {
       return { failure: "Client freshness disclosed last_failure_at." };
     }
@@ -42,6 +42,28 @@ function inspectFreshness(
     observedTimestamp = true;
   }
   return { observedTimestamp };
+}
+
+async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
+  const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
+  const listing = await requestCore(adapter.baseUrl, path("/streams"), { token });
+  const metadata = await requestCore(adapter.baseUrl, streamPath, { token });
+  const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
+  const receivedAt = Date.now();
+  const evidence = [listing.evidence, metadata.evidence, records.evidence];
+  const streamItem = rows(listing.json)?.find((row) => row.name === stream);
+  const streamMetadata = object(metadata.json);
+  const recordPage = object(records.json);
+  if (
+    [listing, metadata, records].some((read) => read.status !== 200) ||
+    !streamItem ||
+    !streamMetadata ||
+    !recordPage
+  ) {
+    return { samples: null, evidence, receivedAt };
+  }
+  const samples = [streamItem, streamMetadata, recordPage].filter((item) => Object.hasOwn(item, "freshness"));
+  return { samples, evidence, receivedAt };
 }
 
 export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
@@ -224,7 +246,8 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-25",
     assertion:
       "Client freshness is published only at a declared granularity of at least one hour and never in an open interval or with last_failure_at.",
-    async run({ adapter, streams, path, wellKnownPath }) {
+    async run(context) {
+      const { adapter, streams, wellKnownPath } = context;
       const [stream] = streams;
       if (!stream) {
         return skip("Requires a seeded stream whose authorized collections can produce freshness.");
@@ -233,25 +256,10 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("Could not issue the fixture grant to read client freshness.");
       }
-      const streamPath = path(`/streams/${encodeURIComponent(stream.name)}`);
-      const token = grant.accessToken;
-      const listing = await requestCore(adapter.baseUrl, path("/streams"), { token });
-      const metadata = await requestCore(adapter.baseUrl, streamPath, { token });
-      const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
-      const receivedAt = Date.now();
-      const evidence = [listing.evidence, metadata.evidence, records.evidence];
-      const streamItem = rows(listing.json)?.find((row) => row.name === stream.name);
-      const streamMetadata = object(metadata.json);
-      const recordPage = object(records.json);
-      if (
-        [listing, metadata, records].some((read) => read.status !== 200) ||
-        !streamItem ||
-        !streamMetadata ||
-        !recordPage
-      ) {
+      const { samples, evidence, receivedAt } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      if (!samples) {
         return fail("The client grant could not read all three Core freshness surfaces.", evidence);
       }
-      const samples = [streamItem, streamMetadata, recordPage].filter((item) => Object.hasOwn(item, "freshness"));
       if (!samples.length) {
         return unsupported("The stream listing, metadata and record page attached no freshness.");
       }
@@ -266,7 +274,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       ) {
         return fail("Client freshness requires declared granularity in integer seconds of at least 3600.", evidence);
       }
-      const checks = samples.map((item) => inspectFreshness(item.freshness, granularity * 1000, receivedAt));
+      const checks = samples.map((item) => inspectFreshnessTiming(item.freshness, granularity * 1000, receivedAt));
       const fault = checks.find((check) => "failure" in check);
       if (fault) {
         return fail(fault.failure, evidence);
@@ -275,6 +283,37 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         ? pass(evidence)
         : skip(
             "Freshness was present but had no non-null timestamp. Arrange a completed authorized collection in a prior interval to assess coarsening."
+          );
+    },
+  },
+  {
+    caseId: "RS-25/client-freshness-matches-frozen-instance-membership",
+    requirementId: "RS-25",
+    observation: { kind: "adapter-observed" },
+    assertion: "Client freshness lists each instance from the frozen grant exactly once and omits the stream member.",
+    async run(context) {
+      const { adapter, streams } = context;
+      const [stream] = streams;
+      if (!stream) {
+        return skip("Requires a seeded stream and a frozen client grant.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      const instances = grant && frozenInstanceIds(grant, stream.name);
+      if (!(grant && instances)) {
+        return skip("Requires instance handles from the issued grant for the sampled stream.");
+      }
+      const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      if (!samples) {
+        return skip("Requires successful reads of the sampled Core freshness surfaces.", evidence);
+      }
+      if (!samples.length) {
+        return unsupported("The stream listing, metadata and record page attached no freshness.");
+      }
+      return samples.every(({ freshness }) => matchesFreshnessMembership(freshness, instances))
+        ? pass(evidence)
+        : fail(
+            "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
+            evidence
           );
     },
   },

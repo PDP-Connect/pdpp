@@ -9,6 +9,9 @@ import type { IssuedGrant, SeededStream, TargetAdapter } from "../src/harness/ad
 import type { ApprovedGrantTerms } from "../src/harness/approved-grant-terms.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../src/harness/operator-http.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { assessClause } from "../src/report/requirements.ts";
+import { clauseById } from "../src/requirements/matrix.ts";
+import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 
@@ -17,6 +20,7 @@ const LIST = { object: "list", data: ROWS, has_more: false };
 const TIME_WINDOW_CASE = "ordinary-date-time-window-selects-exact-record-list-membership";
 const OWNER_SORT_CASE = "owner-list-uses-current-cursor-field";
 const FRESHNESS_PAGE_CASE = "freshness-covers-instances-absent-from-record-pages";
+const FRESHNESS_PAGE_MEMBERSHIP_CASE = "freshness-page-membership-matches-frozen-grant";
 const COLLECTED = { instance_id: "instance-a", last_success_at: "2026-01-01T02:00:00Z" };
 const NEVER_COLLECTED = { instance_id: "instance-b", last_success_at: null };
 const FRESHNESS_SCOPE = { grantId: "freshness-client-grant", stream: "items" };
@@ -359,6 +363,110 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
+// Run the cases selected by the real matrix so a timing failure mapped to the
+// membership clause is visible in the same rollup used by the report.
+it("RS-25 attributes freshness timing and frozen instance membership independently", async (t) => {
+  const membership = clauseById("8.10-7");
+  const timing = clauseById("8.10-5");
+  assert.ok(membership && timing);
+  const clean = fixture();
+  const pageCoverage = clean.freshnessPageCoverage;
+  assert.ok(pageCoverage);
+  const rawGrant = { ...GRANT, streams: [{ ...GRANT.streams[0], instance_ids: pageCoverage.instances }] };
+  const emptyPage = (freshness: unknown): OperatorHttpFixture => ({
+    ...clean,
+    freshnessPageCoverage: {
+      ...pageCoverage,
+      empty: {
+        ...pageCoverage.empty,
+        response: { ...pageCoverage.empty.response, body: { ...EMPTY_SYNC_PAGE, freshness } },
+      },
+    },
+  });
+
+  for (const [label, granularity, wireFreshness, pageFixture, grantArtifact, expected] of [
+    ["invalid granularity alone", 1800, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["fail", "partial"]],
+    [
+      "empty page has a bad success time",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      emptyPage([{ ...COLLECTED, last_success_at: "invalid" }, NEVER_COLLECTED]),
+      rawGrant,
+      ["pass", "partial"],
+    ],
+    [
+      "empty page omits a handle",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      emptyPage([COLLECTED]),
+      rawGrant,
+      ["pass", "fail"],
+    ],
+    [
+      "empty page adds a stream member",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      emptyPage([COLLECTED, { ...NEVER_COLLECTED, stream: STREAM.name }]),
+      rawGrant,
+      ["pass", "fail"],
+    ],
+    ["wire response duplicates a handle", 3600, [COLLECTED, COLLECTED], clean, rawGrant, ["pass", "fail"]],
+    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], clean, undefined, ["pass", "skip"]],
+    ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, ["pass", "skip"]],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each subtest owns a disposable wire fixture.
+    await t.test(label, async (subtest) => {
+      const server = createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://fixture.invalid");
+        const sample = { name: STREAM.name, freshness: wireFreshness };
+        const payloads: Record<string, unknown> = {
+          "/.well-known/oauth-protected-resource": { pdpp_freshness_granularity_seconds: granularity },
+          "/v1/streams": { ...LIST, data: [sample] },
+          "/v1/streams/items": { object: "stream_metadata", ...sample },
+          "/v1/streams/items/records": { ...POPULATED_FRESHNESS_PAGE, freshness: wireFreshness },
+        };
+        const payload = payloads[url.pathname];
+        if (!payload) {
+          response.writeHead(404).end();
+          return;
+        }
+        response.writeHead(200, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
+        response.end(JSON.stringify(payload));
+      });
+      server.listen(0, "127.0.0.1");
+      subtest.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+      await once(server, "listening");
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const adapter = adapterWith(pageFixture, {
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        issueGrant: () =>
+          Promise.resolve({
+            accessToken: "fixture-client-token",
+            grantId: GRANT.grant_id,
+            streams: [STREAM],
+            ...(grantArtifact && { rawGrant: grantArtifact }),
+          }),
+      });
+      const context = makeContext(adapter, [STREAM]);
+      const findings = new Map(
+        await Promise.all(
+          [...new Set([...membership.caseIds, ...timing.caseIds])].map(async (id) => {
+            const candidate = ALL_CASES.find(({ caseId }) => caseId === id);
+            assert.ok(candidate, id);
+            return [id, await runCase(candidate, context)] as const;
+          })
+        )
+      );
+      const roles = new Set(["resource-server"] as const);
+      assert.deepEqual(
+        [assessClause(timing, findings, roles).result, assessClause(membership, findings, roles).result],
+        expected
+      );
+    });
+  }
+});
+
 it("judges precise date-time list membership from passive captures on a co-located deployment", async (t) => {
   const testCase = caseFor(TIME_WINDOW_CASE);
   const capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: false };
@@ -673,6 +781,7 @@ const FRESHNESS_PAGE_DEPARTURES = [
     [COLLECTED, { ...COLLECTED, instance_id: NEVER_COLLECTED.instance_id }],
   ],
   ["erases reportable progress", "empty", [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED]],
+  ["reports an invalid success time", "empty", [{ ...COLLECTED, last_success_at: "invalid" }, NEVER_COLLECTED]],
 ] as const;
 
 for (const [name, page, freshness] of FRESHNESS_PAGE_DEPARTURES) {
@@ -960,6 +1069,12 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
 it("the proof fixtures account for every operator HTTP case", () => {
   assert.deepEqual(
     new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
-    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS), TIME_WINDOW_CASE, OWNER_SORT_CASE])
+    new Set([
+      ...Object.keys(FAULTS),
+      ...Object.keys(HTTP_DEFECTS),
+      TIME_WINDOW_CASE,
+      OWNER_SORT_CASE,
+      FRESHNESS_PAGE_MEMBERSHIP_CASE,
+    ])
   );
 });

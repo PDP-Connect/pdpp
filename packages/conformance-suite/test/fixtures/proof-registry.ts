@@ -1136,6 +1136,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: varies granularity and freshness entries over HTTP",
   },
   {
+    caseId: "RS-25/client-freshness-matches-frozen-instance-membership",
+    proof: "operator-http.test.ts: duplicates a handle over HTTP and rolls up the failure against the frozen grant",
+  },
+  {
     caseId: "RS-28/served-evidence-stays-inside-record-envelope",
     proof: "oracle-discrimination.test.ts: varies evidence id, closure, coverage, and local references over HTTP",
   },

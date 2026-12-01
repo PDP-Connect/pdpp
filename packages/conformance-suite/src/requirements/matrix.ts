@@ -9427,12 +9427,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: true,
     caseIds: [
-      "RS-25/client-freshness-uses-closed-intervals",
-      "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
-      "RS-25/freshness-covers-instances-absent-from-record-pages",
+      "RS-25/client-freshness-matches-frozen-instance-membership",
+      "RS-25/freshness-page-membership-matches-frozen-grant",
     ],
     gapNote:
-      "Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. The populated and empty lists are bound to the inventoried grant and stream and include a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved.",
+      "Checks the exact frozen grant instance set and absence of stream on sampled client surfaces that attach freshness. Bound captures check membership on a populated and an empty record page with a never-collected instance in the grant. Wholly empty streams and owner-token responses remain unobserved.",
   },
   {
     clauseId: "8.10-8",

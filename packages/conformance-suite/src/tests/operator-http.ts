@@ -12,6 +12,7 @@ import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, skip } from "../harness/runner.ts";
 import { normalizeGrant } from "./authorization-server.ts";
+import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { object, rows } from "./record-wire.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
@@ -399,13 +400,103 @@ function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<st
   return entries;
 }
 
+type FreshnessPageCoverage = NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>;
+
+function freshnessPageCase(
+  slug: string,
+  assertion: string,
+  compare: (coverage: FreshnessPageCoverage) => CaseVerdict
+): ConformanceCase {
+  return operatorCase("RS-25", slug, assertion, ({ freshnessPageCoverage }, { adapter, path }) => {
+    if (!freshnessPageCoverage) {
+      return skip("Requires independently inventoried grant instances and populated and empty client record captures.");
+    }
+    const { scope, instances, collectedInstance, neverCollectedInstance, populated, empty } = freshnessPageCoverage;
+    if (
+      !(
+        scope?.grantId &&
+        scope.stream &&
+        [populated, empty].every(
+          ({ clientRecordScope }) =>
+            clientRecordScope?.grantId === scope.grantId && clientRecordScope.stream === scope.stream
+        )
+      )
+    ) {
+      return skip("The captures were not both bound to the client grant and stream that supplied the inventory.");
+    }
+    if (
+      !Array.isArray(instances) ||
+      collectedInstance === neverCollectedInstance ||
+      !instances.includes(collectedInstance) ||
+      !instances.includes(neverCollectedInstance) ||
+      instances.some((id) => !id) ||
+      new Set(instances).size !== instances.length
+    ) {
+      return skip("The independent grant inventory did not establish distinct collected and never-collected handles.");
+    }
+    const populatedPage = recordEnvelope(populated);
+    const emptyPage = recordEnvelope(empty);
+    if (!(confirmed(populated) && confirmed(empty) && populatedPage && emptyPage)) {
+      return skip("Requires confirmed Core record-list captures.");
+    }
+    const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
+    if (
+      [populatedPage, emptyPage].some(
+        (page) =>
+          Object.hasOwn(page, "url") &&
+          (typeof page.url !== "string" || URL.parse(page.url, adapter.baseUrl)?.pathname !== recordsPath)
+      )
+    ) {
+      return skip("A captured list identified a different record endpoint from the inventoried stream.");
+    }
+    const populatedRows = rows(populatedPage);
+    if (
+      populatedRows?.some(
+        (row) =>
+          row.stream !== scope.stream ||
+          typeof row.instance_id !== "string" ||
+          !instances.includes(row.instance_id) ||
+          row.instance_id === neverCollectedInstance
+      )
+    ) {
+      return skip("The populated capture contained a record inconsistent with the inventoried stream or instances.");
+    }
+    if (
+      rows(emptyPage)?.length !== 0 ||
+      !populatedRows?.some((row) => row.instance_id === collectedInstance && row.deleted !== true)
+    ) {
+      return skip("The captures did not demonstrate a collected record and a separate empty Core record page.");
+    }
+
+    return compare(freshnessPageCoverage);
+  });
+}
+
+function comparePageMembership({ instances, populated, empty }: FreshnessPageCoverage): CaseVerdict {
+  let observed = 0;
+  for (const [label, capture] of [
+    ["populated", populated],
+    ["empty", empty],
+  ] as const) {
+    const page = object(capture.response.body);
+    if (!(page && Object.hasOwn(page, "freshness"))) {
+      continue;
+    }
+    if (!matchesFreshnessMembership(page.freshness, instances)) {
+      return fail(`The ${label} page did not list exactly the frozen grant's instance handles without stream.`);
+    }
+    observed += 1;
+  }
+  return observed === 2 ? pass() : skip("Both captured record pages must attach optional freshness.");
+}
+
 function comparePageFreshness({
   instances,
   collectedInstance,
   neverCollectedInstance,
   populated,
   empty,
-}: NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>): CaseVerdict {
+}: FreshnessPageCoverage): CaseVerdict {
   const successTimes: (number | null)[] = [];
   for (const [label, capture] of [
     ["populated", populated],
@@ -877,76 +968,15 @@ export const OPERATOR_HTTP_CASES = [
         : fail("Freshness changed for excluded data or disagreed with the committed authorized collection.");
     }
   ),
-  operatorCase(
-    "RS-25",
+  freshnessPageCase(
     "freshness-covers-instances-absent-from-record-pages",
     "Populated and empty client record pages that attach freshness include every granted instance, with null for a never-collected instance.",
-    ({ freshnessPageCoverage }, { adapter, path }) => {
-      if (!freshnessPageCoverage) {
-        return skip(
-          "Requires independently inventoried grant instances and populated and empty client record captures."
-        );
-      }
-      const { scope, instances, collectedInstance, neverCollectedInstance, populated, empty } = freshnessPageCoverage;
-      if (
-        !(
-          scope?.grantId &&
-          scope.stream &&
-          [populated, empty].every(
-            ({ clientRecordScope }) =>
-              clientRecordScope?.grantId === scope.grantId && clientRecordScope.stream === scope.stream
-          )
-        )
-      ) {
-        return skip("The captures were not both bound to the client grant and stream that supplied the inventory.");
-      }
-      if (
-        collectedInstance === neverCollectedInstance ||
-        !instances.includes(collectedInstance) ||
-        !instances.includes(neverCollectedInstance) ||
-        instances.some((id) => !id) ||
-        new Set(instances).size !== instances.length
-      ) {
-        return skip(
-          "The independent grant inventory did not establish distinct collected and never-collected handles."
-        );
-      }
-      const populatedPage = recordEnvelope(populated);
-      const emptyPage = recordEnvelope(empty);
-      if (!(confirmed(populated) && confirmed(empty) && populatedPage && emptyPage)) {
-        return skip("Requires confirmed Core record-list captures.");
-      }
-      const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
-      if (
-        [populatedPage, emptyPage].some(
-          (page) =>
-            Object.hasOwn(page, "url") &&
-            (typeof page.url !== "string" || URL.parse(page.url, adapter.baseUrl)?.pathname !== recordsPath)
-        )
-      ) {
-        return skip("A captured list identified a different record endpoint from the inventoried stream.");
-      }
-      const populatedRows = rows(populatedPage);
-      if (
-        populatedRows?.some(
-          (row) =>
-            row.stream !== scope.stream ||
-            typeof row.instance_id !== "string" ||
-            !instances.includes(row.instance_id) ||
-            row.instance_id === neverCollectedInstance
-        )
-      ) {
-        return skip("The populated capture contained a record inconsistent with the inventoried stream or instances.");
-      }
-      if (
-        rows(emptyPage)?.length !== 0 ||
-        !populatedRows?.some((row) => row.instance_id === collectedInstance && row.deleted !== true)
-      ) {
-        return skip("The captures did not demonstrate a collected record and a separate empty Core record page.");
-      }
-
-      return comparePageFreshness(freshnessPageCoverage);
-    }
+    comparePageFreshness
+  ),
+  freshnessPageCase(
+    "freshness-page-membership-matches-frozen-grant",
+    "Populated and empty client record pages that attach freshness list every frozen grant instance exactly once and omit stream.",
+    comparePageMembership
   ),
   operatorCase(
     "RS-25",
