@@ -282,7 +282,8 @@ export function evaluateWithheldRecord(
   if (
     origin !== targetStreams.origin ||
     !stream.isWellFormed() ||
-    path !== `${targetStreams.pathname}${encodeURIComponent(stream)}/records`
+    path !== `${targetStreams.pathname}${encodeURIComponent(stream)}/records` ||
+    new URL(path, targetStreams).pathname !== path
   ) {
     return inconclusive("The seed does not identify a list endpoint of the evaluated resource server.");
   }

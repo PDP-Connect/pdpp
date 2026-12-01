@@ -1498,14 +1498,14 @@ it("scores each grant-integrity role from its own decisions", async () => {
 const DELETED_CASE = "RS-7/next-owner-session-returns-withheld-tombstone";
 const REINSERTED_CASE = "RS-7/next-owner-session-returns-withheld-reinserted-record";
 
-function withheldCapture(reinserted: boolean) {
+function withheldCapture(reinserted: boolean, stream = "items") {
   const context = {
     origin: "https://rs.example",
-    path: "/query/streams/items/records",
+    path: `/query/streams/${encodeURIComponent(stream)}/records`,
     ownerScopeSha256: sha("owner subject and scope"),
     querySha256: sha("Core 0.1; order desc; limit 1"),
     source: "synthetic-source",
-    stream: "items",
+    stream,
   };
   const identity = { object: "record", instanceId: "synthetic-instance", stream: context.stream };
   const stable = { ...identity, id: "z-stable", dataSha256: sha('{"title":"stable"}'), emittedAt: T0 };
@@ -1609,6 +1609,11 @@ for (const [name, endpoint] of [
     assert.deepEqual([outcomeOf(results, OWNER_VIEW_CASE), outcomeOf(results, DELETED_CASE)], ["skip", "skip"]);
   });
 }
+
+it("requires the archived stream name to identify one resource in the configured route", async () => {
+  const result = await outcomes({ withheldRecord: { deleted: withheldCapture(false, ".") } });
+  assert.equal(outcomeOf(result, DELETED_CASE), "skip");
+});
 
 for (const [name, token] of [
   ["beginning", sha("beginning")],
