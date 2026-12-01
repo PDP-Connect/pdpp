@@ -1044,6 +1044,21 @@ export interface TargetAdapter {
    */
   evidenceBindingFixture?: () => Promise<EvidenceBindingFixture | null>;
   evidenceDisclosureFixture?: () => Promise<EvidenceDisclosureFixture | null>;
+
+  /**
+   * Seed exactly these synthetic records into two otherwise empty instances
+   * of one stream, with `event_at` declared as a date-time cursor field.
+   * Row slots 0 and 1 map to the returned grant handles in Unicode code-point
+   * order. Return the sort field read back from the issued grant.
+   */
+  exactInstantListFixture?: (
+    rows: readonly { readonly instance: 0 | 1; readonly id: string; readonly event_at: string }[]
+  ) => Promise<
+    | (Pick<MultiInstanceFixture, "grant" | "sortField" | "stream"> & {
+        readonly instanceIds: readonly [string, string];
+      })
+    | null
+  >;
   /**
    * Configured issuer inventory for this resource. Null denotes a
    * non-enumerable set. Omit when the deployment cannot attest the inventory

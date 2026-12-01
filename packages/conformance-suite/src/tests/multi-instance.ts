@@ -69,7 +69,11 @@ interface Walk {
  *
  * Reuse the original query context on each page, adding only next_cursor.
  */
-async function walk(run: Run, fixture: MultiInstanceFixture, query: Record<string, string>): Promise<Walk> {
+async function walk(
+  run: Run,
+  fixture: Pick<MultiInstanceFixture, "grant" | "stream">,
+  query: Record<string, string>
+): Promise<Walk> {
   const { adapter, path } = run;
   const recordsPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
   const evidence: Evidence[] = [];
@@ -417,6 +421,50 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
           `Rows are not in the grant's stable sort order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
+          result.evidence
+        );
+      }
+      return pass(result.evidence);
+    },
+  },
+
+  {
+    caseId: "RS-33/list-orders-exact-instants",
+    requirementId: "RS-33",
+    assertion: "An ascending client list orders exact RFC 3339 instants and breaks ties by instance and canonical key.",
+    async run(run) {
+      // Seed out of order. The first expected row is 100 microseconds before
+      // the other three, which all denote the same instant.
+      const fixture = await run.adapter.exactInstantListFixture?.([
+        { instance: 1, id: "a", event_at: "2026-01-01T23:00:00.0002-01:00" },
+        { instance: 0, id: "\u{10000}", event_at: "2026-01-02T00:00:00.00020Z" },
+        { instance: 0, id: "\uE000", event_at: "2026-01-02T01:00:00.0002+01:00" },
+        { instance: 1, id: "z", event_at: "2026-01-02T00:00:00.0001Z" },
+      ]);
+      if (fixture?.sortField !== "event_at") {
+        return skip("Requires exactInstantListFixture with the event_at sort field frozen in the grant.");
+      }
+      const [first, second] = fixture.instanceIds;
+      if (!(first && second) || compareCodePoints(first, second) >= 0) {
+        return skip("Requires two fixture handles in Unicode code-point order.");
+      }
+      const result = await walk(run, fixture, { limit: "4", order: "asc" });
+      if (result.stoppedAt?.reason === "status") {
+        return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
+      }
+      if (result.stoppedAt) {
+        return skip(NO_NEXT_CURSOR_SKIP);
+      }
+      const expected = [
+        recordIdentity(second, "z"),
+        recordIdentity(first, "\uE000"),
+        recordIdentity(first, "\u{10000}"),
+        recordIdentity(second, "a"),
+      ];
+      const seen = result.pages.flatMap((page) => page.ids);
+      if (seen.length !== expected.length || expected.some((id, index) => seen[index] !== id)) {
+        return fail(
+          "The list did not order exact instants with instance and canonical-key tie breakers.",
           result.evidence
         );
       }

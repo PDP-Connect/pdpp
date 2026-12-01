@@ -817,6 +817,10 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "RS-33/list-orders-exact-instants",
+    proof: "record-list-order.test.ts: a millisecond tie uses key order too early",
+  },
+  {
     caseId: "AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
     proof: "section9-representative-expiry-erasure.test.ts: AS-23: a listed grantor never approved",
   },

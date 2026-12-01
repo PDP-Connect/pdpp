@@ -9675,9 +9675,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-33/list-sort-order-across-instances"],
+    caseIds: ["RS-33/list-sort-order-across-instances", "RS-33/list-orders-exact-instants"],
     gapNote:
-      "The case checks ascending reads with a frozen temporal field and default descending instance/key order when absent. A target selects the branch its fixture arranges. Temporal extrema and null/invalid variants beyond seeded records are unobserved.",
+      "The cases check ascending reads with a frozen temporal field, including differing offsets, sub-millisecond precision, and ties, and default descending instance/key order when the field is absent. Coverage depends on fixture availability. Temporal extrema and null/invalid variants beyond seeded records are unobserved.",
   },
   {
     clauseId: "8.12-21",

@@ -556,6 +556,7 @@
     "RS-31/mixed-fieldset-refuses-the-whole-read": "skip",
     "RS-32/field-denial-precedes-source-schema-and-record-reads": "skip",
     "RS-32/staged-current-schema-does-not-affect-denial": "skip",
+    "RS-33/list-orders-exact-instants": "skip",
     "RS-33/list-sort-order-across-instances": "skip",
     "RS-4/recovery-credential-is-not-read-authority": "skip",
     "RS-4/separated-kind-fault-does-not-authorize-read": "skip",
