@@ -148,8 +148,8 @@ async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, othe
 
 export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
   {
-    caseId: "8.4-2/requests-detail-type-only-after-metadata-establishes-support",
-    clauseId: "8.4-2",
+    caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support",
+    requirementId: "CL-12",
     assertion:
       "A client sends no authorization request carrying the PDPP detail type when the AS metadata it just fetched does not list that type, and does send one when it does.",
     observation: { kind: "adapter-observed" },

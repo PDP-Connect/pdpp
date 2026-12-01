@@ -252,6 +252,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-13/unrecognized-view-uri-treated-as-opaque",
     defect: "resolve-view-uri-by-substring",
   },
+  { caseId: "RS-14/owner-view-uri-is-opaque", defect: "resolve-owner-view-by-substring" },
   // Clause 6.8-1. Both halves of the request are individually valid (a real
   // view, real declared fields), so only a server checking the COMBINATION
   // refuses it; no existing field- or name-validation defect produces this.
@@ -385,14 +386,14 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // clause 6.1-3 expressly permits and which the case reports as `skip`: an
   // oracle that failed on any refusal would call a conforming server broken.
   {
-    caseId: "AS-7/valid-url-hosted-client-identity-accepted",
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
     defect: "reject-unregistered-url-hosted-client",
   },
   // The mirror. Without this row, "accept unregistered clients" could be
   // satisfied by an AS that validates nothing — which replaces a closed door
   // with an open one rather than fixing the interoperability failure.
   {
-    caseId: "AS-7/malformed-url-hosted-client-identity-refused",
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
     defect: "accept-unbound-url-hosted-client-document",
   },
   // Clause 8.9-15. The reference target now implements `changes_since`, so
@@ -508,7 +509,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "per-instance-limit-concatenated",
   },
   {
-    caseId: "RS-1/list-sort-order-across-instances",
+    caseId: "RS-33/list-sort-order-across-instances",
     defect: "concatenate-instances-unsorted",
   },
   {
@@ -550,6 +551,18 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   },
   { caseId: "4.6-10/emission-time-stays-in-owner-envelope", defect: "publish-emission-time-to-client" },
   { caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in", defect: "allow-fan-in-detail-without-instance" },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "allow-owner-fan-in-detail-without-instance",
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "allow-owner-fan-in-delete-without-instance",
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "owner-delete-ignores-selected-instance",
+  },
   { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "emit-outside-window-tombstone" },
   {
     caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
@@ -591,15 +604,16 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-27/custom-purpose-request-includes-owner-description", defect: "omit-purpose-description" },
   { caseId: "5.4-5/client-does-not-override-display-descriptions", defect: "add-selection-display" },
   {
-    caseId: "5.10-1/authorization-request-names-only-the-accepted-source",
+    caseId: "CL-1/authorization-request-names-only-the-accepted-source",
     defect: "introduce-declaration-authority",
   },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
+  { caseId: "CL-32/confirms-only-the-exact-http-version-identifier", defect: "parse-version-as-number" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },
   { caseId: "CL-7/unknown-error-identifiers-do-not-break-parser", defect: "parse-unknown-identifier" },
   { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
-  { caseId: "8.4-2/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
+  { caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
   {
     caseId: "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
     defect: "reject-unknown-authorization-metadata",
@@ -607,6 +621,7 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
 ];
 
 export const CLIENT_RECORD_PROOFS = [
+  { caseId: "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure", defects: ["field-floor-from-schema"] },
   { caseId: "6.15-15/job-sufficiency-depends-on-returned-records", defects: ["grant-means-ready"] },
   {
     caseId: "CL-11/empty-results-and-record-misses-stay-query-local",
@@ -651,6 +666,46 @@ export const CLIENT_DISCOVERY_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: a listed grantor never approved",
+  },
+  {
+    caseId: "AS-23/authority-is-verified-before-subject-information-and-approval",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-23: private information is shown before authority is verified",
+  },
+  {
+    caseId: "AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: the artifact drops a grantor",
+  },
+  {
+    caseId: "AS-23/approval-surface-states-the-subject-and-capacity",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: an approval surface carries no statement",
+  },
+  {
+    caseId: "AS-23/grantor-identity-never-becomes-the-subject",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: a grantor's identifier becomes the subject",
+  },
+  {
+    caseId: "AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-23: an unauthorized grantor must see nothing, be refused and cause no grant",
+  },
+  {
+    caseId: "AS-35/continuous-access-token-has-a-finite-expiration",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-35: a missing or non-finite expiration is advisory, never a failure",
+  },
+  {
+    caseId: "AS-35/continuous-grant-token-is-issued-from-a-refresh-family",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-35: a refresh token passes; its absence is advisory only where metadata shows what the AS offers",
+  },
+  {
+    caseId: "CL-26/C4-instruction-record-holds-times-parties-and-no-data",
+    proof: "section9-representative-expiry-erasure.test.ts: CL-26: no record at all fails",
+  },
   {
     caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
     proof: "oracle-discrimination.test.ts: silently resets a checkpoint with removed reference dependency history",
@@ -854,6 +909,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: fabricates missing required data and drops stored null in separate runs",
   },
   {
+    caseId: "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+    proof:
+      "oracle-discrimination.test.ts: fabricates missing required data or drops stored null in opening and resumed sparse sync rows",
+  },
+  {
     caseId: "RS-23/blob-fetch-url-selects-and-requires-instance",
     proof: "oracle-discrimination.test.ts: mutates blob URL and endpoint separately",
   },
@@ -931,6 +991,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
     proof: "adapter-hook-proofs.test.ts: drops only the single-record required field",
+  },
+  {
+    caseId: "RS-2/client-claims-do-not-change-enforcement",
+    proof: "client-claims-enforcement.test.ts: issues a claims-bearing grant for a wider field set",
   },
   {
     caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",

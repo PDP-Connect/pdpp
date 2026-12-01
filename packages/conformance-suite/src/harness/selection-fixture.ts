@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SelectionOutcome } from "./adapter.ts";
+import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
 
 /**
  * Provision this owner-independent declaration in a disposable OAuth/RAR target.
@@ -284,6 +285,9 @@ export interface SelectionFixture {
    * the AS's own audit records for each hop. In "redirect-outside-policy" the redirect target resolves to an
    * address the deployment's policy denies. Never send live traffic to private networks. */
   readonly declarationFetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+  /** The provenance class (`source.kind`) of the retained declaration for `SELECTION_FIXTURE.source`, read
+   * back from the AS's own declaration record rather than from any grant. Null when it cannot be read. */
+  readonly declaredSourceKind?: () => Promise<string | null>;
   /** The deployer's tested final-review wording for one language. */
   readonly disclosureTemplate?: DisclosureTemplate;
   /** Disposable-deployment control of the owner's identifier election for this client. `begin` resets to a
@@ -332,6 +336,12 @@ export interface SelectionFixture {
     field: SafeRenderField,
     values: readonly string[]
   ) => Promise<readonly RenderedField[] | null>;
+  /** Complete one ordinary approval of the synthetic subject by the grantors the deployment's authority policy
+   * requires, and return what the AS's own surfaces and records held. Null when the deployment cannot arrange it. */
+  readonly representativeApproval?: () => Promise<RepresentativeApprovalTrace | null>;
+  /** Attempt approval by an authenticated grantor whom the authority policy does not authorize for the same
+   * disclosure, and return what the AS showed and accepted. Null when the deployment cannot arrange it. */
+  readonly representativeRefusal?: () => Promise<RepresentativeRefusalTrace | null>;
   /** Ordered target-side events from an ordinary representative approval. Record all private eligibility
    * resolution and subject-specific review events, including those before the authority decision. */
   readonly representativeReview?: () => Promise<

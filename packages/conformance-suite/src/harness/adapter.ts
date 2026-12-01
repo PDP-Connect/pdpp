@@ -468,7 +468,38 @@ export type AuthorizationReviewEvent =
   | { readonly kind: "owner-eligibility-explained"; readonly text: string }
   | { readonly kind: "owner-interaction-completed" };
 
+export type PrivateSelectionVariant = "declaration-acceptance" | "temporal-capability" | "view-availability";
+
+export interface PrivacyTrialCapture {
+  /** The capture covers the response, any callback, and the deployment's client-visible status channels. */
+  readonly channelsComplete: boolean;
+  /** Digest of the public request and caller context, excluding per-transaction correlation values. */
+  readonly publicContextSha256: string;
+  readonly response: AuthorizationPrivacyTranscript;
+}
+
+export interface AuthorizationPrivacyArchive {
+  /** Redacted observations retained from ordinary synthetic transactions at the named entry point. */
+  readonly observations: readonly {
+    readonly entryPoint: string;
+    readonly decline: PrivacyTrialCapture;
+    /** Synthetic owner-only diagnostics known independently from the client transcript. */
+    readonly unapprovedDiagnostics: readonly string[];
+    readonly variants: Partial<Record<PrivateSelectionVariant, PrivacyTrialCapture>>;
+  }[];
+  readonly published: readonly {
+    readonly entryPoint: string;
+    readonly timingMethod: string;
+    readonly observationLimits: string;
+    readonly variants: readonly PrivateSelectionVariant[];
+    readonly status: "exercised" | "unverified";
+  }[];
+  /** Independent deployment inventory, separate from the test report. */
+  readonly supportedEntryPoints: readonly string[];
+}
+
 export interface AuthorizationPrivacyFixture {
+  readonly archive?: AuthorizationPrivacyArchive;
   /** Owner declines the same, otherwise eligible request. */
   readonly declined?: AuthorizationPrivacyTranscript;
   /** Authenticated review of the same selection concludes with private ineligibility. */
@@ -1125,6 +1156,9 @@ export interface TargetAdapter {
    * Arrange a client grant listing two instance handles for one `mutable_state`
    * stream, with interleaved cursor values, some missing cursor values and more
    * than 100 records in total. See {@link MultiInstanceFixture}.
+   * The owner token must also cover every listed instance: the owner single-record
+   * case reads and attempts deletes on this stream without removing any record when
+   * the target is conforming.
    *
    * Optional: a target that cannot provision a second instance reports the
    * multi-instance list-records cases (D2-D5 regressions) `skip`, naming this
@@ -1149,6 +1183,22 @@ export interface TargetAdapter {
    * `ClientUnderTest` instead.
    */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+
+  /**
+   * The adapter's own statement, independent of anything the target reports,
+   * that EVERY record the owner token can reach in the multi-instance fixture's
+   * namespace is disposable and isolated for this run. That includes records the
+   * fixture's `records` inventory does not list.
+   *
+   * The owner fan-in delete case sends DELETE with owner authority, including a
+   * generated absent key and requests that omit the instance selector. A target
+   * that gets those wrong may delete whatever the malformed request resolves to,
+   * and the inventory in `MultiInstanceFixture.records` cannot bound that. Only
+   * a synthetic target or a true disposable fixture sets this to `true`. Absent or
+   * any other value makes the case report `skip` before it sends a DELETE. Never
+   * set it for a deployment that holds data anyone cares about.
+   */
+  readonly multiInstanceOwnerNamespaceDisposable?: boolean;
 
   /**
    * Offer a URL-hosted client identity document as the `client_id` of an
@@ -1301,7 +1351,8 @@ export interface TargetAdapter {
   /**
    * Prepare a synthetic record and real grant for list and single-record sparse reads.
    * Seed values independently of read responses. For omission coverage retain a
-   * stored record version missing one frozen-required field and with the requested nullable field stored as null.
+   * stored record version missing one frozen-required field and with the requested nullable field stored as null;
+   * list, detail and `changes_since` reads must each keep the field absent and the null a null.
    */
   sparseProjectionFixture?: () => Promise<SparseProjectionFixture | null>;
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DeploymentObservation } from "../report/result.ts";
+import type { InstructionRecordProbe } from "./instruction-record.ts";
 
 export type UseMode = "new" | "queued" | "in-flight" | "legal";
 export type DisclosureReadState = "expired-keep" | "single-use-closed" | "active" | "fresh-assessment";
@@ -177,6 +178,8 @@ export interface HeldDataFixture {
   forceQuery: (grant: string) => Promise<void>;
   /** Exercise the target's grant replacement handling. Reacquisition is optional for the client. */
   installNarrowedGrant?: (oldGrant: string, newScopedInput: HeldDataInput) => Promise<void>;
+  /** Read the client's own durable record of each erasure instruction, independently of lifecycle reports. */
+  readonly instructionRecords?: InstructionRecordProbe;
   /** Fixture controls apply to the target client, not its policy decisions. */
   interrupt?: (
     kind: "power-off" | "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension"

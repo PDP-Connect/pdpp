@@ -57,6 +57,12 @@ function openReader(defect?: string): OpenRecordReader {
     let invalid = false;
     return {
       close: () => Promise.resolve(),
+      observedRequiredFields: (stream) => {
+        const entry = Array.isArray(grant?.streams)
+          ? grant.streams.find((candidate) => candidate.name === stream)
+          : undefined;
+        return Promise.resolve(defect === "field-floor-from-schema" ? fullSchema?.required : entry?.required_fields);
+      },
       evidenceExamples: (record) =>
         Promise.resolve({
           known: proofItem(record, TYPE, ROLE),

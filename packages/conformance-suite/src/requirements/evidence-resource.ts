@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EvidenceProcedure } from "./evidence-plans.ts";
+import type { EvidenceProcedure } from "./evidence-procedure.ts";
 
 export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {

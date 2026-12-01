@@ -109,6 +109,74 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   return pass(evidence);
 }
 
+/** The sparse record row that keeps each unavailable frozen-required field absent and the stored null a null. */
+function keepsStoredStateOnly(row: Record<string, unknown>, fixture: SparseProjectionFixture): boolean {
+  const data = object(row.data);
+  const absent = fixture.requiredFields.filter((field) => !Object.hasOwn(fixture.record.data, field));
+  return data?.[fixture.requestedField] === null && absent.every((field) => !Object.hasOwn(data, field));
+}
+
+async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProjectionFixture) {
+  const { adapter, path } = context;
+  const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
+  const unavailable = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
+  if (!unavailable.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
+    return skip(
+      "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+    );
+  }
+  const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
+  const read = (changesSince: string) =>
+    requestCore(adapter.baseUrl, endpoint, {
+      token: grant.accessToken,
+      query: { fields: requestedField, limit: "100", changes_since: changesSince },
+    });
+  const opening = await read("beginning");
+  const initial = terminal(opening);
+  const opened = initial?.data.find((row) => matches(row, record.id, record.instanceId));
+  const evidence = [opening.evidence];
+  if (!(initial && opened)) {
+    return fail("The opening sparse sync did not return the seeded record with a terminal checkpoint.", evidence);
+  }
+  if (!keepsStoredStateOnly(opened, fixture)) {
+    return fail(
+      "A sparse sync fabricated an unavailable frozen-required value or dropped the explicitly stored null.",
+      evidence
+    );
+  }
+  if (!sync) {
+    return pass(evidence);
+  }
+  const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
+  if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
+    return skip(
+      "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+    );
+  }
+  const change = await arrange("write the granted omitted field of the disposable fixture", () =>
+    sync.write(omittedField)
+  );
+  if (
+    !(change && isDeepStrictEqual(change.before, record.data[omittedField])) ||
+    isDeepStrictEqual(change.before, change.after)
+  ) {
+    return skip(`The adapter did not verify the requested stored-value change to ${omittedField}.`);
+  }
+  const delta = await read(initial.checkpoint);
+  evidence.push(delta.evidence);
+  const closed = terminal(delta);
+  const matching = closed?.data.filter((row) => matches(row, record.id, record.instanceId)) ?? [];
+  if (!closed || matching.length !== 1) {
+    return fail("The valid sparse checkpoint did not redeliver the changed record exactly once.", evidence);
+  }
+  return matching[0] && keepsStoredStateOnly(matching[0], fixture)
+    ? pass(evidence)
+    : fail(
+        "A redelivered sparse sync row fabricated an unavailable frozen-required value or dropped the stored null.",
+        evidence
+      );
+}
+
 async function checkReferenceChange(context: CaseContext, fixture: ResourceReferenceFixture, checkHistory = false) {
   const { adapter, path } = context;
   const { referring, target, allowed, sync } = fixture;
@@ -237,6 +305,16 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const fixture = await context.adapter.sparseProjectionFixture?.();
       return fixture ? await checkSparseChange(context, fixture) : skip("Requires sparseProjectionFixture.");
+    },
+  },
+  {
+    caseId: "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+    requirementId: "RS-30",
+    assertion:
+      "Opening and resumed sparse sync rows keep a required field with no stored value absent and a stored null as null.",
+    async run(context) {
+      const fixture = await context.adapter.sparseProjectionFixture?.();
+      return fixture ? await checkSparseSyncAbsence(context, fixture) : skip("Requires sparseProjectionFixture.");
     },
   },
   {

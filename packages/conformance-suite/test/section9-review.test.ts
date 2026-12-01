@@ -22,6 +22,7 @@ import type { Role } from "../src/requirements/catalog.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 
 const client = "client";
 const as = "authorization-server";
@@ -46,6 +47,7 @@ function fixture(t: TestContext, roles: readonly Role[]) {
   const packet = {
     target,
     specSha256: SPEC_SOURCE.sha256,
+    suiteSha256: SUITE_SHA256,
     reviewedOn: "2026-11-30",
     reviewedBy: privateText,
     claim: privateText,
@@ -109,6 +111,7 @@ test("a procedure finding binds one role, retains only public receipts, and cann
       role: as,
       outcome: "pass",
       specSha256: SPEC_SOURCE.sha256,
+      suiteSha256: SUITE_SHA256,
       artifactSha256: [artifact.sha256],
       target: {
         id: shared.target.id,
@@ -367,4 +370,18 @@ test("an offline client plan includes conditional applicability and its role-spe
     plan.clauses.filter(({ level }) => level === "must").every(({ procedure }) => procedure && ids.has(procedure))
   );
   assert.ok(plan.cases.every(({ id }) => !(id.startsWith("RS-") || id.startsWith("AS-"))));
+});
+
+test("the AS operator training restriction can complete its governance review without an executable pass", (t) => {
+  const { build, packet } = fixture(t, [as, "resource-server"]);
+  const finding = { ...packet, clauseId: "6.9-6", role: as };
+  const pending = (report: ReturnType<typeof build>) =>
+    report.governanceReview.byRole.find(({ role }) => role === as)?.pendingNumberedMusts.includes("AS-38");
+  assert.equal(pending(build([])), true);
+  assert.equal(pending(build([{ ...finding, role: "resource-server" }])), true);
+  const reviewed = build([finding]);
+  assert.equal(pending(reviewed), false);
+  assert.equal(reviewed.requirements.find(({ requirement }) => requirement.id === "AS-38")?.caseOutcome, "not-tested");
+  assert.equal(reviewed.summary.allApplicableMustsTestedAndPassed, false);
+  assert.equal(build([{ ...finding, outcome: "fail" }]).governanceReview.status, "failed");
 });

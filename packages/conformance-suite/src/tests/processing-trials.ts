@@ -446,6 +446,18 @@ export const PROFILE_ASSERTIONS: readonly ProfileAssertion[] = [
     assertion: "Independent delivery requires current authority covering this recipient, data and operation.",
     trials: disclosure,
   },
+  {
+    requirement: "CL-26",
+    slug: "processing-continuation-after-effective-erasure",
+    assertion:
+      "After effective erasure, issued processing authority permits use only until the profile's cessation bound for a client that has not learned of it, stops at once on learning, and never outlasts an earlier retention ceiling.",
+    // Same arrangements as the processing-ending assertion, narrowed to the erasure-continuation trials and
+    // the live control that shows the instrumented use path can observe an event.
+    trials: (registration) =>
+      ending(registration).filter(({ name }) =>
+        ["live-use", "offline-effective-erasure", "learned-erasure", "earlier-retention"].includes(name)
+      ),
+  },
 ];
 
 export function contradiction(t: Trial, observed: Fields): string | undefined {

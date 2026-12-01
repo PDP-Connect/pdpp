@@ -3,25 +3,12 @@
 
 import { AUTHORIZATION_PROCEDURES } from "./evidence-authorization.ts";
 import { LIFECYCLE_PROCEDURES } from "./evidence-lifecycle.ts";
+import type { EvidenceProcedure } from "./evidence-procedure.ts";
 import { RESOURCE_PROCEDURES } from "./evidence-resource.ts";
 import { SOURCE_PROCEDURES } from "./evidence-source.ts";
 import type { ClauseEntry } from "./matrix.ts";
 
-export interface EvidenceProcedure {
-  readonly applicabilityEvidence: string;
-  readonly clauseIds: readonly string[];
-  readonly controls: string;
-  readonly id: string;
-  /** A repeatable assertion is eligible for executable coverage, even when it needs an adapter. */
-  readonly method: "executable-coverage" | "deployment-review" | "specification-review" | "mixed-evidence";
-  readonly observe: string;
-  /** Companion contracts required by this procedure. By default the scope is the locked Core contract. */
-  readonly profileScope?: string;
-  /** A finding for the part of the clause the executable observations cannot establish. */
-  readonly review?: string;
-  readonly setup: string;
-}
-
+export type { EvidenceProcedure } from "./evidence-procedure.ts";
 export const EVIDENCE_DECISIONS = {
   pass: "The controls reach their intended outcomes and all parts of the cited clause match the captured observations.",
   fail: "With working controls, the captured observation contradicts a requirement in the cited clause.",
@@ -59,6 +46,9 @@ export function evidenceGapNote(clause: ClauseEntry): string | undefined {
 }
 
 function validateEvidenceSurface(clause: ClauseEntry, procedure: EvidenceProcedure): void {
+  if (procedure.method === "deployment-review" && clause.caseIds.length) {
+    throw new Error(`Deployment review cannot replace the executable cases for MUST clause ${clause.clauseId}.`);
+  }
   if (procedure.method === "executable-coverage" && clause.observable === "review-only") {
     throw new Error(
       `MUST clause ${clause.clauseId} is review-only but procedure ${procedure.id} requires only executable evidence.`

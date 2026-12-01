@@ -129,6 +129,12 @@ export type Defect =
    */
   | "serve-client-token-view"
   /**
+   * Resolves an owner-token `view` that names no published view by finding a published
+   * view's id inside it (clause 5.8-4). A view URI is an opaque identifier, so the
+   * only match is exact equality.
+   */
+  | "resolve-owner-view-by-substring"
+  /**
    * Accepts a page cursor replayed under the opposite `order` value instead of
    * rejecting it as `invalid_cursor` (RS-6, clause 8.9-11).
    *
@@ -360,6 +366,12 @@ export type Defect =
   /** Answers GET /records/{id} for an id that does not exist with 200 (RS-1). */
   | "serve-unknown-record-id"
   | "allow-fan-in-detail-without-instance"
+  /** Reads a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
+  | "allow-owner-fan-in-detail-without-instance"
+  /** Deletes a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
+  | "allow-owner-fan-in-delete-without-instance"
+  /** Deletes the keyed record from whichever instance holds it, ignoring the selected instance_id (RS-23, 8.13-2). */
+  | "owner-delete-ignores-selected-instance"
   | "emit-outside-window-tombstone"
   | "accept-sync-checkpoint-under-another-grant"
   | "accept-sync-checkpoint-under-another-query"
@@ -889,12 +901,16 @@ export class ReferenceServer {
   }
 
   /** Delete a record of either stream semantic and retain its tombstone. */
-  deleteRecord(stream: string, recordId: string): boolean {
+  deleteRecord(stream: string, recordId: string, instanceId?: string): boolean {
     const fixture = this.findStream(stream);
     if (!fixture) {
       return false;
     }
-    const index = fixture.records.findIndex((record) => this.canonicalKey(fixture, record) === recordId);
+    const index = fixture.records.findIndex(
+      (record) =>
+        this.canonicalKey(fixture, record) === recordId &&
+        (instanceId === undefined || String(record._instance ?? SEEDED_INSTANCE) === instanceId)
+    );
     const previous = fixture.records[index];
     if (!previous) {
       return false;
@@ -1648,7 +1664,24 @@ export class ReferenceServer {
         return;
       }
       const recordId = decodeURIComponent(singleMatch.groups?.record ?? "");
-      if (this.deleteRecord(fixture.name, recordId)) {
+      const selected = parsed.searchParams.get("instance_id");
+      const ownerInstances = new Set(fixture.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
+      if (ownerInstances.size > 1 && selected === null && !this.has("allow-owner-fan-in-delete-without-instance")) {
+        error(
+          400,
+          "invalid_request",
+          "invalid_request_error",
+          "instance_id is required when the owner scope covers multiple instances."
+        );
+        return;
+      }
+      if (
+        this.deleteRecord(
+          fixture.name,
+          recordId,
+          this.has("owner-delete-ignores-selected-instance") ? undefined : (selected ?? undefined)
+        )
+      ) {
         send(204, undefined);
         return;
       }
@@ -1671,6 +1704,20 @@ export class ReferenceServer {
           "invalid_request",
           "invalid_request_error",
           "instance_id is required when the grant covers multiple instances."
+        );
+        return;
+      }
+      if (
+        principal.kind === "owner" &&
+        selectedInstance === null &&
+        new Set(fixture.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE))).size > 1 &&
+        !this.has("allow-owner-fan-in-detail-without-instance")
+      ) {
+        error(
+          400,
+          "invalid_request",
+          "invalid_request_error",
+          "instance_id is required when the owner scope covers multiple instances."
         );
         return;
       }
@@ -1919,6 +1966,12 @@ export class ReferenceServer {
       // grant's own projection. Eligibility above keeps using `projection`.
       const requestedFields = parseFieldsParam(parsed.searchParams.get("fields"));
       const required = fixture.requiredFields ?? [];
+      const rawView = principal.kind === "owner" ? parsed.searchParams.get("view") : null;
+      const viewFields = rawView === null ? undefined : this.ownerViewFields(fixture, rawView);
+      if (rawView !== null && viewFields === undefined) {
+        error(400, "invalid_request", "invalid_request_error", `View '${rawView}' is not defined.`);
+        return;
+      }
       const dataFields =
         requestedFields === undefined
           ? projection
@@ -1968,7 +2021,11 @@ export class ReferenceServer {
         ...(principal.kind === "owner" || this.has("publish-emission-time-to-client")
           ? { emitted_at: SEEDED_EMITTED_AT }
           : {}),
-        data: Object.fromEntries(Object.entries(record).filter(([key]) => dataFields.includes(key))),
+        data: Object.fromEntries(
+          Object.entries(record).filter(
+            ([key]) => dataFields.includes(key) && (viewFields === undefined || viewFields.includes(key))
+          )
+        ),
       });
 
       const eligible = fixture.records.filter(inGrantInstances).filter(withinWindow).filter(eligibleForSync);
@@ -2192,6 +2249,15 @@ export class ReferenceServer {
     return [{ id: "basic", label: "Basic", fields: corrupt ? [fixture.fields[0]] : [...fixture.fields] }];
   }
 
+  /** The fields of the published view an owner `view` names. Identifiers match exactly, as opaque strings. */
+  private ownerViewFields(fixture: StreamFixture, requested: string): readonly string[] | undefined {
+    const views = this.viewsCapability(fixture, true) as readonly { id: string; fields: readonly string[] }[];
+    const named =
+      views.find(({ id }) => id === requested) ??
+      (this.has("resolve-owner-view-by-substring") ? views.find(({ id }) => requested.includes(id)) : undefined);
+    return named?.fields;
+  }
+
   private relationshipsCapability(fixture: StreamFixture, isOwner: boolean): readonly Record<string, unknown>[] {
     if (isOwner && this.has("omit-owner-relationships")) {
       return [];
@@ -2273,7 +2339,7 @@ export class ReferenceServer {
             KNOWN_PARAMS.has(p) ||
             p.startsWith("filter[") ||
             p.startsWith("expand") ||
-            (p === "view" && servesClientView)
+            (p === "view" && (servesClientView || kind === "owner"))
           )
       );
       if (unknown) {

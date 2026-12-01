@@ -39,12 +39,13 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { profileClaimReceipt } from "../src/report/profile-scope.ts";
 import type { RequirementsReport } from "../src/report/requirements.ts";
-import type { ConformanceReport } from "../src/report/result.ts";
+import type { CaseResult, ConformanceReport } from "../src/report/result.ts";
 import { assertCaseScope, buildReport, exitCodeFor } from "../src/report/result.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { evidenceGapNote } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, coveredRequirementIds, runSuite } from "../src/suite.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
 import { SENTINELS } from "./fixtures/report-publication-target.ts";
@@ -134,18 +135,19 @@ describe("the report cannot present a partial run as complete", () => {
       role: "authorization-server",
       target,
       specSha256: SPEC_SOURCE.sha256,
+      suiteSha256: SUITE_SHA256,
       claim: "The review describes client duties without asserting remote deletion. <img src=hidden> |",
       evidenceFiles: [artifact],
       reviewedBy: "reviewer",
       reviewedOn: "2026-09-18",
       outcome: "pass",
     };
-    const build = (candidate: unknown) =>
+    const build = (candidate: unknown, cases: readonly CaseResult[] = []) =>
       buildReport({
         suite: { name: "t", version: "0" },
         target,
         run: { startedAt: "", finishedAt: "", timestampsFixed: true },
-        cases: [],
+        cases,
         reviewEvidence: { directory, packets: [candidate] },
       });
 
@@ -170,12 +172,30 @@ describe("the report cannot present a partial run as complete", () => {
     assert.equal(mixedGap.evidenceReadiness[0]?.reviewed, 0);
     assert.ok(mixedGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
     assert.equal(exitCodeFor(mixedGap), 2);
+    const observation = {
+      requirementId: "AS-7",
+      caseId: "AS-7/custom-purpose-description-on-owner-review",
+      assertion: "Observed the displayed description.",
+      outcome: "pass",
+    } as const;
+    const finding = { ...packet, clauseId: "6.6-3", claim: "Reviewed the meaning of the displayed purpose." };
+    const combined = build(finding, [observation]);
+    assert.equal(combined.evidenceReadiness[0]?.reviewed, 1);
+    assert.ok(
+      combined.summary.incompleteMustClauses.some(
+        ({ clauseId, result }) => clauseId === "6.6-3" && result === "partial"
+      )
+    );
+    assert.equal(exitCodeFor(combined), 2);
+    assert.equal(build(finding, [{ ...observation, outcome: "skip" }]).evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(exitCodeFor(build(finding, [{ ...observation, outcome: "fail" }])), 1);
     const markdown = renderMarkdown(report);
     assert.ok(markdown.includes("The governance review uses these findings."));
     assert.ok(markdown.includes("&lt;img src=hidden&gt;"));
     assert.ok(!(markdown.includes(contents) || JSON.stringify(report).includes(contents)));
     assert.throws(() => build({ ...packet, target: { ...target, version: "later" } }), REVIEW_SCOPE_MISMATCH);
     assert.throws(() => build({ ...packet, specSha256: "changed" }), REVIEW_SCOPE_MISMATCH);
+    assert.throws(() => build({ ...packet, suiteSha256: "0".repeat(64) }), REVIEW_SCOPE_MISMATCH);
     assert.throws(() => build({ ...packet, clauseId: "6.7-5" }), REVIEW_SCOPE_ROLE);
     assert.throws(() => build({ ...packet, clauseId: "6.8-5" }), REVIEW_SCOPE_ROLE);
     assert.throws(() => build({ ...packet, role: "client" }), REVIEW_SCOPE_ROLE);
@@ -194,7 +214,7 @@ describe("the report cannot present a partial run as complete", () => {
       (clause) => clause.level === "must" && clause.observable === "client-capture"
     );
     const uncovered = clientCaptureMusts.filter((clause) => clause.caseIds.length === 0);
-    assert.ok(uncovered.length > 0);
+    assert.ok(clientCaptureMusts.length > 0);
     for (const clause of uncovered) {
       assert.ok(evidenceGapNote(clause)?.trim(), `Uncovered client-capture MUST ${clause.clauseId} has no gap note.`);
     }
@@ -217,7 +237,8 @@ describe("the report cannot present a partial run as complete", () => {
     // The suite does not cover everything, and the report must say so.
     const covered = new Set(coveredRequirementIds());
     const uncovered = expected.filter((id) => !(covered.has(id) || REQUIREMENTS.find((r) => r.id === id)?.retired));
-    assert.ok(uncovered.length > 0, "Fixture expectation: this suite version does not yet cover every requirement.");
+    const unexecuted = await runSuite(new ReferenceTargetAdapter(), []);
+    assert.ok(unexecuted.summary.notTestedRequirements.includes("AS-1"));
     for (const id of uncovered) {
       assert.ok(
         report.summary.notTestedRequirements.includes(id),

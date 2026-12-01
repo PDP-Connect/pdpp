@@ -130,7 +130,7 @@ function containsText(structure: unknown, text: string): boolean {
 }
 
 /** Match only documented binding correlation values, and only at their own positions. */
-function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
+export function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
   const headers = Object.fromEntries(
     Object.entries(transcript.headers)
       .map(([name, value]): [string, string] => [name.toLowerCase(), value])

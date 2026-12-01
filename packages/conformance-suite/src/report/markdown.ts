@@ -375,12 +375,12 @@ function renderReviewEvidence(report: ReportView): string {
     "",
     `Overall: **${report.governanceReview.status}**. Status decisions follow GOVERNANCE.md Section 5.`,
     "",
-    "| Role | Readiness | Missing registered cases | Pending numbered MUSTs | Pending scenario assertions | Failed scenario assertions |",
-    "| --- | --- | --- | --- | --- | --- |"
+    "| Role | Readiness | Missing registered cases | Reviewed numbered MUSTs | Pending numbered MUSTs | Pending scenario assertions | Failed scenario assertions |",
+    "| --- | --- | --- | --- | --- | --- | --- |"
   );
   for (const row of report.governanceReview.byRole) {
     lines.push(
-      `| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`
+      `| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.reviewedNumberedMusts.join(", ") || "—"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`
     );
   }
   return lines.join("\n");

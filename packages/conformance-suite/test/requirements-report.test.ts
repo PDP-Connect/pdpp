@@ -444,6 +444,9 @@ test("the procedure audit rejects mismatched observability and eligible mixed-ev
   assert.throws(() => validateEvidenceProcedures([mixed], [{ ...mixedPlan, review: "" }]), {
     message: "Mixed evidence procedure training-description-meaning must describe the review.",
   });
+  assert.throws(() => validateEvidenceProcedures([mixed], [{ ...mixedPlan, method: "deployment-review" }]), {
+    message: "Deployment review cannot replace the executable cases for MUST clause 6.10-1.",
+  });
   assert.equal(roll(["pass"], "client-capture", undefined, true).result, "partial");
 });
 

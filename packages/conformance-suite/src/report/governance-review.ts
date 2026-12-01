@@ -21,6 +21,7 @@ export interface GovernanceReview {
     readonly status: ReviewReadiness;
     /** null when the caller did not supply the suite inventory. */
     readonly missingRegisteredCases: number | null;
+    readonly reviewedNumberedMusts: readonly string[];
     readonly pendingNumberedMusts: readonly string[];
     readonly pendingAssertions: number;
     readonly failedAssertions: number;
@@ -36,7 +37,8 @@ export function assessGovernanceReview(
   section9Scenarios: readonly Section9ScenarioEvidence[],
   registeredCases: readonly { readonly caseId: string }[] | undefined,
   casesById: ReadonlyMap<string, CaseResult>,
-  targetPinned: boolean
+  targetPinned: boolean,
+  reviewedClauses: ReadonlySet<string> = new Set()
 ): GovernanceReview {
   const governanceByRole = evidenceReadiness.map(({ role, failed: failedClauses, pending: pendingClauses }) => {
     const assertions = section9Scenarios.flatMap((scenario) =>
@@ -47,9 +49,19 @@ export function assessGovernanceReview(
     const numberedMusts = requirements.filter(
       ({ requirement }) => requirement.role === role && requirement.level === "must" && !requirement.retired
     );
+    const reviewedNumberedMusts = numberedMusts
+      .filter(
+        ({ requirement, clauseIds, caseOutcome }) =>
+          requirement.reviewClauseId !== undefined &&
+          clauseIds.includes(requirement.reviewClauseId) &&
+          caseOutcome === "not-tested" &&
+          reviewedClauses.has(`${requirement.reviewClauseId}/${role}`)
+      )
+      .map(({ requirement }) => requirement.id);
     const pendingNumberedMusts = numberedMusts
       .filter(({ outcome, caseOutcome }) => outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "advisory")
-      .map(({ requirement }) => requirement.id);
+      .map(({ requirement }) => requirement.id)
+      .filter((id) => !reviewedNumberedMusts.includes(id));
     const missingRegisteredCases =
       registeredCases?.filter(({ caseId }) => caseRole(caseId) === role && !casesById.has(caseId)).length ?? null;
     const status = reviewReadiness(
@@ -60,7 +72,15 @@ export function assessGovernanceReview(
         pendingAssertions > 0 ||
         pendingNumberedMusts.length > 0
     );
-    return { role, status, missingRegisteredCases, pendingNumberedMusts, pendingAssertions, failedAssertions };
+    return {
+      role,
+      status,
+      missingRegisteredCases,
+      reviewedNumberedMusts,
+      pendingNumberedMusts,
+      pendingAssertions,
+      failedAssertions,
+    };
   });
   return {
     byRole: governanceByRole,

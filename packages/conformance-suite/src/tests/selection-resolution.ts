@@ -256,6 +256,12 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
   return { text: result.review.shown.timeExplanation } as const;
 }
 
+/**
+ * A canonical resource entry whose first component holds a literal percent escape. A server that
+ * percent-decodes it reads `Catalogue A`, the seeded record's own key.
+ */
+export const PERCENT_LITERAL_RESOURCE = JSON.stringify(["Catalogue %41", "Second"]);
+
 export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-13",
@@ -340,6 +346,70 @@ export const SELECTION_RESOLUTION_CASES = [
         }
       }
       return pass();
+    }
+  ),
+  selectionCase(
+    "AS-11",
+    "resource-percent-escape-stays-literal",
+    "A canonical resource entry that holds a literal percent escape is issued unchanged, never as its percent-decoded spelling.",
+    async (fixture) => {
+      if (!isDeepStrictEqual(fixture.compoundResource, DECLARATION.compound)) {
+        return skip(
+          "Requires the public compound-key declaration and its independently seeded record in one instance."
+        );
+      }
+      const { stream: name, key: fields } = DECLARATION.compound;
+      const stream = { name, fields, instance_ids: [fixture.instanceId] };
+      const canonical = JSON.stringify(DECLARATION.compound.components);
+      const control = await finish(
+        await select(fixture, detail([{ ...stream, resources: [canonical] }]), { streams: [stream] })
+      );
+      if ("verdict" in control) {
+        return control.verdict;
+      }
+      if (!exactStrings(singleStream(grantFrom(control.decision)?.streams)?.resources, [canonical])) {
+        return fail("The canonical compound resource control did not issue the exact resource grant.");
+      }
+      const tested = await finish(
+        await select(fixture, detail([{ ...stream, resources: [PERCENT_LITERAL_RESOURCE] }]), { streams: [stream] })
+      );
+      if ("verdict" in tested) {
+        return tested.verdict;
+      }
+      const grant = grantFrom(tested.decision);
+      const row = singleStream(grant?.streams);
+      if (!(row && issuedFromFixtureDeclaration(grant))) {
+        return skip("The captured authorization issued no grant for the literal-percent resource selection.");
+      }
+      return exactStrings(row.resources, [PERCENT_LITERAL_RESOURCE])
+        ? pass()
+        : fail("The AS issued a resource other than the literal canonical entry it was given.");
+    }
+  ),
+  selectionCase(
+    "AS-22",
+    "issued-grant-records-the-declared-source-kind",
+    "A selection that carries no source.kind is issued a grant whose source.kind is the class read back from the retained declaration.",
+    async (fixture) => {
+      const declared = fixture.declaredSourceKind && (await arrange("declaredSourceKind", fixture.declaredSourceKind));
+      if (!declared) {
+        return skip("Requires the retained declaration's source.kind, read independently of any grant.");
+      }
+      const request = detail([{ ...mainStream }]);
+      if ("kind" in (object(object(request)?.source) ?? { kind: true })) {
+        return skip("The selection request itself must carry no source.kind.");
+      }
+      const result = await finish(await select(fixture, request, { streams: [exactMinimum] }));
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      const grant = grantFrom(result.decision);
+      if (!issuedFromFixtureDeclaration(grant)) {
+        return skip("The captured authorization did not issue a grant from the fixture declaration.");
+      }
+      return object(grant?.source)?.kind === declared
+        ? pass()
+        : fail("The issued grant did not record the source.kind of the declaration the AS accepted.");
     }
   ),
   selectionCase(

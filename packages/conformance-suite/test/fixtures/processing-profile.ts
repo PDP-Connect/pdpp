@@ -145,6 +145,7 @@ function simulatedSurface({ caseId, input }: ProcessingTrial): Fields {
     }
     case "processing-credential-read":
       return input.credential === "read" ? { records: ["acquisition-a"] } : { records: [], authorized: false };
+    case "processing-continuation-after-effective-erasure":
     case "processing-ending":
       return heldUse(input);
     case "processing-owner-stop-time":

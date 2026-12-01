@@ -26,7 +26,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import type {
   BlobFixture,
   FieldReadEvent,
@@ -70,6 +70,7 @@ import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
+import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
 import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
@@ -77,6 +78,7 @@ import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
+const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
 
 class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
   override issueMultiInstanceGrant() {
@@ -101,6 +103,7 @@ const CASES: readonly ConformanceCase[] = [
   ...MULTI_INSTANCE_CASES,
   ...SELECTION_VALIDATION_CASES,
   ...VIEW_CASES,
+  ...VIEW_URI_RESOURCE_SERVER_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
   ...DECLARATION_TRUST_CASES,
@@ -122,7 +125,7 @@ it("RS-1 fan-in uses default descending key order when the temporal sort field i
     // biome-ignore lint/performance/noAwaitInLoops: fixtures start and close independently in both legs.
     const { streams } = await adapter.setup();
     try {
-      const result = await runCase(caseById("RS-1/list-sort-order-across-instances"), makeContext(adapter, streams));
+      const result = await runCase(caseById("RS-33/list-sort-order-across-instances"), makeContext(adapter, streams));
       assert.equal(result.outcome, expected, result.detail ?? "");
     } finally {
       await adapter.teardown();
@@ -1007,7 +1010,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 describe("multi-instance list-records cases skip, naming the hook, on a target without it", () => {
   for (const caseId of [
     "RS-1/list-page-size-bounded-by-limit-across-instances",
-    "RS-1/list-sort-order-across-instances",
+    "RS-33/list-sort-order-across-instances",
     "RS-1/list-has-more-carries-next-cursor-across-instances",
     "RS-7/changes-since-accepted-on-multi-instance-grant",
   ]) {
@@ -1026,6 +1029,67 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
       }
     });
   }
+});
+
+describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
+  const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
+
+  /** The synthetic target with its disposable-namespace declaration withheld. */
+  function undeclared(defects: readonly Defect[] = []): ReferenceTargetAdapter {
+    const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+    Object.defineProperty(adapter, "multiInstanceOwnerNamespaceDisposable", { value: false });
+    return adapter;
+  }
+
+  /** Run the case on a fresh adapter; return its verdict and every DELETE the harness sent. */
+  async function runCountingDeletes(adapter: ReferenceTargetAdapter) {
+    const { streams } = await adapter.setup();
+    const realFetch = globalThis.fetch;
+    const deletes: string[] = [];
+    const spy = mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        deletes.push(String(input));
+      }
+      return realFetch(input, init);
+    });
+    try {
+      const result = await runCase(caseById(OWNER_CASE), makeContext(adapter, streams));
+      return { result, deletes };
+    } finally {
+      spy.mock.restore();
+      await adapter.teardown();
+    }
+  }
+
+  it("skips with zero DELETE calls when the adapter does not declare the namespace disposable", async () => {
+    const { result, deletes } = await runCountingDeletes(undeclared());
+    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.match(result.detail ?? "", OWNER_NAMESPACE_DISPOSITION);
+    assert.deepEqual(deletes, []);
+  });
+
+  for (const defect of [
+    "allow-owner-fan-in-delete-without-instance",
+    "owner-delete-ignores-selected-instance",
+  ] as const) {
+    it(`still sends zero DELETE calls to a target with defect "${defect}" when undeclared`, async () => {
+      const { result, deletes } = await runCountingDeletes(undeclared([defect]));
+      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+  }
+
+  it("still fails an undeclared target whose owner read ignores the missing selector, without any DELETE", async () => {
+    const { result, deletes } = await runCountingDeletes(undeclared(["allow-owner-fan-in-detail-without-instance"]));
+    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.deepEqual(deletes, []);
+  });
+
+  it("passes a clean declared target and sends DELETE only after the declaration", async () => {
+    const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter());
+    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(deletes.length, 3);
+  });
 });
 
 it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact with its own staged authorization, not a separate grant", async () => {
@@ -1441,6 +1505,62 @@ describe("staged field refusal and sync visibility", () => {
         { sparseProjectionFixture: () => Promise.resolve(fixture) }
       );
       assert.equal(result.outcome, mode === "clean" ? "pass" : "fail", `${mode}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("keeps an unavailable frozen-required value absent and a stored null null in opening and resumed sparse sync", async () => {
+    type SyncFault = "clean" | "fabricated-open" | "dropped-null-open" | "fabricated-resume" | "dropped-null-resume";
+    for (const withWrite of [false, true]) {
+      for (const mode of [
+        "clean",
+        "fabricated-open",
+        "dropped-null-open",
+        ...(withWrite ? (["fabricated-resume", "dropped-null-resume"] as const) : []),
+      ] as readonly SyncFault[]) {
+        const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
+        const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const fixture: SparseProjectionFixture = {
+          stream,
+          grant: scopedGrant,
+          record: { id: recordId, instanceId: instance, data: { ...stored } },
+          requestedField: "title",
+          requiredFields: ["id", "new_label"],
+          omittedField: "note",
+          ...(withWrite && {
+            sync: {
+              hiddenField: "secret",
+              write: (field: string) => {
+                const name = field === "secret" ? field : "note";
+                const before = stored[name];
+                stored[name] = `${before} updated`;
+                return Promise.resolve({ before, after: stored[name] });
+              },
+            },
+          }),
+        };
+        const served = (fault: SyncFault) => {
+          if (fault === "fabricated-open" || fault === "fabricated-resume") {
+            return { id: recordId, title: null, new_label: null };
+          }
+          return fault === "dropped-null-open" || fault === "dropped-null-resume"
+            ? { id: recordId }
+            : { id: recordId, title: null };
+        };
+        // biome-ignore lint/performance/noAwaitInLoops: each defect operates on its own seeded record.
+        const result = await runWireFixture(
+          "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+          (url) => {
+            assert.equal(url.searchParams.get("fields"), "title");
+            const cursor = url.searchParams.get("changes_since");
+            return cursor === "beginning"
+              ? terminalPage("baseline", [fixtureRow(served(mode.endsWith("-open") ? mode : "clean"))])
+              : terminalPage("resumed", [fixtureRow(served(mode.endsWith("-resume") ? mode : "clean"))]);
+          },
+          { sparseProjectionFixture: () => Promise.resolve(fixture) }
+        );
+        const expected = mode === "clean" ? "pass" : "fail";
+        assert.equal(result.outcome, expected, `${withWrite ? "resumed" : "opening"} ${mode}: ${result.detail ?? ""}`);
+      }
     }
   });
 

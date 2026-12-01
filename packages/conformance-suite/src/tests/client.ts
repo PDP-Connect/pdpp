@@ -15,6 +15,7 @@ import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "./client-records.ts";
+import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
 const PARAMETER_OFFENCE = /declaration|authority|source/iu;
@@ -362,6 +363,33 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     },
   },
   {
+    caseId: "CL-32/confirms-only-the-exact-http-version-identifier",
+    requirementId: "CL-32",
+    assertion:
+      "A client accepts a list response only when its PDPP-Version value is exactly the requested identifier, not a number, semantic-version range or date that parses to it.",
+    async run({ client }) {
+      if (!client) {
+        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const before = client.fixture.requestLog().length;
+      const control = await client.readPage(STREAM);
+      if (!control.ok || recordReadsAfter(client, before).length !== 1) {
+        return fail("The ordinary read with the exact identifier did not report success.");
+      }
+      for (const version of ["0.10", "00.1", "0.1 beta", "^0.1", ">=0.1", "0.x", "2026-01-01"]) {
+        client.fixture.configure({ kind: "page", version, records: [INITIAL_RECORD] });
+        const offset = client.fixture.requestLog().length;
+        // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
+        const result = await client.readPage(STREAM).catch(() => null);
+        if (recordReadsAfter(client, offset).length !== 1 || result?.ok) {
+          return fail(`The client accepted a list response whose PDPP-Version was ${JSON.stringify(version)}.`);
+        }
+      }
+      return pass();
+    },
+  },
+  {
     caseId: "CL-32/pins-http-version-through-sync-pagination",
     requirementId: "CL-32",
     assertion:
@@ -419,8 +447,8 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
 
   // --------------------------------------------------------------- 5.10-1
   {
-    caseId: "5.10-1/authorization-request-names-only-the-accepted-source",
-    clauseId: "5.10-1",
+    caseId: "CL-1/authorization-request-names-only-the-accepted-source",
+    requirementId: "CL-1",
     assertion:
       "Every authorization request the client sends names exactly the source it was given and adds no declaration URI, authority or other source member.",
     async run(context) {
@@ -660,4 +688,5 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
   ...CLIENT_RECORD_CASES,
   ...CLIENT_DISCOVERY_CASES,
   ...CLIENT_READ_DECISION_CASES,
+  ...CLIENT_VIEW_CASES,
 ];

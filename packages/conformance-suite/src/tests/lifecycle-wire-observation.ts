@@ -146,8 +146,13 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
   ),
   clientWireCase(
     "observed-client-dpop-proof-claims",
-    "The client's DPoP proofs for the lifecycle endpoint carry htm POST, the endpoint URL and, for an access token, its digest.",
+    "The client's DPoP proofs for the lifecycle endpoint carry htm POST, the endpoint URL and, for an access token, its digest, and are made for the key the token is bound to with a jti, an asymmetric algorithm and a current time.",
     "client-dpop-claims"
+  ),
+  clientWireCase(
+    "observed-client-recovery-request-carries-only-the-recovery-detail",
+    "A client's recovery authorization request carries one lifecycle recovery detail and no other detail or read or processing authority.",
+    "client-recovery-request"
   ),
   clientWireCase(
     "observed-client-recovers-lifecycle-access",

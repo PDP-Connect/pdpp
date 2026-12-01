@@ -125,6 +125,17 @@ export interface RetainedRevocation {
   readonly scopeGrantIds: readonly string[];
 }
 
+/** Captured at the client's egress: an authorization request the client sent to recover lifecycle access. */
+export interface ClientRecoveryRequest {
+  readonly clientId: string;
+  /** The `type` of every authorization detail in the request, in order. */
+  readonly detailTypes: readonly string[];
+  readonly requestId: string;
+  /** True when any detail asks for read or processing authority, whatever its type. */
+  readonly requestsReadOrProcessing: boolean;
+  readonly sentAt: EpochMs;
+}
+
 /** A request made with a credential after its revocation took effect. */
 export interface RevocationRetry {
   readonly credentialId: string;
@@ -163,6 +174,8 @@ export interface LifecycleWireTrace {
     readonly captureId: string;
     readonly origin: "operator-ordinary-traffic" | "synthetic-fixture";
   };
+  /** Recovery authorization requests as the client sent them. Absent when the client captured none. */
+  readonly recoveryRequests?: readonly ClientRecoveryRequest[];
   readonly retries: readonly RevocationRetry[];
   readonly revocations: readonly RetainedRevocation[];
 }
@@ -197,7 +210,8 @@ export type WireGroup =
   | "client-request-shape"
   | "client-authentication"
   | "client-dpop-claims"
-  | "client-recovery";
+  | "client-recovery"
+  | "client-recovery-request";
 
 type ProofDefect =
   | "dpop-missing"
@@ -710,6 +724,26 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
   );
 }
 
+const RECOVERY_DETAIL_TYPE = "https://pdpp.dev/grant-lifecycle";
+
+/** Core 7.22: a recovery request carries one recovery detail and no read or processing authority. */
+function recoveryRequestFacet(trace: LifecycleWireTrace): WireFinding {
+  const facet = "client-recovery-request-carries-only-the-recovery-detail";
+  const sent = trace.recoveryRequests ?? [];
+  const bad = sent.filter(
+    (row) => row.detailTypes.length !== 1 || row.detailTypes[0] !== RECOVERY_DETAIL_TYPE || row.requestsReadOrProcessing
+  );
+  if (bad.length) {
+    return violated(
+      facet,
+      `The client's recovery request ${bad.map((row) => row.requestId).join(", ")} carried another detail or asked for read or processing authority.`
+    );
+  }
+  return sent.length
+    ? verified(facet, `${sent.length} captured client recovery request(s) carry only the recovery detail.`)
+    : unobserved(facet, "No captured client recovery request.");
+}
+
 const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item) => b.includes(item));
 
 function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
@@ -878,6 +912,13 @@ function clientFindings(
       proofDefected("dpop-missing", "dpop-ath"),
       "DPoP ath"
     ),
+    clientFacet(
+      "client-dpop-proof-is-valid-for-the-bound-key",
+      transactions,
+      bound,
+      proofDefected("dpop-missing", "dpop-key", "dpop-jti", "dpop-alg", "dpop-stale"),
+      "a DPoP proof for the key its token is bound to, with a jti, an asymmetric algorithm and a current time"
+    ),
   ];
 }
 
@@ -912,6 +953,8 @@ export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectatio
     case "client-recovery":
     case "recovery":
       return { problems, findings: [recoveredFacet(trace, transactions)] };
+    case "client-recovery-request":
+      return { problems, findings: [recoveryRequestFacet(trace)] };
     case "disabled-token":
       return { problems, findings: [disabledTokenFinding(trace, transactions)] };
     case "revocation-retry":

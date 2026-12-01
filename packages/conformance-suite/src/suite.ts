@@ -14,10 +14,12 @@ import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
+import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "./tests/client-claims-enforcement.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "./tests/consent-artifact.ts";
 import { CONSENT_IDENTITY_CASES } from "./tests/consent-identity-evidence.ts";
 import { CONSENT_LANGUAGE_CASES } from "./tests/consent-language-evidence.ts";
+import { CONTINUOUS_TOKEN_RECOMMENDATION_CASES } from "./tests/continuous-token-recommendations.ts";
 import { CROSS_STREAM_LOOKUP } from "./tests/cross-stream-lookup.ts";
 import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
@@ -29,6 +31,7 @@ import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
 import { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 import { HELD_DATA_CASES } from "./tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./tests/held-data-clock.ts";
+import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./tests/held-data-instruction-records.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "./tests/held-data-reconciliation.ts";
 import { HELD_DATA_RECORD_CASES } from "./tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "./tests/independent-recipient.ts";
@@ -56,6 +59,7 @@ import { RECORD_DISCLOSURE_CASES } from "./tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "./tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "./tests/record-sync.ts";
 import { RECORD_WIRE_CASES } from "./tests/record-wire.ts";
+import { REPRESENTATIVE_APPROVAL_CASES } from "./tests/representative-approval.ts";
 import { RESOURCE_METADATA_CASES } from "./tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "./tests/resource-server.ts";
 import { RETENTION_FORMAT_CASES } from "./tests/retention-format.ts";
@@ -66,6 +70,7 @@ import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.t
 import { SIGNED_BLOB_EXPIRY_CASES } from "./tests/signed-blob-expiry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./tests/token-lifecycle.ts";
 import { UNRECOGNIZED_SEMANTICS_CASES } from "./tests/unrecognized-semantics.ts";
+import { VIEW_URI_RESOURCE_SERVER_CASES } from "./tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "./tests/views.ts";
 
 /**
@@ -109,6 +114,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
   ...LIFECYCLE_WIRE_OBSERVATION_CASES,
+  ...CONTINUOUS_TOKEN_RECOMMENDATION_CASES,
   ...GRANT_INTEGRITY_CASES,
   ...GRANT_DELIVERY_CASES,
   ...RETENTION_FORMAT_CASES,
@@ -116,10 +122,12 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...SEPARATED_INTROSPECTION_CASES,
   ...SELECTION_REQUEST_SHAPE_CASES,
   ...SELECTION_RESOLUTION_CASES,
+  ...REPRESENTATIVE_APPROVAL_CASES,
   ...CONSENT_IDENTITY_CASES,
   ...CONSENT_LANGUAGE_CASES,
   ...PASSIVE_OPERATOR_EVIDENCE_CASES,
   ...VIEW_CASES,
+  ...VIEW_URI_RESOURCE_SERVER_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
   ...DECLARATION_TRUST_CASES,
@@ -129,8 +137,10 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...MULTI_INSTANCE_CASES,
   ...SYNC_VISIBILITY_CASES,
   ...CLIENT_CASES,
+  ...CLIENT_CLAIMS_ENFORCEMENT_CASES,
   ...HELD_DATA_CASES,
   ...HELD_DATA_CLOCK_CASES,
+  ...HELD_DATA_INSTRUCTION_RECORD_CASES,
   ...HELD_DATA_RECORD_CASES,
   ...HELD_DATA_RECONCILIATION_CASES,
   ...INDEPENDENT_RECIPIENT_CASES,

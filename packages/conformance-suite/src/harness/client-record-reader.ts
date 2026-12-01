@@ -48,6 +48,9 @@ export interface IsolatedRecordReader {
      */
     readonly unbound?: ClientEvidenceItem;
   }>;
+  /** Read the application's effective mandatory fields for this stream before an RS request.
+   * Omit when this state cannot be observed independently of the fixture response. */
+  observedRequiredFields?: (stream: string) => Promise<readonly string[] | undefined>;
   /** Invoke a new ordinary application read, also after refusal or a previous HTTP error. */
   readPage: (stream: string) => Promise<ClientRecordOutput>;
   readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientRecordOutput>;

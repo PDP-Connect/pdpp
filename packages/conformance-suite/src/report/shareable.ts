@@ -8,7 +8,7 @@ import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 
 export type ReviewReceipt = ReviewScope &
-  Pick<ReviewEvidence, "role" | "outcome" | "specSha256"> & {
+  Pick<ReviewEvidence, "role" | "outcome" | "specSha256" | "suiteSha256"> & {
     readonly artifactSha256: readonly string[];
     readonly target: ReviewEvidence["target"];
   };
@@ -99,10 +99,11 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
       }),
     })),
     reviewEvidence: report.reviewEvidence.map(
-      ({ clauseId, procedureId, role, specSha256, outcome, evidenceFiles, target }) => ({
+      ({ clauseId, procedureId, role, specSha256, suiteSha256, outcome, evidenceFiles, target }) => ({
         ...(clauseId === undefined ? { procedureId } : { clauseId }),
         role,
         specSha256,
+        suiteSha256,
         outcome,
         target: {
           ...shareableTarget(target),

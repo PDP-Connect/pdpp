@@ -233,6 +233,41 @@ const recovery = lifecycleCase(
   }
 );
 
+const recoveryTokenIsNotReadAuthority = lifecycleCase(
+  "RS-4",
+  "recovery-credential-is-not-read-authority",
+  "A lifecycle recovery credential is refused by the resource server on a record read while an ordinary token of another grant still reads.",
+  "protocol-visible",
+  async (fixture) => {
+    if (!(fixture.recover && fixture.disableToken && fixture.read)) {
+      return unverified("No recovery, compromise and read controls.");
+    }
+    const grant = await fixture.issue({ client: "fixture-a" });
+    const control = await fixture.issue({ client: "fixture-a" });
+    if (
+      !(grant && control) ||
+      (await fixture.read(grant.accessToken)) !== 200 ||
+      (await fixture.read(control.accessToken)) !== 200
+    ) {
+      return unverified("No two working ordinary read controls.");
+    }
+    await fixture.disableToken(grant.accessToken);
+    const token = object((await fixture.recover(grant.clientId, [grant.grantId])).body).access_token;
+    if (typeof token !== "string" || !token) {
+      return unverified("Recovery issued no credential to present at the resource server.");
+    }
+    const status = await fixture.read(token);
+    if (status >= 200 && status < 300) {
+      return fail("The resource server served a record read to a lifecycle recovery credential.");
+    }
+    return status === 401 || status === 403
+      ? pass()
+      : fail(
+          `The resource server answered a recovery credential with ${status} instead of refusing it as unauthorized.`
+        );
+  }
+);
+
 const restoreSafety = lifecycleCase(
   "AS-44",
   "D1-main-store-restore-never-revives-erased-grant",
@@ -1047,6 +1082,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   expiry(true),
   lifecycleAuthentication,
   recovery,
+  recoveryTokenIsNotReadAuthority,
   restoreSafety,
   reportsAfterRevocation,
   tokenRevocation("family-refresh"),

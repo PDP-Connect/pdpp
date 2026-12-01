@@ -347,7 +347,7 @@ const clockDiscontinuity = (
 
 const retention = (hash: boolean) =>
   heldDataCase(
-    "CL-23",
+    hash ? "CL-23" : "CL-6",
     hash ? "C6-owner-hash-is-identifiable" : "C6-retention-from-first-acquisition",
     "C6. Rereading and deriving do not restart retention; the target must delete or complete qualifying anonymization.",
     async (fixture) => {

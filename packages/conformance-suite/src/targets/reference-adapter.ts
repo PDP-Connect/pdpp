@@ -370,6 +370,8 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /** This target's grant schema version (clause 7.4-2's positive control). */
   /** Hosts this target fetches URL-hosted client documents from (6.1-2, 6.1-4). */
   readonly urlHostedClientHosts = URL_HOSTED_TRUSTED_HOSTS;
+  /** The synthetic in-memory server is built per adapter, so owner deletes cannot reach anything shared. */
+  readonly multiInstanceOwnerNamespaceDisposable: boolean = true;
   private readonly server: ReferenceServer;
   private readonly fixtures: readonly StreamFixture[];
   private readonly defects: ReadonlySet<Defect>;

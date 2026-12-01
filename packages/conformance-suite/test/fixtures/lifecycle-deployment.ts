@@ -28,6 +28,7 @@ export type LifecycleDefect =
   | "early-advance-election"
   | "distinguish-foreign-grant"
   | "recovery-refresh"
+  | "recovery-token-reads"
   | "restore-revives"
   | "date-before-receipt"
   | "token-revocation-erases"
@@ -917,6 +918,9 @@ export function createLifecycleDeployment(
             return 403;
           }
           if (defect === "single-use-readable-after-window" && grantWithToken(token)?.accessMode === "single_use") {
+            return 200;
+          }
+          if (defect === "recovery-token-reads" && recovered.has(token)) {
             return 200;
           }
           return active(token) ? 200 : 403;

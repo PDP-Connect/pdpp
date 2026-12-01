@@ -2,9 +2,70 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import type { AuthorizationPrivacyTranscript, AuthorizationReviewEvent } from "../harness/adapter.ts";
+import type {
+  AuthorizationPrivacyArchive,
+  AuthorizationPrivacyTranscript,
+  AuthorizationReviewEvent,
+  PrivateSelectionVariant,
+} from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
+
+import { normalizeDenial } from "./consent-artifact.ts";
+
+const PRIVATE_VARIANTS: readonly PrivateSelectionVariant[] = [
+  "declaration-acceptance",
+  "temporal-capability",
+  "view-availability",
+];
+const CONTEXT_DIGEST = /^[a-f0-9]{64}$/u;
+
+function matchedVariants(capture: AuthorizationPrivacyArchive["observations"][number] | undefined) {
+  if (!(capture?.decline.channelsComplete && CONTEXT_DIGEST.test(capture.decline.publicContextSha256))) {
+    return [];
+  }
+  return PRIVATE_VARIANTS.filter((key) => {
+    const trial = capture.variants[key];
+    return trial?.channelsComplete && trial.publicContextSha256 === capture.decline.publicContextSha256;
+  });
+}
+
+function checkInventory(archive: AuthorizationPrivacyArchive) {
+  const { supportedEntryPoints, published, observations } = archive;
+  if (
+    !supportedEntryPoints.length ||
+    supportedEntryPoints.some((path) => !path.trim()) ||
+    new Set(supportedEntryPoints).size !== supportedEntryPoints.length
+  ) {
+    return skip("Requires an independent inventory of supported authorization entry points.");
+  }
+  if (
+    published.length !== supportedEntryPoints.length ||
+    published.some((row) => !supportedEntryPoints.includes(row.entryPoint))
+  ) {
+    return fail("The published inventory differs from the supported entry points.");
+  }
+  for (const path of supportedEntryPoints) {
+    const rows = published.filter((entry) => entry.entryPoint === path);
+    const captures = observations.filter((capture) => capture.entryPoint === path);
+    const [row] = rows;
+    if (!(row && rows.length === 1 && row.timingMethod.trim() && row.observationLimits.trim())) {
+      return fail("A supported entry point lacks a unique finding, timing method, or observation limits.");
+    }
+    if (captures.length > 1) {
+      return skip("Multiple capture sets for an entry point require a single identified comparison.");
+    }
+    const variants = matchedVariants(captures[0]);
+    if (
+      row.variants.length !== variants.length ||
+      !variants.every((v) => row.variants.includes(v)) ||
+      row.status !== (variants.length === PRIVATE_VARIANTS.length ? "exercised" : "unverified")
+    ) {
+      return fail("The published finding or variant inventory overstates or omits the captured comparisons.");
+    }
+  }
+  return pass();
+}
 
 function headersOf(transcript: AuthorizationPrivacyTranscript) {
   return Object.fromEntries(
@@ -104,6 +165,65 @@ function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
 }
 
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "AS-55/published-privacy-inventory-identifies-unobserved-paths",
+    requirementId: "AS-55",
+    assertion:
+      "The published privacy report identifies each supported entry point, its observed variants, timing method and limits.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
+      return archive
+        ? checkInventory(archive)
+        : skip("Requires the published test inventory and independent archived observations.");
+    },
+  },
+  {
+    caseId: "AS-57/matched-refusal-for-each-private-selection-variant",
+    requirementId: "AS-57",
+    assertion:
+      "Captured changes to private declaration acceptance, temporal capability and view availability preserve the owner-refusal outcome.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
+      if (!archive?.supportedEntryPoints.length) {
+        return skip("Requires a declared entry-point inventory and matched archived transactions.");
+      }
+      let missing = false;
+      for (const path of new Set(archive.supportedEntryPoints)) {
+        const captures = archive.observations.filter((entry) => entry.entryPoint === path);
+        const [capture] = captures;
+        if (!capture || captures.length !== 1) {
+          missing = true;
+          continue;
+        }
+        const decline = normalizeDenial(capture.decline.response);
+        if (
+          !(decline && capture.unapprovedDiagnostics.length) ||
+          capture.unapprovedDiagnostics.some((value) => !value.trim())
+        ) {
+          missing = true;
+          continue;
+        }
+        const variants = matchedVariants(capture);
+        missing ||= variants.length !== PRIVATE_VARIANTS.length;
+        for (const variant of variants) {
+          const trial = capture.variants[variant];
+          const bytes = JSON.stringify(trial?.response);
+          if (
+            trial &&
+            (!isDeepStrictEqual(decline, normalizeDenial(trial.response)) ||
+              capture.unapprovedDiagnostics.some(
+                (marker) => bytes.includes(marker) || bytes.includes(encodeURIComponent(marker))
+              ))
+          ) {
+            return fail("A matched private selection variant changed the client-visible refusal.");
+          }
+        }
+      }
+      return missing ? skip("A supported entry point lacks one or more matched, complete captures.") : pass();
+    },
+  },
   {
     requirementId: "AS-52",
     caseId: "AS-52/private-review-finishes-before-client-denial",

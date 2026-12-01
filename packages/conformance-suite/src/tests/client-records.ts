@@ -199,7 +199,39 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[]): CaseVerdict {
     : skip("The application did not expose both source-level conclusions.");
 }
 
+async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFields: string[]) {
+  const issued = grant();
+  const streams = issued.streams.map((stream) => ({ ...stream, required_fields: requiredFields }));
+  return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
+    if (session.fixture.requestLog().some((request) => request.path === PATH)) {
+      return skip("The application already requested disclosure before its effective field set could be observed.");
+    }
+    const observed = await session.reader.observedRequiredFields?.(STREAM);
+    if (!observed) {
+      return skip("The application did not expose its own required-field decision before disclosure.");
+    }
+    const control = controlOutcome(await readRow(session, ROW), ROW);
+    if (control.outcome !== "pass") {
+      return control;
+    }
+    return observed.length === requiredFields.length && isDeepStrictEqual(new Set(observed), new Set(requiredFields))
+      ? pass()
+      : fail("The application's effective required fields differed from the grant it received.");
+  });
+}
+
 export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+    requirementId: "CL-33",
+    assertion:
+      "With a fixed source schema, the application uses the returned grant's required fields before requesting disclosure.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      const control = await observeFieldFloor(client, ["id"]);
+      return control.outcome === "pass" ? observeFieldFloor(client, ["id", "title"]) : control;
+    },
+  },
   {
     caseId: "6.15-15/job-sufficiency-depends-on-returned-records",
     clauseId: "6.15-15",

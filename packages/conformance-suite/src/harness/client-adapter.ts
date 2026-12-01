@@ -146,6 +146,9 @@ type ClientDefect =
   | "reject-unknown-authorization-metadata"
   | "construct-cursor"
   | "accept-unconfirmed-version"
+  | "parse-version-as-number"
+  | "normalize-view-uri"
+  | "resolve-view-identifier"
   | "merge-sync-records"
   | "omit-beginning-on-recovery"
   | "omit-http-version"
@@ -174,6 +177,17 @@ interface RsErrorResponse {
 }
 
 type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
+
+const VIEW_IDENTIFIER = /\/views\/(?<id>[^/?#]+)/u;
+
+/** What a client that parses a view URI instead of treating it as opaque would put on the wire. */
+function viewOnTheWire(view: string, defects: ReadonlySet<ClientDefect>): string {
+  const identifier = defects.has("resolve-view-identifier") ? VIEW_IDENTIFIER.exec(view)?.groups?.id : undefined;
+  if (identifier) {
+    return identifier;
+  }
+  return defects.has("normalize-view-uri") ? (URL.parse(view)?.href ?? view) : view;
+}
 
 /**
  * A synthetic client written for this suite. It mirrors the response-handling
@@ -209,11 +223,11 @@ class SyntheticRsClient {
           : { "PDPP-Version": "0.1" }),
       },
     });
-    if (
-      response.ok &&
-      response.headers.get("pdpp-version") !== "0.1" &&
-      !this.defects.has("accept-unconfirmed-version")
-    ) {
+    const confirmed = response.headers.get("pdpp-version");
+    const exact =
+      confirmed === "0.1" ||
+      (this.defects.has("parse-version-as-number") && Number.parseFloat(confirmed ?? "") === 0.1);
+    if (response.ok && !exact && !this.defects.has("accept-unconfirmed-version")) {
       await response.body?.cancel();
       return { error: { code: "protocol_error" }, ok: false, status: response.status };
     }
@@ -515,7 +529,7 @@ async function startFixture(
 
 export async function createPdppClientUnderTest(
   defects: readonly ClientDefect[] = [],
-  options: { readonly declaresProvenancePolicy?: boolean } = {}
+  options: { readonly declaresProvenancePolicy?: boolean; readonly selectsByView?: boolean } = {}
 ): Promise<ClientUnderTest> {
   const fixture = await startFixture();
   const defectSet = new Set(defects);
@@ -617,8 +631,19 @@ export async function createPdppClientUnderTest(
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
+      const selectedStreams = Array.isArray(selection.streams) ? (selection.streams as Record<string, unknown>[]) : [];
+      if (options.selectsByView === false && selectedStreams.some((row) => row.view !== undefined)) {
+        return { ok: false, status: 0 };
+      }
       const requestSelection = {
         ...selection,
+        ...(defectSet.has("normalize-view-uri") || defectSet.has("resolve-view-identifier")
+          ? {
+              streams: selectedStreams.map((row) =>
+                typeof row.view === "string" ? { ...row, view: viewOnTheWire(row.view, defectSet) } : row
+              ),
+            }
+          : {}),
         ...(defectSet.has("omit-purpose-description") ? { purpose_description: " " } : {}),
         ...(defectSet.has("add-selection-display") ? { display: "client supplied" } : {}),
         ...(defectSet.has("assume-source-kind")

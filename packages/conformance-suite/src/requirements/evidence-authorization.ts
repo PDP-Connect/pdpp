@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EvidenceProcedure } from "./evidence-plans.ts";
+import type { EvidenceProcedure } from "./evidence-procedure.ts";
+import { withReviewOnlyClauses } from "./evidence-procedure.ts";
 
 export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
@@ -27,19 +28,24 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence:
       "Record the available trust registry, registration, statement, binding and inline metadata inputs and any local-policy refusal.",
   },
-  {
-    id: "client-trust-presentation",
-    clauseIds: ["6.1-9", "6.1-10"],
-    method: "deployment-review",
-    setup:
-      "Render consent for unverified, registry-verified and domain-verified synthetic clients. Each supplies a distinct logo URI to a fixture request recorder.",
-    controls:
-      "Use an unverified client with and without the approved proxy/cache path. Confirm the verified domain and registration are valid before the trusted run.",
-    observe:
-      "Capture consent treatment, exact domain/name of the trust assertion and logo requests and rendered assets for each policy state.",
-    applicabilityEvidence:
-      "Archive positive trust signals and local logo approval, proxy and cache policy for the reviewed deployment.",
-  },
+  ...withReviewOnlyClauses(
+    {
+      id: "client-trust-presentation",
+      clauseIds: ["6.1-9"],
+      method: "mixed-evidence",
+      review:
+        "Does the displayed trust claim correspond to the policies and domains independently verified for this deployment?",
+      setup:
+        "Render consent for unverified, registry-verified and domain-verified synthetic clients. Each supplies a distinct logo URI to a fixture request recorder.",
+      controls:
+        "Use an unverified client with and without the approved proxy/cache path. Confirm the verified domain and registration are valid before the trusted run.",
+      observe:
+        "Capture consent treatment, exact domain/name of the trust assertion and logo requests and rendered assets for each policy state.",
+      applicabilityEvidence:
+        "Archive positive trust signals and local logo approval, proxy and cache policy for the reviewed deployment.",
+    },
+    ["6.1-10"]
+  ),
   {
     id: "public-registrations",
     clauseIds: ["6.2-2"],
@@ -164,18 +170,30 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "Record registration, implementation and profile revision and demonstrate the exact training path was enabled in the fixture.",
   },
   {
-    id: "training-operator-and-recipient",
-    clauseIds: ["6.9-5", "6.9-6"],
+    id: "training-recipient-restriction",
+    clauseIds: ["6.9-5"],
     method: "deployment-review",
     profileScope: "Registered AI Training Profile when published and approved",
     setup:
-      "Inventory client training subprocessors and operator training jobs. Trace a synthetic dataset obtained under ordinary access, then repeat under explicit valid training grants for each participant claiming authority.",
-    controls:
-      "Use a processor with documented covering authority and another party with none. Include the AS/RS's operator credential as distinct from a client grant.",
+      "Inventory the client's training subprocessors and other recipients of PDPP inputs. Trace a synthetic dataset obtained under ordinary access to each recipient, then repeat under explicit valid training grants for each participant claiming authority.",
+    controls: "Use a processor with documented covering authority and another party with none.",
     observe:
-      "Inspect signed terms or configurations imposing the same restriction, acquisition/authority records, and outbound training and processor sink logs.",
+      "Inspect signed terms or configurations that impose the same restriction on each recipient, the acquisition and authority records, and the outbound training and processor sink logs.",
+    applicabilityEvidence: "Record the actual third-party processing paths and the role each party acts in.",
+  },
+  {
+    id: "training-operator-use",
+    clauseIds: ["6.9-6"],
+    method: "deployment-review",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "List every job, pipeline and dataset that reads data the operator holds in its AS or RS role (grant and consent records, stored records, logs, backups, analytics exports) and mark each one that trains or tunes a model. Seed one synthetic owner record and a distinguishable control record through ordinary acquisition, and trace both through each training-capable job.",
+    controls:
+      "Repeat the trace with no training grant, with an explicit valid training grant issued to the operator as a client, and with a training grant held by an unrelated client. Keep the operator's own service credential distinct from that client grant.",
+    observe:
+      "Inspect the job inventory, dataset lineage and training sink inputs for the seeded records. Compare each use with the identifier, permission, scope and expiry of the operator-as-client grant. Archive the operator's written policy and its approval records. A clean trace of the seeded record shows nothing about jobs outside the inventory, so state the inventory's completeness basis.",
     applicabilityEvidence:
-      "Record actual operator training and third-party processing paths and the role each acts in.",
+      "Record whether the operator runs any AI training and which roles, AS or RS, its jobs read data from. An operator with no training capability archives the inventory that shows it. The AS and RS findings are separate.",
   },
   {
     id: "training-description",
@@ -204,20 +222,25 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence:
       "Capture the registered profile support and whether the issue and expiry clocks can be independently observed.",
   },
-  {
-    id: "training-owner-terms",
-    clauseIds: ["6.10-3", "6.10-7", "6.10-8", "6.10-9", "6.10-10"],
-    method: "deployment-review",
-    profileScope: "Registered AI Training Profile when published and approved",
-    setup:
-      "Render final approval for training with named model purpose, examples and learned parameters. Record each training and erasure statement from the owner view.",
-    controls:
-      "Render the same ordinary access request and a fixture showing the separate post-erasure duties for stored examples and learned parameters.",
-    observe:
-      "Inspect exact label, surviving-use description, erasure/retention caveats and representations about anonymity, law and removal.",
-    applicabilityEvidence:
-      "Capture the actual training permission advertised and the exact revision of the owner experience.",
-  },
+  ...withReviewOnlyClauses(
+    {
+      id: "training-owner-terms",
+      clauseIds: ["6.10-3"],
+      method: "mixed-evidence",
+      review:
+        "Does each rendered training statement describe the approved profile and its actual limitations in the owner’s language?",
+      profileScope: "Registered AI Training Profile when published and approved",
+      setup:
+        "Render final approval for training with named model purpose, examples and learned parameters. Record each training and erasure statement from the owner view.",
+      controls:
+        "Render the same ordinary access request and a fixture showing the separate post-erasure duties for stored examples and learned parameters.",
+      observe:
+        "Inspect exact label, surviving-use description, erasure/retention caveats and representations about anonymity, law and removal.",
+      applicabilityEvidence:
+        "Capture the actual training permission advertised and the exact revision of the owner experience.",
+    },
+    ["6.10-7", "6.10-8", "6.10-9", "6.10-10"]
+  ),
   {
     id: "stream-eligibility-and-necessity",
     clauseIds: ["6.11-1", "6.11-2", "6.12-12", "6.12-13", "6.12-14", "6.14-5", "6.14-6", "6.14-7"],
@@ -450,7 +473,9 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "onward-and-held-data-review",
     clauseIds: ["6.16-15", "6.16-16", "6.16-17", "6.16-18"],
-    method: "deployment-review",
+    method: "mixed-evidence",
+    review:
+      "Do localized explanations distinguish independent disclosure, processor duties, cessation and the limits of remote erasure on every supported owner surface?",
     setup:
       "Render final owner review for ordinary and processing grants, with and without retention. Walk the explanation through grant end, running and stopped clients, failed/absent lifecycle answers, local deletion and a processor-held or backup copy.",
     controls:
@@ -577,7 +602,9 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "representative-approval",
     clauseIds: ["6.12-2", "7.5-1"],
-    method: "deployment-review",
+    method: "mixed-evidence",
+    review:
+      "Does the deployment's independent authority policy cover every representative, the full proposed disclosure (data, client, purpose, access mode and duration) and the approval revision? State which capacities, grantor counts and authority sources the finding covers. The executable cases observe one approval and one unauthorized attempt, and leave to review how authority is established and whether it is current when a grantor later acts on the grant.",
     setup:
       "Configure written authority for two synthetic grantors whose combined approval is required. Attempt an allowed approval and repeat with one absent, unauthorized, or authorized only for a narrower purpose or scope.",
     controls: "Use subject self-approval as a separate control and a policy-approved complete representative set.",

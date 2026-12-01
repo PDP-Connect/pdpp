@@ -15,7 +15,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { caseRole, readSpecText } from "../src/report/requirements.ts";
-import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { CORE_ROLES, REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import {
   EVIDENCE_DECISIONS,
   EVIDENCE_PROCEDURES,
@@ -182,6 +182,19 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
     ...[...procedures].map(([method, count]) => `| Without a case · ${method} | **${count}** |`),
     "",
     `These counts partition the MUST inventory. Of the clauses with deployment cases, **${coveredMusts.filter((clause) => clause.partial).length}** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.`,
+    "",
+    "### What each role can demonstrate",
+    "",
+    "These are plan counts before a target runs. Each row includes conditional clauses. A clause with partial coverage has a named remaining observation or review. A case owned by another role supplies no evidence in this table.",
+    "",
+    "| Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |",
+    "| --- | ---: | ---: | ---: | ---: |",
+    ...CORE_ROLES.map((role) => {
+      const required = musts.filter((clause) => clause.role.includes(role));
+      const mapped = required.filter((clause) => clause.caseIds.some((id) => caseRole(id) === role));
+      const partial = mapped.filter((clause) => clause.partial).length;
+      return `| ${role} | ${required.length} | ${mapped.length - partial} | ${partial} | ${required.length - mapped.length} |`;
+    }),
     "",
     "| Level | Clauses |",
     "| --- | --- |",

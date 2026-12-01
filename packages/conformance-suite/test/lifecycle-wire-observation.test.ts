@@ -267,6 +267,15 @@ const fixtureTrace = (): LifecycleWireTrace => {
     proofWindowMs: WINDOW,
     configuration: { endpoint: ENDPOINT, issuer: ISSUER },
     provenance: { captureId: "wire-proof-capture", origin: "operator-ordinary-traffic" },
+    recoveryRequests: [
+      {
+        clientId: "pub-client",
+        detailTypes: ["https://pdpp.dev/grant-lifecycle"],
+        requestId: "recovery-request-1",
+        requestsReadOrProcessing: false,
+        sentAt: T + 70_000,
+      },
+    ],
     retries: [
       {
         credentialId: "rev-refresh",
@@ -344,6 +353,7 @@ const GROUPS: readonly WireGroup[] = [
   "client-authentication",
   "client-dpop-claims",
   "client-recovery",
+  "client-recovery-request",
   "dpop-binding",
   "dpop-checks",
   "assertion",
@@ -705,6 +715,10 @@ it("fails the client whose own proof names the wrong method, endpoint or token, 
     [{ htm: "GET" }, "client-dpop-proof-method-and-endpoint"],
     [{ htu: "https://as.example/other" }, "client-dpop-proof-method-and-endpoint"],
     [{ ath: "bm90LXRoZS1kaWdlc3Q" }, "client-dpop-proof-binds-access-token"],
+    [{ jwkThumbprint: "jkt-another-key" }, "client-dpop-proof-is-valid-for-the-bound-key"],
+    [{ jti: "" }, "client-dpop-proof-is-valid-for-the-bound-key"],
+    [{ alg: "none" }, "client-dpop-proof-is-valid-for-the-bound-key"],
+    [{ iat: T - 3_600_000 }, "client-dpop-proof-is-valid-for-the-bound-key"],
   ] as const) {
     const trace = edit((t) => tweak(t, "ok-1", (claims) => ({ ...claims, dpop: proof({ ...over }) })));
     assert.equal(states(trace, "client-dpop-claims")[facet], "violated", facet);
@@ -716,6 +730,21 @@ it("fails the client whose own proof names the wrong method, endpoint or token, 
     t.decisions = t.decisions.filter((row) => !["ok-1", "ok-2", "ok-write"].includes(row.transactionId));
   });
   assert.equal(states(noClient, "client-dpop-claims")["client-dpop-proof-method-and-endpoint"], "unobserved");
+});
+
+it("fails the client whose recovery request carries another detail or read or processing authority", () => {
+  const facet = "client-recovery-request-carries-only-the-recovery-detail";
+  for (const over of [
+    { detailTypes: ["https://pdpp.dev/grant-lifecycle", "https://pdpp.dev/data-access"] },
+    { detailTypes: ["https://pdpp.dev/data-access"] },
+    { detailTypes: [] },
+    { requestsReadOrProcessing: true },
+  ]) {
+    const trace = edit((t) => Object.assign(t.recoveryRequests?.[0] ?? {}, over));
+    assert.equal(states(trace, "client-recovery-request")[facet], "violated", JSON.stringify(over));
+  }
+  const none = edit((t) => Object.assign(t, { recoveryRequests: undefined }));
+  assert.equal(states(none, "client-recovery-request")[facet], "unobserved");
 });
 
 // Case level: the real cases against a minimal metadata server.
@@ -893,6 +922,10 @@ it("fails each case when the operator's own records show the departure the case 
     [
       "CL-21/observed-client-recovers-lifecycle-access",
       (t) => Object.assign(t.approvals[0] ?? {}, { refreshTokenIssued: true }),
+    ],
+    [
+      "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail",
+      (t) => Object.assign(t.recoveryRequests?.[0] ?? {}, { requestsReadOrProcessing: true }),
     ],
   ];
   for (const [caseId, mutate] of [...guards, ...clientGuards]) {

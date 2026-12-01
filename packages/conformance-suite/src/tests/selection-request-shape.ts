@@ -127,7 +127,7 @@ const withResource = { ...plain, resources: ["fixture-resource"] };
 
 export const SELECTION_REQUEST_SHAPE_CASES = [
   requestShape(
-    { clauseId: "6.0-1" },
+    { requirementId: "AS-1" },
     "unsupported-detail-type",
     "A valid Core detail reaches review, and a request that additionally contains an unsupported detail type is refused.",
     control,

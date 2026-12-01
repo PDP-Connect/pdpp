@@ -21,6 +21,7 @@
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import type { Requirement, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
 import type { SpecVersion } from "../requirements/matrix.ts";
 import { CLAUSE_MATRIX, clauseById, clausesForRequirement, DEFAULT_SPEC_VERSION } from "../requirements/matrix.ts";
@@ -313,7 +314,7 @@ function coverageForRole(role: Role, results: readonly RequirementResult[]): Rol
 function clauseEvidenceOutcome(
   result: ClauseResult,
   review: ReviewEvidence["outcome"] | undefined,
-  requiresExecution: boolean
+  method: EvidenceProcedure["method"] | undefined
 ): keyof Omit<RoleEvidenceReadiness, "role"> {
   if (result === "fail" || review === "fail") {
     return "failed";
@@ -321,10 +322,11 @@ function clauseEvidenceOutcome(
   if (result === "pass") {
     return "tested";
   }
-  if (review === "pass" && !requiresExecution) {
+  const reviewOnly = method === "deployment-review" || method === "specification-review";
+  if (review === "pass" && (reviewOnly || (method === "mixed-evidence" && result === "partial"))) {
     return "reviewed";
   }
-  if (result === "not-applicable" || (review === "not-applicable" && !requiresExecution)) {
+  if (result === "not-applicable" || (review === "not-applicable" && reviewOnly)) {
     return "notApplicable";
   }
   return "pending";
@@ -453,6 +455,7 @@ export function buildReport(input: {
       .filter((packet) => packet.clauseId !== undefined)
       .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome])
   );
+  const reviewedClauses = new Set<string>();
   const evidenceReadiness = [...scopedRoles].map((role) => {
     const counts = { role, tested: 0, reviewed: 0, notApplicable: 0, pending: 0, failed: 0 };
     for (const { clause, applicableByRole } of assessments) {
@@ -462,9 +465,11 @@ export function buildReport(input: {
       }
       const review = reviewByScope.get(`${clause.clauseId}/${role}`);
       const method = evidenceProcedureFor(clause)?.method;
-      const requiresExecution = method === "executable-coverage" || method === "mixed-evidence";
-      const outcome = clauseEvidenceOutcome(assessed.result, review, requiresExecution);
+      const outcome = clauseEvidenceOutcome(assessed.result, review, method);
       counts[outcome] += 1;
+      if (outcome === "reviewed" && method === "deployment-review") {
+        reviewedClauses.add(`${clause.clauseId}/${role}`);
+      }
     }
     return counts;
   });
@@ -475,7 +480,8 @@ export function buildReport(input: {
     section9Scenarios,
     input.registeredCases,
     casesById,
-    reviewIdentity !== undefined
+    reviewIdentity !== undefined,
+    reviewedClauses
   );
 
   // Uncovered MUSTs that no requirement roll-up will list, because they

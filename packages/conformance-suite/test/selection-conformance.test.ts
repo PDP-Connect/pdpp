@@ -6,7 +6,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import type { AuthorizationReviewEvent, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
+import type {
+  AuthorizationPrivacyArchive,
+  AuthorizationReviewEvent,
+  SelectionOutcome,
+  TargetAdapter,
+} from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SelectionDecision, SelectionFixture, SelectionReviewTerms } from "../src/harness/selection-fixture.ts";
 import {
@@ -24,7 +29,7 @@ import {
   RETENTION,
   SELECTION_REQUEST_SHAPE_CASES,
 } from "../src/tests/selection-request-shape.ts";
-import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
+import { PERCENT_LITERAL_RESOURCE, SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
@@ -46,6 +51,8 @@ const optional = {
   instance_ids: ["optional-instance"],
 };
 
+const SOURCE_KIND = "provider_native";
+
 type Json = Record<string, unknown>;
 type Submit = SelectionFixture["submit"];
 function oauthSuccess(resolvedGrant: Json): SelectionOutcome {
@@ -56,7 +63,7 @@ function grant(streams: readonly Json[]): Json {
   return {
     grant_id: "synthetic-grant",
     client: { client_id: CLIENT },
-    source: { id: FIXTURE.source },
+    source: { id: FIXTURE.source, kind: SOURCE_KIND },
     source_declaration: { version: FIXTURE.revision },
     streams,
     purpose_code: PURPOSE_CODE,
@@ -86,7 +93,9 @@ function requestAccepted(details: readonly unknown[]): boolean {
       return false;
     }
     if (stream.name === DECLARATION.compound.stream) {
-      return isDeepStrictEqual(stream.resources, [JSON.stringify(DECLARATION.compound.components)]);
+      return [JSON.stringify(DECLARATION.compound.components), PERCENT_LITERAL_RESOURCE].some((accepted) =>
+        isDeepStrictEqual(stream.resources, [accepted])
+      );
     }
     if (time) {
       if (stream.name === DECLARATION.period.stream) {
@@ -176,7 +185,10 @@ function fixture(defect?: string): SelectionFixture {
               {
                 name: stream.name,
                 instance_ids: [INSTANCE],
-                resources: request.streams[0]?.resources,
+                resources:
+                  defect === "decode-resource-percent-escapes"
+                    ? (request.streams[0]?.resources as string[] | undefined)?.map(decodeURIComponent)
+                    : request.streams[0]?.resources,
                 fields: stream.fields,
               },
             ];
@@ -272,6 +284,9 @@ function fixture(defect?: string): SelectionFixture {
               if (newDeclaration && defect === "read-new-declaration") {
                 result = { ...result, source_declaration: { version: "selection-v2" } };
               }
+              if (defect === "assume-connector-kind") {
+                result = { ...result, source: { id: FIXTURE.source, kind: "connector" } };
+              }
               if (defect === "deny-empty") {
                 return REFUSED;
               }
@@ -322,6 +337,7 @@ function fixture(defect?: string): SelectionFixture {
     temporalSortDeclarations: orderingDeclarations,
     statementDeclaration: statement,
     compoundResource: DECLARATION.compound,
+    declaredSourceKind: async () => SOURCE_KIND,
     representativeReview: async () =>
       defect === "show-before-authority"
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
@@ -426,6 +442,8 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "owner-narrowing-does-not-accept-new-recipient-terms": "accept-owner-terms",
   "freeze-included-temporal-cursor-field": "sort-by-consent-date",
   "reject-noncanonical-compound-resource-id": "accept-noncanonical-compound-resource",
+  "resource-percent-escape-stays-literal": "decode-resource-percent-escapes",
+  "issued-grant-records-the-declared-source-kind": "assume-connector-kind",
   "period-review-explains-content-beyond-the-bound": "omit-outside-period",
   "continuous-review-explains-fixed-start-and-movement": "claim-rolling-window",
 };
@@ -462,8 +480,82 @@ const denied: AuthorizationReviewEvent = {
   },
 };
 
+it("published privacy scope and the three archived refusal comparisons have independent controls", async () => {
+  const inventory = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-55");
+  const comparison = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-57");
+  assert.ok(inventory && comparison);
+  const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
+  const receipt = { channelsComplete: true, publicContextSha256: "5".repeat(64), response: denied.transcript };
+  const observed = {
+    entryPoint: "authorization",
+    decline: receipt,
+    unapprovedDiagnostics: ["Synthetic owner-only label"],
+    variants: {
+      "declaration-acceptance": receipt,
+      "temporal-capability": receipt,
+      "view-availability": receipt,
+    },
+  };
+  const published = {
+    entryPoint: "authorization",
+    timingMethod: "Paired archived durations",
+    observationLimits: "Single fixture owner",
+    variants,
+    status: "exercised" as const,
+  };
+  const clean = { supportedEntryPoints: ["authorization"], published: [published], observations: [observed] };
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const run = (entry: typeof inventory, archive: AuthorizationPrivacyArchive) => {
+    adapter.authorizationPrivacyFixture = async () => ({ archive });
+    return runCase(entry, makeContext(adapter, []));
+  };
+  assert.equal((await run(inventory, clean)).outcome, "pass");
+  assert.equal((await run(comparison, clean)).outcome, "pass");
+  assert.equal((await run(inventory, { ...clean, observations: [] })).outcome, "fail");
+  assert.equal(
+    (
+      await run(inventory, {
+        ...clean,
+        observations: [],
+        published: [{ ...published, status: "unverified", variants: [] }],
+      })
+    ).outcome,
+    "pass"
+  );
+  assert.equal((await run(comparison, { ...clean, observations: [] })).outcome, "skip");
+  const changed = { ...receipt, response: { ...receipt.response, transactionStates: ["changed"] } };
+  assert.equal(
+    (
+      await run(comparison, {
+        ...clean,
+        observations: [{ ...observed, variants: { ...observed.variants, "temporal-capability": changed } }],
+      })
+    ).outcome,
+    "fail"
+  );
+  assert.equal(
+    (
+      await run(comparison, {
+        ...clean,
+        observations: [
+          {
+            ...observed,
+            variants: {
+              ...observed.variants,
+              "view-availability": { ...changed, publicContextSha256: "6".repeat(64) },
+            },
+          },
+        ],
+      })
+    ).outcome,
+    "skip"
+  );
+});
+
 it("interactive authorization privacy compares captured pre-authentication state and owner completion ordering", async () => {
-  const [testCase] = AUTHORIZATION_REVIEW_PRIVACY_CASES;
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(
+    ({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial"
+  );
   assert.ok(testCase);
   const adapter: TargetAdapter = new ReferenceTargetAdapter();
   const declined = [before, authenticated, completed, denied];

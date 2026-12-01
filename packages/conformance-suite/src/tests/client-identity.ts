@@ -116,8 +116,8 @@ const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
   {
-    caseId: "AS-7/valid-url-hosted-client-identity-accepted",
-    requirementId: "AS-7",
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
+    requirementId: "AS-50",
     assertion:
       "A valid URL-hosted client identity document from a trusted host is resolved and the client admitted, rather than refused for not being preregistered.",
     async run({ adapter }) {
@@ -170,8 +170,8 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // publish a document claiming to be someone else's client. So a malformed
   // document must be refused, and the refusal must come after a real fetch.
   {
-    caseId: "AS-7/malformed-url-hosted-client-identity-refused",
-    requirementId: "AS-7",
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
+    requirementId: "AS-50",
     assertion:
       "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
     async run({ adapter }) {

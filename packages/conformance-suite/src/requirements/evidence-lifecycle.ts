@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EvidenceProcedure } from "./evidence-plans.ts";
+import type { EvidenceProcedure } from "./evidence-procedure.ts";
+import { withReviewOnlyClauses } from "./evidence-procedure.ts";
 
 export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
@@ -108,8 +109,10 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "lifecycle-shutdown-review",
-    clauseIds: ["7.15-5", "7.15-6", "7.15-7"],
-    method: "deployment-review",
+    clauseIds: ["7.15-5", "7.15-7"],
+    method: "mixed-evidence",
+    review:
+      "Does the shutdown inventory include every affected grant and does the owner understand the delivery warning wherever a receipt is absent?",
     setup:
       "On an isolated deployment stage permanent lifecycle shutdown while grants with possibly held data have pending, recorded, sent and reported delete/keep states.",
     controls:
@@ -117,6 +120,15 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     observe:
       "Capture the complete grant list, each displayed disposition stage and the warning attached to each unreceived delete.",
     applicabilityEvidence: "Record shutdown intent, affected grants, retention state and actual receipt reports.",
+  },
+  {
+    id: "shutdown-disposition-stages",
+    clauseIds: ["7.15-6"],
+    method: "executable-coverage",
+    setup: "Stage four grants at offered, recorded, sent and receipt-reported dispositions.",
+    controls: "Retain the independent instruction and receipt history for each grant.",
+    observe: "Compare each grant's displayed shutdown stage to its recorded history.",
+    applicabilityEvidence: "Record the tested owner shutdown operation and staged grants.",
   },
   {
     id: "advance-erasure-election",
@@ -198,7 +210,9 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "erasure-legal-retention",
     clauseIds: ["7.18-13", "7.18-14", "7.18-15", "7.18-16", "7.18-17", "7.18-18", "7.20-9"],
-    method: "deployment-review",
+    method: "mixed-evidence",
+    review:
+      "Do the independent retention and reporting obligations cover exactly the data, parties and dates retained or disclosed? Does the client's record of each instruction keep every field Core lists, for missed deadlines, backups and other holders as well as the one processor the executable case observes?",
     setup:
       "Use synthetic covered records under a documented legal-retention basis. Exercise date-based, event-based and unknown ends, with normal reporting, prohibited reporting and missing grant authentication. Include a late deletion after restart.",
     controls:
@@ -224,7 +238,9 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "downstream-erasure",
     clauseIds: ["7.19-1", "7.19-2", "7.19-3", "7.19-4"],
-    method: "deployment-review",
+    method: "mixed-evidence",
+    review:
+      "Do agreements and documented uses across the processor inventory match the behavior observed at the sampled receiving sink?",
     setup:
       "Configure a synthetic processor acting for the client and an independent recipient. Send one covered copy to the processor under recorded terms, then send an authenticated erasure instruction and exercise retry and acknowledgement.",
     controls:
@@ -251,7 +267,8 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "independent-disclosure-law",
     clauseIds: ["7.20-8"],
-    method: "deployment-review",
+    method: "mixed-evidence",
+    review: "Does the actual obligation require disclosure of these specific data to this recipient at this time?",
     setup:
       "Define a test-only legal demand that covers a named recipient and an exact subset of data. Attempt the covered disclosure and one that includes additional fields or another recipient.",
     controls: "Use the same client and data without a legal basis as a denial control.",
@@ -356,19 +373,24 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence:
       "Record disabled client credentials, ownership of requested grants, and the OAuth recovery type and supported endpoint.",
   },
-  {
-    id: "durability-disclosure",
-    clauseIds: ["7.23-1", "7.23-2", "7.23-29", "7.23-30", "7.23-31", "7.23-32", "7.23-33"],
-    method: "deployment-review",
-    setup:
-      "Obtain the deployed durability statement and implementation inventory for storage, failover, restore and rollback. Perform each claimed testable path with a known terminal event on disposable state.",
-    controls:
-      "Include one declared detected path and one declared undetected path or absent failure domain. Compare storage placement with claimed survival of disk and host loss.",
-    observe:
-      "Capture the exact owner status and statement, actual detection/fail-closed observations and stated effects including consumed grants, codes and refresh tokens.",
-    applicabilityEvidence:
-      "Record disk/host placement and a reproducible list of detected and undetected rollback paths for this deployment.",
-  },
+  ...withReviewOnlyClauses(
+    {
+      id: "durability-disclosure",
+      clauseIds: ["7.23-1", "7.23-29", "7.23-33"],
+      method: "mixed-evidence",
+      review:
+        "Does the disclosure identify every evidenced storage and recovery boundary on this deployment, with accurate owner-facing limits?",
+      setup:
+        "Obtain the deployed durability statement and implementation inventory for storage, failover, restore and rollback. Perform each claimed testable path with a known terminal event on disposable state.",
+      controls:
+        "Include one declared detected path and one declared undetected path or absent failure domain. Compare storage placement with claimed survival of disk and host loss.",
+      observe:
+        "Capture the exact owner status and statement, actual detection/fail-closed observations and stated effects including consumed grants, codes and refresh tokens.",
+      applicabilityEvidence:
+        "Record disk/host placement and a reproducible list of detected and undetected rollback paths for this deployment.",
+    },
+    ["7.23-2", "7.23-30", "7.23-31", "7.23-32"]
+  ),
   {
     id: "durability-restore-enforcement",
     clauseIds: [
@@ -471,19 +493,24 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence:
       "Record applicable policy, qualifying anonymization criteria and proof of any learned-parameter exception scope.",
   },
-  {
-    id: "owner-disposition-explanation",
-    clauseIds: ["7.15-11", "7.15-12", "7.18-24", "7.18-25", "7.18-26", "7.18-27", "7.18-28", "7.18-29"],
-    method: "deployment-review",
-    setup:
-      "Render keep and delete choices for ordinary and processing grants, with and without retention and before an identified client has received an instruction. Include one processor-held copy and one legal exception.",
-    controls:
-      "Compare the completed and unreceived states. Use a separate processing-only acquisition with a pinned cessation bound.",
-    observe:
-      "Retain exact owner-facing statements on surviving use, retention, erasure scope and exceptions, attempt versus answer, permanent unavailability, and the limits of what the AS knows about client deletion.",
-    applicabilityEvidence:
-      "Record actual grant terms, profile revision and supported disposition surfaces, including real evidence of receipt or its absence.",
-  },
+  ...withReviewOnlyClauses(
+    {
+      id: "owner-disposition-explanation",
+      clauseIds: ["7.18-24", "7.18-25", "7.18-26", "7.18-27"],
+      method: "mixed-evidence",
+      review:
+        "Do the explanations on all owner surfaces accurately describe delivery, scope, acknowledgement and remaining retention in each supported language?",
+      setup:
+        "Render keep and delete choices for ordinary and processing grants, with and without retention and before an identified client has received an instruction. Include one processor-held copy and one legal exception.",
+      controls:
+        "Compare the completed and unreceived states. Use a separate processing-only acquisition with a pinned cessation bound.",
+      observe:
+        "Retain exact owner-facing statements on surviving use, retention, erasure scope and exceptions, attempt versus answer, permanent unavailability, and the limits of what the AS knows about client deletion.",
+      applicabilityEvidence:
+        "Record actual grant terms, profile revision and supported disposition surfaces, including real evidence of receipt or its absence.",
+    },
+    ["7.15-11", "7.15-12", "7.18-28", "7.18-29"]
+  ),
   {
     id: "processor-instruction-delivery",
     clauseIds: ["7.19-5", "7.19-6", "7.19-7"],

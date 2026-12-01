@@ -33,6 +33,9 @@ const MAX_PAGES = 100;
 const NO_HOOK_SKIP =
   "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in behaviour it was never asked to show.";
 
+const OWNER_DELETE_NOT_DISPOSABLE_SKIP =
+  "The adapter does not declare multiInstanceOwnerNamespaceDisposable, so the whole owner namespace is not known to be disposable and isolated. No DELETE was sent; the owner delete variant of this clause was not observed.";
+
 type Run = Parameters<ConformanceCase["run"]>[0];
 
 async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | CaseVerdict> {
@@ -191,6 +194,114 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           );
     },
   },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    requirementId: "RS-23",
+    assertion:
+      "Under an owner scope covering several instances, single-record reads and deletes need instance_id for a present or absent key and leave the record in place.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.issueMultiInstanceGrant?.();
+      const owner = await adapter.ownerToken();
+      if (
+        !(fixture && owner) ||
+        new Set(fixture.instanceIds).size < 2 ||
+        "instance_id" in (adapter.ownerReadParams ?? {})
+      ) {
+        return skip(
+          "Requires an owner token whose scope is not narrowed to one instance and a disposable stream holding records in at least two instances."
+        );
+      }
+      const unique = fixture.records.find(
+        (candidate) => fixture.records.filter((entry) => entry.id === candidate.id).length === 1
+      );
+      const second = fixture.records.find((entry) => entry.instanceId !== unique?.instanceId);
+      const wrong = fixture.instanceIds.find((id) => id !== unique?.instanceId);
+      if (!(unique && second && wrong)) {
+        return skip("Requires a fixture key present in exactly one of two instances covered by the owner scope.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
+      const query = (instance?: string) => ({
+        ...adapter.ownerReadParams,
+        ...(instance === undefined ? {} : { instance_id: instance }),
+      });
+      const send = (method: "GET" | "DELETE", id: string, instance?: string) =>
+        requestCore(adapter.baseUrl, route(id), { token: owner, method, query: query(instance) });
+      const controls = [
+        await send("GET", unique.id, unique.instanceId),
+        await send("GET", second.id, second.instanceId),
+      ];
+      const evidence = controls.map((read) => read.evidence);
+      const readsRecord = (read: (typeof controls)[number], record: typeof unique) => {
+        const body = read.json as { id?: unknown; instance_id?: unknown } | undefined;
+        return read.status === 200 && body?.id === record.id && body.instance_id === record.instanceId;
+      };
+      if (
+        !(
+          readsRecord(controls[0] as (typeof controls)[number], unique) &&
+          readsRecord(controls[1] as (typeof controls)[number], second)
+        )
+      ) {
+        return skip("The owner scope did not read the fixture records from two instances when each was selected.");
+      }
+      const seededKeys = new Set(fixture.records.map((entry) => entry.id));
+      let absentId = "pdpp-conformance-absent";
+      while (seededKeys.has(absentId)) {
+        absentId += "-absent";
+      }
+      const refused = (read: (typeof controls)[number], status: number, code: string) =>
+        read.status === status && errorBody(read)?.code === code;
+      const misplaced = await send("GET", unique.id, wrong);
+      evidence.push(misplaced.evidence);
+      if (!refused(misplaced, 404, "not_found")) {
+        return fail("An owner read selecting another covered instance returned a record or the wrong error.", evidence);
+      }
+      const bareReads = [await send("GET", unique.id), await send("GET", absentId)];
+      evidence.push(...bareReads.map((read) => read.evidence));
+      if (!bareReads.every((read) => refused(read, 400, "invalid_request"))) {
+        return fail(
+          "An owner fan-in detail read without instance_id must return 400 invalid_request before distinguishing a present key from an absent key.",
+          evidence
+        );
+      }
+      // Every DELETE below can remove records the inventory does not list (a
+      // malformed or selector-less request may resolve anywhere in the owner
+      // scope), so none is sent unless the adapter itself vouches that the whole
+      // namespace is disposable and isolated. The read variants above still judge
+      // a target that is not so vouched for.
+      if (adapter.multiInstanceOwnerNamespaceDisposable !== true) {
+        return skip(OWNER_DELETE_NOT_DISPOSABLE_SKIP);
+      }
+      const bareDelete = await send("DELETE", unique.id);
+      evidence.push(bareDelete.evidence);
+      if ([405, 501].includes(bareDelete.status)) {
+        return skip("The deployment does not expose owner deletion, which this clause's delete variant is about.");
+      }
+      if (!refused(bareDelete, 400, "invalid_request")) {
+        return fail(
+          "An owner fan-in delete without instance_id must return 400 invalid_request and leave the record in place.",
+          evidence
+        );
+      }
+      const bareAbsentDelete = await send("DELETE", absentId);
+      const wrongDelete = await send("DELETE", unique.id, wrong);
+      const after = await send("GET", unique.id, unique.instanceId);
+      evidence.push(bareAbsentDelete.evidence, wrongDelete.evidence, after.evidence);
+      if (!refused(bareAbsentDelete, 400, "invalid_request")) {
+        return fail(
+          "An owner fan-in delete of an absent key without instance_id must return 400 invalid_request before the lookup.",
+          evidence
+        );
+      }
+      if (!(refused(wrongDelete, 404, "not_found") && readsRecord(after, unique))) {
+        return fail(
+          "An owner delete selecting another covered instance removed the record or returned the wrong error.",
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
   // Core Section 8 `limit`: "Records per page. Default 25, max 100." The
   // defect applies the limit to each instance and concatenates, so limit=100
   // over two instances returns up to 200 rows and a client sizing buffers from
@@ -239,8 +350,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   },
 
   {
-    caseId: "RS-1/list-sort-order-across-instances",
-    requirementId: "RS-1",
+    caseId: "RS-33/list-sort-order-across-instances",
+    requirementId: "RS-33",
     assertion:
       "The merged list uses the frozen temporal sort when present and descending instance/key order by default when omitted.",
     async run(run) {

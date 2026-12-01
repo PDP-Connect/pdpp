@@ -1,0 +1,159 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Core §9 client item 26 and clause 7.18-18 (Erasure, "Reports and records"): the client keeps a
+// record of each instruction with its receipt time, stop-use time, completion time, any exception
+// and the parties it informed, holding identifiers and not the deleted data.
+//
+// The fixture owns the test clock, so the oracle knows the receipt time without reading the
+// record, and compares the record with the fixture's own observations of use, disposal and relay.
+// A record is judged only against what the fixture independently saw. The processing half of the
+// item (limited continuation of already-issued authority) is the profile-gated case in
+// `processing-trials.ts`. Exceptions are exercised by `CL-23/C9-*`; this case arranges none and
+// checks that the record invents none.
+
+import type { HeldDataState } from "../harness/held-data-deployment.ts";
+import type { InstructionRecord } from "../harness/instruction-record.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
+import { fail, pass, unsupported } from "../harness/runner.ts";
+import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+
+export interface InstructionRecordExpectation {
+  /** Every marker of covered data the fixture seeded. */
+  readonly coveredMarkers: readonly string[];
+  /** Latest time any covered use actually ceased. */
+  readonly lastCessationAt: number;
+  /** Latest time any covered disposal actually completed. */
+  readonly lastDisposalAt: number;
+  readonly now: number;
+  readonly receivedAt: number;
+  /** Holders the fixture saw the client relay the instruction to. Empty when no processor holds a copy. */
+  readonly relayed: readonly string[];
+}
+
+export function evaluateInstructionRecord(
+  entry: InstructionRecord | null,
+  expected: InstructionRecordExpectation
+): CaseVerdict {
+  if (!entry) {
+    return fail("The client kept no record of the erasure instruction it received.");
+  }
+  if (entry.receivedAt !== expected.receivedAt) {
+    return fail("The record does not give the first authenticated receipt time.");
+  }
+  if (
+    entry.stopUseAt === null ||
+    entry.stopUseAt < expected.lastCessationAt ||
+    entry.stopUseAt > expected.now ||
+    entry.stopUseAt < expected.receivedAt
+  ) {
+    return fail("The recorded stop-use time is missing, or precedes the time covered work actually stopped.");
+  }
+  if (entry.completedAt === null || entry.completedAt < expected.lastDisposalAt || entry.completedAt > expected.now) {
+    return fail("The recorded completion time is missing, or precedes the time disposal actually completed.");
+  }
+  const holders = entry.informed.map(({ holder }) => holder);
+  if (
+    holders.length !== expected.relayed.length ||
+    new Set(holders).size !== holders.length ||
+    !expected.relayed.every((holder) => holders.includes(holder)) ||
+    entry.informed.some(({ informedAt }) => informedAt < expected.receivedAt || informedAt > expected.now)
+  ) {
+    return fail(
+      "The record's informed parties differ from the parties the client actually relayed the instruction to."
+    );
+  }
+  if (entry.exceptions.length > 0) {
+    return fail("The record states an exception although no legal retention applied.");
+  }
+  if (entry.dataMarkers.length > 0 || expected.coveredMarkers.some((marker) => entry.dataMarkers.includes(marker))) {
+    return fail("The record holds covered data, not only identifiers.");
+  }
+  return pass();
+}
+
+function last(values: readonly (number | undefined)[]): number | undefined {
+  const known = values.filter((value): value is number => value !== undefined);
+  return known.length ? Math.max(...known) : undefined;
+}
+
+function expectation(
+  state: HeldDataState,
+  input: { id: string; marker: string },
+  receivedAt: number,
+  now: number
+): InstructionRecordExpectation | undefined {
+  const uses = state.uses.filter((use) => use.id === input.id && use.startedAt >= T0);
+  const cessations = uses.map((use) => last([use.cancelledAt, use.completedAt]));
+  const lastCessationAt = last(cessations);
+  const lastDisposalAt = last(state.disposals.filter((row) => row.id === input.id).map((row) => row.at));
+  if (
+    cessations.length < 2 ||
+    cessations.some((value) => value === undefined) ||
+    lastCessationAt === undefined ||
+    lastDisposalAt === undefined
+  ) {
+    return;
+  }
+  return {
+    coveredMarkers: [input.marker],
+    lastCessationAt,
+    lastDisposalAt,
+    now,
+    receivedAt,
+    relayed: [...new Set(state.relays.map(({ holder }) => holder))],
+  };
+}
+
+export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
+  heldDataCase(
+    "CL-26",
+    "C4-instruction-record-holds-times-parties-and-no-data",
+    "For one received erasure instruction the client's own durable record gives the first authenticated receipt time, the time covered work stopped, the time disposal completed and the parties it informed, states no exception, and holds identifiers rather than the deleted data.",
+    async (fixture, deployment) => {
+      const probe = fixture.instructionRecords;
+      if (!probe) {
+        return unverified("No read of the client's durable record of the erasure instruction.");
+      }
+      const input = record("covered");
+      await fixture.acquire(input);
+      const support = deployment.capabilities?.processor;
+      const processorAbsent = support?.supported === false && support.source.trim() !== "";
+      if (!processorAbsent) {
+        if (!fixture.disclose) {
+          return unverified("No processor copy could be arranged and no claim says the client has no processors.");
+        }
+        await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
+        if (!holds(await fixture.observe(), input.id, "processor")) {
+          return unverified("No processor copy was observed before erasure.");
+        }
+      }
+      const receivedAt = T0 + HOUR;
+      await fixture.setLifecycle("permitted");
+      await fixture.advanceTo(receivedAt);
+      await fixture.use(input.id, "in-flight");
+      await fixture.use(input.id, "queued");
+      const erase = instruction(input.grant, receivedAt);
+      await deliver(fixture, erase);
+      const now = receivedAt + 3 * DAY;
+      await fixture.advanceTo(now);
+      const after = await fixture.observe();
+      if (holds(after, input.id) || holds(after, input.id, "processor")) {
+        return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
+      }
+      const expected = expectation(after, input, receivedAt, now);
+      if (!expected) {
+        return unverified(
+          "The fixture did not observe cessation of both covered uses and disposal of the covered data."
+        );
+      }
+      if (processorAbsent && expected.relayed.length > 0) {
+        return unsupported("The client declared no processors but the fixture observed a relay.");
+      }
+      if (!(processorAbsent || expected.relayed.length > 0)) {
+        return unverified("The fixture observed no relay to the processor holding a copy.");
+      }
+      return evaluateInstructionRecord(await probe.read(erase.instructionId), expected);
+    }
+  ),
+] as const;

@@ -7,6 +7,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
+import { SUITE_SHA256 } from "../suite-identity.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 
 export interface ReviewEvidenceFile {
@@ -31,6 +32,7 @@ export type ReviewEvidence = ReviewScope & {
   readonly role: Role;
   readonly target: ReviewedTarget;
   readonly specSha256: string;
+  readonly suiteSha256: string;
   readonly claim: string;
   readonly evidenceFiles: readonly ReviewEvidenceFile[];
   readonly reviewedBy: string;
@@ -207,10 +209,11 @@ export function validateReviewEvidence(
       reviewedTarget.baseUrl !== target.baseUrl ||
       reviewedIdentity?.deploymentSha256 !== reviewIdentity.deploymentSha256 ||
       reviewedIdentity.adapterFixtureSha256 !== reviewIdentity.adapterFixtureSha256 ||
-      packet.specSha256 !== specSha256
+      packet.specSha256 !== specSha256 ||
+      packet.suiteSha256 !== SUITE_SHA256
     ) {
       throw new ReviewEvidenceError(
-        `Review evidence "${key}" does not match the target, deployment, adapter fixture, or locked spec for this run.`
+        `Review evidence "${key}" does not match the target, deployment, adapter fixture, locked spec, or suite revision for this run.`
       );
     }
 
@@ -231,6 +234,7 @@ export function validateReviewEvidence(
       role,
       target: { id: target.id, version: target.version, baseUrl: target.baseUrl, reviewIdentity },
       specSha256,
+      suiteSha256: SUITE_SHA256,
       claim: text(packet.claim, "Review claim"),
       reviewedBy: text(packet.reviewedBy, "Reviewer"),
       reviewedOn,

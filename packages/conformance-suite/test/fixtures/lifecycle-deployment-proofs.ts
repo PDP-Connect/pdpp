@@ -21,6 +21,7 @@ export const LIFECYCLE_PROOFS = [
   ["P6-advance-erasure-at-expiry", "early-advance-election"],
   ["D2-expired-token-and-indistinguishable-grant-errors", "distinguish-foreign-grant"],
   ["D3-recovery-only-queries-and-writes-covered-grants", "recovery-refresh"],
+  ["recovery-credential-is-not-read-authority", "recovery-token-reads"],
   ["D1-main-store-restore-never-revives-erased-grant", "restore-revives"],
   ["D5-deletion-date-only-after-authenticated-receipt", "date-before-receipt"],
   ["P5-family-refresh-without-disposition", "token-revocation-erases"],

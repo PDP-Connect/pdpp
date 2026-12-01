@@ -50,6 +50,8 @@ export interface Requirement {
   readonly level: NormativeLevel;
   /** The locked spec reserves this item number without imposing a requirement. */
   readonly retired?: true;
+  /** Clause whose deployment review covers this entire numbered obligation. */
+  readonly reviewClauseId?: string;
   readonly role: Role;
   /** Section anchor in the spec source, for evidence references. */
   readonly specAnchor: string;
@@ -456,6 +458,7 @@ const AUTHORIZATION_SERVER: readonly Requirement[] = [
   },
   {
     id: "AS-38",
+    reviewClauseId: "6.9-6",
     role: "authorization-server",
     specItem: 38,
     level: "must",

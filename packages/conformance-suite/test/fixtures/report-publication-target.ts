@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import type { TargetAdapter, TargetCapabilities } from "../../src/harness/adapter.ts";
 import { SPEC_SOURCE } from "../../src/requirements/catalog.ts";
+import { SUITE_SHA256 } from "../../src/suite-identity.ts";
 import { HttpTargetAdapter } from "../../src/targets/http-target.ts";
 
 export const SENTINELS = {
@@ -80,6 +81,7 @@ export default async function target(): Promise<TargetAdapter> {
         role: "resource-server",
         outcome: "pass",
         specSha256: SPEC_SOURCE.sha256,
+        suiteSha256: SUITE_SHA256,
         target: { id: syn.targetId, version: syn.targetVersion, baseUrl, reviewIdentity },
         claim: syn.reviewer,
         reviewedBy: syn.reviewer,

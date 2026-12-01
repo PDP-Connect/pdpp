@@ -33,6 +33,11 @@ export function requestedDetail(params: URLSearchParams): Detail | undefined {
   return undefined;
 }
 
+/** This fixture AS defines whatever view identifier the app was given. It never inspects the string. */
+function isOpaqueView(value: unknown): boolean {
+  return typeof value === "string" && value !== "";
+}
+
 function fixtureAccepts(params: URLSearchParams) {
   const value = requestedDetail(params);
   if (!value) {
@@ -52,7 +57,7 @@ function fixtureAccepts(params: URLSearchParams) {
     Array.isArray(streams) &&
     streams.length === 1 &&
     streams[0]?.name === "fixture_stream" &&
-    Object.keys(streams[0]).every((k) => k === "name") &&
+    Object.keys(streams[0]).every((k) => k === "name" || (k === "view" && isOpaqueView(streams[0].view))) &&
     Object.keys(source).every((k) => k === "id") &&
     Object.keys(value).every((k) => Object.hasOwn(FIXTURE_SELECTION, k) || (custom && k === "purpose_description"))
   );

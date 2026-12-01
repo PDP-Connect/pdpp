@@ -38,7 +38,7 @@ The launcher writes both manifest files to the run output directory for a clean,
 
 The report lists procedures for publishers, registries and other actors under `externalActorEvidence`. Record those results with the relevant publication, registry, conformance report or profile. Deployment packets are scoped to the AS, RS and client roles.
 
-A `mixed-evidence` procedure names both a runtime observation and a review question. Preserve both artifacts for the same clause and role. An executable observation may establish part of that clause. A review packet alone leaves its evidence pending.
+A `mixed-evidence` procedure names both a runtime observation and a review question. Preserve both artifacts for the same clause and role. The role finding becomes reviewed when every mapped case for that role succeeds and the reviewer records a passing finding for the remaining question. The executable clause result stays partial. A missing case or a pending review leaves the finding open.
 
 For a client assessment, point `--target` at an adapter module that claims `client` and supplies a `clientUnderTest` connected to the fixture. The adapter closes the fixture in `teardown`. For an adapter-observed case, inspect the reported operation surfaces, storage surfaces, and failure domains before using its result for a deployment finding.
 
@@ -61,6 +61,7 @@ The manifest is a JSON array of packets. Each completed finding includes at leas
       }
     },
     "specSha256": "<spec.sha256 from report.json>",
+    "suiteSha256": "<suite.sha256 from report.json>",
     "claim": "The consent screen attributes claims to the client and presents them separately from grant terms. The capture reproduces this for the test request.",
     "evidenceFiles": [
       {
@@ -78,7 +79,7 @@ The manifest is a JSON array of packets. Each completed finding includes at leas
 
 Copy the exact target ID, version, base URL, and both identity digests from the adapter or its configuration. Use one packet per scope and role. Choose `pass` or `fail` when the reviewed artifacts determine the finding. Use `pending` when evidence is incomplete. Use `not-applicable` only for a conditional scope. State the absent condition in the claim and attach evidence of its absence on this role and revision.
 
-Add `--review-evidence ./review.json` to the same run command. The CLI checks the manifest against the target, both identity digests, claimed roles, and locked Core digest. It resolves each evidence artifact beneath the manifest directory and verifies its contents against the supplied hash. The reported metadata identifies the reviewed files. Keep the files with the manifest so another reviewer can repeat the verification.
+Add `--review-evidence ./review.json` to the same run command. The CLI checks the manifest against the target, both identity digests, claimed roles, locked Core digest, and suite digest. Reassess the packet when the suite changes. It resolves each evidence artifact beneath the manifest directory and verifies its contents against the supplied hash. The reported metadata identifies the reviewed files. Keep the files with the manifest so another reviewer can repeat the verification.
 
 ## Review a Section 9 procedure
 
@@ -105,4 +106,6 @@ The `lifecycle-wire-observation` cases read only records the operator already ho
 
 ## Check a published report
 
-Run `node --import tsx src/cli.ts --check-classification report.json` from the suite package. The check reads the shareable file offline and compares its held-data and independent-recipient assertions to the complete plan for its declared roles. Keep the resulting artifact digest and the separate publisher findings for Core clauses `9.4-1` and `9.5-1`. A passing classification establishes how the report labels its evidence. Implementation admission also requires the role results and the governance review.
+Run `node --import tsx src/cli.ts --check-classification report.json` from the suite package. The check reads the shareable file offline and compares its held-data and independent-recipient assertions to the complete plan for its declared roles. Keep the resulting artifact digest and the separate publisher findings for Core clauses `9.4-1` and `9.5-1`. A passing classification establishes how the report labels its evidence. Registered admission requires passing role results and the Appendix A checks. Verified status also requires committee review and identity evidence.
+
+For AS-38, the AS operator can submit its reviewed training-use inventory under clause `6.9-6`. A passing AS finding appears under reviewed numbered MUSTs. The case outcome stays `not-tested`. The report evaluates the RS separately.
