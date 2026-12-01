@@ -173,6 +173,65 @@ test("every clause text is verbatim spec-core.md text", () => {
   assert.deepEqual(missing, [], `Clause text not found verbatim:\n${missing.join("\n")}`);
 });
 
+test("freshness, detail and deletion rules in the lock have the right level and resource-server scope", () => {
+  const clausesFromLock = [
+    {
+      id: "8.10-7",
+      level: "must",
+      anchor: "#freshness",
+      quote:
+        "The array lists every such instance, whatever the page contains, including an instance that the server has never collected. It lists each instance once.",
+    },
+    {
+      id: "8.10-8",
+      level: "must",
+      anchor: "#freshness",
+      quote:
+        "When the resource server cannot establish safely which operations are relevant to the scope, the value is null.",
+    },
+    {
+      id: "8.10-9",
+      level: "must",
+      anchor: "#freshness",
+      quote:
+        "It carries that exact snapshot through the session's page cursors and repeats it unchanged on every later page of the session.",
+    },
+    {
+      id: "8.10-10",
+      level: "may",
+      anchor: "#freshness",
+      quote: "An owner-token response MAY carry `last_failure_at` in each entry.",
+    },
+    {
+      id: "8.13-5",
+      level: "may",
+      anchor: "#get-a-single-record",
+      quote: "Otherwise `instance_id` is OPTIONAL.",
+    },
+    {
+      id: "8.13-6",
+      level: "must",
+      anchor: "#get-a-single-record",
+      quote: "It returns 404 `not_found` for an `instance_id` that the query context does not cover.",
+    },
+    {
+      id: "8.14-3",
+      level: "must",
+      anchor: "#delete-a-record-owner-authenticated",
+      quote: "Permanently removes a record from the stream.",
+    },
+  ];
+  for (const { id, level, anchor, quote } of clausesFromLock) {
+    assert.ok(SPEC.includes(quote), `Locked wording changed for ${id}`);
+    const clause = clauses.find(({ clauseId }) => clauseId === id);
+    assert.ok(clause, `The matrix lost ${id}`);
+    assert.ok(clause.text.includes(quote), `The matrix lost the locked rule for ${id}`);
+    assert.equal(clause.level, level, id);
+    assert.equal(clause.specAnchor, anchor, id);
+    assert.deepEqual(clause.role, ["resource-server"], id);
+  }
+});
+
 test("the matrix accounts for every normative line in the spec scan", () => {
   const unaccounted: string[] = [];
   for (const { line, text } of normativeSpecLines()) {

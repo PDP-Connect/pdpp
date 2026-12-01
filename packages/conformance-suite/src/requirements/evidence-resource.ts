@@ -168,15 +168,26 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "freshness-disclosure",
-    clauseIds: ["8.10-2", "8.10-3", "8.10-4", "8.10-5", "8.10-6"],
+    clauseIds: ["8.10-2", "8.10-3", "8.10-4", "8.10-5", "8.10-6", "8.10-7", "8.10-9", "8.10-11"],
     method: "executable-coverage",
     setup:
-      "Use a fixed clock and granted/hidden records under separate scopes. Trigger a successful update only outside scope, then one inside. Inject a failed update and query just before/at the declared bucket boundary.",
-    controls: "Use an owner-token read with authorized diagnostic metadata and a client read with no mutation.",
+      "Use a fixed clock and independently establish owner and grant instance sets, including a never-collected instance. Compare empty and populated pages. Arrange an excluded update, an included committed update, a completed no-change check and a failure after partial progress.",
+    controls:
+      "Use a client read with no mutation, a read before and at interval close, and a new sync session after committed progress between pages of an existing session.",
     observe:
-      "Capture freshness fields, granularity metadata, registered update times/bounds and visible or hidden changes independently.",
+      "Compare actual freshness entries with each authorized set and capture completion and interval times independently. Compare the opening array with every continuation, including sessions opened from beginning and from an issued checkpoint.",
     applicabilityEvidence:
       "Record client freshness support, precise operation scope and the declared granularity or absence capability.",
+  },
+  {
+    id: "freshness-relevance-and-verdict",
+    clauseIds: ["8.10-8", "8.10-12"],
+    method: "deployment-review",
+    setup: "Review the deployed freshness calculation and response builders with existing captures where available.",
+    controls:
+      "Distinguish unprovable operation relevance from a provably relevant success and a legitimately empty timestamp.",
+    observe: "Verify that uncertain relevance produces null and that the Core responses carry no staleness verdict.",
+    applicabilityEvidence: "Record the deployed response surfaces and how they establish operation relevance.",
   },
   {
     id: "list-parameter-envelope",
@@ -231,15 +242,28 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "For 8.13-3, verify from a lookup trace that the server rejected the missing required selector before looking up the key.",
   },
   {
+    id: "record-detail-authorization",
+    clauseIds: ["8.13-6", "8.13-7"],
+    method: "deployment-review",
+    setup:
+      "Review single-record instance authorization and expansion with owner and client scopes that each exclude a known instance.",
+    controls:
+      "Establish that a credential covering the excluded instance can see its record. Use an ordinary detail read and a declared expandable relationship as expansion controls.",
+    observe:
+      "Verify 404 not_found for the excluded instance, owner expansion of the declared relationship and client detail refusal before declaration lookup.",
+    applicabilityEvidence:
+      "Record how the deployment establishes owner and grant instance scope and which owner relationships support expansion.",
+  },
+  {
     id: "owner-record-delete",
-    clauseIds: ["8.14-1", "8.14-2"],
+    clauseIds: ["8.14-1", "8.14-2", "8.14-3"],
     method: "executable-coverage",
     setup:
       "From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.",
     controls:
-      "Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance.",
+      "Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance, then check fresh list and detail reads and repeat after restart.",
     observe:
-      "Capture the DELETE status for the explicit-instance success (204 No Content), the status and error code of each selector refusal, the readback after each refused request, and the tombstone's instance.",
+      "Capture the DELETE status and empty body, selector errors, readback after refusals, the tombstone's instance and durable absence from fresh reads.",
     applicabilityEvidence:
       "Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.",
   },
