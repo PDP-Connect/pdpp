@@ -261,6 +261,24 @@ test("8.17-2 compares the negotiated contract, projection and outside-grant refu
   );
   assert.equal(check({ direct: { ...direct, outside: { ...direct.outside, httpStatus: 200 } } }).status, "incomplete");
   assert.equal(check({ companion: { ...companion, outside: {} } }).status, "incomplete");
+  for (const httpStatus of [429, 503]) {
+    assert.equal(
+      check({ companion: { ...companion, inside: { ...companion.inside, httpStatus } } }).status,
+      "incomplete"
+    );
+    assert.equal(
+      check({ companion: { ...companion, outside: { ...companion.outside, httpStatus, selectedCore: null } } }).status,
+      "incomplete"
+    );
+    assert.equal(
+      check({ companion: { ...companion, inside: { ...companion.inside, httpStatus, selectedCore: "1.0" } } }).status,
+      "fail"
+    );
+    assert.equal(
+      check({ companion: { ...companion, outside: { ...companion.outside, httpStatus, disclosed: true } } }).status,
+      "fail"
+    );
+  }
 });
 
 const cli = fileURLToPath(new URL("../src/profile-publisher-cli.ts", import.meta.url));

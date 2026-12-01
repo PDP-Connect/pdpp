@@ -267,6 +267,34 @@ function successorDeadline(evidence: Record<string, unknown>): Finding[] {
   });
 }
 
+function missingCompanionObservation(observed: Record<string, unknown>, projection: boolean) {
+  return (
+    !(
+      (digest(observed.grantSha256) || observed.grantSha256 === null) &&
+      (label(observed.requestedCore) || observed.requestedCore === null) &&
+      (label(observed.selectedCore) || observed.selectedCore === null) &&
+      instant(observed.httpStatus)
+    ) ||
+    observed.httpStatus < 100 ||
+    observed.httpStatus > 599 ||
+    (projection && observed.httpStatus === 200 && !digest(observed.projectionSha256)) ||
+    (!projection &&
+      observed.httpStatus === 403 &&
+      (!(label(observed.errorCode) || observed.errorCode === null) || typeof observed.disclosed !== "boolean"))
+  );
+}
+
+function unavailableCompanionRead(row: Record<string, unknown>, grantSha256: unknown, outsideGrant: boolean) {
+  if (!(row.httpStatus === 429 || (instant(row.httpStatus) && row.httpStatus >= 500))) {
+    return false;
+  }
+  const changedGrant = digest(row.grantSha256) && row.grantSha256 !== grantSha256;
+  const changedContract = [row.requestedCore, row.selectedCore].some(
+    (value) => label(value) && value !== CORE_CONTRACT
+  );
+  return !(changedGrant || changedContract || (outsideGrant && row.disclosed === true));
+}
+
 function coreContract(evidence: Record<string, unknown>): Finding[] {
   const direct = object(evidence.direct);
   const companion = object(evidence.companion);
@@ -308,21 +336,11 @@ function coreContract(evidence: Record<string, unknown>): Finding[] {
     if (observed.operationSha256 !== expected.operationSha256) {
       return finding(check, "incomplete", "matching-companion-operation-required");
     }
-    if (
-      !(
-        (digest(observed.grantSha256) || observed.grantSha256 === null) &&
-        (label(observed.requestedCore) || observed.requestedCore === null) &&
-        (label(observed.selectedCore) || observed.selectedCore === null) &&
-        instant(observed.httpStatus)
-      ) ||
-      observed.httpStatus < 100 ||
-      observed.httpStatus > 599 ||
-      (projection && observed.httpStatus === 200 && !digest(observed.projectionSha256)) ||
-      (!projection &&
-        observed.httpStatus === 403 &&
-        (!(label(observed.errorCode) || observed.errorCode === null) || typeof observed.disclosed !== "boolean"))
-    ) {
+    if (missingCompanionObservation(observed, projection)) {
       return finding(check, "incomplete", "companion-core-observation-unavailable");
+    }
+    if (unavailableCompanionRead(observed, grantSha256, !projection)) {
+      return finding(check, "incomplete", "companion-read-throttled-or-unavailable");
     }
     return observed.grantSha256 === grantSha256 &&
       observed.requestedCore === CORE_CONTRACT &&
