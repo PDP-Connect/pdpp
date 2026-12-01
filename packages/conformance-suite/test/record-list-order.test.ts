@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { compareCodePoints, compareRecordSortValues } from "../src/harness/record-order.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
 
@@ -18,6 +19,31 @@ const rows = [
   { instance_id: "a", id: "\u{10000}", event_at: "2026-01-02T00:00:00.00020Z" },
   { instance_id: "b", id: "a", event_at: "2026-01-01T23:00:00.0002-01:00" },
 ] as const;
+
+it("compares frozen list sort values without losing fractional precision", () => {
+  const earlier = "2026-01-02T00:00:00.0001Z";
+  const later = "2026-01-02T00:00:00.0002Z";
+  const offset = "2026-01-01T23:00:00.00020-01:00";
+  const invalid = "2025-02-30T00:00:00Z";
+  const input = [null, later, invalid, earlier, offset, undefined];
+  const sorted = (direction: 1 | -1) =>
+    input
+      .map((value) => ({ value }))
+      .sort((left, right) => compareRecordSortValues(left.value, right.value, direction))
+      .map(({ value }) => value);
+
+  assert.deepEqual(sorted(1), [earlier, later, offset, null, invalid, undefined]);
+  assert.deepEqual(sorted(-1), [later, offset, earlier, null, invalid, undefined]);
+  assert.equal(compareRecordSortValues(later, offset, 1), 0);
+  assert.equal(compareRecordSortValues(invalid, null, 1), 0);
+  assert.equal(compareRecordSortValues(undefined, invalid, -1), 0);
+  assert.equal(compareRecordSortValues(undefined, later, -1), 1);
+  assert.equal(compareRecordSortValues("2024-02-29", "2024-03-01", 1) < 0, true);
+});
+
+it("compares list tie-break strings by Unicode code point", () => {
+  assert.deepEqual(["k\u{10000}", "k\uE000", "k"].sort(compareCodePoints), ["k", "k\uE000", "k\u{10000}"]);
+});
 
 for (const [name, order, outcome] of [
   ["exact instants and both tie breakers are in order", [0, 1, 2, 3], "pass"],

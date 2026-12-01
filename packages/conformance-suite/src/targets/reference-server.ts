@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 
 /** Behaviours that violate a specific normative requirement, for oracle proof. */
 export type Defect =
@@ -2089,22 +2090,22 @@ export class ReferenceServer {
         this.has("sort-by-ungranted-cursor-field")
           ? fixture.cursorField
           : undefined;
-      const sortKeyOf = (record: Record_) => {
-        const value = sortField === undefined ? undefined : record[sortField];
-        return !isSync && typeof value === "string" ? Date.parse(value) : Number.NaN;
-      };
       const sortRecords = (records: readonly Record_[]): Record_[] => {
         const direction = requestedOrder === "asc" ? 1 : -1;
         return [...records].sort((a, b) => {
-          const ca = sortKeyOf(a);
-          const cb = sortKeyOf(b);
-          if (Number.isNaN(ca) !== Number.isNaN(cb)) {
-            return Number.isNaN(ca) ? 1 : -1;
+          if (!isSync && sortField !== undefined) {
+            const order = compareRecordSortValues(a[sortField], b[sortField], direction);
+            if (order !== 0) {
+              return order;
+            }
           }
-          if (!(Number.isNaN(ca) || Number.isNaN(cb)) && ca !== cb) {
-            return direction * (ca - cb);
-          }
-          return direction * (String(a._instance).localeCompare(String(b._instance)) || a.id.localeCompare(b.id));
+          const instanceOrder = compareCodePoints(
+            String(a._instance ?? SEEDED_INSTANCE),
+            String(b._instance ?? SEEDED_INSTANCE)
+          );
+          const keyOrder =
+            instanceOrder || compareCodePoints(this.canonicalKey(fixture, a), this.canonicalKey(fixture, b));
+          return direction * keyOrder;
         });
       };
 

@@ -14,6 +14,7 @@
 
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
+import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -114,20 +115,6 @@ function recordIdentity(instanceId: string | undefined, id: string | undefined):
   return JSON.stringify([instanceId, id]);
 }
 
-function compareCodePoints(a: string, b: string): number {
-  const left = Array.from(a, (character) => character.codePointAt(0) ?? 0);
-  const right = Array.from(b, (character) => character.codePointAt(0) ?? 0);
-  const firstDifference = left.findIndex((value, index) => index < right.length && value !== right[index]);
-  return firstDifference === -1
-    ? left.length - right.length
-    : (left[firstDifference] ?? 0) - (right[firstDifference] ?? 0);
-}
-
-function sortInstant(value: string | null): number {
-  const time = Date.parse(value ?? "");
-  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
-}
-
 function expectedOrder(fixture: MultiInstanceFixture): string[] {
   return [...fixture.records]
     .sort((a, b) => {
@@ -135,9 +122,7 @@ function expectedOrder(fixture: MultiInstanceFixture): string[] {
       if (fixture.sortField === null) {
         return -keys;
       }
-      const first = sortInstant(a.cursor);
-      const second = sortInstant(b.cursor);
-      return first === second ? keys : first - second;
+      return compareRecordSortValues(a.cursor, b.cursor, 1) || keys;
     })
     .map((record) => recordIdentity(record.instanceId, record.id));
 }
