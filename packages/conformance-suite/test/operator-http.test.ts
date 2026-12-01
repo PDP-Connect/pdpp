@@ -380,6 +380,19 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
     ...clean,
     freshness: { ...collection, ...change },
   });
+  const twoHourFixture = (change: Partial<typeof collection>) =>
+    operatorFixture({
+      completion: "2026-01-01T01:17:00.000000001Z",
+      protectedMetadata: { ...collection.protectedMetadata, body: { pdpp_freshness_granularity_seconds: 7200 } },
+      ...change,
+    });
+  const { freshness: _collection, ...withoutCollection } = clean;
+  const omittedFreshness = observed(LIST, "0.1");
+  const duplicateMembership = observed({ ...LIST, freshness: [COLLECTED, COLLECTED] });
+  const leakedFailureTime = observed({
+    ...LIST,
+    freshness: [{ ...COLLECTED, last_failure_at: null }, NEVER_COLLECTED],
+  });
   const rawGrant = { ...GRANT, streams: [{ ...GRANT.streams[0], instance_ids: pageCoverage.instances }] };
   const emptyPage = (freshness: unknown): OperatorHttpFixture => ({
     ...clean,
@@ -397,6 +410,65 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
     ["invalid granularity alone", 1800, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["8.10-5"]],
     ["02:01 in both captures", 3600, [offBoundaryEntry, NEVER_COLLECTED], offBoundaryCapture, rawGrant, ["8.10-4"]],
     ["02:01 in the operator capture", 3600, [COLLECTED, NEVER_COLLECTED], offBoundaryCapture, rawGrant, ["8.10-4"]],
+    [
+      "two-hour declaration keeps an already observed interval unchanged",
+      7200,
+      [COLLECTED, NEVER_COLLECTED],
+      twoHourFixture({
+        before: withFreshness("2026-01-01T00:00:00Z"),
+        afterExcluded: withFreshness("2026-01-01T00:00:00Z"),
+        afterIncluded: withFreshness("2026-01-01T00:00:00Z"),
+      }),
+      rawGrant,
+      [],
+    ],
+    [
+      "hourly truncation contradicts the actual two-hour declaration",
+      7200,
+      [COLLECTED, NEVER_COLLECTED],
+      twoHourFixture({ afterIncluded: withFreshness("2026-01-01T01:00:00Z") }),
+      rawGrant,
+      ["8.10-4"],
+    ],
+    [
+      "two-hour truncation is assessable without an excluded collection capture",
+      7200,
+      [COLLECTED, NEVER_COLLECTED],
+      twoHourFixture({
+        afterExcluded: omittedFreshness,
+        afterIncluded: withFreshness("2026-01-01T00:00:00.000000000Z"),
+      }),
+      rawGrant,
+      [],
+    ],
+    [
+      "two-hour interval is still open a fraction before it ends",
+      7200,
+      [COLLECTED, NEVER_COLLECTED],
+      twoHourFixture({
+        completion: collection.completion,
+        observedAt: "2026-01-01T03:59:59.999999999Z",
+        afterIncluded: collection.before,
+      }),
+      rawGrant,
+      [],
+    ],
+    [
+      "operator capture discloses a fractional part below millisecond precision",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ afterIncluded: withFreshness("2026-01-01T02:00:00.000000001Z") }),
+      rawGrant,
+      ["8.10-4"],
+    ],
+    [
+      "wire response discloses a fractional part below millisecond precision",
+      3600,
+      [{ ...COLLECTED, last_success_at: "2026-01-01T02:00:00.000000001Z" }, NEVER_COLLECTED],
+      clean,
+      rawGrant,
+      ["8.10-4"],
+    ],
     ["missing metadata member", undefined, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["8.5-4"]],
     [
       "missing operator metadata member",
@@ -410,11 +482,68 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       "operator capture leaks a failure time",
       3600,
       [COLLECTED, NEVER_COLLECTED],
-      operatorFixture({
-        afterIncluded: observed({ ...LIST, freshness: [{ ...COLLECTED, last_failure_at: null }, NEVER_COLLECTED] }),
-      }),
+      operatorFixture({ afterIncluded: leakedFailureTime }),
       rawGrant,
       ["8.10-3"],
+    ],
+    [
+      "one attached collection capture discloses failure time",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ before: omittedFreshness, afterExcluded: omittedFreshness, afterIncluded: leakedFailureTime }),
+      rawGrant,
+      ["8.10-3"],
+    ],
+    [
+      "one attached collection capture requires a metadata declaration",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({
+        before: omittedFreshness,
+        afterExcluded: omittedFreshness,
+        protectedMetadata: { ...collection.protectedMetadata, body: {} },
+      }),
+      rawGrant,
+      ["8.5-4", "12.4-2"],
+    ],
+    [
+      "operator collection duplicates a handle despite a clean wire grant and clean pages",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ afterIncluded: duplicateMembership }),
+      rawGrant,
+      ["8.10-7"],
+      "fail",
+    ],
+    [
+      "operator collection omits a handle with no inventory for the other grant's wire sample",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ afterIncluded: observed({ ...LIST, freshness: [COLLECTED] }) }),
+      undefined,
+      ["8.10-7"],
+      "fail",
+    ],
+    [
+      "operator collection without an inventory cannot use its sibling samples as a substitute",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ instances: [], afterIncluded: duplicateMembership }),
+      rawGrant,
+      [],
+      "skip",
+    ],
+    [
+      "a different client grant's capture cannot be graded against the collection inventory",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({
+        before: { ...collection.before, clientRecordScope: FRESHNESS_SCOPE },
+        afterExcluded: { ...collection.afterExcluded, clientRecordScope: FRESHNESS_SCOPE },
+        afterIncluded: { ...duplicateMembership, clientRecordScope: { ...FRESHNESS_SCOPE, grantId: "another-grant" } },
+      }),
+      rawGrant,
+      [],
     ],
     [
       "out-of-scope collection changes freshness",
@@ -475,7 +604,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       "fail",
     ],
     ["wire response duplicates a handle", 3600, [COLLECTED, COLLECTED], clean, rawGrant, ["8.10-7"], "fail"],
-    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], clean, undefined, [], "skip"],
+    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], withoutCollection, undefined, [], "skip"],
     ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, [], "skip"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each subtest owns a disposable wire fixture.
@@ -536,7 +665,19 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         failed
       );
       const resultOf = (id: string) => must.find(({ clauseId }) => clauseId === id)?.result;
+      const outcomeOf = (slug: string) => cases.find(({ caseId }) => caseId === `RS-25/${slug}`)?.outcome;
       assert.equal(resultOf("8.10-7"), membership);
+      if (label === "two-hour truncation is assessable without an excluded collection capture") {
+        assert.equal(outcomeOf("freshness-advances-after-committed-collection"), "pass");
+        assert.equal(outcomeOf("freshness-truncates-known-collection-completion"), "pass");
+      }
+      if (
+        label === "two-hour declaration keeps an already observed interval unchanged" ||
+        label === "two-hour interval is still open a fraction before it ends"
+      ) {
+        assert.equal(outcomeOf("freshness-advances-after-committed-collection"), "skip");
+        assert.equal(outcomeOf("freshness-truncates-known-collection-completion"), "skip");
+      }
       if (label === "clean capture") {
         assert.equal(operatorReads, 2);
         assert.deepEqual(
@@ -1191,6 +1332,7 @@ it("the proof fixtures account for every operator HTTP case", () => {
       // These cases have isolated faults in the freshness report replay above.
       "freshness-capability-is-discoverable",
       "freshness-collection-captures-omit-failure-time",
+      "freshness-collection-membership-matches-frozen-grant",
       "freshness-advances-after-committed-collection",
       "freshness-truncates-known-collection-completion",
     ])

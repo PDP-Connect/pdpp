@@ -133,7 +133,9 @@ export interface OperatorHttpFixture {
     readonly afterIncluded: OperatorRead;
     readonly before: OperatorRead;
     readonly completion: string;
+    /** Fixture scheduling assumption. Read the target's declaration from protectedMetadata when scoring. */
     readonly granularity: number;
+    /** Frozen instance handles for the client grant and stream used by these captures. */
     readonly instances: readonly string[];
     readonly observedAt: string;
     readonly protectedMetadata: OperatorRead["response"];

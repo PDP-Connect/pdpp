@@ -6,6 +6,7 @@ import { errorBody, request, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, skip, unsupported } from "../harness/runner.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
+import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
 
 const VERSION_HEADER = "PDPP-Version";
@@ -112,11 +113,6 @@ function freshnessCase(
   };
 }
 
-function advertisedGranularity(metadata: ReturnType<typeof object>): number | undefined {
-  const value = metadata?.pdpp_freshness_granularity_seconds;
-  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
-}
-
 function freshnessIntervalCase(slug: string, assertion: string, check: "alignment" | "closure"): ConformanceCase {
   return freshnessCase(slug, assertion, async ({ samplesWithEntries, metadata }) => {
     const { metadata: body, evidence } = await metadata();
@@ -124,20 +120,19 @@ function freshnessIntervalCase(slug: string, assertion: string, check: "alignmen
     if (granularity === undefined || granularity <= 0) {
       return skip("Requires a declared positive integer freshness granularity to assess timestamps.", evidence);
     }
-    const intervalMs = granularity * 1000;
     const timestamps = samplesWithEntries.flatMap(({ entry, receivedAt }) => {
       if (entry?.last_success_at === null) {
         return [];
       }
-      const value = typeof entry?.last_success_at === "string" ? Date.parse(entry.last_success_at) : Number.NaN;
-      return [{ value, receivedAt, aligned: Number.isFinite(value) && value % intervalMs === 0, readable: !!entry }];
+      const value = wholeUnixSecond(entry?.last_success_at) ?? Number.NaN;
+      return [{ value, receivedAt, aligned: value % granularity === 0, readable: !!entry }];
     });
     if (check === "alignment" && timestamps.some(({ readable, aligned }) => readable && !aligned)) {
       return fail("Client last_success_at did not identify a boundary at the declared granularity.", evidence);
     }
     if (
       check === "closure" &&
-      timestamps.some(({ aligned, value, receivedAt }) => aligned && value + intervalMs > receivedAt)
+      timestamps.some(({ aligned, value, receivedAt }) => aligned && value + granularity > receivedAt / 1000)
     ) {
       return fail("Client last_success_at disclosed a freshness interval before the interval ended.", evidence);
     }

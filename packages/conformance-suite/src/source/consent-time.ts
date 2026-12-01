@@ -44,7 +44,7 @@ function validDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function instant(value: string) {
+export function parseRfc3339Instant(value: string) {
   const match = dateTime.exec(value);
   if (!match?.groups || match[0] !== value) {
     return;
@@ -68,7 +68,9 @@ function instant(value: string) {
 export function isConsentTimeValue(value: unknown, format: ConsentTimeFormat): value is string {
   return (
     typeof value === "string" &&
-    (format === "date" ? value.length === 10 && fullDate.test(value) && validDate(value) : instant(value) !== undefined)
+    (format === "date"
+      ? value.length === 10 && fullDate.test(value) && validDate(value)
+      : parseRfc3339Instant(value) !== undefined)
   );
 }
 
@@ -89,8 +91,8 @@ export function compareConsentTimes(left: unknown, right: unknown, format: Conse
     }
     return compareText(left, right);
   }
-  const first = instant(left);
-  const second = instant(right);
+  const first = parseRfc3339Instant(left);
+  const second = parseRfc3339Instant(right);
   if (!(first && second)) {
     return;
   }

@@ -9442,10 +9442,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "RS-25/client-freshness-matches-frozen-instance-membership",
+      "RS-25/freshness-collection-membership-matches-frozen-grant",
       "RS-25/freshness-page-membership-matches-frozen-grant",
     ],
     gapNote:
-      "Checks the exact frozen grant instance set and absence of stream on sampled client surfaces that attach freshness. Bound captures check membership on a populated and an empty record page with a never-collected instance in the grant. Wholly empty streams and owner-token responses remain unobserved.",
+      "Checks the exact frozen grant instance set and absence of stream on sampled client surfaces and comparable collection captures that attach freshness. Bound captures check membership on a populated and an empty record page with a never-collected instance in the grant. Wholly empty streams and owner-token responses remain unobserved.",
   },
   {
     clauseId: "8.10-8",

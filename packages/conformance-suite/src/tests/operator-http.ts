@@ -11,8 +11,10 @@ import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/o
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, shareObservation, skip } from "../harness/runner.ts";
+import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
+import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
@@ -434,77 +436,97 @@ function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<st
 
 type CollectionFreshness = NonNullable<OperatorHttpFixture["freshness"]>;
 
+function attachedFreshness(capture: OperatorRead) {
+  const page = confirmed(capture) ? recordEnvelope(capture) : undefined;
+  return page && Object.hasOwn(page, "freshness") ? page : undefined;
+}
+
 function collectionFreshnessCase(
   slug: string,
   assertion: string,
-  judge: (fixture: CollectionFreshness, arrays: readonly unknown[]) => CaseVerdict
+  judge: (fixture: CollectionFreshness) => CaseVerdict
 ): ConformanceCase {
   return operatorCase(
     "RS-25",
     slug,
     assertion,
-    ({ freshness }) => {
-      if (!(freshness && freshness.instances.length > 1 && freshness.instances.includes(freshness.updatedInstance))) {
-        return skip(
-          "Requires independently granted instances and ordinary read captures around local collection commits."
-        );
-      }
-      const { before, afterExcluded, afterIncluded } = freshness;
-      const arrays: unknown[] = [];
-      for (const capture of [before, afterExcluded, afterIncluded]) {
-        const envelope = recordEnvelope(capture);
-        if (!(confirmed(capture) && envelope && isDeepStrictEqual(before.query, capture.query))) {
-          return skip("Requires successfully confirmed Core list responses across the fixture collection operations.");
-        }
-        if (!Object.hasOwn(envelope, "freshness")) {
-          return skip("An ordinary capture did not attach optional freshness to the record list.");
-        }
-        arrays.push(envelope.freshness);
-      }
-      return judge(freshness, arrays);
-    },
+    ({ freshness }) =>
+      freshness ? judge(freshness) : skip("Requires ordinary client reads around fixture collections."),
     observeCollectionFixture
   );
+}
+
+function collectionInventory({ instances }: CollectionFreshness): readonly string[] | undefined {
+  if (
+    Array.isArray(instances) &&
+    instances.length > 0 &&
+    instances.every((id) => typeof id === "string" && id.length > 0) &&
+    new Set(instances).size === instances.length
+  ) {
+    return instances;
+  }
+  return undefined;
+}
+
+function comparableCollectionPage(before: OperatorRead, capture: OperatorRead) {
+  return isDeepStrictEqual(before.query, capture.query) &&
+    isDeepStrictEqual(before.clientRecordScope, capture.clientRecordScope)
+    ? attachedFreshness(capture)
+    : undefined;
+}
+
+function compareSuccessTimes(before: string | null, after: string | null): number {
+  if (before === null && after === null) {
+    return 0;
+  }
+  if (before === null) {
+    return isConsentTimeValue(after, "date-time") ? -1 : Number.NaN;
+  }
+  if (after === null) {
+    return isConsentTimeValue(before, "date-time") ? 1 : Number.NaN;
+  }
+  return compareConsentTimes(before, after, "date-time") ?? Number.NaN;
+}
+
+function closedCollectionBoundary({ completion, observedAt, protectedMetadata }: CollectionFreshness) {
+  const granularity = protectedMetadata.status === 200 ? advertisedGranularity(protectedMetadata.body) : undefined;
+  const completed = parseRfc3339Instant(completion);
+  const observed = parseRfc3339Instant(observedAt);
+  if (!(granularity !== undefined && granularity > 0 && completed && observed)) {
+    return;
+  }
+  // Both the boundary and the end of its interval fall on whole Unix seconds.
+  const boundary = Math.floor(completed.unixMillis / 1000 / granularity) * granularity;
+  return observed.unixMillis / 1000 >= boundary + granularity ? boundary : undefined;
 }
 
 function collectionProgressCase(
   slug: string,
   assertion: string,
-  judge: (capture: {
-    initial: Map<string, string | null>;
-    excluded: Map<string, string | null>;
-    included: Map<string, string | null>;
-    updatedInstance: string;
-    closed: number;
-    matchesAdvertisedGranularity: boolean;
-  }) => CaseVerdict
+  judge: (observation: { order: number; before: string | null; after: string | null; boundary: number }) => CaseVerdict
 ): ConformanceCase {
-  return collectionFreshnessCase(slug, assertion, (freshness, [before, afterExcluded, afterIncluded]) => {
-    const { completion, observedAt, granularity, instances, updatedInstance } = freshness;
-    const intervalMs = granularity * 1000;
-    const closed = Math.floor(Date.parse(completion) / intervalMs) * intervalMs;
-    if (
-      !Number.isSafeInteger(granularity) ||
-      granularity <= 0 ||
-      !Number.isFinite(closed) ||
-      !(Date.parse(observedAt) >= closed + intervalMs)
-    ) {
-      return skip("The fixture's new successful collection interval was not independently known to have closed.");
+  return collectionFreshnessCase(slug, assertion, (freshness) => {
+    const { before, afterIncluded, updatedInstance } = freshness;
+    const boundary = closedCollectionBoundary(freshness);
+    if (boundary === undefined) {
+      return skip("Requires a committed collection with an interval known to have closed at the declared granularity.");
     }
-    const initial = freshnessSuccessTimes(before, instances);
-    const excluded = freshnessSuccessTimes(afterExcluded, instances);
-    const included = freshnessSuccessTimes(afterIncluded, instances);
-    if (!(initial && excluded && included)) {
+    const instances = collectionInventory(freshness);
+    if (!instances?.includes(updatedInstance)) {
+      return skip("Requires an independently authorized handle for the collected instance.");
+    }
+    const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
+    const included = freshnessSuccessTimes(comparableCollectionPage(before, afterIncluded)?.freshness, instances);
+    if (!(initial && included)) {
       return skip("Requires comparable success values for the independently authorized instances.");
     }
-    if (Date.parse(initial.get(updatedInstance) ?? "") === closed) {
-      return skip("The fixture did not distinguish the original value from the later collection interval.");
+    const previous = initial.get(updatedInstance) ?? null;
+    const current = included.get(updatedInstance) ?? null;
+    const order = compareSuccessTimes(previous, current);
+    if (Number.isNaN(order)) {
+      return skip("Requires readable success timestamps for the collected instance.");
     }
-    const { protectedMetadata } = freshness;
-    const matchesAdvertisedGranularity =
-      protectedMetadata.status === 200 &&
-      object(protectedMetadata.body)?.pdpp_freshness_granularity_seconds === granularity;
-    return judge({ initial, excluded, included, updatedInstance, closed, matchesAdvertisedGranularity });
+    return judge({ order, before: previous, after: current, boundary });
   });
 }
 
@@ -603,7 +625,7 @@ function comparePageFreshness({
   populated,
   empty,
 }: FreshnessPageCoverage): CaseVerdict {
-  const successTimes: (number | null)[] = [];
+  const successTimes: (string | null)[] = [];
   for (const [label, capture] of [
     ["populated", populated],
     ["empty", empty],
@@ -618,17 +640,16 @@ function comparePageFreshness({
       );
     }
     const success = freshness.get(collectedInstance);
-    const time = success === null ? null : Date.parse(success ?? "");
-    if (time !== null && !Number.isFinite(time)) {
+    if (success !== null && !isConsentTimeValue(success, "date-time")) {
       return fail(`The ${label} page contained an invalid success time for the collected instance.`);
     }
-    successTimes.push(time);
+    successTimes.push(success);
   }
   if (successTimes.length !== 2) {
     return skip("Both captured record pages must attach optional freshness.");
   }
   const [populatedTime, emptyTime] = successTimes;
-  if (populatedTime !== emptyTime) {
+  if (compareSuccessTimes(populatedTime ?? null, emptyTime ?? null) !== 0) {
     return fail("The captured pages disagreed on the collected instance's reportable success time.");
   }
   return populatedTime === null
@@ -1013,7 +1034,10 @@ export const OPERATOR_HTTP_CASES = [
   collectionFreshnessCase(
     "freshness-capability-is-discoverable",
     "Protected resource metadata declares the granularity for freshness exercised by the collection fixture.",
-    ({ protectedMetadata }) => {
+    ({ before, afterExcluded, afterIncluded, protectedMetadata }) => {
+      if (![before, afterExcluded, afterIncluded].some(attachedFreshness)) {
+        return skip("Requires a confirmed Core client record list that attaches freshness.");
+      }
       const metadata = object(protectedMetadata.body);
       return protectedMetadata.status === 200 &&
         metadata &&
@@ -1025,64 +1049,107 @@ export const OPERATOR_HTTP_CASES = [
   collectionFreshnessCase(
     "freshness-collection-captures-omit-failure-time",
     "Ordinary client record lists captured around collections omit last_failure_at.",
-    (_, samples) => {
+    ({ before, afterExcluded, afterIncluded }) => {
       let incomplete = false;
-      for (const sample of samples) {
-        if (!Array.isArray(sample)) {
+      let observed = false;
+      for (const capture of [before, afterExcluded, afterIncluded]) {
+        const page = attachedFreshness(capture);
+        if (!page) {
+          continue;
+        }
+        if (!Array.isArray(page.freshness)) {
           incomplete = true;
           continue;
         }
-        for (const raw of sample) {
+        for (const raw of page.freshness) {
           const entry = object(raw);
           if (!entry) {
             incomplete = true;
           } else if (Object.hasOwn(entry, "last_failure_at")) {
             return fail("A captured client record list disclosed last_failure_at.");
+          } else {
+            observed = true;
           }
         }
       }
-      return incomplete ? skip("Requires readable client freshness entries to check for last_failure_at.") : pass();
+      return observed && !incomplete
+        ? pass()
+        : skip("Requires readable client freshness entries to check for last_failure_at.");
     }
   ),
-  collectionProgressCase(
+  collectionFreshnessCase(
+    "freshness-collection-membership-matches-frozen-grant",
+    "Comparable collection captures that attach freshness list each independently granted instance once and omit stream.",
+    (freshness) => {
+      const instances = collectionInventory(freshness);
+      if (!instances) {
+        return skip("Requires an independent instance inventory for the captured collection's client grant.");
+      }
+      const { before, afterExcluded, afterIncluded } = freshness;
+      const pages = [before, afterExcluded, afterIncluded].flatMap((capture) => {
+        const page = comparableCollectionPage(before, capture);
+        return page ? [page] : [];
+      });
+      if (!pages.length) {
+        return skip("Requires a comparable Core client record list that attaches freshness.");
+      }
+      return pages.every((page) => matchesFreshnessMembership(page.freshness, instances))
+        ? pass()
+        : fail("A collection capture did not list exactly the frozen grant's instance handles without stream.");
+    }
+  ),
+  collectionFreshnessCase(
     "freshness-stays-in-grant-scope-and-follows-committed-progress",
     "Freshness stays unchanged after an out-of-scope collection and on instances untouched by the in-scope collection.",
-    ({ initial, excluded, included, updatedInstance }) => {
-      const allowedChange = new Map(initial);
-      allowedChange.set(updatedInstance, included.get(updatedInstance) ?? null);
-      return isDeepStrictEqual(initial, excluded) && isDeepStrictEqual(allowedChange, included)
+    (freshness) => {
+      const { before, afterExcluded, afterIncluded, updatedInstance } = freshness;
+      const instances = collectionInventory(freshness);
+      if (!(instances && instances.length > 1 && instances.includes(updatedInstance))) {
+        return skip("Requires independently granted instances for the fixture collections.");
+      }
+      const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
+      if (!initial) {
+        return skip("Requires initial success values for the independently authorized instances.");
+      }
+      const unchanged = [
+        { capture: afterExcluded, handles: instances },
+        { capture: afterIncluded, handles: instances.filter((instance) => instance !== updatedInstance) },
+      ];
+      const comparisons = unchanged.flatMap(({ capture, handles }) => {
+        const after = freshnessSuccessTimes(comparableCollectionPage(before, capture)?.freshness, instances);
+        if (!after) {
+          return [Number.NaN];
+        }
+        return handles.map((instance) =>
+          compareSuccessTimes(initial.get(instance) ?? null, after.get(instance) ?? null)
+        );
+      });
+      if (comparisons.some((order) => order < 0 || order > 0)) {
+        return fail("Freshness changed for data outside the scope of the fixture collection.");
+      }
+      return comparisons.every((order) => order === 0)
         ? pass()
-        : fail("Freshness changed for data outside the scope of the fixture collection.");
+        : skip("Requires comparable success values for the independently authorized instances.");
     }
   ),
   collectionProgressCase(
     "freshness-advances-after-committed-collection",
     "An independently observed committed collection advances last_success_at for the updated instance.",
-    ({ initial, included, updatedInstance }) => {
-      const before = initial.get(updatedInstance);
-      const after = included.get(updatedInstance);
-      const afterTime = Date.parse(after ?? "");
-      const beforeTime = Date.parse(before ?? "");
-      if ((before !== null && !Number.isFinite(beforeTime)) || (after !== null && !Number.isFinite(afterTime))) {
-        return skip("Requires readable success timestamps to assess committed progress.");
+    ({ order, before, boundary }) => {
+      if (wholeUnixSecond(before) === boundary) {
+        return skip("The fixture did not distinguish the original value from the later collection interval.");
       }
-      return after !== null && (before === null || afterTime > beforeTime)
-        ? pass()
-        : fail("Last success did not advance after the committed authorized collection.");
+      return order < 0 ? pass() : fail("Last success did not advance after the committed authorized collection.");
     }
   ),
   collectionProgressCase(
     "freshness-truncates-known-collection-completion",
     "Last success equals the declared interval boundary of the independently timed collection.",
-    ({ initial, included, updatedInstance, closed, matchesAdvertisedGranularity }) => {
-      if (!matchesAdvertisedGranularity) {
-        return skip("Requires protected resource metadata confirming the fixture's client freshness granularity.");
-      }
-      const after = included.get(updatedInstance);
-      if (after === null || Date.parse(after ?? "") === Date.parse(initial.get(updatedInstance) ?? "")) {
+    ({ order, after, boundary }) => {
+      if (after === null || order === 0) {
         return skip("The captured success did not advance to a value that can be compared with the new collection.");
       }
-      return Date.parse(after ?? "") === closed
+      return wholeUnixSecond(after) === boundary
         ? pass()
         : fail("Client last_success_at disagreed with the truncated completion time of the committed collection.");
     }
