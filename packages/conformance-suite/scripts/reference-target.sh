@@ -82,6 +82,7 @@ SUITE_START=""
 GUARD=()
 LOG_FILE=""
 DB_FILE=""
+REGISTERED_GITHUB_MANIFEST=""
 
 # Credentials the suite's target config must match. Fixed here rather than
 # generated so a run is repeatable: the reference AS otherwise invents
@@ -474,10 +475,13 @@ for name in ("conformance_attachments", "conformance_private_attachments"):
     manifest["streams"].append(stream)
 json.dump(manifest, open(sys.argv[2], "w"))
 PY
-  curl -sS -o "$RUN_DIR/manifest-registration.out" -w '%{http_code}' -X POST "http://127.0.0.1:$AS_PORT/connectors" \
+  if curl -sS -o "$RUN_DIR/manifest-registration.out" -w '%{http_code}' -X POST "http://127.0.0.1:$AS_PORT/connectors" \
     -H 'Content-Type: application/json' \
-    --data-binary "@$manifest" | grep -q '^2' ||
+    --data-binary "@$manifest" | grep -q '^2'; then
+    REGISTERED_GITHUB_MANIFEST="$manifest"
+  else
     log "connector registration returned non-2xx: $(head -c 600 "$RUN_DIR/manifest-registration.out")"
+  fi
 
   # A second connector whose declaration lets the owner open several draft
   # connections, so one connector can have more than one instance. The
@@ -606,7 +610,7 @@ stop_all() {
 # Per-run target config and reproducible review manifests. Only a clean,
 # installed checkout at the configured pin can contribute review identity.
 write_target_config() {
-  local commit tree=""
+  local commit tree="" wildcard_manifest=""
   commit=$(checkout_head)
   case "$commit" in
     "$PDPP_DC_PIN"*)
@@ -615,17 +619,34 @@ write_target_config() {
       fi
       ;;
   esac
+  # At this exact DataConnect revision, GitHub's legacy registration projects
+  # each stream schema into the retained declaration unchanged. With the
+  # launcher's fresh store, review without source_narrowing keeps the field
+  # ceiling and approval by revision applies no further owner edits.
+  if [ -n "$tree" ] && [ "$commit" = 833207b332a36f3a81cee103a1f4b625a267c3ef ]; then
+    wildcard_manifest="$REGISTERED_GITHUB_MANIFEST"
+  fi
   python3 - "$PACKAGE_DIR" "$PDPP_DC_REF" "$OUT_DIR" "$RUN_DIR" \
-    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" "$commit" "$tree" <<'PY'
+    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" "$commit" "$tree" "$wildcard_manifest" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
 package, checkout, out, run = map(Path, sys.argv[1:5])
-as_port, rs_port, version, commit, tree = sys.argv[5:]
+as_port, rs_port, version, commit, tree, wildcard_manifest = sys.argv[5:]
 config = json.loads((package / "targets/reference-implementation.json").read_bytes())
 config.pop("reviewIdentity", None)
+
+if wildcard_manifest:
+    manifest = json.loads(Path(wildcard_manifest).read_bytes())
+    permitted_fields = {
+        stream["name"]: sorted(set(stream["schema"]["properties"]) | set(stream["schema"].get("required", [])))
+        for stream in manifest["streams"]
+    }
+    for stream in config["streams"]:
+        if stream["name"] in permitted_fields:
+            stream["expectedUnnarrowedWildcardFields"] = permitted_fields[stream["name"]]
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -696,10 +717,10 @@ cmd_run_inner() {
   port_is_free "$AS_PORT" || die "AS port $AS_PORT is already in use"
   port_is_free "$RS_PORT" || die "RS port $RS_PORT is already in use"
 
-  write_target_config
-  cp "$RUN_DIR/target.json" "$out/target.json"
   boot_server
   cmd_seed
+  write_target_config
+  cp "$RUN_DIR/target.json" "$out/target.json"
   log "running the suite against :$AS_PORT/:$RS_PORT ($(actual_target_version))"
   # Backgrounded and waited on so a TERM/INT reaches the trap promptly instead
   # of after the suite finishes; one exec'd process, so SUITE_PID is the suite.

@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 
 const PATTERN_BYSTANDER_ALIVE = /BYSTANDER_ALIVE/u;
 const PATTERN_BYSTANDER_KILLED = /BYSTANDER_KILLED/u;
@@ -219,6 +220,68 @@ describe("build provenance: a failed or empty rebuild never inherits a stamp or 
 });
 
 describe("target provenance: reports describe what actually ran", () => {
+  it("gives the real adapter wildcard fields from the registered fixture only on the audited checkout", async (t) => {
+    const auditedHead = "833207b332a36f3a81cee103a1f4b625a267c3ef";
+    const fixture = join(scratch, "registered-github.json");
+    // Include a declared field absent from the template and the record seed.
+    writeFileSync(
+      fixture,
+      JSON.stringify({
+        streams: [
+          {
+            name: "repositories",
+            schema: {
+              properties: { id: { type: "string" }, fixture_only: { type: "string" } },
+              required: ["id"],
+            },
+          },
+        ],
+      })
+    );
+    t.mock.method(globalThis, "fetch", (url: string) => {
+      assert.equal(url, "http://127.0.0.1:10000/oauth/register");
+      return Response.json({ client_id: "fixture-client" });
+    });
+
+    for (const [name, head, installed, manifest] of [
+      ["audited", auditedHead, "0", fixture],
+      ["other-version", "1".repeat(40), "0", fixture],
+      ["dirty-or-unstamped", auditedHead, "1", fixture],
+      ["registration-failed", auditedHead, "0", ""],
+    ] as const) {
+      const output = join(scratch, `wildcard-${name}`);
+      mkdirSync(output);
+      const result = sh(
+        `
+        checkout_head() { printf '%s' "$FIXTURE_HEAD"; }
+        is_installed() { return "$FIXTURE_INSTALL_STATUS"; }
+        git() { printf 'fixture-tree'; }
+        OUT_DIR="$FIXTURE_OUT"; RUN_DIR="$FIXTURE_OUT"; AS_PORT=10000; RS_PORT=10001
+        REGISTERED_GITHUB_MANIFEST="$FIXTURE_MANIFEST"
+        write_target_config
+        `,
+        {
+          PDPP_DC_REF: scratch,
+          PDPP_DC_PIN: head,
+          FIXTURE_HEAD: head,
+          FIXTURE_INSTALL_STATUS: installed,
+          FIXTURE_OUT: output,
+          FIXTURE_MANIFEST: manifest,
+        }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const adapter = new ReferenceAsAdapter(JSON.parse(readFileSync(join(output, "target.json"), "utf8")));
+      // biome-ignore lint/performance/noAwaitInLoops: Each config is verified independently.
+      const { streams } = await adapter.setup();
+      assert.deepEqual(
+        streams.find((stream) => stream.name === "repositories")?.expectedUnnarrowedWildcardFields,
+        name === "audited" ? ["fixture_only", "id"] : undefined,
+        name
+      );
+      assert.equal(streams.find((stream) => stream.name === "starred")?.expectedUnnarrowedWildcardFields, undefined);
+    }
+  });
+
   it("pins clean stamped deployments reproducibly and leaves dirty or off-pin runs unpinned", () => {
     const { root, git } = fakeCheckout("review-identity", {});
     const seedDirectory = join(root, "reference-implementation", "fixtures", "seed-manifests");
