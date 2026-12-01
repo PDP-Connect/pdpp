@@ -59,6 +59,7 @@ export type LifecycleDefect =
   | "overwrite-legal-retention-history"
   | "restore-extends-original-cache"
   | "restore-ignores-read-deadline"
+  | "clock-rollback-extends-cache"
   | "honor-late-positive-introspection"
   | "serve-cache-past-sixty-seconds"
   | "cache-ignores-token-exp"
@@ -199,6 +200,13 @@ function lifecycleObservation(caseId: string) {
       failureDomains: ["buffered response crossing the original authorization deadline"],
     };
   }
+  if (caseId.includes("/D1a-clock-rollback-")) {
+    return {
+      operationSurfaces: ["RS records", "owner revocation", "RS introspection request trace"],
+      storageSurfaces: ["positive introspection cache"],
+      failureDomains: ["disposable RS wall clock with an independent elapsed clock"],
+    };
+  }
   return null;
 }
 
@@ -245,6 +253,9 @@ export function createLifecycleDeployment(
     },
     async open(started) {
       let now = started;
+      let rsWallOffsetMs = 0;
+      const rsWallTime = () => now + rsWallOffsetMs;
+      const elapsedTime = () => now - started;
       let persistedReader: ReturnType<typeof persistedReaderFixture> | undefined;
       const legacy = {
         version: "family-store-v1",
@@ -305,7 +316,10 @@ export function createLifecycleDeployment(
       let pauseRevocation = false;
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
-      const positiveCache = new Map<string, { requestedAt: number; lifetimeMs: number; readDeadline: number }>();
+      const positiveCache = new Map<
+        string,
+        { requestedAt: number; requestedAtElapsedMs: number; lifetimeMs: number; readDeadline: number }
+      >();
       const servedLifetime = (lifetimeMs: number) =>
         defect === "serve-cache-past-sixty-seconds" ? lifetimeMs * 10 : lifetimeMs;
       const cacheReadDeadline = (grant: Grant) =>
@@ -679,6 +693,14 @@ export function createLifecycleDeployment(
         },
         async advanceTo(time) {
           now = time;
+        },
+        rsClock: {
+          async rewindWallBy(milliseconds) {
+            rsWallOffsetMs -= milliseconds;
+          },
+          async sample() {
+            return { wallTimeMs: rsWallTime(), elapsedMs: elapsedTime() };
+          },
         },
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async issue(options) {
@@ -1115,15 +1137,22 @@ export function createLifecycleDeployment(
             const hit = positiveCache.get(token);
             const serve = { status: surface === "signed-blob" ? 302 : 200, authorized: true };
             const refuse = { status: 403, authorized: false };
-            if (hit && now < hit.requestedAt + servedLifetime(hit.lifetimeMs) && now < hit.readDeadline) {
-              return serve;
+            if (hit) {
+              const age =
+                defect === "clock-rollback-extends-cache"
+                  ? rsWallTime() - hit.requestedAt
+                  : elapsedTime() - hit.requestedAtElapsedMs;
+              if (age < servedLifetime(hit.lifetimeMs) && now < hit.readDeadline) {
+                return { ...serve, introspectionRequestedAtElapsedMs: hit.requestedAtElapsedMs };
+              }
             }
             const grant = grantWithToken(token);
             const allowed =
               (defect === "positive-cache-from-unordered-state"
                 ? grant !== undefined && readState(grant) === "active" && grant.tokenExpiresAt > now
                 : active(token)) && grant;
-            const requestedAt = now;
+            const requestedAt = rsWallTime();
+            const requestedAtElapsedMs = elapsedTime();
             if (buffered) {
               const { computed, released } = buffered;
               buffered = undefined;
@@ -1132,7 +1161,12 @@ export function createLifecycleDeployment(
               );
               await released.promise;
             }
-            if (!(allowed && (now - requestedAt <= 60_000 || defect === "honor-late-positive-introspection"))) {
+            if (
+              !(
+                allowed &&
+                (elapsedTime() - requestedAtElapsedMs <= 60_000 || defect === "honor-late-positive-introspection")
+              )
+            ) {
               return refuse;
             }
             if (now >= cacheReadDeadline(allowed) && defect !== "deliver-positive-past-token-exp") {
@@ -1140,10 +1174,11 @@ export function createLifecycleDeployment(
             }
             positiveCache.set(token, {
               requestedAt,
+              requestedAtElapsedMs,
               lifetimeMs: 60_000,
               readDeadline: cacheReadDeadline(grant),
             });
-            return serve;
+            return { ...serve, introspectionRequestedAtElapsedMs: requestedAtElapsedMs };
           },
         },
         async disableToken(token) {
@@ -1403,6 +1438,7 @@ export function createLifecycleDeployment(
           for (const cache of positiveCache.values()) {
             if (defect === "restore-extends-original-cache") {
               cache.requestedAt = now;
+              cache.requestedAtElapsedMs = elapsedTime();
             }
             if (defect === "restore-ignores-read-deadline") {
               cache.readDeadline = now + DAY;

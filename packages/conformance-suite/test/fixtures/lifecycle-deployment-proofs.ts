@@ -57,6 +57,7 @@ export const LIFECYCLE_PROOFS = [
   ["C9-legal-hold-display-and-correction-history", "overwrite-legal-retention-history"],
   ["D1a-restored-cache-keeps-original-lifetime", "restore-extends-original-cache"],
   ["D1a-restored-cache-honors-original-read-deadline", "restore-ignores-read-deadline"],
+  ["D1a-clock-rollback-keeps-original-cache-lifetime", "clock-rollback-extends-cache"],
   ["D1a-late-positive-introspection-cannot-authorize-records", "honor-late-positive-introspection"],
   ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "honor-late-positive-introspection"],
   ["D1a-positive-cache-expires-by-sixty-seconds", "serve-cache-past-sixty-seconds"],

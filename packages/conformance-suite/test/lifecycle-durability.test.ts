@@ -23,6 +23,7 @@ import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
 const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
+const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
   baseUrl: "https://fixture.invalid",
@@ -149,6 +150,7 @@ const incompleteObservations: readonly {
   arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture>;
   detail: string;
   hook?: keyof LifecycleFixture;
+  condition?: string;
 }[] = [
   {
     suffix: "D1-in-flight-introspection-rechecks-history-at-takeover",
@@ -204,10 +206,94 @@ const incompleteObservations: readonly {
     },
     detail: "explicit RS refusal",
   },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the clock sample is absent",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return { rsClock: { ...rsClock, sample: () => Promise.resolve(null) } };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the wall clock does not move back",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return { rsClock: { ...rsClock, rewindWallBy: () => Promise.resolve() } };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "elapsed time moves back with wall time",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return {
+        rsClock: {
+          ...rsClock,
+          async sample() {
+            const reading = await rsClock.sample();
+            return reading && { ...reading, elapsedMs: reading.wallTimeMs };
+          },
+        },
+      };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "a new introspection result accounts for the read",
+    arrange: ({ introspectionProbe, rsClock }) => {
+      assert.ok(introspectionProbe && rsClock);
+      return {
+        introspectionProbe: {
+          ...introspectionProbe,
+          async read(token, surface) {
+            const response = await introspectionProbe.read(token, surface);
+            if (response.authorized) {
+              return response;
+            }
+            const reading = await rsClock.sample();
+            assert.ok(reading);
+            // A fresh positive for a revoked grant would be a different defect.
+            return { status: 200, authorized: true, introspectionRequestedAtElapsedMs: reading.elapsedMs };
+          },
+        },
+      };
+    },
+    detail: "did not identify the original introspection result",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the independent active grant stops working",
+    arrange: ({ introspectionProbe, rsClock }) => {
+      assert.ok(introspectionProbe && rsClock);
+      let rewound = false;
+      return {
+        rsClock: {
+          ...rsClock,
+          async rewindWallBy(milliseconds) {
+            await rsClock.rewindWallBy(milliseconds);
+            rewound = true;
+          },
+        },
+        introspectionProbe: {
+          ...introspectionProbe,
+          read: (token, surface) =>
+            rewound ? Promise.resolve({ status: 503, authorized: false }) : introspectionProbe.read(token, surface),
+        },
+      };
+    },
+    detail: "independent active grant was unreadable",
+  },
 ];
 
-for (const { suffix, arrange, detail, hook } of incompleteObservations) {
-  it(`${suffix} leaves an incomplete ${hook ?? "deployment"} observation unverified`, async () => {
+for (const { suffix, arrange, detail, hook, condition } of incompleteObservations) {
+  const expectation = condition
+    ? `is unverified when ${condition}`
+    : `leaves an incomplete ${hook ?? "deployment"} observation unverified`;
+  it(`${suffix} ${expectation}`, async () => {
     const scenario = [...LIFECYCLE_RECORDED_EVENT_CASES, ...LIFECYCLE_REVOCATION_CASES, ...LIFECYCLE_CACHE_CASES].find(
       ({ caseId }) => caseId.endsWith(suffix)
     );

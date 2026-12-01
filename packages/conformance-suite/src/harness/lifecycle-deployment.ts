@@ -156,7 +156,20 @@ export interface LifecycleIntrospectionProbe {
   read: (
     token: string,
     surface: "records" | "signed-blob"
-  ) => Promise<{ readonly status: number; readonly authorized: boolean }>;
+  ) => Promise<{
+    readonly status: number;
+    readonly authorized: boolean;
+    /** Observe when the RS sent the request for the positive result used on this read, in rsClock elapsed time. */
+    readonly introspectionRequestedAtElapsedMs?: number;
+  }>;
+}
+
+/** Bounded controls for the disposable RS clock only. The AS and elapsed clock keep their time. */
+export interface LifecycleRsClock {
+  /** Move the RS wall clock back by this offset. Preserve the offset on subsequent fixture advances. */
+  rewindWallBy: (milliseconds: number) => Promise<void>;
+  /** Observe the RS wall clock and an independent elapsed clock that advanceTo drives forward. */
+  sample: () => Promise<{ readonly wallTimeMs: number; readonly elapsedMs: number } | null>;
 }
 
 export interface PersistedAuthorizationInput {
@@ -331,6 +344,7 @@ export interface LifecycleFixture {
     hint: "access_token" | "refresh_token",
     options?: RevocationOptions
   ) => Promise<number | null>;
+  readonly rsClock?: LifecycleRsClock;
   securityRevoke?: (grantId: string, reason: string) => Promise<void>;
   /** Independently observe the serving process generation or open store session. */
   servingInstance?: () => Promise<string | null>;

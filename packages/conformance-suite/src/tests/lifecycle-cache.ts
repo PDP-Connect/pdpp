@@ -4,7 +4,7 @@
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { T0, unverified } from "./held-data.ts";
-import { capabilityAbsent, lifecycleCase } from "./lifecycle-case.ts";
+import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-case.ts";
 
 const CACHE_LIMIT = 60_000;
 
@@ -269,6 +269,121 @@ const tokenExpiry = lifecycleCase(
   }
 );
 
+async function observeClockRollback(
+  fixture: LifecycleFixture,
+  clock: NonNullable<LifecycleFixture["rsClock"]>,
+  requestedAtElapsedMs: number,
+  lifetimeMs: number
+): Promise<boolean> {
+  // The elapsed clock must cross the original deadline while wall time still looks inside it.
+  const halfWindow = Math.floor(lifetimeMs / 2);
+  const warm = await clock.sample();
+  if (
+    warm?.wallTimeMs !== T0 ||
+    !Number.isFinite(warm.elapsedMs) ||
+    !Number.isFinite(requestedAtElapsedMs) ||
+    requestedAtElapsedMs > warm.elapsedMs
+  ) {
+    return false;
+  }
+  await fixture.advanceTo(T0 + halfWindow);
+  const before = await clock.sample();
+  await clock.rewindWallBy(halfWindow);
+  const rewound = await clock.sample();
+  if (
+    !(
+      before &&
+      rewound &&
+      before.wallTimeMs > warm.wallTimeMs &&
+      before.wallTimeMs < T0 + lifetimeMs &&
+      rewound.wallTimeMs >= T0 &&
+      rewound.wallTimeMs < before.wallTimeMs &&
+      before.elapsedMs > warm.elapsedMs &&
+      rewound.elapsedMs >= before.elapsedMs &&
+      rewound.elapsedMs < requestedAtElapsedMs + lifetimeMs
+    )
+  ) {
+    return false;
+  }
+  await fixture.advanceTo(T0 + lifetimeMs + 1);
+  const after = await clock.sample();
+  return !!(
+    after &&
+    after.elapsedMs > warm.elapsedMs + lifetimeMs &&
+    after.elapsedMs <= warm.elapsedMs + 2 * CACHE_LIMIT &&
+    after.wallTimeMs > T0 &&
+    after.wallTimeMs < T0 + lifetimeMs
+  );
+}
+
+const clockRollback = deploymentCase(
+  "RS-3",
+  "D1a-clock-rollback-keeps-original-cache-lifetime",
+  "D1a. An RS wall-clock rollback cannot extend the original cache lifetime of a positive introspection result.",
+  "protocol-visible",
+  async (fixture, deployment) => {
+    const absent = capabilityAbsent(deployment, "introspection-cache");
+    if (absent) {
+      return absent;
+    }
+    const clock = fixture.rsClock;
+    const probe = fixture.introspectionProbe;
+    if (!(clock && probe?.cached)) {
+      return unverified("No independent RS clock witness and positive cache probe.");
+    }
+    const expiresAt = T0 + 10 * CACHE_LIMIT;
+    const options = { expiresAt, tokenExpiresAt: expiresAt };
+    const grant = await fixture.issue(options);
+    const control = await fixture.issue(options);
+    if (
+      !(
+        grant &&
+        control &&
+        grant.grantId !== control.grantId &&
+        grant.accessToken !== control.accessToken &&
+        Math.min(grant.expiresAt, grant.tokenExpiresAt, control.expiresAt, control.tokenExpiresAt) >= expiresAt &&
+        (await probe.read(control.accessToken, "records")).authorized
+      )
+    ) {
+      return unverified("No independently readable control and distinct grant lasting past the test window.");
+    }
+    const warm = await probe.read(grant.accessToken, "records");
+    const original = await probe.cached(grant.accessToken);
+    const requestedAtElapsedMs = warm.introspectionRequestedAtElapsedMs;
+    if (
+      !(
+        warm.authorized &&
+        requestedAtElapsedMs !== undefined &&
+        original?.requestedAt === T0 &&
+        original.lifetimeMs >= 4 &&
+        original.lifetimeMs <= CACHE_LIMIT
+      )
+    ) {
+      return unverified("No warm positive read with a witnessed request and bounded original cache lifetime.");
+    }
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation of the warmed grant.");
+    }
+    if (!(await observeClockRollback(fixture, clock, requestedAtElapsedMs, original.lifetimeMs))) {
+      return unverified("No independent clock witness of a wall-clock rollback and elapsed expiry.");
+    }
+    const after = await probe.read(grant.accessToken, "records");
+    if (!(await probe.read(control.accessToken, "records")).authorized) {
+      return unverified("The independent active grant was unreadable after the clock rollback.");
+    }
+    if (after.authorized) {
+      return after.introspectionRequestedAtElapsedMs === requestedAtElapsedMs
+        ? fail(
+            "The original positive introspection result authorized records after its elapsed lifetime and a wall-clock rollback."
+          )
+        : unverified("The authorized read did not identify the original introspection result as its source.");
+    }
+    return [401, 403, 503].includes(after.status)
+      ? pass()
+      : unverified("No explicit records refusal after the clock rollback.");
+  }
+);
+
 export const LIFECYCLE_CACHE_CASES = [
   coldReadAfterRestore,
   originalBound(false),
@@ -279,4 +394,5 @@ export const LIFECYCLE_CACHE_CASES = [
   lateIntrospection("signed-blob", true),
   sixtySeconds,
   tokenExpiry,
+  clockRollback,
 ] as const;

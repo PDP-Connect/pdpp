@@ -7832,6 +7832,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: true,
     caseIds: [
+      "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
       "RS-3/D1a-restored-cache-honors-original-read-deadline",
       "RS-3/D1a-late-positive-introspection-cannot-authorize-records",
@@ -7840,7 +7841,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
     ],
     gapNote:
-      "Restore and delayed response cannot extend the observed original read or cache limits. A standalone replay and clock discontinuity of the cached result remain unverified.",
+      "Restore and delayed response cannot extend the observed original read or cache limits. A backward RS wall-clock step cannot extend the observed lifetime for a records read. Standalone replay and other clock discontinuities remain unverified.",
   },
   {
     clauseId: "7.23-9",
