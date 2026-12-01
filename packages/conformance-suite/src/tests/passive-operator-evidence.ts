@@ -77,34 +77,38 @@ function passiveCase<S extends Section>(
   };
 }
 
+function targetStreamsUrl(context: CaseContext): URL {
+  return new URL(context.path("/streams/"), context.adapter.baseUrl);
+}
+
 export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
   passiveCase(
     { clauseId: "8.13-7" },
     "recorded-client-detail-expansion-refusal",
     "A recorded Core client detail request that adds one expand[] to a working ordinary detail read returns HTTP 400 invalid_request.",
     "detailExpansion",
-    evaluateClientDetailExpansion
+    (records, context) => evaluateClientDetailExpansion(records, targetStreamsUrl(context))
   ),
   passiveCase(
     { clauseId: "8.13-7a" },
     "recorded-owner-detail-expansion",
     "Where a working ordinary owner list expands a relation for the same parent and credential, the recorded owner detail expands that relation and returns the observed related record.",
     "detailExpansion",
-    evaluateOwnerDetailExpansion
+    (records, context) => evaluateOwnerDetailExpansion(records, targetStreamsUrl(context))
   ),
   passiveCase(
     { requirementId: "RS-1" },
     "recorded-owner-delete-endpoint",
     "A recorded Core owner DELETE with independently established delete authority for the exact disposable record reaches the endpoint.",
     "ownerDelete",
-    evaluateOwnerDelete
+    (records, context) => evaluateOwnerDelete(records, targetStreamsUrl(context))
   ),
   passiveCase(
     { requirementId: "RS-21" },
     "recorded-sync-expansion-refusals",
     "Recorded Core changes_since lists under client and owner credentials reject expand[] and expand_limit[...] independently with HTTP 400 invalid_request, with working same-credential sync controls.",
     "syncExpansion",
-    (records, context) => evaluateSyncExpansion(records, new URL(context.path("/streams/"), context.adapter.baseUrl))
+    (records, context) => evaluateSyncExpansion(records, targetStreamsUrl(context))
   ),
   passiveCase(
     { requirementId: "AS-8" },

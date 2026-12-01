@@ -573,6 +573,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
     ["sync request", { ...bounded.read, query: { changes_since: "beginning" } }, {}],
     ["sync page", bounded.read, { next_changes_since: "checkpoint" }],
     ["wrong list endpoint", bounded.read, { url: "/v1/streams/other/records" }],
+    ["same list path at a different server", bounded.read, { url: "https://other.example/v1/streams/items/records" }],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: report each independent capture.
     await t.test(label, async () => {
@@ -878,6 +879,16 @@ for (const [name, populatedBody, emptyBody, outcome] of [
     "the purported empty page contains a record",
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    "skip",
+  ],
+  [
+    "the empty response names the same stream at a different server",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    {
+      ...EMPTY_SYNC_PAGE,
+      url: "https://other.example/v1/streams/items/records",
+      freshness: [COLLECTED, NEVER_COLLECTED],
+    },
     "skip",
   ],
   [

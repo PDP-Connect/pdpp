@@ -265,6 +265,19 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
   };
 }
 
+function recordedListUrl(value: unknown, recordsPath: string, baseUrl: string): URL | undefined {
+  const expected = new URL(recordsPath, baseUrl);
+  const url = typeof value === "string" ? URL.parse(value, baseUrl) : undefined;
+  return url &&
+    url.origin === expected.origin &&
+    url.pathname === expected.pathname &&
+    !url.username &&
+    !url.password &&
+    !url.hash
+    ? url
+    : undefined;
+}
+
 function contradictsOrdinaryList(body: unknown, recordsPath: string, baseUrl: string) {
   const page = object(body);
   if (page?.object !== "list") {
@@ -276,8 +289,8 @@ function contradictsOrdinaryList(body: unknown, recordsPath: string, baseUrl: st
   if (!Object.hasOwn(page, "url")) {
     return false;
   }
-  const url = typeof page.url === "string" ? URL.parse(page.url, baseUrl) : undefined;
-  return url?.pathname !== recordsPath || url.searchParams.has("changes_since");
+  const url = recordedListUrl(page.url, recordsPath, baseUrl);
+  return !url || url.searchParams.has("changes_since");
 }
 
 function seededWindowTimes(seeds: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>["seededRecords"]) {
@@ -442,9 +455,7 @@ function freshnessPageCase(
     const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
     if (
       [populatedPage, emptyPage].some(
-        (page) =>
-          Object.hasOwn(page, "url") &&
-          (typeof page.url !== "string" || URL.parse(page.url, adapter.baseUrl)?.pathname !== recordsPath)
+        (page) => Object.hasOwn(page, "url") && !recordedListUrl(page.url, recordsPath, adapter.baseUrl)
       )
     ) {
       return skip("A captured list identified a different record endpoint from the inventoried stream.");

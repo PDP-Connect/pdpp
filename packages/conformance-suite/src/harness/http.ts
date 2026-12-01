@@ -17,6 +17,11 @@ import { PreconditionFailed } from "./adapter.ts";
 export const CORE_HTTP_VERSION = "0.1";
 export const PDPP_VERSION_HEADER = "PDPP-Version";
 
+/** A refusal or interruption before record validation cannot establish how expansion was handled. */
+export function expansionValidationUnavailable(status: number): boolean {
+  return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
+}
+
 /** Headers whose values are replaced before capture. */
 const REDACTED_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
 

@@ -815,6 +815,7 @@ function ownerDeleteTranscript(status: number) {
     request: {
       ownerAlias: "owner-a",
       method: "DELETE" as const,
+      origin: "https://rs.example",
       path: "/query/streams/items/records/folder%2Fitem",
       query: { instance_id: "instance-a" },
       version: "0.1",
@@ -851,6 +852,13 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
 it("leaves an archived 405 unverified when route, instance, delete authority or contract cannot be confirmed", async () => {
   const trace = ownerDeleteTranscript(405);
   const unusable = [
+    { ...trace, request: { ...trace.request, origin: "https://foreign.example" } },
+    { ...trace, request: { ...trace.request, origin: undefined } },
+    {
+      ...trace,
+      queryBase: "/unrelated",
+      request: { ...trace.request, path: trace.request.path.replace("/query", "/unrelated") },
+    },
     { ...trace, authorization: undefined },
     { ...trace, authorization: { ...trace.authorization, active: false } },
     { ...trace, authorization: { ...trace.authorization, operation: "read" } },
@@ -1052,7 +1060,7 @@ it("still checks sync when optional ordinary owner expansion is unsupported", as
 
 const CLIENT_DETAIL_CASE = "8.13-7/recorded-client-detail-expansion-refusal";
 const OWNER_DETAIL_CASE = "8.13-7a/recorded-owner-detail-expansion";
-const DETAIL_LIST = "https://rs.example/v1/streams/parents/records";
+const DETAIL_LIST = SYNC_LIST;
 const DETAIL_PATH = `${DETAIL_LIST}/parent%2F1?instance_id=instance-alias`;
 const EXPAND_CHILDREN = "expand%5B%5D=children";
 const PARENT = { object: "record", id: "parent/1", stream: "parents", instance_id: "instance-alias", data: {} };
@@ -1141,6 +1149,32 @@ it("keeps owner observations separate from client detail attribution", async () 
   const unrelatedList = await detailReport(trace);
   assert.equal(unrelatedList.owner?.outcome, "skip");
   assert.equal(unrelatedList.client.result, "partial");
+});
+
+it("only grades detail expansion at the configured resource endpoint", async () => {
+  for (const location of ["https://other.example/query", "https://rs.example/v1"]) {
+    const trace = detailExpansionTranscript();
+    for (const exchange of [...Object.values(trace.client), ...Object.values(trace.owner)]) {
+      exchange.request.url = exchange.request.url.replace("https://rs.example/query", location);
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each trial uses a different archived endpoint.
+    const result = await outcomes({ detailExpansion: trace });
+    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "skip");
+    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "skip");
+  }
+});
+
+it("leaves detail expansion open when authentication or service availability interrupts validation", async () => {
+  const checks = [401, 403, 429, 503].map(async (status) => {
+    const trace = detailExpansionTranscript();
+    for (const trial of [trace.client.expanded, trace.owner.expanded]) {
+      trial.response = { status, version: "0.1", body: "" };
+    }
+    const result = await outcomes({ detailExpansion: trace });
+    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "skip");
+    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "skip");
+  });
+  await Promise.all(checks);
 });
 
 it("leaves client refusal open when its ordinary control or its request comparison is unusable", async () => {

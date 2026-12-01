@@ -26,6 +26,7 @@ export interface OwnerDeleteTranscript {
   readonly request: {
     readonly ownerAlias: string;
     readonly method: "DELETE";
+    readonly origin: string;
     readonly path: string;
     readonly query: { readonly instance_id: string };
     readonly version: string;
@@ -50,6 +51,7 @@ const OWNER_DELETE_CONTRACT = {
     fields: {
       ownerAlias: "label",
       method: { literal: "DELETE" },
+      origin: "label",
       path: "path",
       query: { fields: { instance_id: "label" } },
       version: { literal: CORE_HTTP_VERSION },
@@ -61,7 +63,7 @@ const OWNER_DELETE_CONTRACT = {
 const TRAILING_SLASH = /\/$/u;
 const ENDPOINT = "owner DELETE endpoint";
 
-export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript): Evaluation {
+export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUrl: URL): Evaluation {
   const problems = contractProblems(transcript, OWNER_DELETE_CONTRACT);
   if (problems.length > 0) {
     return { findings: [], problems };
@@ -81,10 +83,12 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript): Evaluati
     };
   }
   if (
+    request.origin !== streamsUrl.origin ||
+    streamsUrl.pathname !== `${queryBase.replace(TRAILING_SLASH, "")}/streams/` ||
     !(stream.isWellFormed() && id.isWellFormed()) ||
     request.path !==
       `${queryBase.replace(TRAILING_SLASH, "")}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}` ||
-    URL.parse(`https://capture.example${request.path}`)?.pathname !== request.path ||
+    URL.parse(`${request.origin}${request.path}`)?.pathname !== request.path ||
     response.version !== CORE_HTTP_VERSION
   ) {
     return {

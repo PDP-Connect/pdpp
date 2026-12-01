@@ -3,7 +3,7 @@
 
 import { validateListEnvelope } from "@pdpp/list-envelope";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
-import { CORE_HTTP_VERSION } from "./http.ts";
+import { CORE_HTTP_VERSION, expansionValidationUnavailable } from "./http.ts";
 import type { Evaluation, Finding } from "./passive-findings.ts";
 import { unobserved, verified, violated } from "./passive-findings.ts";
 
@@ -164,7 +164,7 @@ function compare(
     return unobserved(facet, "The trial changed another part of the sync request or did not confirm Core 0.1.");
   }
   const { status } = trial.response;
-  if (status === 401 || status === 403 || status === 408 || status === 429 || status >= 500) {
+  if (expansionValidationUnavailable(status)) {
     return unobserved(facet, `HTTP ${status} did not establish an authenticated sync validation decision.`);
   }
   if (status === 400 && !bodyFits(trial)) {
