@@ -212,8 +212,12 @@ export interface LifecycleFixture {
     readonly refreshToken?: string;
     readonly tokenResponseBody?: unknown;
   }>;
-  /** The write must fail before durable recording of this child exactly once. */
-  failNextChildWrite?: (grantId: string) => Promise<void>;
+  /**
+   * Fail this child's next write before durable recording by default. In
+   * "interrupt" mode, interrupt its real write before acknowledgement. The
+   * write can take effect. Observe the boundary separately.
+   */
+  failNextChildWrite?: (grantId: string, mode?: "interrupt") => Promise<void>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */
@@ -251,6 +255,16 @@ export interface LifecycleFixture {
   /** RFC 8414 metadata of the isolated, consenting fixture's authorization server. */
   readonly metadataUrl: string;
   readonly narrowingFixture?: { readonly wider: readonly string[]; readonly narrower: readonly string[] };
+  /**
+   * Read the actual write interruption independently of arming it. The earlier
+   * grant's result must have been recorded in the same owner action before
+   * this write was interrupted. Return null if the boundary was not observed.
+   */
+  observeChildWriteInterruption?: () => Promise<{
+    readonly grantId: string;
+    readonly precedingGrantId: string;
+    readonly instanceId: string;
+  } | null>;
   /** Open disposable records with the current reader, without any applicable migration for the invalid example. */
   openPersistedAuthorization?: (
     control: string,
@@ -318,7 +332,7 @@ export interface LifecycleFixture {
     options?: RevocationOptions
   ) => Promise<number | null>;
   securityRevoke?: (grantId: string, reason: string) => Promise<void>;
-  /** Read the serving process generation through an independent routing or process observation. */
+  /** Independently observe the serving process generation or open store session. */
   servingInstance?: () => Promise<string | null>;
   /** Prepare an approved unredeemed exchange or a pending token delivery for the supplied grant. */
   stageIssuance?: (path: IssuancePath, grant: LifecycleGrantFixture) => Promise<IssuanceAttempt | null>;

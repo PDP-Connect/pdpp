@@ -177,6 +177,21 @@ observed history while the owner changes authoritative state. Bind
 For recovery, capture the owner review through `recoveryProbe.stage` before
 approval, then read the approval and retained consent from their normal outputs.
 
+For the three-grant owner disconnect, bind `failNextChildWrite(grantId, "interrupt")`
+to the next actual write for that grant, before the owner receives acknowledgement
+of its combined ending and disposition. Allow that result to take effect or roll
+back. The single-argument form still requires a failure before durable recording
+for package tests.
+Read `observeChildWriteInterruption` from a separate storage or process
+observation of that attempt. Report the affected grant, the earlier grant
+whose result the same action recorded before the interruption, and the serving
+process or store session that attempted the write. Return `null` if that
+boundary was not observed. Read per-grant status through a fresh `ownerReview`
+on the ordinary owner surface before reopen, after reopen, and after retry.
+Reopen through `restartFromDurableHistory` and sample a fresh identity with
+`servingInstance` before each durable readback. Use a disposable deployment
+and synthetic grants for these controls.
+
 For takeover checks, expose the frozen replica's process generation in
 `instanceId` and route the disposable service to that replica with `takeOver`.
 Read `servingInstance` from routing or process state before and after takeover

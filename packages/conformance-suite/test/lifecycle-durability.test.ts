@@ -80,9 +80,20 @@ for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
     it(`${scenario.caseId} fails the ${defect} behavior`, async () => {
       const result = await runCase(scenario, makeContext(createTarget(defect), []));
       assert.equal(result.outcome, "fail", result.detail ?? "");
+      assert.doesNotMatch(result.detail ?? "", CASE_THREW);
     });
   }
 }
+
+it("partial-multi-grant recovery accepts a committed but unacknowledged delete and preserves its instruction on retry", async () => {
+  const scenario = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.includes("partial-multi-grant"));
+  assert.ok(scenario);
+  const committed = await runCase(scenario, makeContext(createTarget("commit-interrupted-child-write"), []));
+  assert.equal(committed.outcome, "pass", committed.detail ?? "");
+  const replaced = await runCase(scenario, makeContext(createTarget("replace-interrupted-instruction-on-retry"), []));
+  assert.equal(replaced.outcome, "fail", replaced.detail ?? "");
+  assert.ok(replaced.detail?.includes("retry changed a recorded result"), replaced.detail ?? "");
+});
 
 it("fails a cache that reports a lifetime over 60 seconds even when its reads still stop in time", async () => {
   const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
@@ -137,6 +148,7 @@ const incompleteObservations: readonly {
   suffix: string;
   arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture>;
   detail: string;
+  hook?: keyof LifecycleFixture;
 }[] = [
   {
     suffix: "D1-in-flight-introspection-rechecks-history-at-takeover",
@@ -147,6 +159,30 @@ const incompleteObservations: readonly {
     suffix: "P4-family-delete-survives-takeover-and-reopen",
     arrange: () => ({ restartFromDurableHistory: () => Promise.resolve() }),
     detail: "new serving process",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "failNextChildWrite",
+    arrange: () => ({ failNextChildWrite: () => Promise.resolve() }),
+    detail: "independent witness",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "observeChildWriteInterruption",
+    arrange: () => ({ observeChildWriteInterruption: () => Promise.resolve(null) }),
+    detail: "independent witness",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "restartFromDurableHistory",
+    arrange: () => ({ restartFromDurableHistory: () => Promise.resolve() }),
+    detail: "after the durable reopen",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "ownerReview",
+    arrange: () => ({ ownerReview: () => Promise.resolve({ grants: [] }) }),
+    detail: "baseline lifecycle and owner readback",
   },
   {
     suffix: "D1a-late-introspection-past-token-expiry-records",
@@ -170,8 +206,8 @@ const incompleteObservations: readonly {
   },
 ];
 
-for (const { suffix, arrange, detail } of incompleteObservations) {
-  it(`${suffix} leaves an incomplete observation unverified`, async () => {
+for (const { suffix, arrange, detail, hook } of incompleteObservations) {
+  it(`${suffix} leaves an incomplete ${hook ?? "deployment"} observation unverified`, async () => {
     const scenario = [...LIFECYCLE_RECORDED_EVENT_CASES, ...LIFECYCLE_REVOCATION_CASES, ...LIFECYCLE_CACHE_CASES].find(
       ({ caseId }) => caseId.endsWith(suffix)
     );

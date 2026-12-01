@@ -88,6 +88,8 @@ export type LifecycleDefect =
   | "reuse-grant-id-after-restore"
   | "reuse-instruction-id-after-restore"
   | "reassign-pairwise-after-restore"
+  | "commit-interrupted-child-write"
+  | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
   | "discard-recorded-grants-on-partial-write";
 
@@ -174,6 +176,13 @@ function lifecycleObservation(caseId: string) {
       operationSurfaces: ["family revocation", "AS introspection", "lifecycle", "owner erasure receipt"],
       storageSurfaces: ["replica grant history", "durable family and instruction records"],
       failureDomains: ["intact replica takeover and durable reopen"],
+    };
+  }
+  if (caseId.includes("partial-multi-grant-action-records-each-grant")) {
+    return {
+      operationSurfaces: ["owner disconnect", "owner status readback", "lifecycle requests", "serving instance"],
+      storageSurfaces: ["per-grant durable history", "child write interruption trace"],
+      failureDomains: ["interrupted child write between per-grant records and durable reopen"],
     };
   }
   if (caseId.includes("restored-records-refuse")) {
@@ -290,7 +299,9 @@ export function createLifecycleDeployment(
       const queryTimes = new Map<string, number>();
       const singleUseTokenDeadline = (grantExpiry: number) =>
         defect === "single-use-token-ends-with-grant" ? grantExpiry : now + HOUR;
-      let failedChild: string | undefined;
+      let failedChild: { grantId: string; interrupt: boolean } | undefined;
+      let childWriteInterruption: Awaited<ReturnType<NonNullable<LifecycleFixture["observeChildWriteInterruption"]>>> =
+        null;
       let pauseRevocation = false;
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
@@ -440,7 +451,7 @@ export function createLifecycleDeployment(
         }
         authorizedDisconnects.add(token);
         const rows = [...ids].reverse().map((grantId) => {
-          if (grantId === failedChild) {
+          if (grantId === failedChild?.grantId) {
             failedChild = undefined;
             return { grant_id: grantId, status: "pending" };
           }
@@ -727,8 +738,12 @@ export function createLifecycleDeployment(
           packages.set(accessToken, [first.grantId, second.grantId]);
           return { children: [first, second], accessToken };
         },
-        async failNextChildWrite(grantId) {
-          failedChild = grantId;
+        async failNextChildWrite(grantId, mode) {
+          failedChild = { grantId, interrupt: mode === "interrupt" };
+          childWriteInterruption = null;
+        },
+        async observeChildWriteInterruption() {
+          return childWriteInterruption;
         },
         async ownerReview(action, ids) {
           return {
@@ -751,6 +766,9 @@ export function createLifecycleDeployment(
                     };
               const incorrectlyShowsDate = defect === "date-before-receipt" && erasure && erasure.receipt === undefined;
               let stage: LifecycleOwnerView["grants"][number]["stage"];
+              if (action === "disconnect" && grant.ended !== undefined) {
+                stage = "recorded";
+              }
               if (erasure) {
                 stage = "recorded";
                 if (erasure.sent) {
@@ -861,17 +879,26 @@ export function createLifecycleDeployment(
           if (ids.some((id) => !disposition[id])) {
             return { acknowledged: false, status: 400 };
           }
-          const interrupted = failedChild !== undefined && ids.includes(failedChild);
+          const interrupted = failedChild && ids.includes(failedChild.grantId) ? failedChild : undefined;
+          let precedingGrantId: string | undefined;
           for (const id of ids) {
-            if (interrupted && id === failedChild) {
+            if (id === interrupted?.grantId) {
               pendingEnds.add(id);
               failedChild = undefined;
-              continue;
+              if (interrupted.interrupt && precedingGrantId) {
+                childWriteInterruption = { grantId: id, precedingGrantId, instanceId: servingInstance };
+              }
+              if (
+                !(
+                  interrupted.interrupt &&
+                  (defect === "commit-interrupted-child-write" || defect === "replace-interrupted-instruction-on-retry")
+                )
+              ) {
+                continue;
+              }
+            } else {
+              pendingEnds.delete(id);
             }
-            if (interrupted && defect === "discard-recorded-grants-on-partial-write") {
-              continue;
-            }
-            pendingEnds.delete(id);
             if (authoritativeHistory && disposition[id] === "delete") {
               pending.add(id);
               continue;
@@ -884,6 +911,14 @@ export function createLifecycleDeployment(
                 defect === "withdrawal-erases"
               ) {
                 erase(grant, "now");
+                if (
+                  !interrupted &&
+                  defect === "replace-interrupted-instruction-on-retry" &&
+                  id === childWriteInterruption?.grantId &&
+                  grant.erasure
+                ) {
+                  grant.erasure.id = `replacement-${id}`;
+                }
               }
               if (defect === "withdraw-child-revokes-sibling") {
                 for (const sibling of packages.get(grant.accessToken) ?? []) {
@@ -893,16 +928,12 @@ export function createLifecycleDeployment(
                   }
                 }
               }
+              durable.set(id, copyGrant(grant));
+              precedingGrantId = id;
             }
           }
           sequence += 1;
           acknowledged = sequence;
-          for (const id of ids) {
-            const recorded = history.get(id);
-            if (recorded && !pendingEnds.has(id)) {
-              durable.set(id, copyGrant(recorded));
-            }
-          }
           const complete = !interrupted || defect === "report-multi-grant-complete-with-pending";
           return { acknowledged: complete, status: complete ? 200 : 503 };
         },
@@ -934,7 +965,22 @@ export function createLifecycleDeployment(
         async restartFromDurableHistory() {
           generation += 1;
           servingInstance = `reopened-${generation}`;
-          history = new Map([...durable].map(([id, grant]) => [id, copyGrant(grant)]));
+          history = new Map(
+            [...durable].map(([id, grant]) => {
+              if (
+                defect === "discard-recorded-grants-on-partial-write" &&
+                id === childWriteInterruption?.precedingGrantId
+              ) {
+                const { ended: _ended, erasure: _erasure, ...activeGrant } = grant;
+                return [id, activeGrant];
+              }
+              return [id, copyGrant(grant)];
+            })
+          );
+          const interruptedId = childWriteInterruption?.grantId;
+          if (interruptedId && history.get(interruptedId)?.ended !== undefined) {
+            pendingEnds.delete(interruptedId);
+          }
           if (defect === "forget-family-receipt-on-reopen") {
             for (const grant of history.values()) {
               if (grant.erasure) {

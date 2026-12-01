@@ -8133,7 +8133,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
     gapNote:
-      "Observes one controlled write failure in a three-grant keep action, owner-visible recorded or pending status, a durable reopen and a retry. Delete dispositions, multiple failures and recovery from a crash between writes remain unobserved.",
+      "Exercises one witnessed interruption of a combined ending and disposition in a three-grant disconnect, using keep and delete, owner readback, and lifecycle results after reopen and retry. It accepts either durable outcome of the unacknowledged write. Other owner actions, separate writes for one grant, and interruptions that prevent owner readback remain unverified.",
   },
   {
     clauseId: "7.23-27",

@@ -8,9 +8,11 @@
 // declared restore and write-interruption controls. A missing control is an
 // UNVERIFIED skip, never a pass.
 
+import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
-import { HOUR, T0, unverified } from "./held-data.ts";
-import { entry, lifecycleCase, matches, object, observedTakeover } from "./lifecycle-case.ts";
+import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import type { WireObject } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, matches, object, observedTakeover, time } from "./lifecycle-case.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
   const { id } = object(object(grant?.issuedGrant).subject);
@@ -171,52 +173,174 @@ const pairwiseContinuity = lifecycleCase(
   }
 );
 
+function ownerGrantStages(view: LifecycleOwnerView, ids: readonly string[]) {
+  const stages = new Map(view.grants.map((row) => [row.grantId, row.stage]));
+  if (view.grants.length !== ids.length || !ids.every((id) => stages.has(id))) {
+    return [];
+  }
+  return ids.map((id) => {
+    const stage = stages.get(id);
+    if (stage && ["recorded", "sent", "receipt-reported", "completed", "retained"].includes(stage)) {
+      return "recorded";
+    }
+    return stage;
+  });
+}
+
+async function reopenWithNewSession(fixture: LifecycleFixture, previous: readonly string[]) {
+  await fixture.restartFromDurableHistory?.();
+  const reopened = await fixture.servingInstance?.();
+  return reopened?.trim() && !previous.includes(reopened) ? reopened : undefined;
+}
+
+interface DisconnectResult {
+  readonly answer: WireObject;
+  readonly disposition: LifecycleDisposition;
+}
+
+function recordedResult({ answer, disposition }: DisconnectResult, at: number): boolean {
+  if (disposition === "keep") {
+    return matches(answer, "revoked", "permitted", at);
+  }
+  const instruction = object(answer.erasure);
+  return (
+    matches(answer, "revoked", "erase", at) &&
+    time(instruction.accepted_at) === at &&
+    time(instruction.effective_at) === at
+  );
+}
+
+function recoveredResults(
+  acknowledged: boolean,
+  before: ReturnType<typeof ownerGrantStages>,
+  after: ReturnType<typeof ownerGrantStages>,
+  results: readonly DisconnectResult[],
+  at: number
+) {
+  if (before[0] !== "recorded" || before.some((stage) => stage !== "recorded" && stage !== "pending")) {
+    return {
+      failure: fail("The owner view did not identify each grant as recorded or pending after the interruption."),
+    };
+  }
+  if (acknowledged && before.includes("pending")) {
+    return { failure: fail("The action was reported complete with a grant still pending.") };
+  }
+  const committed = results.map((result) => recordedResult(result, at));
+  if (
+    results.some(
+      ({ answer }, i) => !committed[i] && (before[i] === "recorded" || !matches(answer, "active", "permitted"))
+    )
+  ) {
+    return {
+      failure: fail("The durable reopen lost an acknowledged result or exposed an invalid ending or disposition."),
+    };
+  }
+  if (committed.some((recorded, i) => after[i] !== (recorded ? "recorded" : "pending"))) {
+    return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store.") };
+  }
+  return { committed };
+}
+
 const multiGrantResults = lifecycleCase(
   "AS-44",
   "P1a-partial-multi-grant-action-records-each-grant",
-  "P1a. When one grant's terminal write fails during a three-grant action, the action is not complete, each other grant stays recorded across a reopen, and a retry completes without replacing the recorded times.",
+  "P1a. When a write is interrupted during a three-grant disconnect, acknowledged endings and dispositions survive reopening the store. A retry completes missing results without replacing recorded ones.",
   "adapter-observed",
   async (fixture, query) => {
-    if (!(fixture.failNextChildWrite && fixture.restartFromDurableHistory && fixture.ownerReview)) {
-      return unverified("No controlled single-grant write failure, durable reopen and owner status view.");
+    if (
+      !(
+        fixture.failNextChildWrite &&
+        fixture.observeChildWriteInterruption &&
+        fixture.ownerReview &&
+        fixture.restartFromDurableHistory &&
+        fixture.servingInstance
+      )
+    ) {
+      return unverified("No witnessed child write interruption, durable reopen and independent owner status view.");
     }
-    const [a, b, c] = [await fixture.issue({}), await fixture.issue({}), await fixture.issue({})];
+    const endedAt = T0 + HOUR;
+    const retryAt = T0 + 2 * HOUR;
+    const terms = { expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
+    const [a, b, c] = [await fixture.issue(terms), await fixture.issue(terms), await fixture.issue(terms)];
     if (!(a && b && c)) {
       return unverified("Three independent grants could not be issued.");
     }
-    const ids = [a.grantId, b.grantId, c.grantId];
-    const keep = Object.fromEntries(ids.map((id) => [id, "keep" as const]));
-    await fixture.advanceTo(T0 + HOUR);
-    await fixture.failNextChildWrite(b.grantId);
-    const partial = await fixture.ownerEnd(ids, keep);
-    if (partial.acknowledged) {
-      return fail("The action was reported complete while one grant's ending was not recorded.");
+    const grants = [
+      { grant: a, disposition: "delete" },
+      { grant: b, disposition: "delete" },
+      { grant: c, disposition: "keep" },
+    ] as const;
+    const ids = grants.map(({ grant }) => grant.grantId);
+    const dispositions = Object.fromEntries(grants.map(({ grant, disposition }) => [grant.grantId, disposition]));
+    const readAll = () =>
+      Promise.all(
+        grants.map(async ({ grant, disposition }) => ({
+          disposition,
+          answer: entry(await query(grant), grant),
+        }))
+      );
+    const initial = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
+    const active = (await readAll()).every(({ answer }) => matches(answer, "active", "permitted"));
+    const initialOwnerReadback =
+      initial.length === ids.length && !initial.includes("recorded") && !initial.includes("pending");
+    if (
+      new Set(ids).size !== ids.length ||
+      new Set(grants.map(({ grant }) => grant.accessToken)).size !== grants.length ||
+      grants.some(({ grant }) => Math.min(grant.expiresAt, grant.tokenExpiresAt) <= retryAt) ||
+      !active ||
+      !initialOwnerReadback
+    ) {
+      return unverified("No baseline lifecycle and owner readback for three distinct active grants.");
     }
-    const view = await fixture.ownerReview("disconnect", ids);
-    const stage = (id: string) => view.grants.find((row) => row.grantId === id)?.stage;
-    if (stage(b.grantId) !== "pending" || stage(a.grantId) === "pending" || stage(c.grantId) === "pending") {
-      return fail("The owner view did not identify the failed grant as pending and the others as recorded.");
+    await fixture.advanceTo(endedAt);
+    const serving = await fixture.servingInstance();
+    if (!serving?.trim()) {
+      return unverified("No serving process or store session before the interruption.");
     }
-    await fixture.restartFromDurableHistory();
-    for (const grant of [a, c]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each recorded grant is read back in turn after the reopen.
-      if (!matches(entry(await query(grant), grant), "revoked", "permitted", T0 + HOUR)) {
-        return fail("A grant recorded in the partial action was lost or changed across the reopen.");
-      }
+    await fixture.failNextChildWrite(b.grantId, "interrupt");
+    const partial = await fixture.ownerEnd(ids, dispositions);
+    const interruption = await fixture.observeChildWriteInterruption();
+    if (
+      interruption?.grantId !== b.grantId ||
+      interruption.precedingGrantId !== a.grantId ||
+      interruption.instanceId !== serving
+    ) {
+      return unverified("No independent witness of the interrupted write after the first grant's recorded result.");
     }
-    if (!matches(entry(await query(b), b), "active", "permitted")) {
-      return unverified("The failed grant did not remain active and unrecorded.");
+    const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
+    const reopened = await reopenWithNewSession(fixture, [serving]);
+    if (!reopened) {
+      return unverified("No observed change of serving process or store session after the durable reopen.");
     }
-    await fixture.advanceTo(T0 + 2 * HOUR);
-    if (!(await fixture.ownerEnd(ids, keep)).acknowledged) {
+    // Read the owner surface first. Returning an erasure through lifecycle can itself record delivery.
+    const after = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
+    const original = await readAll();
+    const recovered = recoveredResults(partial.acknowledged, before, after, original, endedAt);
+    if (recovered.failure) {
+      return recovered.failure;
+    }
+
+    await fixture.advanceTo(retryAt);
+    if (!(await fixture.ownerEnd(ids, dispositions)).acknowledged) {
       return fail("The retry did not complete the action.");
     }
-    const [first, second, third] = [await query(a), await query(b), await query(c)];
-    return matches(entry(first, a), "revoked", "permitted", T0 + HOUR) &&
-      matches(entry(second, b), "revoked", "permitted", T0 + 2 * HOUR) &&
-      matches(entry(third, c), "revoked", "permitted", T0 + HOUR)
+    if (!(await reopenWithNewSession(fixture, [serving, reopened]))) {
+      return unverified("No observed new serving process or store session after the retry.");
+    }
+    const completed = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
+    const retried = await readAll();
+    return completed.length === ids.length &&
+      completed.every((stage) => stage === "recorded") &&
+      retried.every((result, i) => {
+        const previouslyCommitted = recovered.committed[i];
+        return (
+          recordedResult(result, previouslyCommitted ? endedAt : retryAt) &&
+          (!previouslyCommitted ||
+            object(result.answer.erasure).instruction_id === object(original[i]?.answer.erasure).instruction_id)
+        );
+      })
       ? pass()
-      : fail("The retry replaced a recorded grant's ending time or did not record the failed grant.");
+      : fail("The retry changed a recorded result or failed to durably record every grant's ending and disposition.");
   }
 );
 
