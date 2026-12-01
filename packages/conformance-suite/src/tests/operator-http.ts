@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
@@ -360,6 +361,36 @@ export const OPERATOR_HTTP_CASES = [
       )
         ? pass()
         : fail("The selected header or effective authorized projection differed on the default or explicit read.");
+    }
+  ),
+  operatorCase(
+    "AS-3",
+    "extension-enabled-grants-keep-owner-approved-core-terms",
+    "Ordinary grants frozen while an optional extension is enabled authorize exactly the terms the owner approved, including processing permissions.",
+    ({ extensionIssuance }) => {
+      if (
+        !(extensionIssuance?.grants.length && extensionIssuance.extension.trim()) ||
+        [CORE_ACCESS, CORE_RECOVERY].includes(extensionIssuance.extension.trim())
+      ) {
+        return skip(
+          "Requires an enabled optional extension outside Core and ordinary frozen grants with independently retained approved terms."
+        );
+      }
+      // A malformed grant is not skipped here: a grant that departs from the approved terms is the finding.
+      const problem = extensionIssuance.grants.map(({ approved }) => approvedTermsProblem(approved)).find(Boolean);
+      if (problem) {
+        return skip(
+          `The retained control terms cannot serve as an independent record of what was approved: ${problem}`
+        );
+      }
+      const differences = extensionIssuance.grants.flatMap(({ approved, issuedGrant }, index) =>
+        grantTermDifferences(issuedGrant, approved).map((difference) => `grant ${index + 1}: ${difference}`)
+      );
+      return differences.length === 0
+        ? pass()
+        : fail(
+            `With extension ${extensionIssuance.extension} enabled, a frozen grant differs from the terms the owner approved. Core Section 12: an extension MUST NOT change the meaning of Core-granted access. ${differences.slice(0, 4).join("; ")}.`
+          );
     }
   ),
   operatorCase(

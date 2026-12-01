@@ -10,8 +10,9 @@
 // from the deliberately violating behavior.
 
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import type { ClientDefect } from "../src/harness/client-adapter.ts";
+import type { ClientDefect, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -64,3 +65,120 @@ it("CL-8/reads-source-kind-from-grant is unsupported for a client with no proven
     await client.fixture.close();
   }
 });
+
+it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier is unresolved for an application that cannot select by view", async () => {
+  const client = await createPdppClientUnderTest([], { selectsByView: false });
+  const target = new ReferenceTargetAdapter();
+  try {
+    const result = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
+      ...makeContext(target, []),
+      client,
+    });
+    assert.equal(result.outcome, "unsupported", result.detail ?? "(no detail)");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier passes when every identifier reaches the fixture unchanged", async () => {
+  const client = await createPdppClientUnderTest();
+  const target = new ReferenceTargetAdapter();
+  try {
+    const result = await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
+      ...makeContext(target, []),
+      client,
+    });
+    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    const views = client.fixture
+      .requestLog()
+      .filter(({ path }) => path === "/authorize")
+      .flatMap(({ query }) => {
+        const detail = JSON.parse(query.authorization_details ?? "[]") as { streams: { view?: string }[] }[];
+        return detail.map(({ streams }) => streams[0]?.view);
+      });
+    assert.deepEqual(views, [
+      "urn:fixture:view:summary",
+      "https://Example.COM:443/views/a/../Basic/./v2/?b=2&a=1#fragment",
+      "https://pdpp.dev/views/basic/v2#basic",
+      "HTTP://fixture.invalid/views/%7Esummary%2Fx",
+    ]);
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+/** The same application over another request shape: a pushed request, then an authorization request naming only it. */
+function overOtherShape(base: ClientUnderTest, via: "par" | "form", tamper: boolean): ClientUnderTest {
+  return {
+    ...base,
+    authorize: async (selection) => {
+      const origin = base.fixture.url;
+      const verifier = randomBytes(32).toString("base64url");
+      const redirect = `${origin}/callback`;
+      const streams = (selection.streams as { view?: string }[]).map((row) =>
+        tamper && row.view ? { ...row, view: row.view.toLowerCase() } : row
+      );
+      const request = {
+        response_type: "code",
+        client_id: "fixture-client",
+        redirect_uri: redirect,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        authorization_details: JSON.stringify([{ ...selection, streams }]),
+      };
+      let approval: Response;
+      if (via === "par") {
+        const pushed = await fetch(`${origin}/par`, { method: "POST", body: new URLSearchParams(request) });
+        const { request_uri: uri } = (await pushed.json()) as { request_uri?: string };
+        approval = await fetch(
+          `${origin}/authorize?${new URLSearchParams({ client_id: "fixture-client", request_uri: uri ?? "" })}`,
+          {
+            redirect: "manual",
+          }
+        );
+      } else {
+        approval = await fetch(`${origin}/authorize`, {
+          method: "POST",
+          body: new URLSearchParams(request),
+          redirect: "manual",
+        });
+      }
+      const location = approval.headers.get("location");
+      if (!location) {
+        return { ok: false, status: approval.status };
+      }
+      const token = await fetch(`${origin}/token`, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: new URL(location).searchParams.get("code") ?? "",
+          client_id: "fixture-client",
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        }),
+      });
+      return { ok: token.ok, status: token.status };
+    },
+  };
+}
+
+async function runOverOtherShape(via: "par" | "form", tamper: boolean) {
+  const base = await createPdppClientUnderTest();
+  try {
+    return await runCase(caseById("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: overOtherShape(base, via, tamper),
+    });
+  } finally {
+    await base.fixture.close();
+  }
+}
+
+for (const via of ["par", "form"] as const) {
+  it(`CL-1/selected-view-uri-is-sent-as-an-opaque-identifier reads a ${via === "par" ? "pushed" : "form-posted"} request`, async () => {
+    const clean = await runOverOtherShape(via, false);
+    assert.equal(clean.outcome, "pass", clean.detail ?? "(no detail)");
+    const tampered = await runOverOtherShape(via, true);
+    assert.equal(tampered.outcome, "fail", tampered.detail ?? "(no detail)");
+  });
+}

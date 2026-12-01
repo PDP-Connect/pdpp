@@ -134,11 +134,16 @@ test("every uncovered MUST clause has an evidence procedure", () => {
   assert.deepEqual(silent, [], `MUST clauses with no case and no procedure: ${silent.join(", ")}.`);
 });
 
-test("every Core deployment MUST with an executable procedure has an executable observation", () => {
+test("each role bound by a machine-observable MUST has an observation from that role", () => {
   for (const clause of clauses.filter((row) => row.level === "must" && row.role.some(isCoreRole))) {
     const method = evidenceProcedureFor(clause)?.method;
     if (method === "executable-coverage" || method === "mixed-evidence") {
-      assert.ok(clause.caseIds.length > 0, clause.clauseId);
+      for (const role of clause.role.filter(isCoreRole)) {
+        assert.ok(
+          clause.caseIds.some((id) => caseRole(id) === role),
+          `${clause.clauseId} lacks ${role} evidence`
+        );
+      }
     }
     if (clause.observable === "review-only") {
       assert.equal(clause.caseIds.length, 0, clause.clauseId);

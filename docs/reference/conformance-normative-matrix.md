@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **745**.
+Clauses enumerated: **747**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **684** |
-| With an AS, RS or client case | **610** |
+| Total | **686** |
+| With an AS, RS or client case | **612** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | Without a case · specification-review | **26** |
@@ -49,7 +49,7 @@ Clauses enumerated: **745**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **458** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **461** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -57,19 +57,19 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 367 | 94 | 249 | 24 |
-| resource-server | 183 | 27 | 154 | 2 |
-| client | 118 | 32 | 80 | 6 |
+| authorization-server | 367 | 93 | 251 | 23 |
+| resource-server | 185 | 26 | 157 | 2 |
+| client | 118 | 32 | 81 | 5 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 684 |
+| MUST | 686 |
 | MAY | 20 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 197 |
+| resource-server | 199 |
 | authorization-server | 391 |
 | client | 138 |
 | source-declaration | 25 |
@@ -84,7 +84,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 375 |
+| black-box-http | 377 |
 | adapter-observed | 139 |
 | review-only | 84 |
 | declaration-static | 24 |
@@ -1271,6 +1271,7 @@ Puts `instance_id` on every record and tombstone it serves: the grant's handle f
 | `4.11-7` | 601 | MUST | black-box-http | `RS-23/redacted-reference-redelivered-after-target-deletion` | Observes replay after restoration to the original projection, which requires retaining the effect of the redaction. Internal storage is unobserved. | [cross-stream-sync-history](#cross-stream-sync-history) |
 | `8.13-2` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | — | — |
 | `8.13-3` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | — | — |
+| `8.14-2` | 2345 | MUST | black-box-http | `RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Observes a missing and a wrong selector under an owner scope covering two instances, and successful deletes that name the observed instance. Owner scopes covering one instance, where the selector is optional, and an unlisted or malformed selector are unobserved. The refusal variants run only when the adapter declares the whole owner namespace disposable. | [owner-record-delete](#owner-record-delete) |
 
 ### RS-24 (resource-server, MUST)
 
@@ -1921,7 +1922,7 @@ reports.
 | `5.6-9` | 882 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | Checks presence of the declared owner-entered date meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
 | `5.6-13` | 885 | SHOULD | declaration-static | — | — | — |
 | `5.8-1` | 916 | MAY | declaration-static | — | — | — |
-| `5.8-4` | 920 | MUST | black-box-http | `AS-13/unrecognized-view-uri-treated-as-opaque`<br>`RS-14/owner-view-uri-is-opaque` | The AS case refuses an unrecognized view URI at issuance. The RS case reads as an owner with a URI that contains a published view id and requires a refusal while the published id is served. Core fixes no error code for an unknown view, so any 4xx counts. No client case exists: the ClientUnderTest hooks carry no declaration view or view request, so a client's handling of a view URI is unobserved. | [views-and-declaration-evolution](#views-and-declaration-evolution) |
+| `5.8-4` | 920 | MUST | black-box-http | `AS-13/unrecognized-view-uri-treated-as-opaque`<br>`RS-14/owner-view-uri-is-opaque`<br>`CL-1/selected-view-uri-is-sent-as-an-opaque-identifier` | The AS case refuses an unrecognized view URI at issuance. The RS case reads as an owner with a URI that contains a published view id and requires a refusal while the published id is served. Core fixes no error code for an unknown view, so any 4xx counts there. The client case gives the application a selection that names a view by an arbitrary URI-like string and requires the captured authorization request (query, form or pushed request) to carry exactly that string; the fixture approves any view string, so no 4xx decides it. A client that cannot select by view, refuses an identifier or sends no view is unresolved, and request objects or other shapes the fixture cannot read are not covered. How an AS or RS treats an unrecognized view beyond refusal, such as in consent display, is not observed. | [views-and-declaration-evolution](#views-and-declaration-evolution) |
 | `5.10-8` | 946 | MUST | adapter-observed | `5.10-8/client-authored-values-render-as-data-in-each-sink` | Machine half only: the same inert comparison for client display name, purpose description and client claim in each reported sink. Human review of construction and of every sink, including link targets and unreported sinks, remains required. | [context-safe-rendering](#context-safe-rendering) |
 | `6.1-3` | 1023 | MAY | black-box-http | — | — | — |
 | `6.1-8` | 1031 | MUST | client-capture | `AS-7/reviewed-client-display-bindings-match-issued-links` | Checks an ordinary Core result against the captured displayed URI targets. Repeat for registered and locally overridden identities and refresh results. | [client-identity-review](#client-identity-review) |
@@ -2021,6 +2022,7 @@ reports.
 | `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion of a record that is reinserted unchanged (the next-session tombstone) are not exercised here. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |
+| `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Deletes only records the adapter declares in disposableOwnerRecords, never one chosen because the owner token can see it, and fails any other 2xx status. A deployment with no such declaration is not exercised, and a failed delete is not observed here. | [owner-record-delete](#owner-record-delete) |
 | `8.15-1` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-2` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-3` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
@@ -2036,7 +2038,7 @@ reports.
 | `10.6-1` | 2765 | SHOULD | client-capture | — | — | — |
 | `10.8-11` | 2783 | MUST | black-box-http | `AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new` | Records of a retried request with a credential whose revocation took effect are compared with the retained request and the durable instruction records. A path with no recorded retry, and any credential field the retained request does not store, remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [revocation-disposition-atomicity](#revocation-disposition-atomicity) |
 | `12.3-1` | 2890 | MUST | review-only | — | Whether a stream name "encodes predicate logic" is a semantic judgement no static check settles. The paragraph is headed "(non-normative)" yet carries a MUST NOT; recorded at the keyword's level and flagged for the spec lock. | [declared-stream-semantics](#declared-stream-semantics) |
-| `12.4-1` | 2896 | MUST | adapter-observed | `RS-11/optional-response-member-preserves-known-core-list-meaning` | Checks a Core RS list extension against its independent grant projection. No AS case observes extension semantics: an AS offering capabilities beyond Core, or processing permissions, needs deployment evidence that a grant it issues still authorizes exactly what Sections 6, 7 and 8 define. | [versioned-enforcement](#versioned-enforcement) |
+| `12.4-1` | 2896 | MUST | adapter-observed | `RS-11/optional-response-member-preserves-known-core-list-meaning`<br>`AS-3/extension-enabled-grants-keep-owner-approved-core-terms` | Checks a Core RS list extension against its independent grant projection. The AS case compares ordinary grants frozen while an optional extension is enabled against owner-approved terms retained outside the AS (streams, fields, required fields, instances, resources, window, access mode, purpose, expiry and processing permissions). It runs only when the operator names the enabled extension and supplies those grants and terms; otherwise the AS role stays unresolved. Grants the operator did not supply, extension behavior at read time, and approvals the suite cannot retain independently are not covered. | [versioned-enforcement](#versioned-enforcement) |
 | `12.4-2` | 2896 | MUST | black-box-http | `RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress`<br>`AS-25/advertises-supported-revocation-endpoint`<br>`AS-47/advertises-lifecycle-recovery-authorization-detail` | Checks metadata discovery for an independently exercised optional Core freshness capability. The AS cases compare the advertised revocation endpoint and the lifecycle recovery detail type with the AS's own configuration. Other capabilities and companion claims require authoritative registration and deployment evidence. | [versioned-enforcement](#versioned-enforcement) |
 | `12.4-3` | 2896 | MUST | client-capture | `12.4-3/resource-metadata-unknown-capability-is-ignored`<br>`12.4-3/authorization-server-metadata-unknown-capability-is-ignored` | Observes unknown members of several JSON types in resource metadata and in AS metadata. Unknown capabilities inside known members, token responses and other metadata documents, and a malformed known-field parse-failure control remain unobserved. | [forward-compatible-responses](#forward-compatible-responses) |
 | `4.L274-1` | 274 | SHOULD | review-only | — | Arrange a duplicate with changed data and inspect the owner-visible conflict history. | — |
@@ -2666,7 +2668,7 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Capture whether views are supported and archive both declaration revisions and final reviews.
 
 - [`5.8-3` (line 918)](../../packages/conformance-suite/spec/spec-core.md#views) — authorization-server (the AS supports views)
-- [`5.8-4` (line 920)](../../packages/conformance-suite/spec/spec-core.md#views) — client (the AS supports views)
+- [`5.8-4` (line 920)](../../packages/conformance-suite/spec/spec-core.md#views) — authorization-server, resource-server, client (the AS supports views)
 - [`5.10-9` (line 946)](../../packages/conformance-suite/spec/spec-core.md#declaration-acceptance) — authorization-server, resource-server
 
 ### declaration-authority-selection
@@ -4396,6 +4398,21 @@ own evidence record and leaves the automated result unchanged.
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
+
+### owner-record-delete
+
+**Method.** executable-coverage. **Profile scope.** Core 0.1.
+
+**Setup.** From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.
+
+**Controls.** Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance.
+
+**Observe.** Capture the DELETE status for the explicit-instance success (204 No Content), the status and error code of each selector refusal, the readback after each refused request, and the tombstone's instance.
+
+**Applicability evidence.** Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.
+
+- [`8.14-1` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
+- [`8.14-2` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
 
 ### blob-instance-and-disclosure
 

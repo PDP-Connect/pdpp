@@ -227,6 +227,19 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence: "Record fixture instances and the effective instance set of each credential.",
   },
   {
+    id: "owner-record-delete",
+    clauseIds: ["8.14-1", "8.14-2"],
+    method: "executable-coverage",
+    setup:
+      "From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.",
+    controls:
+      "Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance.",
+    observe:
+      "Capture the DELETE status for the explicit-instance success (204 No Content), the status and error code of each selector refusal, the readback after each refused request, and the tombstone's instance.",
+    applicabilityEvidence:
+      "Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.",
+  },
+  {
     id: "blob-instance-and-disclosure",
     clauseIds: ["8.15-1", "8.15-2", "8.15-3", "8.15-4", "8.15-5", "8.15-6"],
     method: "executable-coverage",

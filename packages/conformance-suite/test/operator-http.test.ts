@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { ApprovedGrantTerms } from "../src/harness/approved-grant-terms.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../src/harness/operator-http.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -25,6 +26,24 @@ const GRANT = {
   purpose_code: "https://pdpp.dev/purpose/personalization",
   access_mode: "continuous",
   streams: [{ name: "items", fields: ["title"], required_fields: [], instance_ids: ["instance-a"] }],
+};
+const TRAINING = "https://pdpp.dev/processing/ai_training";
+const APPROVED: ApprovedGrantTerms = {
+  accessMode: "continuous",
+  purposeCode: "https://pdpp.dev/purpose/personalization",
+  processingPermissions: [],
+  streams: [{ name: "items", fields: ["title"], requiredFields: [], instanceIds: ["instance-a"] }],
+};
+const APPROVED_TRAINING: ApprovedGrantTerms = {
+  ...APPROVED,
+  expiresAt: "2027-01-01T00:00:00Z",
+  processingPermissions: [TRAINING],
+};
+const TRAINING_GRANT = {
+  ...GRANT,
+  grant_id: "issued-training",
+  expires_at: "2027-01-01T00:00:00Z",
+  processing_permissions: [TRAINING],
 };
 const STREAM: SeededStream = {
   name: "items",
@@ -91,6 +110,13 @@ function fixture(): OperatorHttpFixture {
       },
     },
     projection: { explicit: pinned, implicit: observed(LIST), rows: ROWS },
+    extensionIssuance: {
+      extension: "https://fixture.invalid/profile/search",
+      grants: [
+        { approved: APPROVED, issuedGrant: GRANT },
+        { approved: APPROVED_TRAINING, issuedGrant: TRAINING_GRANT },
+      ],
+    },
     extension: {
       approvedRows: ROWS,
       control: pinned,
@@ -227,6 +253,20 @@ const FAULTS: Readonly<Record<string, Fault>> = {
       extension: { ...extension, extended: observed({ ...LIST, data: [], extra_member: true }, "0.1") },
     };
   },
+  "extension-enabled-grants-keep-owner-approved-core-terms": (source) => {
+    const { extensionIssuance } = source;
+    assert.ok(extensionIssuance);
+    return {
+      ...source,
+      extensionIssuance: {
+        ...extensionIssuance,
+        grants: [
+          { approved: APPROVED, issuedGrant: { ...GRANT, processing_permissions: [TRAINING] } },
+          ...extensionIssuance.grants.slice(1),
+        ],
+      },
+    };
+  },
   "ordinary-uncached-read-uses-only-authenticated-introspection": (source) => {
     const { separatedRead } = source;
     assert.ok(separatedRead);
@@ -274,6 +314,79 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
     assert.equal(unavailable.outcome, "skip", unavailable.detail ?? "");
+  });
+}
+
+const EXTENSION_CASE = "extension-enabled-grants-keep-owner-approved-core-terms";
+const WIDER_STREAM = { name: "items", fields: ["title", "body"], required_fields: [], instance_ids: ["instance-a"] };
+
+/** One departure from the approved terms per row, each on an otherwise ordinary frozen grant. */
+const EXTENSION_DEPARTURES: Readonly<Record<string, unknown>> = {
+  "adds a field to a stream": { ...GRANT, streams: [WIDER_STREAM] },
+  "adds an instance handle": {
+    ...GRANT,
+    streams: [{ ...GRANT.streams[0], instance_ids: ["instance-a", "instance-b"] }],
+  },
+  "adds a stream": { ...GRANT, streams: [...GRANT.streams, { ...WIDER_STREAM, name: "other" }] },
+  "drops a stream": { ...GRANT, streams: [] },
+  "changes the access mode": { ...GRANT, access_mode: "single_use" },
+  "changes the purpose": { ...GRANT, purpose_code: "https://pdpp.dev/purpose/export" },
+  "adds a processing permission": { ...GRANT, processing_permissions: [TRAINING] },
+  "carries a permission only in extensions": {
+    ...GRANT,
+    extensions: { "https://fixture.invalid/profile/search": { processing_permissions: [TRAINING] } },
+  },
+  "narrows an approved processing permission": { ...TRAINING_GRANT, processing_permissions: [] },
+  "restricts to one resource that was not approved": {
+    ...GRANT,
+    streams: [{ ...GRANT.streams[0], resources: ["row"] }],
+  },
+  "freezes a window that was not approved": {
+    ...GRANT,
+    streams: [{ ...GRANT.streams[0], time_constraint: { field: "created", type: "date", since: "2026-01-01" } }],
+  },
+  "adds an expiry that was not approved": { ...GRANT, expires_at: "2027-01-01T00:00:00Z" },
+};
+
+for (const [departure, issuedGrant] of Object.entries(EXTENSION_DEPARTURES)) {
+  it(`${EXTENSION_CASE} fails when the extension-enabled AS ${departure}`, async () => {
+    const source = fixture();
+    const { extensionIssuance } = source;
+    assert.ok(extensionIssuance);
+    const approved = departure === "narrows an approved processing permission" ? APPROVED_TRAINING : APPROVED;
+    const result = await runCase(
+      caseFor(EXTENSION_CASE),
+      makeContext(
+        adapterWith({ ...source, extensionIssuance: { ...extensionIssuance, grants: [{ approved, issuedGrant }] } }),
+        []
+      )
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+function withExtension(
+  source: OperatorHttpFixture,
+  change: Partial<NonNullable<OperatorHttpFixture["extensionIssuance"]>>
+): OperatorHttpFixture {
+  assert.ok(source.extensionIssuance);
+  return { ...source, extensionIssuance: { ...source.extensionIssuance, ...change } };
+}
+
+const NO_ARRANGEMENT: readonly (readonly [string, (source: OperatorHttpFixture) => OperatorHttpFixture])[] = [
+  ["no extension arrangement", ({ extensionIssuance: _, ...rest }) => rest],
+  ["an extension that names a Core detail type", (source) => withExtension(source, { extension: CORE_TYPES[0] ?? "" })],
+  ["no frozen grant", (source) => withExtension(source, { grants: [] })],
+  [
+    "control terms that approve no stream",
+    (source) => withExtension(source, { grants: [{ approved: { ...APPROVED, streams: [] }, issuedGrant: GRANT }] }),
+  ],
+];
+
+for (const [name, arrange] of NO_ARRANGEMENT) {
+  it(`${EXTENSION_CASE} stays unresolved with ${name}`, async () => {
+    const result = await runCase(caseFor(EXTENSION_CASE), makeContext(adapterWith(arrange(fixture())), []));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
   });
 }
 

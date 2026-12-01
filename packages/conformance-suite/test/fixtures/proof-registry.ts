@@ -564,6 +564,9 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "owner-delete-ignores-selected-instance",
   },
   { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "emit-outside-window-tombstone" },
+  { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "owner-delete-returns-200" },
+  { caseId: "RS-7/deletion-surfaces-as-a-tombstone", defect: "owner-delete-returns-200" },
+  { caseId: "RS-7/tombstone-envelope-survives-sparse-fields", defect: "owner-delete-returns-200" },
   {
     caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
     defect: "accept-sync-checkpoint-under-another-grant",
@@ -608,6 +611,8 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
     defect: "introduce-declaration-authority",
   },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
+  { caseId: "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier", defect: "normalize-view-uri" },
+  { caseId: "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier", defect: "resolve-view-identifier" },
   { caseId: "CL-32/confirms-only-the-exact-http-version-identifier", defect: "parse-version-as-number" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },

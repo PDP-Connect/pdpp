@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ApprovedGrantTerms } from "./approved-grant-terms.ts";
 import type { IntrospectedRead } from "./separated-introspection.ts";
 
 /** Verify the actual header section separately from trailers on a captured exchange. */
@@ -40,6 +41,16 @@ export interface OperatorHttpFixture {
     readonly control: OperatorRead;
     readonly extended: OperatorRead;
     readonly member: string;
+  };
+  /**
+   * Ordinary Core grants the AS froze while one optional extension or companion profile was enabled, each
+   * beside the owner-approved terms retained outside the AS (the synthetic owner's consent record, not a read
+   * of the issued grant). Leave unset when the deployment enables no extension. The case judges only these grants.
+   */
+  readonly extensionIssuance?: {
+    /** Independently configured name of the enabled extension. It must not be a Core detail type. */
+    readonly extension: string;
+    readonly grants: readonly { readonly approved: ApprovedGrantTerms; readonly issuedGrant: unknown }[];
   };
   /** Same client scope, before and after identified synthetic collection operations. */
   readonly freshness?: {

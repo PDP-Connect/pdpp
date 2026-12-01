@@ -34,6 +34,7 @@ import type {
   GrantRequest,
   IssuedGrant,
   ResourceReferenceFixture,
+  SeededStream,
   SignedBlobDeadline,
   SignedBlobExpiryFixture,
   SparseProjectionFixture,
@@ -78,6 +79,7 @@ import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
+const ONLY_204_SUCCESS = /locks the success response to 204/u;
 const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
 
 class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
@@ -1031,6 +1033,34 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
   }
 });
 
+/**
+ * Run one case on a fresh adapter and report its verdict with every DELETE the
+ * harness sent, so "the case never deleted anything" is observed, not assumed.
+ * `reseed` rewrites the adapter's declared streams before the case runs.
+ */
+async function runCountingDeletes(
+  adapter: ReferenceTargetAdapter,
+  caseId: string,
+  reseed: (streams: readonly SeededStream[]) => readonly SeededStream[] = (streams) => streams
+) {
+  const { streams } = await adapter.setup();
+  const realFetch = globalThis.fetch;
+  const deletes: string[] = [];
+  const spy = mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      deletes.push(String(input));
+    }
+    return realFetch(input, init);
+  });
+  try {
+    const result = await runCase(caseById(caseId), makeContext(adapter, reseed(streams)));
+    return { result, deletes };
+  } finally {
+    spy.mock.restore();
+    await adapter.teardown();
+  }
+}
+
 describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
   const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
 
@@ -1041,28 +1071,8 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
     return adapter;
   }
 
-  /** Run the case on a fresh adapter; return its verdict and every DELETE the harness sent. */
-  async function runCountingDeletes(adapter: ReferenceTargetAdapter) {
-    const { streams } = await adapter.setup();
-    const realFetch = globalThis.fetch;
-    const deletes: string[] = [];
-    const spy = mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (init?.method === "DELETE") {
-        deletes.push(String(input));
-      }
-      return realFetch(input, init);
-    });
-    try {
-      const result = await runCase(caseById(OWNER_CASE), makeContext(adapter, streams));
-      return { result, deletes };
-    } finally {
-      spy.mock.restore();
-      await adapter.teardown();
-    }
-  }
-
   it("skips with zero DELETE calls when the adapter does not declare the namespace disposable", async () => {
-    const { result, deletes } = await runCountingDeletes(undeclared());
+    const { result, deletes } = await runCountingDeletes(undeclared(), OWNER_CASE);
     assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", OWNER_NAMESPACE_DISPOSITION);
     assert.deepEqual(deletes, []);
@@ -1073,23 +1083,79 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
     "owner-delete-ignores-selected-instance",
   ] as const) {
     it(`still sends zero DELETE calls to a target with defect "${defect}" when undeclared`, async () => {
-      const { result, deletes } = await runCountingDeletes(undeclared([defect]));
+      const { result, deletes } = await runCountingDeletes(undeclared([defect]), OWNER_CASE);
       assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
   }
 
   it("still fails an undeclared target whose owner read ignores the missing selector, without any DELETE", async () => {
-    const { result, deletes } = await runCountingDeletes(undeclared(["allow-owner-fan-in-detail-without-instance"]));
+    const { result, deletes } = await runCountingDeletes(
+      undeclared(["allow-owner-fan-in-detail-without-instance"]),
+      OWNER_CASE
+    );
     assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
     assert.deepEqual(deletes, []);
   });
 
   it("passes a clean declared target and sends DELETE only after the declaration", async () => {
-    const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter());
+    const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), OWNER_CASE);
     assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
     assert.equal(deletes.length, 3);
   });
+});
+
+describe("tombstone and window cases delete only declared disposable records, bound to their instance, and need 204", () => {
+  const DELETING_CASES = [
+    "RS-7/deletion-surfaces-as-a-tombstone",
+    "RS-7/tombstone-envelope-survives-sparse-fields",
+    "RS-20/time-window-tombstones-only-for-visible-records",
+  ] as const;
+  const withoutDeclaration = (streams: readonly SeededStream[]) =>
+    streams.map(({ disposableOwnerRecords: _declared, ...rest }) => rest);
+  const withOtherInstance = (streams: readonly SeededStream[]) =>
+    streams.map((stream) => ({
+      ...stream,
+      disposableOwnerRecords: (stream.disposableOwnerRecords ?? []).map((record) => ({
+        ...record,
+        instanceId: `${record.instanceId}-not-observed`,
+      })),
+    }));
+
+  for (const caseId of DELETING_CASES) {
+    it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withoutDeclaration);
+      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+
+    it(`${caseId} sends zero DELETE calls when a declared id does not match the observed instance`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withOtherInstance);
+      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+
+    it(`${caseId} fails, rather than passes or skips, when a delete answers 200 instead of 204`, async () => {
+      const { result, deletes } = await runCountingDeletes(
+        new ReferenceTargetAdapter(undefined, new Set<Defect>(["owner-delete-returns-200"])),
+        caseId
+      );
+      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+      assert.match(result.detail ?? "", ONLY_204_SUCCESS);
+      assert.ok(deletes.length > 0);
+    });
+  }
+
+  for (const caseId of DELETING_CASES) {
+    it(`${caseId} names the observed instance in every DELETE it sends`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId);
+      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.ok(deletes.length > 0);
+      for (const url of deletes) {
+        assert.ok(new URL(url).searchParams.get("instance_id"), url);
+      }
+    });
+  }
 });
 
 it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact with its own staged authorization, not a separate grant", async () => {

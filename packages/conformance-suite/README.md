@@ -57,7 +57,15 @@ For provider-action cases, bind the target's permission checks and response proj
 
 For independent stream lookups, supply the source-only, target-only and time-bounded grants on `resourceReferenceFixture.independentLookup` and its restricted legs. The client lookup case also needs caller-visible source claims from an empty list and a single-record miss. [Resource reference fixture](src/harness/adapter.ts) · [Reader contract](src/harness/client-record-reader.ts)
 
+### Representative approval and erasure records
+
+For AS-23, supply `selectionFixture.representativeApproval` and `representativeRefusal` from the AS's approval log and the approval surfaces observed by each grantor. Use the same monotonic event sequence to order authority verification, display, each approval and issuance. Keep the subject, grantor and capacity distinct. Identify the source of the authority decision in the deployment evidence. [Approval trace contract](src/harness/representative-approval.ts)
+
+For CL-26, implement `instructionRecords.read` against the client's stored erasure record. The suite compares its times and informed parties with independently observed receipt, stopped use, disposal and relay. Return `null` for an absent record. Use synthetic markers to check whether covered data survived. [Instruction record contract](src/harness/instruction-record.ts)
+
 ### Record operator adapters
+
+Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
 
 Provide `recordOperatorFixture(semantics)` only for an independently provisioned
 empty disposable owner instance. Declare `id` and `label` as required strings,

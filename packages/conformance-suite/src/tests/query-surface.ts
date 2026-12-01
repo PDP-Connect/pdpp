@@ -17,7 +17,7 @@
 
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
@@ -156,6 +156,37 @@ async function grantForMutableStream(
   return { grant, stream };
 }
 
+/**
+ * Judge the status of an owner DELETE sent to a record the adapter itself declared disposable.
+ *
+ * Core Section 8 "Delete a record" locks success to 204 No Content. A 2xx with
+ * another code is a demonstrated wrong success code, so it fails and never lets
+ * the deletion count as working delete behavior. A refusal or a missing
+ * endpoint only means this case has no delete control to observe, so it skips;
+ * the selector refusals belong to RS-23.
+ */
+function judgeOwnerDelete(
+  response: Awaited<ReturnType<typeof requestCore>>,
+  what: string,
+  evidence: readonly Evidence[] = [response.evidence]
+): CaseVerdict | undefined {
+  if (response.status === 204) {
+    return undefined;
+  }
+  if (response.status >= 200 && response.status < 300) {
+    return fail(
+      `Deleting ${what} succeeded with ${response.status}, but Core Section 8 "Delete a record" locks the success response to 204 No Content.`,
+      evidence
+    );
+  }
+  if (response.status === 405 || response.status === 501) {
+    return unsupported(`Deleting ${what} returned ${response.status}: this deployment does not expose owner deletion.`);
+  }
+  return skip(
+    `Deleting ${what} returned ${response.status}, so this deployment gave this case no working owner delete to observe.`
+  );
+}
+
 /** What `armTombstone` hands the case once a record has been deleted. */
 interface ArmedTombstone {
   deleted: Evidence;
@@ -165,7 +196,7 @@ interface ArmedTombstone {
   stream: Parameters<ConformanceCase["run"]>[0]["streams"][number];
   syncQuery: Record<string, string>;
   victimId: string;
-  victimInstanceId?: string;
+  victimInstanceId: string;
 }
 
 /**
@@ -188,11 +219,16 @@ async function armTombstone(
   if (!owner) {
     return skip("The target issues no owner token, so no record can be deleted to observe.");
   }
+  // Only a record the adapter itself declared disposable may be deleted:
+  // visibility to the owner token says nothing about who else depends on a record.
   // Prefer a later stream so deletions do not disturb the other cases' controls.
-  const stream = streams.findLast((entry) => entry.recordCount > 0);
-  if (!stream) {
-    return skip("No seeded stream has a record to delete.");
+  const stream = streams.findLast((entry) => entry.recordCount > 0 && (entry.disposableOwnerRecords?.length ?? 0) > 0);
+  if (!stream?.disposableOwnerRecords) {
+    return skip(
+      "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
+    );
   }
+  const { disposableOwnerRecords } = stream;
   const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
   const narrow = stream.fields.find((field) => !stream.primaryKey.includes(field));
   if (sparseFields && !narrow) {
@@ -224,21 +260,24 @@ async function armTombstone(
       "The terminal page carried no next_changes_since, so there is no cursor to resume from. RS-8 covers that requirement directly."
     );
   }
-  const victim = openedBody?.data?.find((record) => typeof record.id === "string" && !record.deleted);
-  if (!victim?.id) {
-    return skip("The sync session returned no live record to delete.");
+  const victim = openedBody?.data?.find(
+    (record) =>
+      !record.deleted &&
+      disposableOwnerRecords.some((entry) => entry.id === record.id && entry.instanceId === record.instance_id)
+  );
+  if (!(victim?.id && victim.instance_id)) {
+    return skip("The sync session returned no live record matching a declared disposableOwnerRecords id and instance.");
   }
 
-  // 2. Delete it.
+  // 2. Delete exactly that record in exactly that instance.
   const deleted = await requestCore(
     adapter.baseUrl,
     path(`/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(victim.id)}`),
     { token: owner, method: "DELETE", query: { ...ownerQuery, instance_id: victim.instance_id } }
   );
-  if (deleted.status !== 200 && deleted.status !== 204) {
-    return skip(
-      `Deleting a record returned ${deleted.status}, so this deployment does not expose the deletion this requirement is about.`
-    );
+  const refusedDelete = judgeOwnerDelete(deleted, "a declared disposable record");
+  if (refusedDelete) {
+    return refusedDelete;
   }
   return {
     deleted: deleted.evidence,
@@ -248,7 +287,7 @@ async function armTombstone(
     resumeToken,
     stream,
     victimId: victim.id,
-    ...(victim.instance_id === undefined ? {} : { victimInstanceId: victim.instance_id }),
+    victimInstanceId: victim.instance_id,
   };
 }
 
@@ -1207,7 +1246,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("outcome" in armed) {
         return armed;
       }
-      const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId } = armed;
+      const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId, victimInstanceId } = armed;
       const victim = { id: victimId };
       // 3. Resume from the cursor that predates the deletion.
       const resumed = await requestCore(adapter.baseUrl, recordsPath, {
@@ -1217,7 +1256,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (resumed.status !== 200) {
         return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
       }
-      const tombstone = asList(resumed.json)?.data?.find((record) => record.id === victim.id);
+      const tombstone = asList(resumed.json)?.data?.find(
+        (record) => record.id === victim.id && record.instance_id === victimInstanceId
+      );
       if (!tombstone) {
         return fail(
           `The record "${victim.id}" was deleted after the cursor was issued, but resuming that cursor did not report it at all. Section 9 RS item 7 requires a tombstone: without one, deletion is invisible to a syncing client, which keeps serving data the owner deleted because "absent from this page" and "deleted" look identical.`,
@@ -1264,14 +1305,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (resumed.status !== 200) {
         return fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence);
       }
-      const tombstone = asList(resumed.json)?.data?.find((record) => record.id === victimId) as
-        | Record<string, unknown>
-        | undefined;
+      const tombstone = asList(resumed.json)?.data?.find(
+        (record) => record.id === victimId && record.instance_id === victimInstanceId
+      ) as Record<string, unknown> | undefined;
       if (
         tombstone?.object !== "record" ||
         tombstone.stream !== stream.name ||
-        typeof tombstone.instance_id !== "string" ||
-        (victimInstanceId !== undefined && tombstone.instance_id !== victimInstanceId) ||
+        tombstone.instance_id !== victimInstanceId ||
         tombstone.deleted !== true ||
         tombstone.removal !== "deleted" ||
         typeof tombstone.deleted_at !== "string" ||
@@ -1586,8 +1626,9 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
           query: { ...ownerQuery, instance_id: row.instance },
         });
         evidence.push(erased.evidence);
-        if (erased.status !== 204 && erased.status !== 200) {
-          return skip(`The owner API did not remove disposable record ${row.id}.`);
+        const refusedDelete = judgeOwnerDelete(erased, `disposable record ${row.id}`, evidence);
+        if (refusedDelete) {
+          return refusedDelete;
         }
       }
       const expected = {

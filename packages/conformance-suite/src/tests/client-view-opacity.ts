@@ -45,9 +45,13 @@ function capturedViews(client: ClientUnderTest, start: number): unknown[] {
 }
 
 function redeemedViews(client: ClientUnderTest, issued: number): unknown[] {
-  return (client.fixture.issuedAuthorizations?.() ?? []).slice(issued).flatMap(({ selection }) =>
-    (selection.streams as readonly Record<string, unknown>[]).filter((row) => row.name === STREAM).map((row) => row.view)
-  );
+  return (client.fixture.issuedAuthorizations?.() ?? [])
+    .slice(issued)
+    .flatMap(({ selection }) =>
+      (selection.streams as readonly Record<string, unknown>[])
+        .filter((row) => row.name === STREAM)
+        .map((row) => row.view)
+    );
 }
 
 export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
@@ -83,7 +87,9 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
         }
         const redeemed = redeemedViews(client, issued);
         if (!(authorized.ok && redeemed.length > 0)) {
-          return skip(`The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`);
+          return skip(
+            `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`
+          );
         }
         if (redeemed.some((observed) => observed !== view)) {
           return fail(

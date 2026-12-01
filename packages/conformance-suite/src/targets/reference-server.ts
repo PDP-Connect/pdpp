@@ -372,6 +372,8 @@ export type Defect =
   | "allow-owner-fan-in-delete-without-instance"
   /** Deletes the keyed record from whichever instance holds it, ignoring the selected instance_id (RS-23, 8.13-2). */
   | "owner-delete-ignores-selected-instance"
+  /** Answers a successful owner delete with 200 and a body instead of the locked 204 (Core Section 8 "Delete a record"). */
+  | "owner-delete-returns-200"
   | "emit-outside-window-tombstone"
   | "accept-sync-checkpoint-under-another-grant"
   | "accept-sync-checkpoint-under-another-query"
@@ -1682,7 +1684,11 @@ export class ReferenceServer {
           this.has("owner-delete-ignores-selected-instance") ? undefined : (selected ?? undefined)
         )
       ) {
-        send(204, undefined);
+        if (this.has("owner-delete-returns-200")) {
+          send(200, { deleted: true, id: recordId });
+        } else {
+          send(204, undefined);
+        }
         return;
       }
       error(404, "not_found", "not_found_error", "Record not found.");

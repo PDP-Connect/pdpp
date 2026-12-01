@@ -380,7 +380,7 @@ function renderReviewEvidence(report: ReportView): string {
   );
   for (const row of report.governanceReview.byRole) {
     lines.push(
-      `| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.reviewedNumberedMusts.join(", ") || "—"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`
+      `| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.reviewedNumberedMusts?.join(", ") || "—"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`
     );
   }
   return lines.join("\n");

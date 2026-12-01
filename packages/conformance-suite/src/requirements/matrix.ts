@@ -1990,9 +1990,14 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#views",
     applicability: "the AS supports views",
     observable: "black-box-http",
-    caseIds: ["AS-13/unrecognized-view-uri-treated-as-opaque", "RS-14/owner-view-uri-is-opaque"],
+    partial: true,
+    caseIds: [
+      "AS-13/unrecognized-view-uri-treated-as-opaque",
+      "RS-14/owner-view-uri-is-opaque",
+      "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier",
+    ],
     gapNote:
-      "The AS case refuses an unrecognized view URI at issuance. The RS case reads as an owner with a URI that contains a published view id and requires a refusal while the published id is served. Core fixes no error code for an unknown view, so any 4xx counts. No client case exists: the ClientUnderTest hooks carry no declaration view or view request, so a client's handling of a view URI is unobserved.",
+      "The AS case refuses an unrecognized view URI at issuance. The RS case reads as an owner with a URI that contains a published view id and requires a refusal while the published id is served. Core fixes no error code for an unknown view, so any 4xx counts there. The client case gives the application a selection that names a view by an arbitrary URI-like string and requires the captured authorization request (query, form or pushed request) to carry exactly that string; the fixture approves any view string, so no 4xx decides it. A client that cannot select by view, refuses an identifier or sends no view is unresolved, and request objects or other shapes the fixture cannot read are not covered. How an AS or RS treats an unrecognized view beyond refusal, such as in consent display, is not observed.",
   },
   {
     clauseId: "5.10-1",
@@ -9678,6 +9683,45 @@ const SECTION_8: readonly ClauseEntry[] = [
       "Observes one listed identity and a nonexistent key on the same instance. Multi-instance selection and decoding edge cases are unobserved.",
   },
   {
+    clauseId: "8.14-1",
+    specVersion: "0.1",
+    requirementIds: [],
+    level: "must",
+    role: ["resource-server"],
+    text: "Returns 204 No Content on success.",
+    specAnchor: "#delete-a-record-owner-authenticated",
+    applicability: "the deployment exposes owner deletion",
+    observable: "black-box-http",
+    partial: true,
+    caseIds: [
+      "RS-7/deletion-surfaces-as-a-tombstone",
+      "RS-7/tombstone-envelope-survives-sparse-fields",
+      "RS-20/time-window-tombstones-only-for-visible-records",
+    ],
+    gapNote:
+      "Deletes only records the adapter declares in disposableOwnerRecords, never one chosen because the owner token can see it, and fails any other 2xx status. A deployment with no such declaration is not exercised, and a failed delete is not observed here.",
+  },
+  {
+    clauseId: "8.14-2",
+    specVersion: "0.1",
+    requirementIds: ["RS-23"],
+    level: "must",
+    role: ["resource-server"],
+    text: "The `instance_id` query parameter follows the rule for a single-record read.",
+    specAnchor: "#delete-a-record-owner-authenticated",
+    applicability: "the deployment exposes owner deletion",
+    observable: "black-box-http",
+    partial: true,
+    caseIds: [
+      "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+      "RS-7/deletion-surfaces-as-a-tombstone",
+      "RS-7/tombstone-envelope-survives-sparse-fields",
+      "RS-20/time-window-tombstones-only-for-visible-records",
+    ],
+    gapNote:
+      "Observes a missing and a wrong selector under an owner scope covering two instances, and successful deletes that name the observed instance. Owner scopes covering one instance, where the selector is optional, and an unlisted or malformed selector are unobserved. The refusal variants run only when the adapter declares the whole owner namespace disposable.",
+  },
+  {
     clauseId: "8.15-1",
     specVersion: "0.1",
     requirementIds: [],
@@ -10903,9 +10947,12 @@ const SECTION_12: readonly ClauseEntry[] = [
     applicability: "the deployment offers capabilities beyond Core",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["RS-11/optional-response-member-preserves-known-core-list-meaning"],
+    caseIds: [
+      "RS-11/optional-response-member-preserves-known-core-list-meaning",
+      "AS-3/extension-enabled-grants-keep-owner-approved-core-terms",
+    ],
     gapNote:
-      "Checks a Core RS list extension against its independent grant projection. No AS case observes extension semantics: an AS offering capabilities beyond Core, or processing permissions, needs deployment evidence that a grant it issues still authorizes exactly what Sections 6, 7 and 8 define.",
+      "Checks a Core RS list extension against its independent grant projection. The AS case compares ordinary grants frozen while an optional extension is enabled against owner-approved terms retained outside the AS (streams, fields, required fields, instances, resources, window, access mode, purpose, expiry and processing permissions). It runs only when the operator names the enabled extension and supplies those grants and terms; otherwise the AS role stays unresolved. Grants the operator did not supply, extension behavior at read time, and approvals the suite cannot retain independently are not covered.",
   },
   {
     clauseId: "12.4-2",

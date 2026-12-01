@@ -50,6 +50,7 @@ export type {
   HeldDataState,
   StoredData,
 } from "./harness/held-data-deployment.ts";
+export type { InstructionRecord, InstructionRecordProbe } from "./harness/instruction-record.ts";
 export type {
   LifecycleDeployment,
   LifecycleDisposition,
@@ -91,6 +92,7 @@ export type {
   RecordOperatorFixture,
   UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
+export type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./harness/representative-approval.ts";
 export type {
   CaseContext,
   CaseVerdict,

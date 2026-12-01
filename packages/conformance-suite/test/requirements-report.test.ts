@@ -116,9 +116,11 @@ const run = { startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:
 function reportWith(
   outcomeOf: (caseId: string) => CaseResult["outcome"],
   extraCases: readonly CaseResult[] = [],
-  omittedCases: readonly { readonly caseId: string }[] = []
+  omittedCases: readonly { readonly caseId: string }[] = [],
+  /** Registered cases the run never executed, as when an adapter or case was dropped. */
+  withheld: ReadonlySet<string> = new Set()
 ) {
-  const cases: CaseResult[] = ALL_CASES.map((c) => ({
+  const cases: CaseResult[] = ALL_CASES.filter((c) => !withheld.has(c.caseId)).map((c) => ({
     caseId: c.caseId,
     ...(c.requirementId === undefined ? { clauseId: c.clauseId } : { requirementId: c.requirementId }),
     outcome: outcomeOf(c.caseId),
@@ -388,17 +390,22 @@ test("per-clause results distinguish an unclaimed role from missing proof within
 });
 
 test("a passing AS case cannot satisfy a different claimed role on the same clause", () => {
-  const allPass = buildRequirementsReport(
-    reportWith(() => "pass"),
-    SPEC
-  );
-  const roleResults = allPass.must.find((entry) => entry.clauseId === "5.8-4")?.applicableByRole;
-  const as = roleResults?.find(({ role }) => role === "authorization-server");
-  const client = roleResults?.find(({ role }) => role === "client");
-  assert.equal(as?.result, "pass");
-  assert.equal(as?.evidenceProcedureId, undefined);
+  const roleResults = (report: ReturnType<typeof reportWith>) =>
+    buildRequirementsReport(report, SPEC).must.find((entry) => entry.clauseId === "5.8-4")?.applicableByRole;
+  const clientCase = "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier";
+  assert.ok(ALL_CASES.some(({ caseId }) => caseId === clientCase));
+
+  // Seeded omission: every other case passes, but the client's own case never ran.
+  const omitted = roleResults(reportWith(() => "pass", [], [], new Set([clientCase])));
+  const as = omitted?.find(({ role }) => role === "authorization-server");
+  const client = omitted?.find(({ role }) => role === "client");
+  assert.equal(as?.result, "partial");
   assert.equal(client?.result, "not-tested");
   assert.equal(client?.evidenceProcedureId, "views-and-declaration-evolution");
+
+  // Control: the client's own case is what moves the client role off not-tested.
+  const present = roleResults(reportWith(() => "pass"))?.find(({ role }) => role === "client");
+  assert.equal(present?.result, "partial");
 });
 
 // A missing binding or empty input would otherwise leave an unresolved clause
