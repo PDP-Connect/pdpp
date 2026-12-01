@@ -411,6 +411,12 @@ test("Source checks the consent-time field against applicable stream schema cons
       field: "not-tested",
     },
     {
+      name: "allOf contradicts the referenced type alongside a competing format",
+      root: { allOf: [{ properties: { checked_out: { type: "integer", format: "date-time" } } }] },
+      type: "fail",
+      field: "not-tested",
+    },
+    {
       name: "nested allOf narrows the referenced type to string",
       temporal: dateOrInteger,
       root: { allOf: [{ allOf: [{ properties: { checked_out: { type: "string" } } }] }] },
@@ -531,6 +537,27 @@ test("Source checks the consent-time field against applicable stream schema cons
       }
     });
   }
+});
+
+test("Source needs a stream schema that can describe object records", () => {
+  const declaration = sourceDeclaration();
+  const [books, loans] = declaration.streams;
+  assert.ok(books && loans);
+  const check = (type: string[]) =>
+    checkDeclaration({
+      ...declaration,
+      streams: [books, { ...loans, schema: { ...loans.schema, allOf: [{ allOf: [{ type }] }] } }],
+    });
+
+  const usable = check(["object", "string"]);
+  assert.equal(usable.status, "pass");
+  assert.equal(usable.streams[1]?.validate({ id: "book-1", copy_id: "copy-1", days: 7 }), true);
+  const unusable = check(["number", "string"]);
+  assert.equal(unusable.status, "not-tested");
+  assert.deepEqual(unusable, {
+    status: "not-tested",
+    issues: [{ path: "/streams/1/schema", code: "stream-schema-excludes-objects" }],
+  });
 });
 
 test("source validates each stored consent time using the declared RFC 3339 format", async (t) => {

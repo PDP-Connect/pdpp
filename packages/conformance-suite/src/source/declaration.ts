@@ -365,10 +365,20 @@ function checkConsentTime(
     return unverified;
   }
 
-  // All collected constraints apply together. Core needs one format for the time bound.
+  const typeSets = schemas
+    .map((schema) => schema.type)
+    .filter((type) => type !== undefined)
+    .map((type): unknown[] => (Array.isArray(type) ? type : [type]));
+  const admits = (type: unknown) =>
+    typeSets.every((types) => types.includes(type) || (type === "integer" && types.includes("number")));
+  const contradictsConsentType =
+    typeSets.length > 0 &&
+    (!admits("string") || typeSets.flat().some((type) => type !== "string" && type !== "null" && admits(type)));
+
+  // Competing format annotations cannot repair a contradiction in the types.
   const formats = new Set(schemas.map((schema) => schema.format).filter((value) => value !== undefined));
   if (formats.size > 1) {
-    return unverified;
+    return contradictsConsentType ? invalidType : unverified;
   }
   const [format] = formats;
   if (format === undefined && hasReference) {
@@ -377,18 +387,10 @@ function checkConsentTime(
   if (format !== "date" && format !== "date-time") {
     return invalidFormat;
   }
-  const typeSets = schemas
-    .map((schema) => schema.type)
-    .filter((type) => type !== undefined)
-    .map((type): unknown[] => (Array.isArray(type) ? type : [type]));
   if (typeSets.length === 0) {
     return { status: "not-tested", issue: { path, code: "unverified-consent-time-type" } } as const;
   }
-  const admits = (type: unknown) =>
-    typeSets.every((types) => types.includes(type) || (type === "integer" && types.includes("number")));
-  return admits("string") && !typeSets.flat().some((type) => type !== "string" && type !== "null" && admits(type))
-    ? ({ status: "pass", consentTime: { field, format } } as const)
-    : invalidType;
+  return contradictsConsentType ? invalidType : ({ status: "pass", consentTime: { field, format } } as const);
 }
 
 // Visit schema-valued keywords. A property called "$ref", or a literal
@@ -428,6 +430,14 @@ function* schemaObjects(value: unknown): Generator<Record<string, unknown>> {
   ]) {
     yield* schemaObjects(value[key]);
   }
+}
+
+// Only direct type constraints on the record and its allOf branches apply here.
+function rootTypeExcludesObjects({ type, allOf }: Record<string, unknown>): boolean {
+  return (
+    (type !== undefined && !(Array.isArray(type) ? type.includes("object") : type === "object")) ||
+    (Array.isArray(allOf) && allOf.some((branch) => isObject(branch) && rootTypeExcludesObjects(branch)))
+  );
 }
 
 function checkRecordSchema(schema: Record<string, unknown>, path: string) {
@@ -477,6 +487,13 @@ function checkRecordSchema(schema: Record<string, unknown>, path: string) {
         return undefined;
       }
     };
+    if (rootTypeExcludesObjects(schema)) {
+      return {
+        status: "not-tested",
+        issue: { path, code: "stream-schema-excludes-objects" },
+        resolveReference,
+      } as const;
+    }
     return { status: "pass", validate, resolveReference } as const;
   } catch {
     // Compilation can fail on a schema this validator cannot evaluate, even
@@ -549,11 +566,7 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
   }
   for (const [index, member] of value.streams.entries()) {
     const schema = checkRecordSchema(member.schema, `/streams/${index}/schema`);
-    const time = checkConsentTime(
-      member,
-      `/streams/${index}/consent_time_field`,
-      schema.status === "pass" ? schema.resolveReference : undefined
-    );
+    const time = checkConsentTime(member, `/streams/${index}/consent_time_field`, schema.resolveReference);
     for (const check of [time, schema]) {
       if (check.status === "fail") {
         issues.push(check.issue);
