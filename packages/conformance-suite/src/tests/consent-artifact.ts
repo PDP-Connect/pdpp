@@ -18,12 +18,10 @@
 // These are two halves of one idea and it is worth stating plainly. The
 // artifact is the thing the owner actually approved, so it must be complete:
 // an artifact that omits retention or grant expiry records a consent the owner
-// was never shown the terms of. Client claims must appear there, because they
-// are material context the owner weighed — but attributed, because they are
-// unverifiable promises by the requesting client rather than protocol-enforced
-// terms. And they must NOT appear in the resolved grant, because anything in
-// the grant is something a resource server may enforce or a downstream
-// component may read as authority.
+// was never shown the terms of. Client claims rendered in final review must
+// appear there with attribution to the requesting client. They must stay
+// outside the resolved grant, which resource servers and downstream
+// components may read as authority.
 //
 // A finished grant cannot show any of this: by then the artifact either carried
 // the right facts or it did not, and both look identical from outside. That is
@@ -39,7 +37,7 @@ import type {
   StagedApproval,
   TargetAdapter,
 } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
@@ -55,6 +53,58 @@ const COMMITMENTS = [
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
 const REFERENCE_APPROVAL_REVIEW_VERSION = "reference.approval-review.v1";
+
+function checkReferenceClaimBinding(
+  artifact: unknown,
+  handle: string,
+  requestClientId: string,
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const response = artifact as {
+    approval_review?: {
+      version?: unknown;
+      client?: { client_id?: unknown };
+      client_claims?: unknown;
+    };
+    approval_review_revision?: unknown;
+    batch?: unknown;
+    request_uri?: unknown;
+  };
+  // The response can support the binding check. A contradiction cannot
+  // fail the conditional clauses without evidence of final presentation.
+  const review = response.approval_review;
+  if (
+    review?.version !== REFERENCE_APPROVAL_REVIEW_VERSION ||
+    response.batch !== false ||
+    response.request_uri !== handle
+  ) {
+    return skip("The review response does not carry the single approval artifact for this pending request.", evidence);
+  }
+  // DataConnect hashes the whole artifact using JSON with recursively
+  // sorted object keys. Bind both sibling fields through that digest.
+  const canonical = JSON.stringify(review, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return value;
+    }
+    const object = value as Record<string, unknown>;
+    // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
+    const keys = Object.keys(object).sort();
+    return Object.fromEntries(keys.map((key) => [key, object[key]]));
+  });
+  const digest = createHash("sha256").update(canonical).digest("base64url");
+  if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
+    return skip("The issued review revision does not digest the returned approval artifact.", evidence);
+  }
+  if (review.client_claims === null || review.client_claims === undefined) {
+    return skip("The approval artifact carries no client claims, and final presentation is unobserved.", evidence);
+  }
+  if (review.client?.client_id !== requestClientId) {
+    return skip("The approval artifact attributes commitments to a different client than the request.", evidence);
+  }
+  return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
+    ? pass(evidence)
+    : skip("The approval artifact does not bind the exact submitted client commitments.", evidence);
+}
 
 const LOCALIZED_LABEL: LocalizedConsentInput = {
   label: {
@@ -547,58 +597,25 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         return skip(staged.reason);
       }
       const evidence = [artifactEvidence("staged approval artifact with client_claims", staged.artifact)];
-      const { requestClientId, reviewRevision } = staged.staged;
+      const { approvalArtifactFormat, handle, requestClientId, reviewRevision } = staged.staged;
       if (!requestClientId) {
         return skip("The initiating client ID is unavailable independently of the review response.", evidence);
       }
 
+      if (approvalArtifactFormat === "reference-approval-review-v1") {
+        return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
+      }
+
+      if (approvalArtifactFormat !== "synthetic-approval-review") {
+        return skip(
+          "The staged artifact has no independently identified review format for checking claim binding.",
+          evidence
+        );
+      }
       const response = staged.artifact as {
-        approval_review?: {
-          version?: unknown;
-          client?: { client_id?: unknown };
-          client_claims?: unknown;
-        };
-        approval_review_revision?: unknown;
-        batch?: unknown;
-        request_uri?: unknown;
         review_revision?: unknown;
         client_claims?: { attributed_to?: unknown; commitments?: unknown };
       };
-      if (staged.staged.approvalArtifactFormat === "reference-approval-review-v1") {
-        const review = response.approval_review;
-        if (
-          review?.version !== REFERENCE_APPROVAL_REVIEW_VERSION ||
-          response.batch !== false ||
-          response.request_uri !== staged.staged.handle
-        ) {
-          return fail(
-            "The review response does not carry the single approval artifact for this pending request.",
-            evidence
-          );
-        }
-        // DataConnect hashes the whole artifact using JSON with recursively
-        // sorted object keys. Bind both sibling fields through that digest.
-        const canonical = JSON.stringify(review, (_key, value: unknown) => {
-          if (value === null || typeof value !== "object" || Array.isArray(value)) {
-            return value;
-          }
-          const object = value as Record<string, unknown>;
-          // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
-          const keys = Object.keys(object).sort();
-          return Object.fromEntries(keys.map((key) => [key, object[key]]));
-        });
-        const digest = createHash("sha256").update(canonical).digest("base64url");
-        if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
-          return fail("The issued review revision does not digest the returned approval artifact.", evidence);
-        }
-        if (review.client?.client_id !== requestClientId) {
-          return fail("The approval artifact attributes commitments to a different client than the request.", evidence);
-        }
-        return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
-          ? pass(evidence)
-          : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
-      }
-
       const bound = response.client_claims;
       if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
         return skip("The staged response does not expose claims together with its issued review revision.", evidence);

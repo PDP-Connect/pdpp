@@ -827,6 +827,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       requestClientId: CLIENT_IDENTITY,
       reviewRevision: revision,
       approvalArtifact: async () => artifact,
+      approvalArtifactFormat: "synthetic-approval-review",
       approve: async (approveRevision?: string) => {
         if (
           approveRevision !== undefined &&

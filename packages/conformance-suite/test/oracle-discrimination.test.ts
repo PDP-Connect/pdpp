@@ -1499,7 +1499,7 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   }
 });
 
-describe("AS-15 observes attributable commitments in the reference consent review response", () => {
+describe("AS-15 claim binding in the reference consent review response", () => {
   // Reduced replay of the single-review wire contract in DataConnect
   // 59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113 (auth.ts and routes/as-consent.ts).
   // Fixture digests were prepared separately from the check. The response never
@@ -1523,38 +1523,60 @@ describe("AS-15 observes attributable commitments in the reference consent revie
     request_uri: requestUri,
   };
 
+  const { client_claims: _claims, ...reviewWithoutClaims } = review;
+  // Core 6.3-2 and 7.2-10 require evidence of final presentation before a
+  // contradiction here can establish a clause failure. This replay only sees
+  // the staged JSON, so a mismatch and an absent binding both leave a gap.
   for (const replay of [
-    { name: "accepts the exact attributed commitments", body: response, failure: null },
+    { name: "accepts the exact attributed commitments", body: response, detail: null },
     {
-      name: "rejects an artifact for another pending request",
-      body: { ...response, request_uri: "urn:fixture:other-consent" },
-      failure: "pending request",
+      name: "leaves binding unverified when the matching review has null claims",
+      body: {
+        ...response,
+        approval_review: { ...review, client_claims: null },
+        approval_review_revision: "reference.approval-review.v1:sha256:RN4WwQ4hM5CEOUUcknD1_pOaNaBdLhOVvjYAbt0mjf0",
+      },
+      detail: "no client claims",
     },
     {
-      name: "rejects a revision that does not digest the returned commitments",
+      name: "leaves binding unverified when the matching review omits claims",
+      body: {
+        ...response,
+        approval_review: reviewWithoutClaims,
+        approval_review_revision: "reference.approval-review.v1:sha256:f1dQ9kMJtdxXGwl_rkYFOtt8U2a78F-1Kclj8Bx1rZQ",
+      },
+      detail: "no client claims",
+    },
+    {
+      name: "leaves binding unverified for another pending request",
+      body: { ...response, request_uri: "urn:fixture:other-consent" },
+      detail: "pending request",
+    },
+    {
+      name: "leaves binding unverified when the revision does not digest the returned commitments",
       body: {
         ...response,
         approval_review_revision: "reference.approval-review.v1:sha256:2rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
       },
-      failure: "does not digest",
+      detail: "does not digest",
     },
     {
-      name: "rejects an extra commitment even with a matching digest",
+      name: "leaves binding unverified with an extra commitment and a matching digest",
       body: {
         ...response,
         approval_review: { ...review, client_claims: { commitments: [...commitments, "An unsubmitted commitment."] } },
         approval_review_revision: "reference.approval-review.v1:sha256:2IWkX7r0Tv4LBwPv0oXCmZeNBFCzs3AqZ6tJD-Wa-Tk",
       },
-      failure: "exact submitted client commitments",
+      detail: "exact submitted client commitments",
     },
     {
-      name: "rejects a different artifact client even with a matching digest",
+      name: "leaves binding unverified with a different artifact client and a matching digest",
       body: {
         ...response,
         approval_review: { ...review, client: { ...review.client, client_id: "unrelated-client" } },
         approval_review_revision: "reference.approval-review.v1:sha256:beviASgtkbtEQ35OWv3HFqsl-yifchbIbKpS1XuoXgI",
       },
-      failure: "different client",
+      detail: "different client",
     },
   ]) {
     it(replay.name, async (t) => {
@@ -1597,9 +1619,43 @@ describe("AS-15 observes attributable commitments in the reference consent revie
         makeContext(adapter, streams)
       );
       assert.equal(fetch.mock.callCount(), 3);
-      assert.equal(result.outcome, replay.failure ? "fail" : "pass", result.detail ?? "(no detail)");
-      if (replay.failure) {
-        assert.ok(result.detail?.includes(replay.failure), result.detail ?? "(no detail)");
+      assert.equal(result.outcome, replay.detail ? "skip" : "pass", result.detail ?? "(no detail)");
+      if (replay.detail) {
+        assert.ok(result.detail?.includes(replay.detail), result.detail ?? "(no detail)");
+      }
+    });
+  }
+});
+
+describe("AS-15 claim binding in the synthetic review format", () => {
+  for (const { name, defect, untagged, outcome } of [
+    { name: "accepts the fixture's exact bindings", outcome: "pass" },
+    { name: "fails if the fixture edits the claims", defect: "mutate-bound-client-claims", outcome: "fail" },
+    { name: "fails if the fixture drops attribution", defect: "drop-client-claim-attribution", outcome: "fail" },
+    { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "skip" },
+  ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
+    it(name, async (t) => {
+      const adapter = new ReferenceTargetAdapter(undefined, new Set<Defect>(defect ? [defect] : []));
+      if (untagged) {
+        const stageApproval = adapter.stageApproval.bind(adapter);
+        t.mock.method(adapter, "stageApproval", async (request: GrantRequest) => {
+          const staged = await stageApproval(request);
+          assert.ok(staged);
+          const { approvalArtifactFormat: _format, ...unidentified } = staged;
+          return unidentified;
+        });
+      }
+      // The fixture stages directly in memory. No server setup is needed.
+      const streams = [
+        { name: "items", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 },
+      ] as const;
+      const result = await runCase(
+        caseById("AS-15/rendered-client-claims-bound-with-attribution"),
+        makeContext(adapter, streams)
+      );
+      assert.equal(result.outcome, outcome, result.detail ?? "(no detail)");
+      if (untagged) {
+        assert.ok(result.detail?.includes("format"), result.detail ?? "(no detail)");
       }
     });
   }

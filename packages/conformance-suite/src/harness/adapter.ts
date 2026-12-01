@@ -301,8 +301,11 @@ export interface StagedApproval {
    * publishes no separable artifact, which reports the cases `skip`.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
-  /** Wire format of the artifact response, when the adapter knows its contract. */
-  readonly approvalArtifactFormat?: "reference-approval-review-v1";
+  /**
+   * Artifact format known independently of the response. The synthetic format
+   * is reserved for the suite fixture that models final claims presentation.
+   */
+  readonly approvalArtifactFormat?: "reference-approval-review-v1" | "synthetic-approval-review";
   /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
   /**
