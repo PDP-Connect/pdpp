@@ -613,6 +613,52 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
   }
 });
 
+test("AS embedded-schema admission distinguishes local fragments from references to other documents", async (t) => {
+  const admissionCase = DECLARATION_ADMISSION_CASES.find(
+    ({ caseId }) => caseId === "5.3-8/invalid-embedded-schema-refused"
+  );
+  assert.ok(admissionCase);
+  const localRef = "#/$defs/title";
+  const localDynamicRef = "#book-title";
+  const remoteDynamicRef = "https://schemas.example/mutable/meta#book-title";
+  const relativeRef = "field.json";
+  const local = { accepted: true, status: 200 };
+  const nonlocal = { accepted: false, status: 400 };
+  for (const [reference, decision, expected] of [
+    [undefined, undefined, "pass"],
+    [localRef, nonlocal, "fail"],
+    [localDynamicRef, nonlocal, "fail"],
+    [remoteDynamicRef, local, "fail"],
+    [relativeRef, local, "fail"],
+    [relativeRef, null, "skip"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Keep each decision and its expected verdict together.
+    await t.test(`${reference ?? "clean decisions"} yields ${expected}`, async () => {
+      const adapter = new ReferenceTargetAdapter();
+      const submit = adapter.submitDeclarationDocument.bind(adapter);
+      const observed: string[] = [];
+      adapter.submitDeclarationDocument = (document) => {
+        const [stream] = (document as { streams: { schema: { properties: { title: Record<string, unknown> } } }[] })
+          .streams;
+        const { $ref, $dynamicRef } = stream?.schema.properties.title ?? {};
+        const value = $ref ?? $dynamicRef;
+        if (typeof value === "string") {
+          observed.push(value);
+          if (value === reference && decision !== undefined) {
+            return Promise.resolve(decision);
+          }
+        }
+        return submit(document);
+      };
+      const result = await runCase(admissionCase, makeContext(adapter, []));
+      assert.equal(result.outcome, expected, result.detail ?? "");
+      if (reference === undefined) {
+        assert.deepEqual(observed, [localRef, localDynamicRef, remoteDynamicRef, relativeRef]);
+      }
+    });
+  }
+});
+
 test("AS consent-time admission fails when only the nullable date-time control is refused", async () => {
   const admissionCase = DECLARATION_ADMISSION_CASES.find(
     ({ caseId }) => caseId === "AS-27/nonstring-consent-time-field-refused"

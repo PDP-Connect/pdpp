@@ -1574,7 +1574,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-16/embedded-schema-remote-reference-refused", "5.3-8/invalid-embedded-schema-refused"],
     gapNote:
-      "AS admission samples the dialect, six metaschema violations, and one nonlocal $ref. Other metaschema violations, nonlocal $dynamicRef, and other schema positions for references are unobserved. The Source runner checks its pinned declaration separately.",
+      "AS admission samples the dialect, six metaschema violations, local fragment references, absolute and relative-document $ref, and remote $dynamicRef. Other metaschema violations and schema positions for references remain unobserved. The Source runner checks its pinned declaration separately.",
   },
   {
     clauseId: "5.3-9",

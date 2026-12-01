@@ -57,6 +57,11 @@ const editBooks =
   (revision) =>
     declaration(revision, { streams: [{ ...books, ...changes }, history] });
 const editSchema = (changes: Document): Change => editBooks({ schema: { ...schema, ...changes } });
+const editTitleSchema = (reference: Document): Change =>
+  editSchema({
+    $defs: { title: { ...schema.properties.title, $dynamicAnchor: "book-title" } },
+    properties: { ...schema.properties, title: reference },
+  });
 const editName =
   (name: unknown): Change =>
   (revision) =>
@@ -169,7 +174,7 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
   rejectsDeclaration(
     { clauseId: "5.3-8" },
     "invalid-embedded-schema-refused",
-    "Accepts the Core schema dialect and refuses a different dialect or a metaschema violation.",
+    "Accepts local fragment references and refuses a different dialect, a metaschema violation, or a nonlocal reference.",
     {
       "an embedded draft-07 schema": editSchema({ $schema: "http://json-schema.org/draft-07/schema#" }),
       "a localized JSON Schema title annotation": editSchema({ title: { en: "Books" } }),
@@ -189,6 +194,12 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
       "a negative minLength": editSchema({
         properties: { ...schema.properties, title: { type: "string", minLength: -1 } },
       }),
+      "a remote $dynamicRef": editTitleSchema({ $dynamicRef: "https://schemas.example/mutable/meta#book-title" }),
+      "a relative-document $ref": editTitleSchema({ $ref: "field.json" }),
+    },
+    {
+      "a local fragment $ref": editTitleSchema({ $ref: "#/$defs/title" }),
+      "a local fragment $dynamicRef": editTitleSchema({ $dynamicRef: "#book-title" }),
     }
   ),
   rejectsDeclaration(
