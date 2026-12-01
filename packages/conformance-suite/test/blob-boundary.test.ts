@@ -1,0 +1,239 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Proofs for the blob range-advertisement and excluded-reference cases.
+//
+// Protected risk: a case that passes a server which serves a blob whose only
+// reference the grant's projection or time window excludes, or one that
+// advertises ranges inconsistently. A small loopback blob server keeps real
+// token-to-record state; each mode changes one behavior. Every refusal case
+// first needs the same token to fetch the control blob byte for byte, so a
+// server that denies everything cannot pass.
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { describe, it } from "node:test";
+import type { BlobFixture, GrantRequest, IssuedGrant, TargetAdapter } from "../src/harness/adapter.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
+
+type Mode =
+  | "clean"
+  | "leak-projection"
+  | "leak-window"
+  | "forbidden-instead-of-not-found"
+  | "deny-everything"
+  | "fixture-references-excluded"
+  | "range-ignored"
+  | "range-without-header"
+  | "range-wrong-bytes";
+
+const INSTANCE = "blob-boundary-instance";
+const CONTROL = "blob_control";
+const PROJECTION = "blob_projection_hidden";
+const WINDOW = "blob_window_hidden";
+const MIME = "application/octet-stream";
+const BYTES = new Map([
+  [CONTROL, randomBytes(64)],
+  [PROJECTION, randomBytes(32)],
+  [WINDOW, randomBytes(32)],
+]);
+const TOKENS = { main: "token-main", projection: "token-projection", window: "token-window" } as const;
+
+const RANGE_HEADER = /^bytes=0-(?<last>\d+)$/u;
+const NOT_FOUND = { error: { type: "not_found_error", code: "blob_not_found" } };
+
+function reference(blobId: string) {
+  return { blob_ref: { blob_id: blobId, mime_type: MIME, size_bytes: BYTES.get(blobId)?.length } };
+}
+
+async function run(caseId: string, mode: Mode, withBytes = true) {
+  const inner = new ReferenceTargetAdapter();
+  const { streams } = await inner.setup();
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://fixture.invalid");
+    if (request.headers["pdpp-version"] === "0.1") {
+      response.setHeader("PDPP-Version", "0.1");
+    }
+    const json = (status: number, body: unknown) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    const token = (request.headers.authorization ?? "").replace("Bearer ", "");
+    if (mode === "deny-everything") {
+      return json(403, { error: { code: "permission_denied" } });
+    }
+    if (url.pathname.includes("/streams/")) {
+      const visible = [
+        CONTROL,
+        ...(mode === "fixture-references-excluded" && token !== TOKENS.main ? [PROJECTION] : []),
+      ];
+      return json(200, {
+        object: "list",
+        has_more: false,
+        data: visible.map((blobId) => ({
+          id: `r-${blobId}`,
+          instance_id: INSTANCE,
+          data: { id: `r-${blobId}`, ...reference(blobId) },
+        })),
+      });
+    }
+    const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+    const bytes = BYTES.get(id);
+    const leaks =
+      (id === PROJECTION && mode === "leak-projection" && token === TOKENS.projection) ||
+      (id === WINDOW && mode === "leak-window" && token === TOKENS.window);
+    const allowed = id === CONTROL || leaks;
+    if (!(bytes && allowed) || url.searchParams.get("instance_id") !== INSTANCE) {
+      return mode === "forbidden-instead-of-not-found"
+        ? json(403, { error: { code: "forbidden" } })
+        : json(404, NOT_FOUND);
+    }
+    const base = { "content-type": MIME, "cache-control": "private, no-store" };
+    const { range } = request.headers;
+    if (range && mode !== "range-ignored") {
+      const last = Number(RANGE_HEADER.exec(range)?.groups?.last ?? 0);
+      const slice = mode === "range-wrong-bytes" ? bytes.subarray(1, last + 2) : bytes.subarray(0, last + 1);
+      return response.writeHead(206, { ...base, "content-length": String(slice.length) }).end(slice);
+    }
+    const advertised = mode === "range-without-header" || mode === "range-ignored" ? {} : { "accept-ranges": "bytes" };
+    return response.writeHead(200, { ...base, ...advertised, "content-length": String(bytes.length) }).end(bytes);
+  });
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const request = (name: keyof typeof TOKENS): GrantRequest => ({ streams: [{ name, fields: ["id", "blob_ref"] }] });
+    const fixture: BlobFixture = {
+      blobId: CONTROL,
+      mimeType: MIME,
+      grantRequest: request("main"),
+      ...(withBytes && { rawBytes: new Uint8Array(BYTES.get(CONTROL) ?? []) }),
+      projectionExcluded: { blobId: PROJECTION, grantRequest: request("projection") },
+      windowExcluded: { blobId: WINDOW, grantRequest: request("window") },
+    };
+    const adapter = Object.create(inner, {
+      baseUrl: { value: `http://127.0.0.1:${address.port}` },
+      blobFixture: { value: () => Promise.resolve(fixture), configurable: true },
+      issueGrant: {
+        value: (asked: GrantRequest) =>
+          Promise.resolve({
+            accessToken: TOKENS[asked.streams[0]?.name as keyof typeof TOKENS],
+            grantId: "blob-boundary-grant",
+          } as IssuedGrant),
+        configurable: true,
+      },
+    }) as TargetAdapter;
+    const found = RESOURCE_SERVER_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(found, caseId);
+    return await runCase(found, makeContext(adapter, streams));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await inner.teardown();
+  }
+}
+
+const PROJECTION_CASE = "RS-1/blob-referenced-outside-projection-refused";
+const WINDOW_CASE = "RS-1/blob-referencing-record-outside-window-refused";
+const OWNER_CASE = "RS-5/owner-filter-narrows-and-never-widens";
+const RANGE_CASE = "RS-1/blob-range-support-is-advertised";
+
+describe("blob exclusion and range cases", () => {
+  it("refuses a real excluded blob with 404 and fails each controlled leak", async () => {
+    for (const [caseId, leak] of [
+      [PROJECTION_CASE, "leak-projection"],
+      [WINDOW_CASE, "leak-window"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const clean = await run(caseId, "clean");
+      assert.equal(clean.outcome, "pass", `${caseId}: ${clean.detail ?? ""}`);
+      for (const mode of [leak, "forbidden-instead-of-not-found", "deny-everything"] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+        const result = await run(caseId, mode);
+        assert.equal(result.outcome, "fail", `${caseId} ${mode}: ${result.detail ?? result.outcome}`);
+      }
+    }
+  });
+
+  it("does not credit an exclusion the grant's own records contradict", async () => {
+    const result = await run(PROJECTION_CASE, "fixture-references-excluded");
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+  });
+
+  it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
+    const clean = await run(RANGE_CASE, "clean");
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    for (const mode of ["range-without-header", "range-wrong-bytes"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const result = await run(RANGE_CASE, mode);
+      assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
+    }
+    assert.equal((await run(RANGE_CASE, "range-ignored")).outcome, "unsupported");
+    assert.equal((await run(RANGE_CASE, "clean", false)).outcome, "skip");
+  });
+});
+
+describe("owner filter narrowing case", () => {
+  type OwnerMode = "clean" | "widens-empty-match" | "ignores-filter" | "rejects-filters";
+  const OWNER_TOKEN = "owner-narrowing-token";
+  const ROWS = [
+    { id: "a1", kind: "alpha" },
+    { id: "b2", kind: "beta" },
+    { id: "c3", kind: "alpha" },
+  ];
+
+  async function runOwner(mode: OwnerMode) {
+    const inner = new ReferenceTargetAdapter();
+    const { streams } = await inner.setup();
+    const server = createServer((incoming, response) => {
+      const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
+      if (incoming.headers["pdpp-version"] === "0.1") {
+        response.setHeader("PDPP-Version", "0.1");
+      }
+      const json = (status: number, body: unknown) =>
+        response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+      const filter = [...url.searchParams].find(([name]) => name.startsWith("filter["));
+      if (filter && mode === "rejects-filters") {
+        return json(400, { error: { code: "invalid_request" } });
+      }
+      const field = filter?.[0].slice("filter[".length, -1);
+      const matching = ROWS.filter((row) => !filter || mode === "ignores-filter" || row[field as "kind"] === filter[1]);
+      const rows = matching.length === 0 && mode === "widens-empty-match" ? ROWS : matching;
+      return json(200, {
+        object: "list",
+        has_more: false,
+        data: rows.map((row) => ({ id: row.id, instance_id: INSTANCE, data: row })),
+      });
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const adapter = Object.create(inner, {
+        baseUrl: { value: `http://127.0.0.1:${address.port}` },
+        ownerToken: { value: () => Promise.resolve(OWNER_TOKEN), configurable: true },
+        capabilities: { value: { ...inner.capabilities, ownerTokens: true } },
+      }) as TargetAdapter;
+      const found = RESOURCE_SERVER_CASES.find((candidate) => candidate.caseId === OWNER_CASE);
+      assert.ok(found);
+      const seeded = [
+        { name: "owner_items", recordCount: ROWS.length, fields: ["id", "kind"], semantics: "mutable_state" },
+      ];
+      return await runCase(found, makeContext(adapter, seeded as unknown as typeof streams));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await inner.teardown();
+    }
+  }
+
+  it("passes a narrowing server, fails widening or ignored filters, and reports optional rejection unsupported", async () => {
+    const clean = await runOwner("clean");
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    for (const mode of ["widens-empty-match", "ignores-filter"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const result = await runOwner(mode);
+      assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
+    }
+    assert.equal((await runOwner("rejects-filters")).outcome, "unsupported");
+  });
+});

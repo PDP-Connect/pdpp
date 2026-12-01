@@ -1,0 +1,171 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Proofs for 4.2-4: an RS must not read an unrecognized stream semantic as
+// append_only or mutable_state.
+//
+// Protected risk: the case credits an RS that rewrites, or reports an append-only
+// conflict for, a stream it cannot recognize; or it credits a run whose known-
+// semantics controls never showed the two behaviors, or whose unrecognized stream
+// shows neither because nothing was exercised.
+//
+// The model keeps real per-stream record state and applies the producer rule that
+// its semantics value selects. Each defect changes only how the unrecognized
+// stream is treated. The case reads the owner detail through loopback HTTP, as it
+// does against a target, and the fixture's `write` is the model's producer path.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { describe, it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { FixtureRecordWrite, RecordOperatorFixture } from "../src/harness/record-operator-fixture.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { UNRECOGNIZED_SEMANTICS_CASES } from "../src/tests/unrecognized-semantics.ts";
+
+type Treatment = "append_only" | "mutable_state" | "refuse" | "refuse-rewrite-only" | "ignore-rewrite";
+type Outcome = "accepted" | "duplicate" | "conflict" | "rejected";
+
+const OWNER = "owner-token";
+const INSTANCE = "semantics-instance";
+const UNRECOGNIZED = "future_semantics";
+
+interface Stored {
+  readonly data: Record<string, unknown>;
+  readonly emitted_at: string;
+}
+
+/** One loopback RS whose three streams treat writes by `treatments`. */
+async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, options: { semantics?: string } = {}) {
+  const store = new Map<string, Map<string, Stored>>();
+  const server = createServer((incoming, response) => {
+    const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
+    if (incoming.headers["pdpp-version"] === "0.1") {
+      response.setHeader("PDPP-Version", "0.1");
+    }
+    const [, , , stream, , key] = url.pathname.split("/");
+    const reply = (status: number, body: unknown) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (incoming.headers.authorization !== `Bearer ${OWNER}` || !stream) {
+      return reply(404, { error: { code: "not_found" } });
+    }
+    if (!key) {
+      const data = [...(store.get(stream) ?? [])].map(([id, stored]) => ({
+        object: "record",
+        stream,
+        id,
+        instance_id: INSTANCE,
+        ...stored,
+      }));
+      return reply(200, { object: "list", data, has_more: false, next_changes_since: "checkpoint" });
+    }
+    const row = store.get(stream)?.get(decodeURIComponent(key));
+    return row
+      ? reply(200, { object: "record", stream, id: decodeURIComponent(key), instance_id: INSTANCE, ...row })
+      : reply(404, { error: { code: "not_found" } });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const write =
+      (stream: string, treatment: Treatment) =>
+      (input: FixtureRecordWrite): Promise<Outcome> => {
+        const rows = store.get(stream) ?? new Map<string, Stored>();
+        store.set(stream, rows);
+        const key = String(input.key);
+        const existing = rows.get(key);
+        const next = { data: { ...input.data }, emitted_at: input.emitted_at };
+        if (treatment === "refuse" || (treatment === "refuse-rewrite-only" && existing)) {
+          return Promise.resolve("rejected");
+        }
+        if (!existing) {
+          rows.set(key, next);
+          return Promise.resolve("accepted");
+        }
+        if (treatment === "append_only") {
+          return Promise.resolve("conflict");
+        }
+        if (treatment === "ignore-rewrite") {
+          return Promise.resolve("accepted");
+        }
+        rows.set(key, next);
+        return Promise.resolve("accepted");
+      };
+    const fixtureFor = (stream: string, treatment: Treatment): RecordOperatorFixture => ({
+      instanceId: INSTANCE,
+      ownerToken: OWNER,
+      stream,
+      write: write(stream, treatment),
+    });
+    const adapter = {
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      recordOperatorFixture: (semantics: "append_only" | "mutable_state") =>
+        Promise.resolve(fixtureFor(`control_${semantics}`, treatments[semantics] ?? semantics)),
+      unrecognizedSemanticsFixture: () =>
+        Promise.resolve({
+          ...fixtureFor("future", treatments.unrecognized ?? "refuse"),
+          semantics: options.semantics ?? UNRECOGNIZED,
+        }),
+    } as unknown as TargetAdapter;
+    const [testCase] = UNRECOGNIZED_SEMANTICS_CASES;
+    assert.ok(testCase);
+    return await runCase(testCase, makeContext(adapter, []));
+  } finally {
+    server.close();
+  }
+}
+
+describe("4.2-4 unrecognized stream semantics", () => {
+  it("is credited when the unrecognized stream refuses the rewrite and keeps the record", async () => {
+    for (const unrecognized of ["refuse", "refuse-rewrite-only"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      const result = await run({ unrecognized });
+      assert.equal(result.outcome, "pass", result.detail ?? "");
+    }
+  });
+
+  it("fails an RS that gives the unrecognized stream the append-only conflict", async () => {
+    const result = await run({ unrecognized: "append_only" });
+    assert.equal(result.outcome, "fail");
+    assert.ok((result.detail ?? "").includes("append-only conflict"), result.detail ?? "");
+  });
+
+  it("fails an RS that gives the unrecognized stream the mutable replacement", async () => {
+    const result = await run({ unrecognized: "mutable_state" });
+    assert.equal(result.outcome, "fail");
+    assert.ok((result.detail ?? "").includes("like mutable_state"), result.detail ?? "");
+  });
+
+  it("does not credit a rewrite it cannot classify", async () => {
+    const result = await run({ unrecognized: "ignore-rewrite" });
+    assert.equal(result.outcome, "skip");
+    assert.ok((result.detail ?? "").includes("neither known behavior nor an explicit refusal"), result.detail ?? "");
+  });
+
+  it("skips when a known-semantics control does not show its behavior", async () => {
+    for (const control of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      const result = await run({ [control]: "ignore-rewrite" });
+      assert.equal(result.outcome, "skip", `${control}: ${result.detail ?? ""}`);
+      assert.ok((result.detail ?? "").includes("controls did not show"), result.detail ?? "");
+    }
+  });
+
+  it("skips when the fixture's value is one Core recognizes", async () => {
+    for (const semantics of ["append_only", "mutable_state", ""]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each value needs a fresh loopback RS.
+      const result = await run({}, { semantics });
+      assert.equal(result.outcome, "skip");
+      assert.ok((result.detail ?? "").includes("empty or one that Core recognizes"), result.detail ?? "");
+    }
+  });
+
+  it("skips without the fixture hook", async () => {
+    const adapter = { baseUrl: "http://127.0.0.1:1" } as unknown as TargetAdapter;
+    const [testCase] = UNRECOGNIZED_SEMANTICS_CASES;
+    assert.ok(testCase);
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, "skip");
+    assert.ok((result.detail ?? "").includes("unrecognizedSemanticsFixture"), result.detail ?? "");
+  });
+});

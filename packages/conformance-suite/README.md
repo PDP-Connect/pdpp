@@ -65,6 +65,24 @@ checkpoint before writes begin. Supply `history` to confirm durable versions
 and change events independently. Supply `removeHistory` only if the fixture can
 remove the old horizon's history while keeping the grant and fresh horizon usable.
 
+The same fixture also supports the continuation cases. The suite writes records
+with distinctive keys, field values and instants, then searches every
+`next_changes_since` token and page cursor for them through standard decodings
+(percent, base64, base64url, hex, dotted segments, text and fixed-width integer
+forms). It never judges randomness. A token that encrypts, hashes or privately
+encodes a position passes this search, so the clauses stay partial and the token
+construction needs implementation review. The write-atomicity case submits
+schema-invalid updates and an invalid insert and reads back the record, sync
+and any `history` counts. The deletion case deletes an unserved record after
+page one of an owner `changes_since` session on each stream semantics.
+`sparseProjectionFixture.sync` also gives the token-equality case its hidden-only
+change, and the co-located required-field case reads `required_fields` from the
+grant's local context (`rawGrant` or introspection) and compares sparse reads
+with it. A separated deployment reports that case unsupported; its evidence is
+the separated introspection captures. The introspection cache cases need
+`lifecycleDeployment` with `introspectionProbe.cached` and `read`, a controllable
+clock and a token whose `exp` is earlier than 60 seconds.
+
 Use `envelopeConsentFixture` for three independent owner transactions with
 rendered pre-approval observations and client-facing issuance results. Use
 `projectionMeaningFixture` for a disposable record whose amount needs its unit
@@ -73,6 +91,36 @@ Use `evidenceDisclosureFixture` for stable, nonempty evidence with a fixed clock
 and separately confirmed hidden and visible edits. Its Core checks cover exposed
 markers and changes in the observed claim series. Evidence-profile verification
 and remote proof retrieval require separate profile evidence.
+Use `evidenceBindingFixture` for clauses `4.7-3` and `4.7-8`. It names one
+evidence profile by type, document URI, revision and the SHA-256 of the
+document bytes it supplies, and it supplies that profile's offline verifier,
+pinned by the SHA-256 of the verifier's exact bytes (a name and version alone
+pin nothing). The verifier must not share code with the target. Set
+`independentPins.evidenceVerifierSha256` from operator configuration, apart from
+the fixture, so a fixture cannot vouch for its own bytes; the suite then requires
+both digests to match and skips the check when the independent pin is missing. The suite reads the record from the
+target and asks the verifier for a verdict on it, then on copies with only the
+mapping item's `refs` changed and, through the fixture's `edit`, with the
+referenced item or the attester's record identifier changed. It credits a pass
+only when the unedited record verifies, the verifier rejects a changed covered
+value, and every edit is rejected at the mapping item. An absent item, failed
+control or edit that does not isolate the mapping link leaves the clause
+`skip`. Record the pins in the adapter fixture manifest.
+Use `unrecognizedSemanticsFixture` for `4.2-4`: a disposable stream whose stored
+semantics value the RS cannot recognize, arranged through the registration path
+or metadata injection, with the `recordOperatorFixture` write contract.
+Use `provenancePolicyFixture` for `6.7-3` only on a deployment that configures
+its own known-provenance decision, because Core defines no RS read behavior that
+varies by `source.kind`. Supply the bytes of the configured known-only rule with
+their SHA-256 (and `independentPins.provenancePolicySha256` from operator
+configuration), the known kinds and path the rule names, two sibling grants over
+one record that differ only in `source.kind` (one known, one unrecognized), and
+`observeRouting`, a passive read of the RS's own decision record returning
+`known:<path>`, `unknown-class` or `refused`. The known sibling must take the
+named path. The unrecognized sibling passes when treated as unknown or refused
+and fails when it takes a known path. Core does not require refusal. No policy
+or missing evidence leaves the clause `skip`. The fixture makes no network
+request and changes no production state.
 `resourceReferenceFixture.ownerLookup` supplies two owner scopes over the
 same referring row. Its optional `sync.removeDependencyHistory` control
 removes history for the issued reference checkpoint while preserving the
@@ -125,8 +173,26 @@ outcome or stated reason counts for nothing. An AS refusal counts only when
 it departs in exactly one way and the same client and credential kind has an
 accepted valid request, and an ordinary request counts only when the client's
 own capture carries the same claim digest. Synthetic fixture traffic is
-diagnostic and never verifies a deployment (`provenance.origin`). A condition the
+diagnostic and never verifies a deployment (`provenance.origin`). A client-only adapter supplies the same records through `lifecycleWireTrace` on `TargetAdapter` or `ClientUnderTest`, plus the configured endpoint and issuer; the client cases `CL-21/observed-client-...` read only the client's own captures. A request's form parameters appear as presence, counts and non-secret values (`LifecycleForm`), never the credential. A condition the
 records never exercised stays unverified and is named in the result.
+`passiveOperatorEvidence` is also passive. It returns records the operator
+already holds, under the explicit field contracts in
+`src/harness/signed-token-status.ts` and `src/harness/live-upstream-scope.ts`.
+The suite refuses any field outside a contract and any credential-shaped value.
+`signedTokenStatus` covers Core 2.2-3, 8.3-21 and 10.2-2 for one self-contained
+signed token that was issued and revoked earlier. The AS section carries issuance
+records, the AS's acknowledgment of the revocation and its status answers. The
+RS section carries ordinary same-path reads before and after revocation, a read
+with an unrevoked token of the same scope and expiry, and the status resolution
+recorded for each. `AS-8/signed-token-status-...` reads only AS records.
+`RS-3/signed-token-refused-...` reads RS records and uses AS records for timing,
+and judges a read only after the 60-second positive-result deadline and before
+token expiry. `liveUpstreamScope` covers Core 3.0-1 with a synthetic upstream's
+grant record and complete request log, unique seeded markers, and a wide and an
+allowed downstream read. A read with no upstream request in its window is served
+from held data and is never judged. `grantIntegrity` covers the machine half of Core 10.3-1: an archived audit of one synthetic corrupted grant, with digests for the original, the corrupted and an independent wider grant, and each role's own decision per digest (`AS-3/corrupted-grant-...`, `RS-2/corrupted-grant-...`). A role fails only if it accepts or serves the corrupted record beyond the original scope. Clause 10.3-1 stays review-only: integrity at every other boundary is a review finding, and a passing trial earns no clause credit. All are partial: they show one token or
+route, and a missing control leaves the case unverified.
+
 For clock probes, drive the client's time dependency with `setClockUncertainty`
 and derive disposal and use ordinals from the same observed event order.
 

@@ -22,12 +22,13 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["2.2-3", "8.3-21", "10.2-2"],
     method: "executable-coverage",
     setup:
-      "Issue a self-contained access token for a populated stream. Prove the bearer is valid before revocation and retry the same token after revocation or after the read-status cache deadline.",
-    controls: "Use a second, unrevoked token with the same scope and expiry during both reads.",
+      "Take records of a self-contained signed access token that the deployment issued before the run, revoked through its ordinary revocation endpoint and read on one path before and after revocation. Read the AS's issuance, revocation-acknowledgment and status-answer records and the RS's read and status-resolution records. Send nothing and construct no token.",
+    controls:
+      "Use a second, unrevoked token with the same scope and expiry. It must read the same path close to the revoked read and be reported active. Judge a post-revocation read only after the 60-second positive-result deadline and before token expiry.",
     observe:
-      "Capture AS revocation and status acknowledgements plus RS decisions. For a separated RS record introspection send time and token expiry.",
+      "Judge the AS only from AS records: active before revocation, inactive after its acknowledgment while unexpired. Judge the RS only from RS records: served before revocation, refused with 401 after the deadline, with a recorded status resolution that a separated AS also records. Reject any field outside the artifact contract.",
     applicabilityEvidence:
-      "Record whether this deployment issues or accepts self-contained access tokens and how the RS resolves active status.",
+      "Record whether this deployment issues or accepts self-contained access tokens and how the RS resolves active status. Opaque-only issuance is shown by the issuance record, never by a label in the evidence.",
   },
   {
     id: "processing-registration-contract",
@@ -48,11 +49,11 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["3.0-1"],
     method: "executable-coverage",
     setup:
-      "Run a live passthrough source against a synthetic upstream that logs scoped reads. Grant a narrower upstream scope than the downstream request and populate both allowed and excluded data.",
+      "Seed a synthetic upstream with unique markers in allowed and excluded values and grant the RS a narrower upstream scope than the downstream request. Read the upstream's grant record and complete request log, and the downstream reads' replies. Send nothing to a live platform.",
     controls:
-      "Repeat with an allowed downstream read and with a materialized copy, keeping passthrough requests isolated.",
+      "Add an allowed downstream read that asks only for granted data and receives all of it. Treat a read with no upstream request in its window as served from held data and do not judge it.",
     observe:
-      "Correlate upstream grant and request logs with downstream response, including upstream credentials and fields only as redacted scope labels.",
+      "Compare every upstream request made during each read, and the seeded markers in each reply, with the independently seeded granted scope. Reject any field outside the artifact contract, including upstream credentials.",
     applicabilityEvidence:
       "Inventory routes that read upstream on demand and identify the upstream grant that covers each.",
   },

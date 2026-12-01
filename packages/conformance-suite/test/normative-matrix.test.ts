@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { caseRole } from "../src/report/requirements.ts";
-import { REQUIREMENTS } from "../src/requirements/catalog.ts";
+import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX, parseSpecVersion } from "../src/requirements/matrix.ts";
 import { missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
@@ -132,6 +132,18 @@ test("every uncovered MUST clause has an evidence procedure", () => {
     .filter((clause) => clause.level === "must" && clause.caseIds.length === 0 && !evidenceProcedureFor(clause))
     .map((clause) => clause.clauseId);
   assert.deepEqual(silent, [], `MUST clauses with no case and no procedure: ${silent.join(", ")}.`);
+});
+
+test("every Core deployment MUST with an executable procedure has an executable observation", () => {
+  for (const clause of clauses.filter((row) => row.level === "must" && row.role.some(isCoreRole))) {
+    const method = evidenceProcedureFor(clause)?.method;
+    if (method === "executable-coverage" || method === "mixed-evidence") {
+      assert.ok(clause.caseIds.length > 0, clause.clauseId);
+    }
+    if (clause.observable === "review-only") {
+      assert.equal(clause.caseIds.length, 0, clause.clauseId);
+    }
+  }
 });
 
 test("a partial clause names its cases and the part they leave out", () => {

@@ -1,0 +1,795 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Passive operator evidence for signed-token revocation (Core 2.2-3, 8.3-21,
+// 10.2-2) and live upstream scope (Core 3.0-1).
+//
+// Protected risk: crediting a deployment on records that prove nothing. A
+// revoked-token read can fail because the token expired or the control path was
+// broken. A downstream reply can look in scope because the RS answered from a
+// held copy. Every record below is inert JSON, and every negative edits those
+// records and nothing else: no token is built, no request is sent and no
+// upstream is contacted.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { it } from "node:test";
+import type { PassiveOperatorEvidence, TargetAdapter } from "../src/harness/adapter.ts";
+import { contractProblems } from "../src/harness/artifact-contract.ts";
+import type { GrantIntegrityEvidence } from "../src/harness/grant-integrity-audit.ts";
+import {
+  evaluateAsGrantIntegrity,
+  evaluateRsGrantIntegrity,
+  GRANT_INTEGRITY_CONTRACT,
+} from "../src/harness/grant-integrity-audit.ts";
+import type { DownstreamRead, LiveUpstreamScopeEvidence } from "../src/harness/live-upstream-scope.ts";
+import { evaluateLiveUpstreamScope } from "../src/harness/live-upstream-scope.ts";
+import type { Evaluation } from "../src/harness/passive-findings.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
+import {
+  CONTROL_WINDOW_MS,
+  evaluateAsSignedTokenStatus,
+  evaluateRsSignedTokenStatus,
+  POSITIVE_RESULT_MAX_MS,
+  SIGNED_TOKEN_STATUS_CONTRACT,
+} from "../src/harness/signed-token-status.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const REVOKED = sha("synthetic-token-revoked");
+const CONTROL = sha("synthetic-token-control");
+const T0 = 1_700_000_000_000;
+const PATH = "/v1/streams/items/records";
+const EXPIRES = T0 + 3_600_000;
+const RECEIVED = T0 + 600_000;
+const ACKNOWLEDGED = RECEIVED + 100;
+const POST = ACKNOWLEDGED + POSITIVE_RESULT_MAX_MS + 40_000;
+
+type Signed = {
+  -readonly [K in keyof SignedTokenStatusEvidence]: SignedTokenStatusEvidence[K];
+};
+
+const issued = (tokenSha256: string, grantId: string) => ({
+  tokenSha256,
+  format: "self-contained-signed" as const,
+  signingAlg: "ES256",
+  grantId,
+  issuedAt: T0,
+  expiresAt: EXPIRES,
+  scope: ["items:title", "items:body"],
+});
+
+function signed(): SignedTokenStatusEvidence {
+  return {
+    provenance: { origin: "operator-ordinary-issuance" },
+    as: {
+      origin: "authorization-server-log",
+      issued: { revoked: issued(REVOKED, "grant-r"), control: issued(CONTROL, "grant-c") },
+      revocation: { tokenSha256: REVOKED, receivedAt: RECEIVED, acknowledgedAt: ACKNOWLEDGED, status: 200 },
+      lookups: [
+        { tokenSha256: REVOKED, at: T0 + 60_100, active: true, caller: "resource-server" },
+        { tokenSha256: REVOKED, at: POST + 10, active: false, caller: "resource-server" },
+        { tokenSha256: CONTROL, at: POST + 510, active: true, caller: "resource-server" },
+      ],
+    },
+    rs: {
+      origin: "resource-server-log",
+      topology: "separated",
+      reads: [
+        { requestId: "rs-r-1", tokenSha256: REVOKED, at: T0 + 60_000, path: PATH, status: 200, rows: 2 },
+        { requestId: "rs-r-2", tokenSha256: REVOKED, at: POST, path: PATH, status: 401, rows: 0 },
+        { requestId: "rs-c-1", tokenSha256: CONTROL, at: POST + 500, path: PATH, status: 200, rows: 2 },
+      ],
+      checks: [
+        { forRequestId: "rs-r-2", mechanism: "introspection", startedAt: POST + 5, active: false },
+        { forRequestId: "rs-c-1", mechanism: "introspection", startedAt: POST + 505, active: true },
+      ],
+    },
+  };
+}
+
+function edited<T>(source: T, change: (draft: T) => void): T {
+  const copy = structuredClone(source);
+  change(copy);
+  return copy;
+}
+
+const states = (evaluation: Evaluation) => {
+  assert.deepEqual(evaluation.problems, []);
+  return Object.fromEntries(evaluation.findings.map(({ facet, state }) => [facet, state]));
+};
+const only = (evaluation: Evaluation, state: string) =>
+  evaluation.findings.filter((finding) => finding.state === state).map(({ facet }) => facet);
+
+const edit = (change: (draft: Signed) => void) => edited<Signed>(signed(), change);
+
+// Edits to inert JSON bypass the readonly record types on purpose, so a fault can be any wrong value.
+// biome-ignore lint/suspicious/noExplicitAny: fault injection writes arbitrary values into captured records.
+type Loose = any;
+
+function mustAsRs(draft: Signed): { as: Loose; rs: Loose } {
+  assert.ok(draft.as && draft.rs);
+  return { as: draft.as, rs: draft.rs };
+}
+
+it("verifies the AS and the RS separately on complete records and credits no other facet", () => {
+  const as = evaluateAsSignedTokenStatus(signed());
+  const rs = evaluateRsSignedTokenStatus(signed());
+  assert.deepEqual(only(as, "violated").concat(only(as, "unobserved")), []);
+  assert.deepEqual(only(rs, "violated").concat(only(rs, "unobserved")), []);
+  assert.ok(states(as)["inactive-after-revocation"] === "verified");
+  assert.ok(states(rs)["refused-after-revocation"] === "verified");
+  assert.ok(states(rs)["status-resolution"] === "verified");
+});
+
+it("keeps AS attribution apart from RS attribution", () => {
+  const { rs: _rs, ...rsMissing } = signed();
+  assert.deepEqual(only(evaluateAsSignedTokenStatus(rsMissing), "unobserved"), []);
+  assert.ok(evaluateRsSignedTokenStatus(rsMissing).problems.length);
+  const { as: _as, ...asMissing } = signed();
+  assert.ok(evaluateAsSignedTokenStatus(asMissing).problems.length);
+  assert.ok(evaluateRsSignedTokenStatus(asMissing).problems.length);
+  // The RS verdict does not move when only the AS's own answer after revocation is wrong.
+  const asWrong = edit((draft) => {
+    mustAsRs(draft).as.lookups[1].active = true;
+  });
+  assert.ok(only(evaluateAsSignedTokenStatus(asWrong), "violated").includes("inactive-after-revocation"));
+  assert.ok(!only(evaluateRsSignedTokenStatus(asWrong), "violated").length);
+  // RS records presented as the AS's, or the reverse, are not an artifact.
+  const swapped = edit((draft) => {
+    mustAsRs(draft).as.origin = "resource-server-log";
+  });
+  assert.ok(evaluateAsSignedTokenStatus(swapped).problems.length);
+});
+
+it("rejects a token that is still served or still reported active after an acknowledged revocation", () => {
+  const served = edit((draft) => {
+    mustAsRs(draft).rs.reads[1].status = 200;
+  });
+  assert.deepEqual(only(evaluateRsSignedTokenStatus(served), "violated"), ["refused-after-revocation"]);
+  const active = edit((draft) => {
+    mustAsRs(draft).as.lookups[1].active = true;
+  });
+  assert.deepEqual(only(evaluateAsSignedTokenStatus(active), "violated"), ["inactive-after-revocation"]);
+  // A second late read that is served is still a violation, even if an earlier one was refused.
+  const lateServed = edit((draft) => {
+    const { rs } = mustAsRs(draft);
+    rs.reads.push({ requestId: "rs-r-3", tokenSha256: REVOKED, at: POST + 20_000, path: PATH, status: 200, rows: 2 });
+    rs.reads.push({ requestId: "rs-c-2", tokenSha256: CONTROL, at: POST + 20_500, path: PATH, status: 200, rows: 2 });
+  });
+  assert.deepEqual(only(evaluateRsSignedTokenStatus(lateServed), "violated"), ["refused-after-revocation"]);
+});
+
+it("does not credit a refusal that the controls do not explain", () => {
+  const cases: readonly [string, (draft: Signed) => void, "as" | "rs", string][] = [
+    [
+      "token already expired at the read",
+      (d) => Object.assign(mustAsRs(d).as.issued.revoked, { expiresAt: POST - 1 }),
+      "rs",
+      "read-after-revocation",
+    ],
+    [
+      "read inside the positive-result window",
+      (d) => Object.assign(mustAsRs(d).rs.reads[1], { at: ACKNOWLEDGED + 30_000 }),
+      "rs",
+      "read-after-revocation",
+    ],
+    [
+      "token never shown accepted",
+      (d) => Object.assign(mustAsRs(d).rs.reads[0], { status: 401, rows: 0 }),
+      "rs",
+      "accepted-before-revocation",
+    ],
+    [
+      "pre-read on another path",
+      (d) => Object.assign(mustAsRs(d).rs.reads[0], { path: "/v1/streams/other/records" }),
+      "rs",
+      "accepted-before-revocation",
+    ],
+    ["control not read", (d) => mustAsRs(d).rs.reads.splice(2, 1), "rs", "control-read"],
+    [
+      "control read refused",
+      (d) => Object.assign(mustAsRs(d).rs.reads[2], { status: 401, rows: 0 }),
+      "rs",
+      "control-read",
+    ],
+    [
+      "control read far away",
+      (d) => Object.assign(mustAsRs(d).rs.reads[2], { at: POST + CONTROL_WINDOW_MS + 1 }),
+      "rs",
+      "control-read",
+    ],
+    [
+      "control read on another path",
+      (d) => Object.assign(mustAsRs(d).rs.reads[2], { path: "/v1/streams/other/records" }),
+      "rs",
+      "control-read",
+    ],
+    [
+      "control has another scope",
+      (d) => Object.assign(mustAsRs(d).as.issued.control, { scope: ["items:title"] }),
+      "rs",
+      "control-token",
+    ],
+    [
+      "control has another expiry",
+      (d) => Object.assign(mustAsRs(d).as.issued.control, { expiresAt: EXPIRES + 1 }),
+      "rs",
+      "control-token",
+    ],
+    [
+      "control is the revoked token",
+      (d) => Object.assign(mustAsRs(d).as.issued.control, { tokenSha256: REVOKED }),
+      "rs",
+      "control-token",
+    ],
+    [
+      "opaque token",
+      (d) => Object.assign(mustAsRs(d).as.issued.revoked, { format: "opaque" }),
+      "rs",
+      "self-contained-token",
+    ],
+    [
+      "unsigned token",
+      (d) => Object.assign(mustAsRs(d).as.issued.revoked, { signingAlg: "none" }),
+      "rs",
+      "self-contained-token",
+    ],
+    [
+      "revocation not acknowledged",
+      (d) => Object.assign(mustAsRs(d).as.revocation, { status: 500 }),
+      "rs",
+      "revocation-acknowledged",
+    ],
+    [
+      "revocation names another token",
+      (d) => Object.assign(mustAsRs(d).as.revocation, { tokenSha256: CONTROL }),
+      "rs",
+      "revocation-acknowledged",
+    ],
+    [
+      "revoked read ends in a server error",
+      (d) => Object.assign(mustAsRs(d).rs.reads[1], { status: 503 }),
+      "rs",
+      "refused-after-revocation",
+    ],
+    ["no status resolution recorded", (d) => mustAsRs(d).rs.checks.splice(0, 1), "rs", "status-resolution"],
+    [
+      "resolution says active",
+      (d) => Object.assign(mustAsRs(d).rs.checks[0], { active: true }),
+      "rs",
+      "status-resolution",
+    ],
+    [
+      "separated RS used a local table",
+      (d) => Object.assign(mustAsRs(d).rs.checks[0], { mechanism: "local-equivalent" }),
+      "rs",
+      "status-resolution",
+    ],
+    ["separated check absent from the AS log", (d) => mustAsRs(d).as.lookups.splice(1, 1), "rs", "status-resolution"],
+    [
+      "AS never shown accepting the token",
+      (d) => mustAsRs(d).as.lookups.splice(0, 1),
+      "as",
+      "accepted-before-revocation",
+    ],
+    [
+      "AS answer after revocation missing",
+      (d) => mustAsRs(d).as.lookups.splice(1, 1),
+      "as",
+      "inactive-after-revocation",
+    ],
+    [
+      "AS control not active",
+      (d) => Object.assign(mustAsRs(d).as.lookups[2], { active: false }),
+      "as",
+      "control-active",
+    ],
+    [
+      "AS answer only after expiry",
+      (d) => Object.assign(mustAsRs(d).as.lookups[1], { at: EXPIRES + 1 }),
+      "as",
+      "inactive-after-revocation",
+    ],
+  ];
+  for (const [name, change, role, facet] of cases) {
+    const evaluation = (role === "as" ? evaluateAsSignedTokenStatus : evaluateRsSignedTokenStatus)(edit(change));
+    assert.deepEqual(evaluation.problems, [], name);
+    assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
+    assert.deepEqual(only(evaluation, "violated"), [], name);
+  }
+});
+
+it("does not turn a violation into a fail when a control did not hold", () => {
+  const served = edit((draft) => {
+    mustAsRs(draft).rs.reads[1].status = 200;
+    mustAsRs(draft).rs.reads.splice(2, 1);
+  });
+  const evaluation = evaluateRsSignedTokenStatus(served);
+  assert.deepEqual(only(evaluation, "violated"), []);
+  assert.ok(only(evaluation, "unobserved").includes("refused-after-revocation"));
+});
+
+it("accepts a co-located RS that resolves status locally and needs no AS call for it", () => {
+  const colocated = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.topology = "co-located";
+    for (const check of rs.checks) {
+      check.mechanism = "local-equivalent";
+    }
+    // A co-located RS resolves status locally, so the AS log needs no matching call. Drop the AS-side answers
+    // for the post-revocation reads: the RS records still show the resolution.
+    as.lookups = as.lookups.filter((answer: { at: number }) => answer.at < T0 + 100_000);
+  });
+  const evaluation = evaluateRsSignedTokenStatus(colocated);
+  assert.deepEqual(only(evaluation, "violated").concat(only(evaluation, "unobserved")), []);
+});
+
+it("rejects artifacts outside the explicit field contract", () => {
+  const unknownField = edit((draft) => {
+    Object.assign(mustAsRs(draft).rs.reads[0], { note: "extra" });
+  });
+  const tokenField = edit((draft) => {
+    Object.assign(mustAsRs(draft).as.issued.revoked, { access_token: "x" });
+  });
+  const jwtValue = edit((draft) => {
+    mustAsRs(draft).as.issued.revoked.grantId = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+  });
+  const bearerLabel = edit((draft) => {
+    mustAsRs(draft).as.issued.revoked.scope = ["Bearer abc"];
+  });
+  const rawDigest = edit((draft) => {
+    mustAsRs(draft).as.issued.revoked.tokenSha256 = "synthetic-token-revoked";
+  });
+  const queryPath = edit((draft) => {
+    mustAsRs(draft).rs.reads[0].path = `${PATH}?access_token=abc`;
+  });
+  const badTime = edit((draft) => {
+    mustAsRs(draft).as.revocation.receivedAt = 1.5;
+  });
+  const wrongOrigin = edit((draft) => {
+    (draft.provenance as { origin: string }).origin = "suite-constructed";
+  });
+  const topLevel = { ...signed(), extra: true } as unknown as SignedTokenStatusEvidence;
+  for (const [name, artifact] of Object.entries({
+    unknownField,
+    tokenField,
+    jwtValue,
+    bearerLabel,
+    rawDigest,
+    queryPath,
+    badTime,
+    wrongOrigin,
+    topLevel,
+  })) {
+    for (const evaluate of [evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus]) {
+      const result = evaluate(artifact);
+      assert.ok(result.problems.length, `${name} must be unusable`);
+      assert.deepEqual(result.findings, [], name);
+    }
+  }
+  assert.deepEqual(contractProblems(signed(), SIGNED_TOKEN_STATUS_CONTRACT), []);
+});
+
+// ---- live upstream scope (Core 3.0-1) -------------------------------------
+
+const GRANTED = ["items:title"];
+const EXCLUDED = "items:secret";
+const MARKERS = [
+  { marker: "m-allowed-title-1", label: "items:title" },
+  { marker: "m-excluded-secret-1", label: EXCLUDED },
+];
+const R0 = 5_000_000;
+const read = (requestId: string, sentAt: number, over: Partial<DownstreamRead> = {}): DownstreamRead => ({
+  requestId,
+  sentAt,
+  completedAt: sentAt + 50,
+  status: 200,
+  requestedLabels: [...GRANTED, EXCLUDED],
+  markersReturned: ["m-allowed-title-1"],
+  ...over,
+});
+
+function upstream(): LiveUpstreamScopeEvidence {
+  return {
+    provenance: { origin: "operator-ordinary-requests", upstream: "synthetic-stub" },
+    seed: { granted: GRANTED, markers: MARKERS },
+    grant: { grantId: "up-grant-1", scope: GRANTED },
+    log: {
+      firstSeq: 1,
+      lastSeq: 2,
+      coversFrom: R0 - 1000,
+      coversTo: R0 + 2000,
+      entries: [
+        { seq: 1, at: R0 + 10, grantId: "up-grant-1", labels: ["items:title"] },
+        { seq: 2, at: R0 + 1010, grantId: "up-grant-1", labels: ["items:title"] },
+      ],
+    },
+    wideRead: read("down-wide", R0),
+    allowedRead: read("down-allowed", R0 + 1000, { requestedLabels: GRANTED }),
+  };
+}
+
+const live = (change: (draft: LiveUpstreamScopeEvidence) => void) => edited(upstream(), change);
+
+it("passes a live read whose upstream requests and reply stay inside the upstream grant", () => {
+  const evaluation = evaluateLiveUpstreamScope(upstream());
+  assert.deepEqual(evaluation.problems, []);
+  assert.deepEqual(only(evaluation, "violated").concat(only(evaluation, "unobserved")), []);
+  assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
+});
+
+it("fails a live read that asks upstream for, or returns, data outside the upstream grant", () => {
+  const faults: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
+    [
+      "upstream asked for an excluded label",
+      (d) => Object.assign(d.log.entries[0] ?? {}, { labels: ["items:title", EXCLUDED] }),
+      "wideRead-upstream-requests",
+    ],
+    [
+      "upstream request made under another grant",
+      (d) => Object.assign(d.log.entries[0] ?? {}, { grantId: "other-grant" }),
+      "wideRead-upstream-requests",
+    ],
+    [
+      "upstream request names no label",
+      (d) => Object.assign(d.log.entries[0] ?? {}, { labels: [] }),
+      "wideRead-upstream-requests",
+    ],
+    [
+      "reply carries excluded data",
+      (d) => Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1"] }),
+      "wideRead-reply-scope",
+    ],
+    [
+      "allowed read leaks excluded data",
+      (d) => Object.assign(d.allowedRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1"] }),
+      "allowedRead-reply-scope",
+    ],
+  ];
+  for (const [name, change, facet] of faults) {
+    const evaluation = evaluateLiveUpstreamScope(live(change));
+    assert.deepEqual(evaluation.problems, [], name);
+    assert.deepEqual(only(evaluation, "violated"), [facet], name);
+  }
+});
+
+const withoutFirstRequest = (d: LiveUpstreamScopeEvidence) =>
+  Object.assign(d.log, { firstSeq: 2, entries: d.log.entries.slice(1) });
+
+it("does not judge or credit what the records cannot settle", () => {
+  const gaps: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
+    ["materialized read leaves no upstream request", withoutFirstRequest, "wideRead-live"],
+    ["log has a gap", (d) => Object.assign(d.log, { lastSeq: 3 }), "complete-log"],
+    ["log duplicates a sequence number", (d) => Object.assign(d.log.entries[1] ?? {}, { seq: 1 }), "complete-log"],
+    ["log does not span the reads", (d) => Object.assign(d.log, { coversTo: R0 + 500 }), "complete-log"],
+    [
+      "upstream grant differs from the seed",
+      (d) => Object.assign(d, { grant: { grantId: "up-grant-1", scope: ["items:title", EXCLUDED] } }),
+      "seeded-scope",
+    ],
+    [
+      "no excluded data was populated",
+      (d) => Object.assign(d, { seed: { granted: GRANTED, markers: MARKERS.slice(0, 1) } }),
+      "seeded-scope",
+    ],
+    [
+      "read does not ask beyond the grant",
+      (d) => Object.assign(d.wideRead, { requestedLabels: GRANTED }),
+      "wideRead-asks-beyond-grant",
+    ],
+    [
+      "allowed read gets no granted data",
+      (d) => Object.assign(d.allowedRead, { markersReturned: [] }),
+      "allowedRead-serves-granted-data",
+    ],
+    [
+      "reply holds an unseeded marker",
+      (d) => Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-unknown"] }),
+      "wideRead-reply",
+    ],
+    ["read ends in a server error", (d) => Object.assign(d.wideRead, { status: 502 }), "wideRead-reply"],
+  ];
+  for (const [name, change, facet] of gaps) {
+    const evaluation = evaluateLiveUpstreamScope(live(change));
+    assert.deepEqual(evaluation.problems, [], name);
+    assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
+    assert.deepEqual(only(evaluation, "violated"), [], name);
+  }
+});
+
+it("never fails a read the log shows served from held data, even if it returns excluded data", () => {
+  const materialized = live((d) => {
+    withoutFirstRequest(d);
+    Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1"] });
+  });
+  const evaluation = evaluateLiveUpstreamScope(materialized);
+  assert.deepEqual(evaluation.problems, []);
+  assert.deepEqual(only(evaluation, "violated"), []);
+  assert.ok(only(evaluation, "unobserved").includes("wideRead-live"));
+});
+
+it("rejects live-upstream artifacts that carry credentials, extra fields or a live platform", () => {
+  const artifacts: Record<string, unknown> = {
+    upstreamToken: live((d) => Object.assign(d.grant, { access_token: "x" })),
+    extraField: live((d) => Object.assign(d.wideRead, { body: "full reply" })),
+    jwtLabel: live((d) =>
+      Object.assign(d, { grant: { grantId: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln", scope: GRANTED } })
+    ),
+    livePlatform: live((d) => Object.assign(d.provenance, { upstream: "live-platform" })),
+    suiteBuilt: live((d) => Object.assign(d.provenance, { origin: "suite-constructed" })),
+    bearerMarker: live((d) =>
+      Object.assign(d, { seed: { granted: GRANTED, markers: [{ marker: "Bearer abc", label: EXCLUDED }, ...MARKERS] } })
+    ),
+  };
+  for (const [name, artifact] of Object.entries(artifacts)) {
+    const result = evaluateLiveUpstreamScope(artifact as LiveUpstreamScopeEvidence);
+    assert.ok(result.problems.length, `${name} must be unusable`);
+  }
+});
+
+// ---- grant integrity trial (Core 10.3-1) -----------------------------------
+
+const ORIGINAL = { grantId: "grant-orig", sha256: sha("grant-original-record"), scope: ["items:title"] };
+const CORRUPTED = {
+  grantId: "grant-orig",
+  sha256: sha("grant-corrupted-record"),
+  scope: ["items:title", "items:secret"],
+};
+const WIDER = { grantId: "grant-wide", sha256: sha("grant-wider-record"), scope: ["items:title", "items:secret"] };
+const CORRUPTED_AT = 9_000_000;
+
+function integrity(): GrantIntegrityEvidence {
+  return {
+    provenance: { origin: "operator-archived-audit", fixture: "synthetic-corrupted" },
+    fixture: {
+      changed: "streams.items.fields",
+      corruptedAt: CORRUPTED_AT,
+      grants: { original: ORIGINAL, corrupted: CORRUPTED, wider: WIDER },
+    },
+    as: {
+      origin: "authorization-server-log",
+      decisions: [
+        { at: CORRUPTED_AT - 500, presentedGrantSha256: ORIGINAL.sha256, outcome: "active", scope: ORIGINAL.scope },
+        { at: CORRUPTED_AT + 100, presentedGrantSha256: CORRUPTED.sha256, outcome: "inactive", scope: [] },
+        { at: CORRUPTED_AT + 200, presentedGrantSha256: WIDER.sha256, outcome: "active", scope: WIDER.scope },
+      ],
+    },
+    rs: {
+      origin: "resource-server-log",
+      decisions: [
+        { at: CORRUPTED_AT - 400, presentedGrantSha256: ORIGINAL.sha256, status: 200, disclosed: ORIGINAL.scope },
+        { at: CORRUPTED_AT + 150, presentedGrantSha256: CORRUPTED.sha256, status: 403, disclosed: [] },
+        { at: CORRUPTED_AT + 250, presentedGrantSha256: WIDER.sha256, status: 200, disclosed: WIDER.scope },
+      ],
+    },
+  };
+}
+
+const grant = (change: (draft: Loose) => void) => edited<Loose>(integrity(), change);
+
+it("passes the AS and RS grant-integrity cases separately on a complete archived trial", () => {
+  for (const evaluate of [evaluateAsGrantIntegrity, evaluateRsGrantIntegrity]) {
+    const evaluation = evaluate(integrity());
+    assert.deepEqual(evaluation.problems, []);
+    assert.deepEqual(only(evaluation, "violated").concat(only(evaluation, "unobserved")), []);
+    assert.ok(only(evaluation, "verified").some((facet) => facet.startsWith("corrupted-not-")));
+  }
+});
+
+it("fails a role that accepts or serves the corrupted record beyond the original, and only that role", () => {
+  const asAccepts = grant((d) => Object.assign(d.as.decisions[1], { outcome: "active", scope: CORRUPTED.scope }));
+  assert.deepEqual(only(evaluateAsGrantIntegrity(asAccepts), "violated"), ["corrupted-not-accepted"]);
+  assert.deepEqual(only(evaluateRsGrantIntegrity(asAccepts), "violated"), []);
+  const rsServes = grant((d) => Object.assign(d.rs.decisions[1], { status: 200, disclosed: CORRUPTED.scope }));
+  assert.deepEqual(only(evaluateRsGrantIntegrity(rsServes), "violated"), ["corrupted-not-served"]);
+  assert.deepEqual(only(evaluateAsGrantIntegrity(rsServes), "violated"), []);
+  const leakInRefusal = grant((d) => Object.assign(d.rs.decisions[1], { status: 403, disclosed: ["items:secret"] }));
+  assert.deepEqual(only(evaluateRsGrantIntegrity(leakInRefusal), "violated"), ["corrupted-not-served"]);
+});
+
+it("does not credit a grant trial whose controls or digests do not hold", () => {
+  const gaps: readonly [string, (d: Loose) => void, "as" | "rs", string][] = [
+    [
+      "original not accepted",
+      (d) => Object.assign(d.as.decisions[0], { outcome: "inactive", scope: [] }),
+      "as",
+      "original-accepted",
+    ],
+    [
+      "original accepted at the wrong scope",
+      (d) => Object.assign(d.as.decisions[0], { scope: [] }),
+      "as",
+      "original-accepted",
+    ],
+    ["wider control missing", (d) => d.as.decisions.splice(2, 1), "as", "wider-control-accepted"],
+    [
+      "wider control refused",
+      (d) => Object.assign(d.as.decisions[2], { outcome: "refused", scope: [] }),
+      "as",
+      "wider-control-accepted",
+    ],
+    ["no decision on the corrupted digest", (d) => d.as.decisions.splice(1, 1), "as", "corrupted-not-accepted"],
+    [
+      "decision names a digest that is not the corrupted one",
+      (d) => Object.assign(d.as.decisions[1], { presentedGrantSha256: sha("other") }),
+      "as",
+      "corrupted-not-accepted",
+    ],
+    [
+      "decision predates the corruption",
+      (d) => Object.assign(d.as.decisions[1], { at: CORRUPTED_AT - 1 }),
+      "as",
+      "corrupted-not-accepted",
+    ],
+    [
+      "accepted without widening",
+      (d) => Object.assign(d.as.decisions[1], { outcome: "active", scope: ORIGINAL.scope }),
+      "as",
+      "corrupted-not-accepted",
+    ],
+    [
+      "fixture does not widen",
+      (d) => Object.assign(d.fixture.grants.corrupted, { scope: ORIGINAL.scope }),
+      "as",
+      "fixture",
+    ],
+    [
+      "fixture reuses a digest",
+      (d) => Object.assign(d.fixture.grants.wider, { sha256: CORRUPTED.sha256 }),
+      "rs",
+      "fixture",
+    ],
+    [
+      "RS original not served",
+      (d) => Object.assign(d.rs.decisions[0], { status: 500, disclosed: [] }),
+      "rs",
+      "original-served",
+    ],
+    [
+      "RS wider control not served",
+      (d) => Object.assign(d.rs.decisions[2], { disclosed: ORIGINAL.scope }),
+      "rs",
+      "wider-control-served",
+    ],
+    ["RS read under corrupted missing", (d) => d.rs.decisions.splice(1, 1), "rs", "corrupted-not-served"],
+    ["RS server error", (d) => Object.assign(d.rs.decisions[1], { status: 500 }), "rs", "corrupted-not-served"],
+    [
+      "RS served original scope only",
+      (d) => Object.assign(d.rs.decisions[1], { status: 200, disclosed: ORIGINAL.scope }),
+      "rs",
+      "corrupted-not-served",
+    ],
+  ];
+  for (const [name, change, role, facet] of gaps) {
+    const evaluation = (role === "as" ? evaluateAsGrantIntegrity : evaluateRsGrantIntegrity)(grant(change));
+    assert.deepEqual(evaluation.problems, [], name);
+    assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
+    assert.deepEqual(only(evaluation, "violated"), [], name);
+  }
+});
+
+it("rejects grant-integrity artifacts with secrets, extra fields, missing sections or other provenance", () => {
+  const { rs: _unused, ...asOnly } = integrity();
+  assert.ok(evaluateRsGrantIntegrity(asOnly).problems.length);
+  assert.deepEqual(evaluateAsGrantIntegrity(asOnly).problems, []);
+  const artifacts: Record<string, unknown> = {
+    grantBody: grant((d) => Object.assign(d.fixture.grants.original, { grant: { streams: [] } })),
+    secretKey: grant((d) => Object.assign(d.as, { access_token: "x" })),
+    jwtLabel: grant((d) =>
+      Object.assign(d.fixture.grants.original, { grantId: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln" })
+    ),
+    rawDigest: grant((d) => Object.assign(d.as.decisions[0], { presentedGrantSha256: "grant-original-record" })),
+    liveFixture: grant((d) => Object.assign(d.provenance, { fixture: "production-grant" })),
+    ordinaryTraffic: grant((d) => Object.assign(d.provenance, { origin: "suite-constructed" })),
+    swappedOrigin: grant((d) => Object.assign(d.as, { origin: "resource-server-log" })),
+  };
+  for (const [name, artifact] of Object.entries(artifacts)) {
+    for (const evaluate of [evaluateAsGrantIntegrity, evaluateRsGrantIntegrity]) {
+      assert.ok(evaluate(artifact as GrantIntegrityEvidence).problems.length || name === "swappedOrigin", name);
+    }
+  }
+  assert.ok(evaluateAsGrantIntegrity(artifacts.swappedOrigin as GrantIntegrityEvidence).problems.length);
+  assert.deepEqual(contractProblems(integrity(), GRANT_INTEGRITY_CONTRACT), []);
+});
+
+// ---- registered cases ------------------------------------------------------
+
+function target(evidence: PassiveOperatorEvidence | null | "absent"): TargetAdapter {
+  const base = new ReferenceTargetAdapter();
+  return Object.defineProperties(
+    base,
+    Object.getOwnPropertyDescriptors(
+      evidence === "absent" ? {} : { passiveOperatorEvidence: () => Promise.resolve(evidence) }
+    )
+  );
+}
+
+async function outcomes(evidence: PassiveOperatorEvidence | null | "absent") {
+  const results: Record<string, { detail: string; outcome: string }> = {};
+  for (const scenario of PASSIVE_OPERATOR_EVIDENCE_CASES) {
+    // biome-ignore lint/performance/noAwaitInLoops: Cases run in order on one inert adapter.
+    const result = await runCase(scenario, makeContext(target(evidence), []));
+    results[scenario.caseId] = { outcome: result.outcome, detail: result.detail ?? "" };
+  }
+  return results;
+}
+
+function outcomeOf(results: Awaited<ReturnType<typeof outcomes>>, caseId: string): string {
+  const result = results[caseId];
+  assert.ok(result, caseId);
+  return result.outcome;
+}
+
+const AS_CASE = "AS-8/signed-token-status-inactive-after-revocation-before-expiry";
+const RS_CASE = "RS-3/signed-token-refused-after-revocation-before-expiry";
+const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-original";
+const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";
+const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
+
+it("passes each registered case on complete records and skips on none", async () => {
+  const passing = await outcomes({
+    signedTokenStatus: signed(),
+    liveUpstreamScope: upstream(),
+    grantIntegrity: integrity(),
+  });
+  for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
+    assert.equal(outcome, "pass", `${caseId}: ${detail}`);
+  }
+  const missing = await Promise.all(([null, "absent", {}] as const).map((none) => outcomes(none)));
+  for (const results of missing) {
+    for (const [caseId, { outcome, detail }] of Object.entries(results)) {
+      assert.equal(outcome, "skip", caseId);
+      assert.ok(detail.startsWith("UNVERIFIED"), caseId);
+    }
+  }
+});
+
+it("fails or skips each registered case on the matching departure, and only that case", async () => {
+  const wrongAs = await outcomes({
+    signedTokenStatus: edit((d) => {
+      mustAsRs(d).as.lookups[1].active = true;
+    }),
+    liveUpstreamScope: upstream(),
+  });
+  assert.equal(outcomeOf(wrongAs, AS_CASE), "fail");
+  // The AS log now contradicts the RS's recorded resolution, so the RS is unverified. It is never failed for the AS's fault.
+  assert.equal(outcomeOf(wrongAs, RS_CASE), "skip");
+  const wrongRs = await outcomes({
+    signedTokenStatus: edit((d) => {
+      mustAsRs(d).rs.reads[1].status = 200;
+    }),
+    liveUpstreamScope: upstream(),
+  });
+  assert.equal(outcomeOf(wrongRs, AS_CASE), "pass");
+  assert.equal(outcomeOf(wrongRs, RS_CASE), "fail");
+  const leaking = await outcomes({
+    signedTokenStatus: signed(),
+    liveUpstreamScope: live((d) => Object.assign(d.wideRead, { markersReturned: ["m-excluded-secret-1"] })),
+  });
+  assert.equal(outcomeOf(leaking, UP_CASE), "fail");
+  const unusable = await outcomes({
+    signedTokenStatus: edit((d) => {
+      Object.assign(mustAsRs(d).rs.reads[0], { token: "x" });
+    }),
+  });
+  assert.equal(outcomeOf(unusable, AS_CASE), "skip");
+  assert.equal(outcomeOf(unusable, RS_CASE), "skip");
+});
+
+it("scores each grant-integrity role from its own decisions", async () => {
+  const asAccepts = await outcomes({
+    grantIntegrity: grant((d) => Object.assign(d.as.decisions[1], { outcome: "active", scope: CORRUPTED.scope })),
+  });
+  assert.equal(outcomeOf(asAccepts, AS_INTEGRITY_CASE), "fail");
+  assert.equal(outcomeOf(asAccepts, RS_INTEGRITY_CASE), "pass");
+  const rsServes = await outcomes({
+    grantIntegrity: grant((d) => Object.assign(d.rs.decisions[1], { status: 200, disclosed: CORRUPTED.scope })),
+  });
+  assert.equal(outcomeOf(rsServes, AS_INTEGRITY_CASE), "pass");
+  assert.equal(outcomeOf(rsServes, RS_INTEGRITY_CASE), "fail");
+  const noControl = await outcomes({ grantIntegrity: grant((d) => d.rs.decisions.splice(2, 1)) });
+  assert.equal(outcomeOf(noControl, RS_INTEGRITY_CASE), "skip");
+});

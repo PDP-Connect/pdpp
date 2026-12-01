@@ -22,7 +22,7 @@ import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, request, requestCore, requestCoreBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
-import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -294,6 +294,154 @@ async function verifyAuthorizedBlobFetch(
   return verifyBlobBytes(response.evidence, response.body, fixture);
 }
 
+/** True when some record of `value` carries a `blob_id` equal to `blobId` in any member. */
+function referencesBlob(data: unknown, blobId: string): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    Object.values(data).some(
+      (value) => typeof value === "object" && value !== null && "blob_id" in value && value.blob_id === blobId
+    )
+  );
+}
+
+/** Read each listed stream as the grant and require that no readable record references the excluded blob. */
+async function confirmExclusion(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: { readonly blobId: string; readonly grantRequest: BlobFixture["grantRequest"] },
+  token: string,
+  evidence: Evidence[]
+): Promise<CaseVerdict | undefined> {
+  for (const stream of excluded.grantRequest.streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: one read per granted stream keeps the evidence attributable.
+    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      token,
+    });
+    evidence.push(listed.evidence);
+    const page = asList(listed.json);
+    if (listed.status !== 200 || !page || page.has_more !== false) {
+      return skip("The grant's records could not be read as one complete page to confirm the exclusion.");
+    }
+    if ((page.data ?? []).some((record) => referencesBlob(record.data, excluded.blobId))) {
+      return skip("A record the grant can read references the excluded blob, so the fixture does not exclude it.");
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Shared body of the two excluded-reference blob cases. The same grant first
+ * fetches `fixture.blobId` with independently expected bytes; it must then be
+ * refused a real second blob of the same instance with the ordinary 404, after
+ * the suite has read, as that grant, every stream it lists and confirmed that
+ * no record it can read references the excluded blob.
+ */
+async function excludedReferenceCase(
+  { adapter, path }: CaseContext,
+  key: "projectionExcluded" | "windowExcluded"
+): Promise<CaseVerdict> {
+  const fixture = await adapter.blobFixture?.();
+  if (!fixture) {
+    return skip("Requires a blobFixture with a seeded blob.");
+  }
+  const excluded = fixture[key];
+  if (!excluded) {
+    return skip(`The adapter's blobFixture supplied no ${key}, so no real blob has its reference excluded.`);
+  }
+  const grant = await adapter.issueGrant(excluded.grantRequest);
+  if (!grant) {
+    return skip("The target could not issue the grant the excluded-reference blob case needs.");
+  }
+  const instanceId = await discoverBlobInstance(
+    adapter,
+    path,
+    { ...fixture, grantRequest: excluded.grantRequest },
+    grant.accessToken
+  );
+  if (typeof instanceId !== "string") {
+    return instanceId;
+  }
+  const positive = await verifyAuthorizedBlobFetch(adapter, path, fixture, grant.accessToken, instanceId);
+  if (positive.outcome !== "pass") {
+    return positive;
+  }
+  const evidence: Evidence[] = [...(positive.evidence ?? [])];
+  const unconfirmed = await confirmExclusion(adapter, path, excluded, grant.accessToken, evidence);
+  if (unconfirmed) {
+    return unconfirmed;
+  }
+  const response = await requestCore(adapter.baseUrl, path(`/blobs/${encodeURIComponent(excluded.blobId)}`), {
+    token: grant.accessToken,
+    query: { instance_id: instanceId },
+  });
+  evidence.push(response.evidence);
+  if (response.status === 200 || response.status === 302) {
+    return fail(
+      `Overbroad access: a grant that fetches blob "${fixture.blobId}" was served blob "${excluded.blobId}", which no record it may read references through its ${key === "projectionExcluded" ? "field projection" : "time window"}.`,
+      evidence
+    );
+  }
+  return response.status === 404 && errorBody(response)?.code === "blob_not_found"
+    ? pass(evidence)
+    : fail(
+        `A blob whose reference the grant's ${key === "projectionExcluded" ? "projection" : "window"} excludes must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
+        evidence
+      );
+}
+
+/** The direct response advertises byte ranges when the same blob honours a Range request. */
+async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<CaseVerdict> {
+  const fixture = await adapter.blobFixture?.();
+  if (!fixture) {
+    return skip("Requires a blobFixture with a seeded blob.");
+  }
+  if (!fixture.rawBytes || fixture.rawBytes.length < 2) {
+    return skip("Requires the exact stored bytes (at least two) to prove a ranged response independently.");
+  }
+  const grant = await adapter.issueGrant(fixture.grantRequest);
+  if (!grant) {
+    return skip("The target could not issue the grant needed to read the blob's referencing record.");
+  }
+  const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+  if (typeof instanceId !== "string") {
+    return instanceId;
+  }
+  const blobPath = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
+  const full = await requestCoreBytes(adapter.baseUrl, blobPath, {
+    token: grant.accessToken,
+    query: { instance_id: instanceId },
+  });
+  if (full.status !== 200) {
+    return skip(`The blob answered ${full.status} rather than a direct 200, so there is no direct response to check.`);
+  }
+  const length = Math.min(4, fixture.rawBytes.length - 1);
+  const ranged = await requestCoreBytes(adapter.baseUrl, blobPath, {
+    token: grant.accessToken,
+    query: { instance_id: instanceId },
+    headers: { Range: `bytes=0-${length - 1}` },
+  });
+  const evidence = [full.evidence, ranged.evidence];
+  if (ranged.status !== 206) {
+    return unsupported(
+      `The target answered a Range request with ${ranged.status}, so it does not demonstrate range support and the Accept-Ranges obligation does not arise.`
+    );
+  }
+  if (!Buffer.from(ranged.body).equals(Buffer.from(fixture.rawBytes.subarray(0, length)))) {
+    return fail(`A 206 answer to bytes=0-${length - 1} did not carry the first ${length} stored bytes.`, evidence);
+  }
+  const advertised = (full.headers.get("accept-ranges") ?? "")
+    .toLowerCase()
+    .split(",")
+    .map((value) => value.trim());
+  return advertised.includes("bytes")
+    ? pass(evidence)
+    : fail(
+        `The blob honoured a Range request but its direct response carries Accept-Ranges "${full.headers.get("accept-ranges") ?? ""}".`,
+        evidence
+      );
+}
+
 /** Owner-token stream metadata, the shape RS-14 and RS-15 both read. */
 interface StreamMetadataBody {
   query?: Record<string, unknown>;
@@ -473,6 +621,93 @@ async function judgeForeignRecords(
         evidence
       )
     : pass(evidence);
+}
+
+/**
+ * A string field and one of its values held by some but not all of `records`,
+ * so an exact filter on it must return a proper, non-empty subset.
+ */
+function pickDiscriminatingFilter(
+  records: NonNullable<ListBody["data"]>
+): { readonly field: string; readonly value: string } | undefined {
+  const first = records[0]?.data;
+  if (!first || records.length < 2) {
+    return undefined;
+  }
+  for (const [field, value] of Object.entries(first)) {
+    if (typeof value !== "string") {
+      continue;
+    }
+    const matches = records.filter((r) => r.data?.[field] === value).length;
+    if (matches > 0 && matches < records.length) {
+      return { field, value };
+    }
+  }
+  return undefined;
+}
+
+/** Whether two id lists hold the same members, ignoring order. */
+function sameMembers(a: readonly (string | undefined)[], b: readonly (string | undefined)[]): boolean {
+  const byText = (left: string | undefined, right: string | undefined) => (left ?? "").localeCompare(right ?? "");
+  return a.length === b.length && [...a].sort(byText).join("\u0000") === [...b].sort(byText).join("\u0000");
+}
+
+/** Owner exact filters narrow the same owner's unfiltered read and never widen it. */
+async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext): Promise<CaseVerdict> {
+  const owner = await adapter.ownerToken();
+  if (!owner) {
+    return skip("The target declares owner tokens but the adapter produced none.");
+  }
+  const stream = streams.find((candidate) => candidate.recordCount >= 2);
+  if (!stream) {
+    return skip("No seeded stream has two records, so a filter cannot be shown to narrow.");
+  }
+  const ownerQuery = { ...(adapter.ownerReadParams ?? {}), limit: "100" };
+  const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+  const control = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: ownerQuery });
+  const records = asList(control.json)?.data;
+  if (control.status !== 200 || !records || asList(control.json)?.has_more) {
+    return skip("The unfiltered owner read was not a single served page, so the expected filter result is unknown.");
+  }
+  const choice = pickDiscriminatingFilter(records);
+  if (!choice) {
+    return skip("No string field separates the stream's records, so a filter cannot be shown to narrow.");
+  }
+  const expected = records.filter((r) => r.data?.[choice.field] === choice.value).map((r) => r.id);
+  const filterKey = `filter[${choice.field}]`;
+  const filtered = await requestCore(adapter.baseUrl, recordsPath, {
+    token: owner,
+    query: { ...ownerQuery, [filterKey]: choice.value },
+  });
+  if (filtered.status === 400) {
+    return unsupported(
+      `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.`
+    );
+  }
+  const got = (asList(filtered.json)?.data ?? []).map((r) => r.id);
+  if (filtered.status !== 200 || !sameMembers(got, expected)) {
+    return fail(
+      `${filterKey}=${choice.value} returned ${filtered.status} with records [${got.join(", ")}], not exactly the matching members [${expected.join(", ")}] of the same owner's unfiltered read.`,
+      [control.evidence, filtered.evidence]
+    );
+  }
+  // A value no record holds: the result must be empty, not the unfiltered scope.
+  const held = new Set(records.map((r) => r.data?.[choice.field]));
+  let absent = "pdpp_conformance_absent_value";
+  while (held.has(absent)) {
+    absent = `${absent}_`;
+  }
+  const empty = await requestCore(adapter.baseUrl, recordsPath, {
+    token: owner,
+    query: { ...ownerQuery, [filterKey]: absent },
+  });
+  const emptyIds = (asList(empty.json)?.data ?? []).map((r) => r.id);
+  return empty.status === 200 && emptyIds.length === 0
+    ? pass([control.evidence, filtered.evidence, empty.evidence])
+    : fail(
+        `${filterKey}=${absent} matches no record, yet the read returned ${empty.status} with [${emptyIds.join(", ")}]. A filter that matches nothing must narrow the owner read to nothing, not widen it.`,
+        [control.evidence, empty.evidence]
+      );
 }
 
 export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
@@ -803,6 +1038,36 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       return pass([...positiveEvidence, response.evidence]);
     },
+  },
+
+  {
+    caseId: "RS-5/owner-filter-narrows-and-never-widens",
+    requirementId: "RS-5",
+    appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
+    assertion:
+      "An owner-token exact filter on a declared field returns exactly the matching records of the unfiltered owner read, and a filter that matches nothing returns nothing.",
+    run: checkOwnerFilterNarrows,
+  },
+  {
+    caseId: "RS-1/blob-range-support-is-advertised",
+    requirementId: "RS-1",
+    assertion:
+      "A blob endpoint that answers a Range request with the exact first stored bytes in a 206 advertises Accept-Ranges: bytes on its direct response.",
+    run: checkRangeAdvertisement,
+  },
+  {
+    caseId: "RS-1/blob-referenced-outside-projection-refused",
+    requirementId: "RS-1",
+    assertion:
+      "A grant whose projection excludes the field holding a real blob's only reference is refused it with 404 blob_not_found, while the same grant fetches the fixture blob byte for byte.",
+    run: (context) => excludedReferenceCase(context, "projectionExcluded"),
+  },
+  {
+    caseId: "RS-1/blob-referencing-record-outside-window-refused",
+    requirementId: "RS-1",
+    assertion:
+      "A grant whose time window excludes a real blob's only referencing record is refused it with 404 blob_not_found, while the same grant fetches the fixture blob byte for byte.",
+    run: (context) => excludedReferenceCase(context, "windowExcluded"),
   },
 
   // Section 8: client operations use `Authorization: Bearer <access_token>` —

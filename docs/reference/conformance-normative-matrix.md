@@ -41,15 +41,15 @@ Clauses enumerated: **745**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **684** |
-| With an AS, RS or client case | **584** |
+| With an AS, RS or client case | **608** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
-| Without a case · executable-coverage | **19** |
 | Without a case · specification-review | **26** |
-| Without a case · deployment-review | **36** |
-| Without a case · mixed-evidence | **5** |
+| Without a case · deployment-review | **32** |
+| Without a case · mixed-evidence | **1** |
+| Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **428** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **453** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 | Level | Clauses |
 | --- | --- |
@@ -59,9 +59,9 @@ These counts partition the MUST inventory. Of the clauses with deployment cases,
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 198 |
+| resource-server | 197 |
 | authorization-server | 391 |
-| client | 137 |
+| client | 138 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
 | registry-maintainer | 2 |
@@ -74,9 +74,9 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 380 |
-| adapter-observed | 124 |
-| review-only | 93 |
+| black-box-http | 374 |
+| adapter-observed | 137 |
+| review-only | 86 |
 | declaration-static | 24 |
 | client-capture | 122 |
 | artifact-static | 2 |
@@ -153,7 +153,7 @@ For Core `data-access` details, issues grants that conform to the grant schema d
 | `7.2-2` | 1405 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | — | — |
 | `7.2-16` | 1411 | MUST | black-box-http | `AS-3/client-claims-stay-outside-the-resolved-grant` | — | [grant-review-binding](#grant-review-binding) |
 | `8.3-9` | 2008 | MUST | black-box-http | `AS-3/resolved-grant-matches-observable-schema-fields`<br>`AS-9/separated-core-client-context-carries-approved-bindings`<br>`AS-51/separated-context-keeps-floor-after-declaration-change` | Checks initial separated Core issuance and the same grant after an independent declaration change. Other bindings, optional or empty scope fixture variants, and co-located enforcement remain separate. | [required-field-introspection](#required-field-introspection) |
-| `10.3-1` | 2749 | MUST | review-only | — | Observe a modified-grant control at the actual deployment boundary and review the integrity protections on the deployed grant storage and transport paths. | [grant-integrity-boundary](#grant-integrity-boundary) |
+| `10.3-1` | 2749 | MUST | adapter-observed | `AS-3/corrupted-grant-record-not-accepted-wider-than-original`<br>`RS-2/corrupted-grant-record-discloses-nothing-beyond-original` | Operator-held archived audit records show one controlled change to one synthetic stored grant. They include an original and an independently authorized wider grant as controls, and a separate decision for each role. The design of integrity protection at every storage and transport boundary remains an explicit review finding, because Core prescribes no signature or encoding and one trial cannot show the other boundaries. A passing trial supplies partial evidence. A corrupted grant that is accepted without widening access, or records missing any control, are unverified. | [grant-integrity-boundary](#grant-integrity-boundary) |
 
 ### AS-4 (authorization-server, MUST)
 
@@ -192,7 +192,7 @@ Renders requester identity metadata, declaration-authored data descriptions, str
 | `5.4-2` | 815 | SHOULD | review-only | — | Consent-surface rendering is not observable over HTTP; a case could only assert on a deployment's HTML, which tests the deployment rather than the protocol. | — |
 | `5.4-3` | 816 | MAY | review-only | — | — | — |
 | `5.6-7` | 879 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | Checks presence of the declared owner-entered date meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
-| `5.10-7` | 946 | MUST | review-only | — | Capture the rendered values and inspect how each deployed output context treats untrusted input as data. | [context-safe-rendering](#context-safe-rendering) |
+| `5.10-7` | 946 | MUST | adapter-observed | `AS-49/declaration-label-renders-as-data-in-each-sink` | Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required. | [context-safe-rendering](#context-safe-rendering) |
 | `6.1-1` | 1017 | MAY | review-only | — | — | — |
 | `6.1-2` | 1023 | MUST | black-box-http | `AS-7/valid-url-hosted-client-identity-accepted`<br>`AS-7/malformed-url-hosted-client-identity-refused` | — | — |
 | `6.1-4` | 1025 | MUST | black-box-http | `AS-7/valid-url-hosted-client-identity-accepted`<br>`AS-7/malformed-url-hosted-client-identity-refused` | — | — |
@@ -215,8 +215,8 @@ Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediate
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `2.2-3` | 107 | MUST | black-box-http | — | An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed. | [signed-token-revocation](#signed-token-revocation) |
-| `10.2-2` | 2730 | MUST | black-box-http | — | An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed. | [signed-token-revocation](#signed-token-revocation) |
+| `2.2-3` | 107 | MUST | adapter-observed | `AS-8/signed-token-status-inactive-after-revocation-before-expiry`<br>`RS-3/signed-token-refused-after-revocation-before-expiry` | Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. The AS case reads only AS records. The RS case reads RS records and uses AS records for timing. | [signed-token-revocation](#signed-token-revocation) |
+| `10.2-2` | 2730 | MUST | adapter-observed | `AS-8/signed-token-status-inactive-after-revocation-before-expiry`<br>`RS-3/signed-token-refused-after-revocation-before-expiry` | Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. The AS case reads only AS records. The RS case reads RS records and uses AS records for timing. | [signed-token-revocation](#signed-token-revocation) |
 | `10.2-8` | 2743 | MUST | black-box-http | `AS-20/refresh-reuse-revokes-the-family`<br>`AS-20/single-use-only-response-omits-refresh-token` | The ordinary single-use-only exchange checks refresh ineligibility. Family-wide inactive introspection still requires evidence for every linked bearer. | [refresh-expiry-and-rotation](#refresh-expiry-and-rotation) |
 | `10.8-12` | 2785 | MUST | black-box-http | `AS-8/revoked-token-introspects-inactive` | — | — |
 
@@ -304,7 +304,7 @@ Retains one exact SourceDeclaration snapshot through request validation, consent
 | `5.10-4` | 940 | MUST | black-box-http | `AS-16/declaration-equivocation-refused-and-prior-content-retained` | — | — |
 | `5.10-5` | 942 | MUST | adapter-observed | `AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema` | Reads the AS's own retrieval audit for three synthetic pointers on a reserved host: URL scheme, credential headers, a policy decision before each connection, failure on an outside redirect and no remote schema retrieval. TLS validation and the connection-bound address check beyond the audit record are unobserved. | [declaration-fetch-policy](#declaration-fetch-policy) |
 | `5.10-6` | 944 | MUST | adapter-observed | `AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision` | Compares each audited hop's recorded policy decision, its allowed addresses and the connection address and order, including later hops. It trusts the deployment's audit; it does not independently observe the socket. | [declaration-fetch-policy](#declaration-fetch-policy) |
-| `5.10-7` | 946 | MUST | review-only | — | Capture the rendered values and inspect how each deployed output context treats untrusted input as data. | [context-safe-rendering](#context-safe-rendering) |
+| `5.10-7` | 946 | MUST | adapter-observed | `AS-49/declaration-label-renders-as-data-in-each-sink` | Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required. | [context-safe-rendering](#context-safe-rendering) |
 | `5.10-9` | 946 | MUST | black-box-http | `RS-15/client-metadata-projection-closed` | — | [views-and-declaration-evolution](#views-and-declaration-evolution) |
 | `10.1-1` | 2722 | SHOULD | review-only | — | The spec itself states these limits are set by local judgment and that a peer cannot observe which values a server chose, so no interoperability test can exist for this clause. | — |
 
@@ -322,7 +322,7 @@ For a separated AS and RS, authenticates the RS at the RFC 7662 introspection en
 | --- | --- | --- | --- | --- | --- | --- |
 | `2.2-1` | 107 | MUST | black-box-http | `RS-30/separated-sparse-read-follows-frozen-introspected-floor`<br>`RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [separated-introspection](#separated-introspection) |
 | `8.3-1` | 1991 | MUST | black-box-http | `RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [as-introspection-and-discovery](#as-introspection-and-discovery) |
-| `8.3-8` | 2006 | MUST | adapter-observed | `AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-30/separated-sparse-read-follows-frozen-introspected-floor`<br>`RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [separated-introspection](#separated-introspection) |
+| `8.3-8` | 2006 | MUST | adapter-observed | `RS-3/separated-unknown-detail-type-does-not-authorize-read`<br>`AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-30/separated-sparse-read-follows-frozen-introspected-floor`<br>`RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [separated-introspection](#separated-introspection) |
 | `9.1-18` | 2534 | MUST | black-box-http | `AS-18/introspection-requires-authentication`<br>`AS-9/separated-core-client-context-carries-approved-bindings` | Checks unauthenticated refusal and the initial Core client context in one authenticated response. Other credential types and client-facing surfaces are unobserved here. | [separated-introspection](#separated-introspection) |
 | `10.2-1` | 2730 | MUST | black-box-http | `RS-30/separated-sparse-read-follows-frozen-introspected-floor` | The captured separated read demonstrates enforcement of one frozen authorization fact. RS authentication and a complete per-request AS trace to rule out a second lookup remain unobserved. | [separated-introspection](#separated-introspection) |
 
@@ -523,10 +523,10 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.16-12` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
 | `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares the specified expiry with the final owner review and the issued grant. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-14` | 1282 | MUST | adapter-observed | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
-| `6.16-15` | 1284 | MUST | review-only | — | Stage ordinary access, retain the final consent screen, and identify the exact statement that the grant confers no independent-recipient disclosure authority. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-16` | 1284 | MUST | review-only | — | Stage ordinary access where the client uses a processor. Retain the final review and identify the distinct statements for an independent recipient and a party acting only for the client. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-17` | 1284 | MUST | black-box-http | — | Read the full ordinary final consent surface and its linked explanation. Record any language that equates the client's duty with technical prevention of onward disclosure. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-18` | 1286 | MUST | review-only | — | Capture ordinary final reviews with and without retention. Read each required held-data statement against the numbered spec text. Add the processing-permission variant when supported and preserve the visible review artifact for each. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-15` | 1284 | MUST | adapter-observed | `AS-56/final-review-states-no-independent-recipient-disclosure-authority` | Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-16` | 1284 | MUST | adapter-observed | `AS-45/final-review-distinguishes-processors-from-independent-recipients` | Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-17` | 1284 | MUST | adapter-observed | `AS-56/final-review-does-not-call-the-client-duty-technical-prevention` | Checks the displayed statements for tested prevention phrases in one language. Absence of those phrases is not absence of the claim; the linked explanation and other wording stay with human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-18` | 1286 | MUST | adapter-observed | `AS-45/final-review-shows-held-data-statements-with-and-without-retention` | Compares each displayed held-data facet with tested wording for a grant with and without retention. Facets without tested wording and nonmatching wording stay open. The processing-permission variants, the linked explanation and other languages are unexercised. | [onward-and-held-data-review](#onward-and-held-data-review) |
 | `6.16-19` | 1301 | MUST | black-box-http | `AS-53/declining-required-stream-refuses-detail`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.16-20` | 1301 | MUST | adapter-observed | `AS-30/unresolved-choices-cannot-issue-a-wider-field-grant` | Checks issuance history for a field later removed by its owner. Other temporary scope expansion needs separate evidence. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 
@@ -637,21 +637,21 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
 | `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
-| `7.21-3` | 1698 | MUST | client-capture | — | Pending evidence procedure: lifecycle-discovery-and-shape. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
-| `7.21-4` | 1709 | MUST | black-box-http | — | Pending evidence procedure: lifecycle-discovery-and-shape. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
-| `7.21-5` | 1709 | MUST | black-box-http | — | Pending evidence procedure: lifecycle-discovery-and-shape. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+| `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+| `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+| `7.21-5` | 1709 | MUST | black-box-http | `AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request` | Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-6` | 1713 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-20/P8-refresh-replay-preserves-held-data-state` | Expired and revoked access tokens and a superseded refresh token are exercised. Other token/proof binding variants remain unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
-| `7.21-7` | 1713 | MUST | client-capture | — | Pending evidence procedure: lifecycle-token-eligibility. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
+| `7.21-7` | 1713 | MUST | client-capture | `CL-21/observed-client-authentication-and-assertions` | Compares the authentication method name the confidential client used with its registered token-endpoint method. Secrets, assertion signatures and key material are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
 | `7.21-8` | 1713 | MUST | adapter-observed | `AS-39/D2b-observed-dpop-proof-binding-refusals` | Records of the operator's own DPoP-bound access-token requests cover acceptance with a valid proof and refusals, one departure at a time, for a missing proof, another key, another method, another endpoint and another access token. Refresh-token and recovery-token binding and other key and algorithm variants remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
-| `7.21-9` | 1715 | MUST | client-capture | — | Pending evidence procedure: lifecycle-sender-proof. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-9` | 1715 | MUST | client-capture | `CL-21/observed-client-authentication-and-assertions` | The audience and jti of the client's captured assertions are checked. The assertion signature and an absent versus empty jti are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-10` | 1715 | MUST | black-box-http | `AS-39/D2b-observed-assertion-audience-jti-and-replay` | Refusal of a wrong audience and of an empty jti is read from the operator's records. An assertion with the jti member absent is not told apart from an empty one. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-11` | 1715 | MUST | black-box-http | `AS-39/D2b-observed-assertion-audience-jti-and-replay` | Refusal of a reused jti is read from the operator's records while the first assertion's exp still holds. An assertion without exp has no observable validity window. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
-| `7.21-12` | 1715 | MUST | client-capture | — | Capture the actual proof sent by the client and compare its htm and htu with the fixture lifecycle POST URL. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
-| `7.21-13` | 1715 | MUST | client-capture | — | Capture the client proof for its test access token and independently compare ath with the token digest. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-12` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-13` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-14` | 1715 | MUST | black-box-http | `AS-39/D2b-observed-dpop-proof-binding-refusals`<br>`AS-39/D2b-observed-dpop-proof-checks-and-jti-replay` | Records cover refusal of a missing proof, another key, method, endpoint or token hash, a missing jti, an unsigned or symmetric algorithm, a stale iat and a jti reused inside the window. The proof signature and the embedded key are not observable from sanitized claims and remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-15` | 1716 | MUST | black-box-http | `AS-39/D2c-observed-disabled-never-presented-token-is-refused` | A token disabled before its first use must be refused as invalid_token. A token already presented, and the compromise trigger itself, are not covered. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
 | `7.21-16` | 1716 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — | — |
-| `7.21-17` | 1717 | MUST | client-capture | — | The AS-side recovery case records one observed recovery. No Section 9 client item binds this clause, so the client's own ability to recover stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
+| `7.21-17` | 1717 | MUST | client-capture | `CL-21/observed-client-recovers-lifecycle-access` | One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
 | `7.21-18` | 1717 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/D3b-observed-recovery-grants-lifecycle-access-only` | — | — |
 | `7.21-19` | 1718 | MUST | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. | [lifecycle-digest-storage](#lifecycle-digest-storage) |
 | `7.21-20` | 1735 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
@@ -844,10 +844,10 @@ Shows in final owner review what happens to held data after the grant ends, as R
 | `6.16-12` | 1282 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
 | `6.16-13` | 1282 | MUST | adapter-observed | `AS-45/grant-carries-reviewed-expiry` | Compares the specified expiry with the final owner review and the issued grant. | [recipient-reviewed-terms](#recipient-reviewed-terms) |
 | `6.16-14` | 1282 | MUST | adapter-observed | `AS-36/processing-approval` | Requires a registered, advertised defining profile and version with observed artifacts from the tested role. | — |
-| `6.16-15` | 1284 | MUST | review-only | — | Stage ordinary access, retain the final consent screen, and identify the exact statement that the grant confers no independent-recipient disclosure authority. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-16` | 1284 | MUST | review-only | — | Stage ordinary access where the client uses a processor. Retain the final review and identify the distinct statements for an independent recipient and a party acting only for the client. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-17` | 1284 | MUST | black-box-http | — | Read the full ordinary final consent surface and its linked explanation. Record any language that equates the client's duty with technical prevention of onward disclosure. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-18` | 1286 | MUST | review-only | — | Capture ordinary final reviews with and without retention. Read each required held-data statement against the numbered spec text. Add the processing-permission variant when supported and preserve the visible review artifact for each. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-15` | 1284 | MUST | adapter-observed | `AS-56/final-review-states-no-independent-recipient-disclosure-authority` | Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-16` | 1284 | MUST | adapter-observed | `AS-45/final-review-distinguishes-processors-from-independent-recipients` | Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-17` | 1284 | MUST | adapter-observed | `AS-56/final-review-does-not-call-the-client-duty-technical-prevention` | Checks the displayed statements for tested prevention phrases in one language. Absence of those phrases is not absence of the claim; the linked explanation and other wording stay with human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-18` | 1286 | MUST | adapter-observed | `AS-45/final-review-shows-held-data-statements-with-and-without-retention` | Compares each displayed held-data facet with tested wording for a grant with and without retention. Facets without tested wording and nonmatching wording stay open. The processing-permission variants, the linked explanation and other languages are unexercised. | [onward-and-held-data-review](#onward-and-held-data-review) |
 | `6.16-19` | 1301 | MUST | black-box-http | `AS-53/declining-required-stream-refuses-detail`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 | `6.16-20` | 1301 | MUST | adapter-observed | `AS-30/unresolved-choices-cannot-issue-a-wider-field-grant` | Checks issuance history for a field later removed by its owner. Other temporary scope expansion needs separate evidence. | [owner-ceiling-and-choices](#owner-ceiling-and-choices) |
 
@@ -901,7 +901,7 @@ Renders all declaration display values and client-authored values, including `cl
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `5.10-7` | 946 | MUST | review-only | — | Capture the rendered values and inspect how each deployed output context treats untrusted input as data. | [context-safe-rendering](#context-safe-rendering) |
+| `5.10-7` | 946 | MUST | adapter-observed | `AS-49/declaration-label-renders-as-data-in-each-sink` | Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required. | [context-safe-rendering](#context-safe-rendering) |
 
 ### AS-50 (authorization-server, MUST)
 
@@ -992,8 +992,8 @@ States during final owner review that ordinary access confers no independent-rec
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `6.16-15` | 1284 | MUST | review-only | — | Stage ordinary access, retain the final consent screen, and identify the exact statement that the grant confers no independent-recipient disclosure authority. | [onward-and-held-data-review](#onward-and-held-data-review) |
-| `6.16-17` | 1284 | MUST | black-box-http | — | Read the full ordinary final consent surface and its linked explanation. Record any language that equates the client's duty with technical prevention of onward disclosure. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-15` | 1284 | MUST | adapter-observed | `AS-56/final-review-states-no-independent-recipient-disclosure-authority` | Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread. | [onward-and-held-data-review](#onward-and-held-data-review) |
+| `6.16-17` | 1284 | MUST | adapter-observed | `AS-56/final-review-does-not-call-the-client-duty-technical-prevention` | Checks the displayed statements for tested prevention phrases in one language. Absence of those phrases is not absence of the claim; the linked explanation and other wording stay with human review. | [onward-and-held-data-review](#onward-and-held-data-review) |
 | `7.20-6` | 1674 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | — |
 
 ### AS-57 (authorization-server, MUST)
@@ -1018,8 +1018,8 @@ Implements the query endpoints defined in Section 8: list streams, get stream me
 | `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | Checks explicit page limits across two instances. The default limit remains unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected` | Checks continuing a multi-instance walk with next_cursor and changing order on a prior page cursor. Other context dimensions are unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read` | Observes one listed identity and a nonexistent key on the same instance. Multi-instance selection and decoding edge cases are unobserved. | [record-key-wire](#record-key-wire) |
-| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused` | — | — |
-| `8.15-5` | 2366 | MUST | black-box-http | `RS-1/get-blob-bytes` | Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is not asserted: the case never issues a Range request, so it cannot tell whether the target supports ranges. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
+| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
+| `8.15-5` | 2366 | MUST | black-box-http | `RS-1/get-blob-bytes`<br>`RS-1/blob-range-support-is-advertised` | Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is asserted only when a Range request demonstrably returns the exact stored bytes in a 206; a target that ignores Range is unsupported, and one without retained raw bytes is skipped. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 | `8.15-6` | 2372 | MUST | black-box-http | `RS-1/blob-redirect-response-valid` | The header half is checked. The suite deliberately does not follow the signed URL, so the expiry bounds the following paragraph sets on it are not observed. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 
 ### RS-2 (resource-server, MUST)
@@ -1031,7 +1031,7 @@ Enforces grant constraints on every client request: stream membership, explicit 
 | `7.20-7` | 1674 | MAY | black-box-http | `RS-2/O6-fresh-owner-grant-uses-own-recipient` | — | — |
 | `8.1-3` | 1969 | MUST | black-box-http | `RS-15/client-metadata-projection-closed`<br>`RS-2/field-projection-not-exceeded` | — | — |
 | `8.1-5` | 1959 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-2/granted-stream-readable`<br>`RS-2/ungranted-stream-refused`<br>`RS-2/time-constraint-enforced`<br>`RS-2/field-projection-not-exceeded` | Checks separate stream grants, field projection and time bounds on lists and detail. Instance, resource and other disclosure paths need separate evidence. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
-| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused` | — | — |
+| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 
 ### RS-3 (resource-server, MUST)
 
@@ -1045,8 +1045,8 @@ In a separated deployment, resolves access tokens through authenticated RFC 7662
 | `7.23-13` | 1821 | MUST | black-box-http | `AS-44/D1a-package-fanout-cannot-revive-revoked-child`<br>`RS-3/D1a-restored-cache-keeps-original-lifetime`<br>`RS-3/D1a-restored-cache-honors-original-read-deadline` | Package fan-out and selected introspection-cache paths are exercised. Other declared enforcement stores remain unverified. | [durability-restore-enforcement](#durability-restore-enforcement) |
 | `8.1-1` | 1957 | MUST | adapter-observed | `RS-3/D1a-positive-cache-expires-by-sixty-seconds`<br>`RS-3/D1a-positive-cache-never-outlives-token-exp` | — | — |
 | `8.3-1` | 1991 | MUST | black-box-http | `RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [as-introspection-and-discovery](#as-introspection-and-discovery) |
-| `8.3-8` | 2006 | MUST | adapter-observed | `AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-30/separated-sparse-read-follows-frozen-introspected-floor`<br>`RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [separated-introspection](#separated-introspection) |
-| `8.3-21` | 2018 | MUST | black-box-http | — | An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed. | [signed-token-revocation](#signed-token-revocation) |
+| `8.3-8` | 2006 | MUST | adapter-observed | `RS-3/separated-unknown-detail-type-does-not-authorize-read`<br>`AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-30/separated-sparse-read-follows-frozen-introspected-floor`<br>`RS-3/ordinary-uncached-read-uses-only-authenticated-introspection` | Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence. | [separated-introspection](#separated-introspection) |
+| `8.3-21` | 2018 | MUST | adapter-observed | `RS-3/signed-token-refused-after-revocation-before-expiry` | Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. Only the RS reads and status resolution are judged here. | [signed-token-revocation](#signed-token-revocation) |
 | `10.2-1` | 2730 | MUST | black-box-http | `RS-30/separated-sparse-read-follows-frozen-introspected-floor` | The captured separated read demonstrates enforcement of one frozen authorization fact. RS authentication and a complete per-request AS trace to rule out a second lookup remain unobserved. | [separated-introspection](#separated-introspection) |
 
 ### RS-4 (resource-server, MUST)
@@ -1064,7 +1064,7 @@ For owner tokens, computes the effective filter as the permitted owner request f
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.1-2` | 1965 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-10/owner-filter-unknown-field-rejected` | Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. The owner-side "cannot widen" property is not directly tested — that needs an owner filter naming a record outside the owner's scope. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
+| `8.1-2` | 1965 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-10/owner-filter-unknown-field-rejected`<br>`RS-5/owner-filter-narrows-and-never-widens` | Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. An owner exact filter is shown to narrow the same owner's read and a non-matching filter to return nothing; an owner filter naming a record outside the owner's scope is not exercised. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
 
 ### RS-6 (resource-server, MUST)
 
@@ -1201,7 +1201,7 @@ Does not interpret an unrecognized stream semantic as `append_only` or `mutable_
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `6.7-3` | 1112 | MUST | black-box-http | — | Pending evidence procedure: source-kind-enforcement. | [source-kind-enforcement](#source-kind-enforcement) |
+| `6.7-3` | 1112 | MUST | adapter-observed | `RS-17/unrecognized-source-kind-is-not-routed-as-known` | Core defines no RS read behavior that varies by source.kind, so ordinary reads cannot show this. The case applies only to a deployment that configures a known-provenance decision and supplies independent bytes of that rule (digest-checked, optionally against an operator-supplied digest), a known sibling grant that takes the named path, a sibling differing only in an unrecognized kind, and the RS's own routing label. Treating the class as unknown or refusing it both pass; taking the known-only path fails. No policy or missing evidence leaves the clause unverified. Other consumers of the kind are unobserved, and Core does not require refusal. | [source-kind-enforcement](#source-kind-enforcement) |
 
 ### RS-18 (resource-server, MUST)
 
@@ -1209,7 +1209,7 @@ Serves a blob only when a record the requesting token may currently read, includ
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused` | — | — |
+| `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 | `8.15-8` | 2376 | MUST | black-box-http | `RS-18/loopback-signed-url-expires-by-introspection-deadline` | The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority. | [signed-blob-lifetime](#signed-blob-lifetime) |
 | `8.15-9` | 2376 | MUST | black-box-http | `RS-18/loopback-signed-url-expires-by-token-deadline`<br>`RS-18/loopback-signed-url-expires-by-grant-deadline` | The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority. | [signed-blob-lifetime](#signed-blob-lifetime) |
 
@@ -1310,7 +1310,7 @@ Delivers an `evidence` item only when it implements the item's type, the proof i
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.7-27` | 457 | MAY | black-box-http | `RS-28/evidence-disclosure-is-stable-across-hidden-only-change` | Checks whether an isolated hidden edit changes the presence or number of claims in a stable evidence series. Other hidden inputs and probabilistic delivery require their profile controls. | — |
-| `4.7-28` | 459 | MUST | review-only | — | Capture role-specific validity and delivery decisions under a pinned evidence profile. Review the profile definition separately, including its complete canonical inputs. | [evidence-delivery-and-verification](#evidence-delivery-and-verification) |
+| `4.7-28` | 459 | MUST | adapter-observed | `RS-28/served-evidence-stays-inside-record-envelope`<br>`4.7-3/proof-covers-refs`<br>`4.7-8/mapping-proof-authenticates-referenced-item-and-identifier`<br>`4.7-9/unverifiable-binding-supplies-no-provenance`<br>`4.7-10/delivered-evidence-is-not-verification` | Checks disclosed field pointers and observed reference bindings on served records. Client cases check reliance on selected evidence. Remaining conditions include trust in each attester, every canonical proof input and no-widening decisions across all supported types. The profile publisher supplies separate evidence for its verification rules. | [evidence-delivery-and-verification](#evidence-delivery-and-verification) |
 
 ### RS-29 (resource-server, MUST)
 
@@ -1552,6 +1552,13 @@ While it runs and it or a party acting for it holds held data of a grant, attemp
 | `7.17-7` | 1601 | MUST | client-capture | `CL-21/C1a-resumed-client-tries-before-ordinary-use`<br>`CL-9/before-use-after-token-expiry`<br>`CL-9/before-use-after-family-loss`<br>`CL-9/before-use-after-grant-revoked` | Resume, invalid_token and grant_revoked are exercised. Other qualifying errors, including grant_expired, package_child_inactive and invalid_grant from refresh, require their own traces. | [client-assessment-and-retry](#client-assessment-and-retry) |
 | `7.17-8` | 1608 | MUST | client-capture | `CL-21/scheduled-retry-after-grant-revoked`<br>`CL-21/C1a-retry-unanswered-query`<br>`CL-21/C1a-sustained-transport-failure-still-reconciles-daily`<br>`CL-21/C1a-retries-after-repeated-one-hour-outages` | — | — |
 | `7.17-9` | 1608 | MUST | client-capture | `CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation` | — | — |
+| `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+| `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+| `7.21-7` | 1713 | MUST | client-capture | `CL-21/observed-client-authentication-and-assertions` | Compares the authentication method name the confidential client used with its registered token-endpoint method. Secrets, assertion signatures and key material are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
+| `7.21-9` | 1715 | MUST | client-capture | `CL-21/observed-client-authentication-and-assertions` | The audience and jti of the client's captured assertions are checked. The assertion signature and an absent versus empty jti are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-12` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-13` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
+| `7.21-17` | 1717 | MUST | client-capture | `CL-21/observed-client-recovers-lifecycle-access` | One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
 
 ### CL-22 (client, MUST)
 
@@ -1826,11 +1833,11 @@ reports.
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `2.5-1` | 143 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-contract](#processing-registration-contract) |
-| `3.0-1` | 231 | MUST | adapter-observed | — | Compare upstream stub request logs and its granted scope with the downstream reply for a live read. A Core reply alone cannot show what the RS requested upstream. | [live-upstream-scope](#live-upstream-scope) |
+| `3.0-1` | 231 | MUST | adapter-observed | `3.0-1/live-passthrough-stays-within-upstream-grant` | Operator-held records of a synthetic upstream grant, its complete request log and two downstream reads show the RS staying inside the grant for those reads. Requests are matched to a read only by time. Other routes, grants, a live upstream platform and the credential the RS presents upstream are not covered. A read the log shows served from held data is not judged. | [live-upstream-scope](#live-upstream-scope) |
 | `3.0-2` | 233 | MUST | review-only | — | Onward transfer of a token happens outside the protocol exchange; a client-capture fixture sees only the client's own requests, and no Section 9 client item names this obligation. | [recipient-token-custody](#recipient-token-custody) |
 | `4.2-1` | 274 | MUST | adapter-observed | `4.2-1/append-only-retry-preserves-record-and-history`<br>`4.2-2/conflicting-append-only-write-reports-producer-conflict` | Checks producer retries and conflicts in an isolated append-only stream. Owner detail and sync prove externally visible preservation. Independently supplied durable counts check internal writes when the adapter can observe them. | [append-only-ingest](#append-only-ingest) |
 | `4.2-2` | 274 | MUST | adapter-observed | `4.2-2/conflicting-append-only-write-reports-producer-conflict` | Uses the defining write interface to observe the producer conflict. Review the owner notification surface for its separate SHOULD. | [append-only-ingest](#append-only-ingest) |
-| `4.2-4` | 278 | MUST | black-box-http | — | Pending evidence procedure: unknown-serving-semantics. | [unknown-serving-semantics](#unknown-serving-semantics) |
+| `4.2-4` | 278 | MUST | adapter-observed | `4.2-4/unrecognized-semantics-gets-neither-known-write-behavior` | Needs a disposable stream whose stored semantics value the RS cannot recognize, arranged through the deployed registration path. The case compares one differing producer rewrite and the owner detail read against append_only and mutable_state controls. List reads, sync deltas and deletes on that stream are unobserved. A refusal that leaves the stored record alone counts as not interpreting it. | [unknown-serving-semantics](#unknown-serving-semantics) |
 | `4.3-3` | 284 | MUST | black-box-http | `RS-30/sparse-fieldset-preserves-frozen-required-data` | Observes a stored null and the complete output of two sparse reads. Other data response surfaces are unobserved. | [record-fields](#record-fields) |
 | `4.3-5` | 286 | MUST | adapter-observed | `4.3-5/owner-review-explains-envelope-identity-outside-fields` | Observes one rendered, field-restricted owner review, with successful approval as its control. Other review surfaces are unobserved. | [envelope-consent](#envelope-consent) |
 | `4.3-6` | 286 | MUST | adapter-observed | `4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream` | Observes ordinary optional and required decisions with a separately accepted control stream. Other owner-review bindings are unobserved. | [envelope-consent](#envelope-consent) |
@@ -1852,12 +1859,12 @@ reports.
 | `4.6-13` | 412 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [append-only-profile-instructions](#append-only-profile-instructions) |
 | `4.7-1` | 416 | MAY | black-box-http | — | — | — |
 | `4.7-2` | 423 | MUST | black-box-http | `RS-28/served-evidence-stays-inside-record-envelope` | Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context. | [evidence-binding](#evidence-binding) |
-| `4.7-3` | 424 | MUST | adapter-observed | — | Use an independent verifier for the named evidence profile and check that changing refs alone invalidates a known-good proof. | [evidence-binding](#evidence-binding) |
+| `4.7-3` | 424 | MUST | adapter-observed | `4.7-3/proof-covers-refs` | Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs a conforming control, a verifier that rejects a changed covered value, and an item of the pinned type with refs. Other types, owner reads and list reads are unobserved. | [evidence-binding](#evidence-binding) |
 | `4.7-4` | 427 | MUST | black-box-http | `RS-28/served-evidence-stays-inside-record-envelope` | Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context. | [evidence-binding](#evidence-binding) |
 | `4.7-5` | 437 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [evidence-profile-record-binding](#evidence-profile-record-binding) |
 | `4.7-6` | 441 | MUST | review-only | — | Pending evidence procedure: evidence-profile-record-binding. | [evidence-profile-record-binding](#evidence-profile-record-binding) |
 | `4.7-7` | 441 | MUST | review-only | — | Pending evidence procedure: evidence-profile-record-binding. | [evidence-profile-record-binding](#evidence-profile-record-binding) |
-| `4.7-8` | 443 | MUST | adapter-observed | — | Independently verify a served composed binding and repeat with the referenced item or attester record identifier changed. | [evidence-binding](#evidence-binding) |
+| `4.7-8` | 443 | MUST | adapter-observed | `4.7-8/mapping-proof-authenticates-referenced-item-and-identifier` | Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs the mapping item to name a delivered item by local id, a conforming control, and a profile fixture that can substitute the referenced item and the attester's record identifier. Other types, owner reads and absolute-URI naming are unobserved. | [evidence-binding](#evidence-binding) |
 | `4.7-9` | 443 | MUST | client-capture | `4.7-9/unverifiable-binding-supplies-no-provenance` | Observes a failed direct binding and an unrecognized type on one record read. Composed resource_server mapping chains (missing or unverifiable mapping item, untrusted mapping attester) and conclusions beyond the application's reported provenance evidence ids remain unobserved. | [client-evidence](#client-evidence) |
 | `4.7-10` | 445 | MUST | client-capture | `4.7-10/delivered-evidence-is-not-verification` | Observes a self-asserted verification member on items that do not verify, against a verified control. Other self-assertions (a different member name, an absent proof) and client-side quarantine policy remain unobserved. | [client-evidence](#client-evidence) |
 | `4.7-11` | 447 | MUST | black-box-http | `RS-28/served-evidence-stays-inside-record-envelope` | Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context. | [evidence-binding](#evidence-binding) |
@@ -1901,7 +1908,7 @@ reports.
 | `5.8-1` | 916 | MAY | declaration-static | — | — | — |
 | `5.8-4` | 920 | MUST | black-box-http | `AS-13/unrecognized-view-uri-treated-as-opaque` | — | [views-and-declaration-evolution](#views-and-declaration-evolution) |
 | `5.10-1` | 934 | MUST | client-capture | `5.10-1/authorization-request-names-only-the-accepted-source` | Checks the authorization requests one fixture client sends for the source it was given: source members, detail members and request parameters. Other client entry points and client-chosen source identifiers are unobserved. | [declaration-authority-selection](#declaration-authority-selection) |
-| `5.10-8` | 946 | MUST | review-only | — | Pending evidence procedure: context-safe-rendering. | [context-safe-rendering](#context-safe-rendering) |
+| `5.10-8` | 946 | MUST | adapter-observed | `5.10-8/client-authored-values-render-as-data-in-each-sink` | Machine half only: the same inert comparison for client display name, purpose description and client claim in each reported sink. Human review of construction and of every sink, including link targets and unreported sinks, remains required. | [context-safe-rendering](#context-safe-rendering) |
 | `6.0-1` | 956 | MUST | black-box-http | `6.0-1/unsupported-detail-type`<br>`6.6-6/unknown-detail-member` | Covers an unsupported detail and an invalid Core detail. Use the defining profile's public validation vectors for each other supported detail type. | [rar-type-and-members](#rar-type-and-members) |
 | `6.1-3` | 1023 | MAY | black-box-http | — | — | — |
 | `6.1-8` | 1031 | MUST | client-capture | `AS-7/reviewed-client-display-bindings-match-issued-links` | Checks an ordinary Core result against the captured displayed URI targets. Repeat for registered and locally overridden identities and refresh results. | [client-identity-review](#client-identity-review) |
@@ -1989,7 +1996,7 @@ reports.
 | `8.3-18` | 2014 | MUST | black-box-http | `AS-9/separated-core-client-context-carries-approved-bindings` | Checks the initial normal Core token response. Repeat for every other client-facing result channel. | [instance-introspection-bindings](#instance-introspection-bindings) |
 | `8.3-20` | 2016 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [profile-token-kind-namespace](#profile-token-kind-namespace) |
 | `8.4-2` | 2022 | MUST | client-capture | `8.4-2/requests-detail-type-only-after-metadata-establishes-support` | Observes the authorization request after fetched AS metadata that lists a different type or omits the member, against a metadata-lists-the-type control. Support established out of band, cached metadata, other discovery documents and the PAR-only path remain unobserved. | [as-introspection-and-discovery](#as-introspection-and-discovery) |
-| `8.4-3` | 2022 | MUST | black-box-http | `8.4-3/separated-unknown-detail-type-does-not-authorize-read` | Checks a normal list read in a local fault capture whose introspected grant carries one unrecognized detail type. The AS authorization-request refusal is recorded separately under 6.0-1/unsupported-detail-type. | [token-kind-and-type](#token-kind-and-type) |
+| `8.4-3` | 2022 | MUST | black-box-http | `6.0-1/unsupported-detail-type` | The AS refuses an unknown detail beside a valid Core detail. Other supported authorization entry points and an unknown detail submitted alone require equivalent evidence. | [rar-type-and-members](#rar-type-and-members) |
 | `8.5-3` | 2040 | MUST | black-box-http | `RS-16/protected-resource-metadata-published` | — | — |
 | `8.5-4` | 2040 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks the independent client granularity against protected resource metadata and completed intervals in ordinary record-list captures. | [protected-resource-discovery](#protected-resource-discovery) |
 | `8.5-5` | 2047 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
@@ -2081,13 +2088,13 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Issue a self-contained access token for a populated stream. Prove the bearer is valid before revocation and retry the same token after revocation or after the read-status cache deadline.
+**Setup.** Take records of a self-contained signed access token that the deployment issued before the run, revoked through its ordinary revocation endpoint and read on one path before and after revocation. Read the AS's issuance, revocation-acknowledgment and status-answer records and the RS's read and status-resolution records. Send nothing and construct no token.
 
-**Controls.** Use a second, unrevoked token with the same scope and expiry during both reads.
+**Controls.** Use a second, unrevoked token with the same scope and expiry. It must read the same path close to the revoked read and be reported active. Judge a post-revocation read only after the 60-second positive-result deadline and before token expiry.
 
-**Observe.** Capture AS revocation and status acknowledgements plus RS decisions. For a separated RS record introspection send time and token expiry.
+**Observe.** Judge the AS only from AS records: active before revocation, inactive after its acknowledgment while unexpired. Judge the RS only from RS records: served before revocation, refused with 401 after the deadline, with a recorded status resolution that a separated AS also records. Reject any field outside the artifact contract.
 
-**Applicability evidence.** Record whether this deployment issues or accepts self-contained access tokens and how the RS resolves active status.
+**Applicability evidence.** Record whether this deployment issues or accepts self-contained access tokens and how the RS resolves active status. Opaque-only issuance is shown by the issuance record, never by a label in the evidence.
 
 - [`2.2-3` (line 107)](../../packages/conformance-suite/spec/spec-core.md#protocol-roles) — authorization-server, resource-server
 - [`8.3-21` (line 2018)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — resource-server (the RS issues or accepts self-contained tokens)
@@ -2112,11 +2119,11 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Run a live passthrough source against a synthetic upstream that logs scoped reads. Grant a narrower upstream scope than the downstream request and populate both allowed and excluded data.
+**Setup.** Seed a synthetic upstream with unique markers in allowed and excluded values and grant the RS a narrower upstream scope than the downstream request. Read the upstream's grant record and complete request log, and the downstream reads' replies. Send nothing to a live platform.
 
-**Controls.** Repeat with an allowed downstream read and with a materialized copy, keeping passthrough requests isolated.
+**Controls.** Add an allowed downstream read that asks only for granted data and receives all of it. Treat a read with no upstream request in its window as served from held data and do not judge it.
 
-**Observe.** Correlate upstream grant and request logs with downstream response, including upstream credentials and fields only as redacted scope labels.
+**Observe.** Compare every upstream request made during each read, and the seeded markers in each reply, with the independently seeded granted scope. Reject any field outside the artifact contract, including upstream credentials.
 
 **Applicability evidence.** Inventory routes that read upstream on demand and identify the upstream grant that covers each.
 
@@ -2801,6 +2808,7 @@ own evidence record and leaves the automated result unchanged.
 
 - [`6.0-1` (line 956)](../../packages/conformance-suite/spec/spec-core.md#selection-request) — authorization-server
 - [`6.6-5` (line 1099)](../../packages/conformance-suite/spec/spec-core.md#request-level-parameters) — authorization-server
+- [`8.4-3` (line 2022)](../../packages/conformance-suite/spec/spec-core.md#authentication) — authorization-server
 
 ### client-identity-review
 
@@ -3722,7 +3730,7 @@ own evidence record and leaves the automated result unchanged.
 
 - [`7.21-1` (line 1688)](../../packages/conformance-suite/spec/spec-core.md#grant-lifecycle) — authorization-server
 - [`7.21-3` (line 1698)](../../packages/conformance-suite/spec/spec-core.md#grant-lifecycle) — client
-- [`7.21-4` (line 1709)](../../packages/conformance-suite/spec/spec-core.md#grant-lifecycle) — authorization-server
+- [`7.21-4` (line 1709)](../../packages/conformance-suite/spec/spec-core.md#grant-lifecycle) — client
 - [`7.21-5` (line 1709)](../../packages/conformance-suite/spec/spec-core.md#grant-lifecycle) — authorization-server
 
 ### lifecycle-token-eligibility
@@ -4135,7 +4143,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record supported token kinds, subject scope and detail types independently of the bearer form.
 
 - [`8.3-19` (line 2016)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — resource-server
-- [`8.4-3` (line 2022)](../../packages/conformance-suite/spec/spec-core.md#authentication) — resource-server
 
 ### profile-token-kind-namespace
 
@@ -4297,6 +4304,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record which records reference each blob, publication mode and actual direct, range and signed redirect capabilities.
 
+- [`8.15-4` (line 2356)](../../packages/conformance-suite/spec/spec-core.md#get-a-blob) — resource-server (the target serves blobs)
 - [`8.15-5` (line 2366)](../../packages/conformance-suite/spec/spec-core.md#get-a-blob) — resource-server (the target serves blobs)
 - [`8.15-6` (line 2372)](../../packages/conformance-suite/spec/spec-core.md#get-a-blob) — resource-server (the target answers blob fetches with a 302)
 
@@ -4583,11 +4591,11 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** mixed-evidence. **Profile scope.** Core 0.1.
 
-**Setup.** Issue a valid grant for a known narrower scope. In disposable state, change one constraint at a configured trust boundary and read the actual enforcement result.
+**Setup.** Issue a valid grant for a known narrower scope. In disposable state, change one constraint at a configured trust boundary and read the actual enforcement result. The executable half reads the operator's archived storage and read audit for one such synthetic trial. It sends nothing and corrupts nothing.
 
-**Controls.** Use the original authenticated grant and a different authorized wider grant. Exercise authorized changes through normal consent.
+**Controls.** Use the original authenticated grant and a different authorized wider grant. Match each role's decision to its record by digest. Exercise authorized changes through normal consent.
 
-**Observe.** Capture original decision, integrity checks or failures, and any disclosed records after the altered state is presented.
+**Observe.** Capture each role's own recorded decision for the original, the corrupted and the wider record, integrity checks or failures, and any disclosed records after the altered state is presented. Digests and scope labels only.
 
 **Review.** Review integrity protections at each deployed boundary. Core does not prescribe a grant signature or encoding, and one failed altered-grant trial cannot establish the posture for other boundaries.
 

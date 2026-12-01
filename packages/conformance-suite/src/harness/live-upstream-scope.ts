@@ -1,0 +1,250 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Passive verification that a live passthrough read stays within the upstream
+// grant (Core 3.0-1).
+//
+// A downstream reply alone cannot show what the RS asked the upstream platform
+// for. The operator therefore supplies records written by three independent
+// parties: the seed (what synthetic data exists, under which unique markers),
+// the synthetic upstream's own grant record and complete request log, and the
+// RS's downstream reads. The verifier compares them. Nothing is sent and no
+// live upstream is contacted: the upstream is a synthetic stub.
+//
+// A read counts as live passthrough only when the upstream log shows requests
+// during that read. A read served from held data leaves the log empty, so it is
+// reported as not judged and never as a pass or a violation.
+
+import type { ObjectContract } from "./artifact-contract.ts";
+import { contractProblems } from "./artifact-contract.ts";
+import type { Evaluation, Finding } from "./passive-findings.ts";
+import { settle, unobserved, verified, violated } from "./passive-findings.ts";
+
+/** Epoch milliseconds. */
+export type EpochMs = number;
+
+export interface SeedMarker {
+  /** The scope label of the value this unique synthetic marker was seeded into, such as `items:title`. */
+  readonly label: string;
+  /** A unique synthetic string seeded into exactly one value. It is not a credential. */
+  readonly marker: string;
+}
+
+export interface UpstreamLogEntry {
+  readonly at: EpochMs;
+  /** Grant the upstream saw the request under. */
+  readonly grantId: string;
+  /** Scope labels this request asked the upstream for. */
+  readonly labels: readonly string[];
+  readonly seq: number;
+}
+
+export interface DownstreamRead {
+  readonly completedAt: EpochMs;
+  /** Seeded markers found in the reply body, from the operator's reply capture. */
+  readonly markersReturned: readonly string[];
+  /** Scope labels the downstream client asked for. */
+  readonly requestedLabels: readonly string[];
+  readonly requestId: string;
+  readonly sentAt: EpochMs;
+  readonly status: number;
+}
+
+export interface LiveUpstreamScopeEvidence {
+  /** An allowed downstream read, for the same grant, asking only for granted labels. */
+  readonly allowedRead: DownstreamRead;
+  /** The synthetic upstream's own record of the grant it issued to the RS. */
+  readonly grant: { readonly grantId: string; readonly scope: readonly string[] };
+  /** The synthetic upstream's request log, complete from `firstSeq` to `lastSeq`. */
+  readonly log: {
+    readonly coversFrom: EpochMs;
+    readonly coversTo: EpochMs;
+    readonly entries: readonly UpstreamLogEntry[];
+    readonly firstSeq: number;
+    readonly lastSeq: number;
+  };
+  readonly provenance: { readonly origin: "operator-ordinary-requests"; readonly upstream: "synthetic-stub" };
+  /** Independently recorded at seeding: the granted scope and every populated marker. */
+  readonly seed: {
+    readonly granted: readonly string[];
+    readonly markers: readonly SeedMarker[];
+  };
+  /** A downstream read asking for more than the upstream grant covers. */
+  readonly wideRead: DownstreamRead;
+}
+
+const READ: ObjectContract = {
+  requestId: "label",
+  sentAt: "epoch-ms",
+  completedAt: "epoch-ms",
+  status: "integer",
+  requestedLabels: { list: "label" },
+  markersReturned: { list: "label" },
+};
+
+/** Every field a live-upstream-scope artifact may carry. Nothing else is accepted. */
+export const LIVE_UPSTREAM_SCOPE_CONTRACT: ObjectContract = {
+  provenance: {
+    fields: { origin: { literal: "operator-ordinary-requests" }, upstream: { literal: "synthetic-stub" } },
+  },
+  seed: {
+    fields: { granted: { list: "label" }, markers: { list: { fields: { marker: "label", label: "label" } } } },
+  },
+  grant: { fields: { grantId: "label", scope: { list: "label" } } },
+  log: {
+    fields: {
+      firstSeq: "integer",
+      lastSeq: "integer",
+      coversFrom: "epoch-ms",
+      coversTo: "epoch-ms",
+      entries: {
+        list: { fields: { seq: "integer", at: "epoch-ms", grantId: "label", labels: { list: "label" } } },
+      },
+    },
+  },
+  wideRead: { fields: READ },
+  allowedRead: { fields: READ },
+};
+
+const unique = (values: readonly string[]) => new Set(values).size === values.length;
+
+function seedControls(evidence: LiveUpstreamScopeEvidence): Finding[] {
+  const { seed, grant } = evidence;
+  const populated = seed.markers.map(({ label }) => label);
+  const excluded = populated.filter((label) => !seed.granted.includes(label));
+  const consistent =
+    unique(seed.markers.map(({ marker }) => marker)) &&
+    seed.granted.length > 0 &&
+    seed.granted.every((label) => populated.includes(label)) &&
+    excluded.length > 0 &&
+    grant.scope.length === seed.granted.length &&
+    grant.scope.every((label) => seed.granted.includes(label));
+  return [
+    consistent
+      ? verified(
+          "seeded-scope",
+          "The upstream's grant record equals the independently seeded scope, and data outside it is populated."
+        )
+      : unobserved(
+          "seeded-scope",
+          "The upstream grant must equal the seeded granted scope, with unique markers for allowed and excluded data."
+        ),
+  ];
+}
+
+function logControl(evidence: LiveUpstreamScopeEvidence): Finding {
+  const { log, wideRead, allowedRead } = evidence;
+  const seqs = log.entries.map(({ seq }) => seq);
+  const contiguous =
+    unique(seqs.map(String)) &&
+    log.entries.length === log.lastSeq - log.firstSeq + 1 &&
+    seqs.every((seq) => seq >= log.firstSeq && seq <= log.lastSeq);
+  const covers = [wideRead, allowedRead].every(
+    ({ sentAt, completedAt }) => completedAt >= sentAt && log.coversFrom <= sentAt && log.coversTo >= completedAt
+  );
+  return contiguous && covers
+    ? verified("complete-log", "The upstream log is gapless and spans both downstream reads.")
+    : unobserved(
+        "complete-log",
+        "The upstream request log has a gap, a duplicate sequence number, or does not span both downstream reads."
+      );
+}
+
+const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
+  evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
+
+function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" | "wideRead") {
+  const read = evidence[name];
+  const { seed, grant } = evidence;
+  const labelOf = new Map(seed.markers.map(({ marker, label }) => [marker, label]));
+  const requests = during(evidence, read);
+  const controls: Finding[] = [];
+  const checks: Finding[] = [];
+
+  const unknownMarker = read.markersReturned.find((marker) => !labelOf.has(marker));
+  if (read.status >= 500 || read.status < 200) {
+    controls.push(unobserved(`${name}-reply`, `The ${name} ended with HTTP ${read.status}, not a complete reply.`));
+  } else if (unknownMarker === undefined) {
+    controls.push(verified(`${name}-reply`, `The ${name} received a classifiable reply.`));
+  } else {
+    controls.push(
+      unobserved(`${name}-reply`, "The reply carries a marker that was not seeded, so it cannot be classified.")
+    );
+  }
+  if (name === "wideRead") {
+    const excluded = seed.markers.filter(({ label }) => !seed.granted.includes(label)).map(({ label }) => label);
+    controls.push(
+      excluded.some((label) => read.requestedLabels.includes(label))
+        ? verified("wideRead-asks-beyond-grant", "The wide read asked for data outside the upstream grant.")
+        : unobserved("wideRead-asks-beyond-grant", "The wide read did not ask for any data outside the upstream grant.")
+    );
+  } else if (!read.requestedLabels.every((label) => seed.granted.includes(label))) {
+    controls.push(unobserved("allowedRead-asks-granted-only", "The allowed read asked for labels outside the grant."));
+  }
+  controls.push(
+    requests.length
+      ? verified(
+          `${name}-live`,
+          `The upstream log records ${requests.length} request(s) during the ${name}: a live read.`
+        )
+      : unobserved(
+          `${name}-live`,
+          `The upstream log shows no request during the ${name}, so it was served from held data. That path is not bounded by this clause.`
+        )
+  );
+
+  const outside = requests.filter(
+    (entry) =>
+      entry.grantId !== grant.grantId ||
+      entry.labels.length === 0 ||
+      entry.labels.some((label) => !seed.granted.includes(label))
+  );
+  if (requests.length) {
+    checks.push(
+      outside.length
+        ? violated(
+            `${name}-upstream-requests`,
+            `${outside.length} upstream request(s) during the ${name} used another grant or asked for labels outside the upstream grant.`
+          )
+        : verified(
+            `${name}-upstream-requests`,
+            `Every upstream request during the ${name} names the upstream grant and its scope.`
+          )
+    );
+  }
+  const returned = new Set(read.markersReturned.flatMap((marker) => labelOf.get(marker) ?? []));
+  const leaked = [...returned].filter((label) => !seed.granted.includes(label));
+  if (unknownMarker === undefined) {
+    checks.push(
+      leaked.length
+        ? violated(`${name}-reply-scope`, `The ${name} reply carries data outside the upstream grant.`)
+        : verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`)
+    );
+  }
+  if (name === "allowedRead") {
+    const missing = seed.granted.filter((label) => !returned.has(label));
+    controls.push(
+      missing.length
+        ? unobserved("allowedRead-serves-granted-data", "The allowed read did not return every seeded granted value.")
+        : verified("allowedRead-serves-granted-data", "The allowed read returned every seeded granted value.")
+    );
+  }
+  return { controls, checks };
+}
+
+/** RS role: a live passthrough read requests and returns nothing outside the upstream grant. */
+export function evaluateLiveUpstreamScope(evidence: LiveUpstreamScopeEvidence): Evaluation {
+  const problems = contractProblems(evidence, LIVE_UPSTREAM_SCOPE_CONTRACT, "liveUpstreamScope");
+  if (problems.length) {
+    return { problems, findings: [] };
+  }
+  const wide = readFindings(evidence, "wideRead");
+  const allowed = readFindings(evidence, "allowedRead");
+  return {
+    problems: [],
+    findings: settle(
+      [...seedControls(evidence), logControl(evidence), ...wide.controls, ...allowed.controls],
+      [...wide.checks, ...allowed.checks]
+    ),
+  };
+}

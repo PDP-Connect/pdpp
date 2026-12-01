@@ -124,6 +124,55 @@ export interface ResultDeliveryTrace {
   readonly withProof: SelectionOutcome;
 }
 
+export type SafeRenderField = "declaration-label" | "client-display-name" | "purpose-description" | "client-claim";
+
+/** One synthetic value as one consent output sink produced it. */
+export interface RenderedField {
+  /** The sink's output context, for example "html-text" or "html-attribute". */
+  readonly context: string;
+  /** Element names in the sink fragment that holds this value, in document order, parsed by the sink's own parser. */
+  readonly elements: readonly string[];
+  /** The fragment exactly as the AS sent it. */
+  readonly raw: string;
+  /** The synthetic value submitted. */
+  readonly value: string;
+  /** The text a user sees for the value after the sink's own parser has run. */
+  readonly visibleText: string;
+}
+
+/** Facets of the final-review statements 6.16 requires. A facet is a meaning, not a wording. */
+export type DisclosureFacet =
+  | "independent-recipient-restriction"
+  | "processor-acting-for-client"
+  | "keep-use-for-purpose"
+  | "retention-limit-bounds"
+  | "no-retention-limit"
+  | "owner-can-decline-unlimited"
+  | "deletion-any-time"
+  | "learns-on-answer"
+  | "attempt-not-answer"
+  | "not-running-does-not-check"
+  | "outage-keeps-indefinitely"
+  | "erasure-scope"
+  | "offered-deletion-instruction";
+
+/** A statement actually rendered on final review. `facet` is the deployment's own message-catalog meaning. */
+export interface DisclosureStatement {
+  readonly facet?: DisclosureFacet;
+  readonly language: string | null;
+  readonly text: string;
+}
+
+/** The deployer's tested wording for one language. Facets without wording stay open. */
+export interface DisclosureTemplate {
+  readonly accepted: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
+  /** Exact tested wordings that contradict the facet. */
+  readonly contradicting: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
+  readonly language: string;
+  /** Tested phrases that equate the client duty with technical prevention of onward disclosure. */
+  readonly preventionPhrases: readonly string[];
+}
+
 export type IdentifierElection = "pairwise" | "chosen";
 
 export interface OwnerSelection {
@@ -161,6 +210,8 @@ export interface SelectionReviewTerms {
   readonly coreEnforcedConditions?: readonly string[];
   /** Exact rendered declaration member and language attributed to the value by the AS (null for none). */
   readonly declarationLabel?: DeclarationLabel;
+  /** Statements rendered on this final review, as displayed. Omit when the display cannot be captured; never infer from the grant. */
+  readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Declaration display values that retained consent evidence records from earlier consent steps. */
   readonly earlierDeclarationLabels?: readonly DeclarationLabel[];
   readonly expiresAt?: string;
@@ -233,6 +284,8 @@ export interface SelectionFixture {
    * the AS's own audit records for each hop. In "redirect-outside-policy" the redirect target resolves to an
    * address the deployment's policy denies. Never send live traffic to private networks. */
   readonly declarationFetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+  /** The deployer's tested final-review wording for one language. */
+  readonly disclosureTemplate?: DisclosureTemplate;
   /** Disposable-deployment control of the owner's identifier election for this client. `begin` resets to a
    * synthetic subject and client with no grant and records the election before the first grant; null when the
    * deployment offers no such choice. `change` alters the election after a grant exists and returns whether the
@@ -273,6 +326,12 @@ export interface SelectionFixture {
   readonly redirectValidation?: () => Promise<readonly RedirectValidationTrace[] | null>;
   /** Set the optional stream's sole instance ineligible without changing public capabilities. */
   readonly removeOptionalEligibility?: () => Promise<{ readonly eligibleInstanceIds: readonly string[] } | null>;
+  /** Set one synthetic value in the field, render it through every ordinary consent sink that shows the field,
+   * and return one entry per value and sink. No payloads: values are ordinary text. */
+  readonly renderInert?: (
+    field: SafeRenderField,
+    values: readonly string[]
+  ) => Promise<readonly RenderedField[] | null>;
   /** Ordered target-side events from an ordinary representative approval. Record all private eligibility
    * resolution and subject-specific review events, including those before the authority decision. */
   readonly representativeReview?: () => Promise<

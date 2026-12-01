@@ -117,8 +117,17 @@ export interface EvidenceBindingFixture {
   readonly profile: EvidenceProfilePin;
   readonly recordId: string;
   readonly stream: string;
-  /** The verifier's name and exact version, recorded with the pin. */
-  readonly verifier: { readonly name: string; readonly version: string };
+  /**
+   * The verifier, pinned by the SHA-256 of its exact bytes (an executable, bundle or script), with
+   * a name and version for the reader. The suite hashes `bytes` against `sha256`, and against
+   * `TargetAdapter.independentPins.evidenceVerifierSha256` when the operator supplies one.
+   */
+  readonly verifier: {
+    readonly bytes: Uint8Array;
+    readonly name: string;
+    readonly sha256: string;
+    readonly version: string;
+  };
   readonly verify: (record: Readonly<Record<string, unknown>>) => Promise<EvidenceVerdict>;
 }
 
@@ -130,6 +139,42 @@ export interface EvidenceBindingFixture {
 export interface UnrecognizedSemanticsFixture extends RecordOperatorFixture {
   /** The value the deployment holds for this stream. Neither `append_only` nor `mutable_state`. */
   readonly semantics: string;
+}
+
+/** One grant over the shared record. Sibling grants differ only in the frozen `source.kind`. */
+export interface ProvenanceSibling {
+  readonly accessToken: string;
+  readonly instanceId: string;
+  readonly kind: string;
+}
+
+/**
+ * Where the RS sent one read, as its own decision record shows it. `known:<path>` names the path
+ * that only a known provenance class takes. `unknown-class` is an unrecognized class treated as
+ * unknown. `refused` is a refusal. Any other label is unclassified.
+ */
+export type ProvenanceRouting = string;
+
+/**
+ * A deployment that configures a provenance-dependent RS decision, with a passive capture of it.
+ * Core defines no such decision, so only a deployment that has one can show clause 6.7-3. The
+ * fixture arranges two sibling grants over one record that differ only in `source.kind`, one
+ * known and one unrecognized, and reads the RS's own decision trace without changing anything.
+ */
+export interface ProvenancePolicyFixture {
+  /** Bytes of the RS's configured known-only rule, captured independently of the observation. */
+  readonly document: Uint8Array;
+  /** SHA-256 of `document`. The operator may supply a separate digest in `independentPins`. */
+  readonly documentSha256: string;
+  /** Kinds the configured rule treats as known. Each must appear in `document`. */
+  readonly knownKinds: readonly string[];
+  /** Label of the path only known kinds take. It must appear in `document`. */
+  readonly knownPath: string;
+  /** The routing the RS recorded for the read made with this token, or null when unavailable. */
+  readonly observeRouting: (accessToken: string) => Promise<ProvenanceRouting | null>;
+  readonly recordId: string;
+  readonly siblings: { readonly known: ProvenanceSibling; readonly unknown: ProvenanceSibling };
+  readonly stream: string;
 }
 
 /** The adopted meaning of amount depends on its unit, which one grant withholds. */

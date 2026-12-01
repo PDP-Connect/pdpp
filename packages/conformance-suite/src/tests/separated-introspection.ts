@@ -617,7 +617,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       )
   ),
   capturedRead(
-    { clauseId: "8.4-3" },
+    { requirementId: "RS-3" },
     "separated-unknown-detail-type-does-not-authorize-read",
     "A normal read fails with an authorization error when its local captured context carries an unrecognized authorization detail type.",
     (evidence) => {

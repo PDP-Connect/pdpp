@@ -16,12 +16,12 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { requestCore } from "../harness/http.ts";
 import type {
   EvidenceBindingEdit,
   EvidenceBindingFixture,
   EvidenceVerdict,
 } from "../harness/record-operator-fixture.ts";
-import { requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -38,24 +38,49 @@ const ITEM_STRUCTURE = ["id", "type", "attester", "covers", "refs"] as const;
 
 const named = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
-function pinFault(fixture: EvidenceBindingFixture): string | undefined {
-  const { profile, verifier, document } = fixture;
-  if (!(named(profile?.type) && named(profile.uri) && ABSOLUTE_URI.test(profile.type) && ABSOLUTE_URI.test(profile.uri))) {
-    return "The pinned evidence type and document location must be absolute URIs.";
-  }
-  if (!(named(profile.revision) && named(verifier?.name) && named(verifier.version))) {
-    return "The pin must name the document revision and the verifier's name and version.";
+/**
+ * Check bytes against the digest a fixture claims and, when the operator supplies one apart from
+ * the fixture, against that digest too. Returns the fault, or undefined when every check holds.
+ */
+export function digestFault(
+  what: string,
+  bytes: unknown,
+  claimed: unknown,
+  separate: string | undefined
+): string | undefined {
+  if (typeof claimed !== "string" || !SHA256.test(claimed)) {
+    return `The ${what} needs a lowercase SHA-256 pin.`;
   }
   if (
-    typeof profile.sha256 !== "string" ||
-    !SHA256.test(profile.sha256) ||
-    !(document instanceof Uint8Array) ||
-    document.byteLength === 0 ||
-    createHash("sha256").update(document).digest("hex") !== profile.sha256
+    !(bytes instanceof Uint8Array) ||
+    bytes.byteLength === 0 ||
+    createHash("sha256").update(bytes).digest("hex") !== claimed
   ) {
-    return "The supplied profile document does not hash to the pinned SHA-256.";
+    return `The supplied ${what} does not hash to the pinned SHA-256.`;
+  }
+  if (separate !== undefined && separate !== claimed) {
+    return `The pinned ${what} digest does not match the separately supplied digest.`;
   }
   return undefined;
+}
+
+function pinFault(fixture: EvidenceBindingFixture, verifierDigest: string | undefined): string | undefined {
+  const { profile, verifier, document } = fixture;
+  if (
+    !(named(profile.type) && named(profile.uri) && ABSOLUTE_URI.test(profile.type) && ABSOLUTE_URI.test(profile.uri))
+  ) {
+    return "The pinned evidence type and document location must be absolute URIs.";
+  }
+  if (!(named(profile.revision) && named(verifier.name) && named(verifier.version))) {
+    return "The pin must name the document revision and the verifier's name and version.";
+  }
+  if (!verifierDigest) {
+    return "The verifier requires a separately supplied digest.";
+  }
+  return (
+    digestFault("profile document", document, profile.sha256, undefined) ??
+    digestFault("verifier bytes", verifier.bytes, verifier.sha256, verifierDigest)
+  );
 }
 
 function itemsOf(record: JsonObject): JsonObject[] | undefined {
@@ -104,7 +129,7 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   if (!fixture) {
     return { verdict: skip(MISSING_FIXTURE) };
   }
-  const unpinned = pinFault(fixture);
+  const unpinned = pinFault(fixture, adapter.independentPins?.evidenceVerifierSha256);
   if (unpinned) {
     return { verdict: skip(`${unpinned} An unpinned verifier earns no credit.`) };
   }
@@ -127,27 +152,30 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const items = itemsOf(record);
   if (!items?.length) {
     return {
-      verdict: skip("The served record carried no evidence items, so there is no binding to verify. Absence earns no credit."),
+      verdict: skip(
+        "The served record carried no evidence items, so there is no binding to verify. Absence earns no credit."
+      ),
     };
   }
-  const ids = new Set(items.flatMap((item) => (named(item.id) ? [item.id] : [])));
-  const candidates = items.flatMap((item, index) => {
-    const refs = Array.isArray(item.refs) ? item.refs.filter(named) : [];
-    return item.type === fixture.profile.type && refs.length > 0 ? [{ index, item, refs }] : [];
+  const ids = new Set(items.flatMap((entry) => (named(entry.id) ? [entry.id] : [])));
+  const candidates = items.flatMap((entry, position) => {
+    const linked = Array.isArray(entry.refs) ? entry.refs.filter(named) : [];
+    return entry.type === fixture.profile.type && linked.length > 0
+      ? [{ index: position, item: entry, refs: linked }]
+      : [];
   });
-  if (candidates.length !== 1) {
+  const [chosen] = candidates;
+  if (candidates.length !== 1 || !chosen) {
     return {
       verdict: skip(
         `Expected exactly one served item of the pinned type with refs, found ${candidates.length}. Absence or ambiguity earns no credit.`
       ),
     };
   }
-  const [{ index, item, refs }] = candidates as [{ index: number; item: JsonObject; refs: string[] }];
+  const { item } = chosen;
   const mapping: Mapping = {
-    index,
-    item,
-    refs,
-    referenced: new Set(refs.filter((ref) => ids.has(ref) && ref !== item.id)),
+    ...chosen,
+    referenced: new Set(chosen.refs.filter((ref) => ids.has(ref) && ref !== item.id)),
   };
   const verify = (candidate: JsonObject) =>
     arrange("verify the record offline with the pinned verifier", () => fixture.verify(candidate));
@@ -159,11 +187,15 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
       ),
     };
   }
-  const pointer = Array.isArray(item.covers) ? item.covers.find((entry) => named(entry) && entry.startsWith("/")) : undefined;
+  const pointer = Array.isArray(item.covers)
+    ? item.covers.find((entry) => named(entry) && entry.startsWith("/"))
+    : undefined;
   const data = object(record.data);
   const field = typeof pointer === "string" ? pointer.slice(1).replaceAll("~1", "/").replaceAll("~0", "~") : undefined;
   if (!(data && field !== undefined && Object.hasOwn(data, field))) {
-    return { verdict: skip("The mapping item covers no field present in the served data, so the verifier cannot be checked.") };
+    return {
+      verdict: skip("The mapping item covers no field present in the served data, so the verifier cannot be checked."),
+    };
   }
   const control = await verify({ ...record, data: { ...data, [field]: changedValue(data[field]) } });
   if (control === "valid") {
@@ -202,7 +234,9 @@ function editFault(binding: ServedBinding, edited: JsonObject, change: EvidenceB
     return "it left the evidence unchanged";
   }
   if (change === "attester-record-identifier") {
-    return after.some((item, index) => !ITEM_STRUCTURE.every((key) => isDeepStrictEqual(item[key], before[index]?.[key])))
+    return after.some(
+      (item, index) => !ITEM_STRUCTURE.every((key) => isDeepStrictEqual(item[key], before[index]?.[key]))
+    )
       ? "it changed an item member other than proof"
       : undefined;
   }
@@ -283,7 +317,11 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
         );
       }
       const changes: readonly [EvidenceBindingEdit, string, string][] = [
-        ["referenced-item", "the referenced item was substituted", "the proof does not authenticate the complete referenced item"],
+        [
+          "referenced-item",
+          "the referenced item was substituted",
+          "the proof does not authenticate the complete referenced item",
+        ],
         [
           "attester-record-identifier",
           "the attester's record identifier was changed",
@@ -293,7 +331,9 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
       const findings: Finding[] = [];
       for (const [change, edit, accepted] of changes) {
         // biome-ignore lint/performance/noAwaitInLoops: each edit is built and verified independently of the others.
-        const edited = await arrange(`apply the ${change} edit`, () => binding.fixture.edit(structuredClone(binding.record), change));
+        const edited = await arrange(`apply the ${change} edit`, () =>
+          binding.fixture.edit(structuredClone(binding.record), change)
+        );
         if (!edited) {
           findings.push({ inconclusive: `The profile fixture cannot express the ${change} edit.` });
           continue;

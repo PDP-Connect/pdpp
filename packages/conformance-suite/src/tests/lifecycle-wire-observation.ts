@@ -7,6 +7,7 @@
 import { request } from "../harness/http.ts";
 import type { WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
+import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
@@ -47,14 +48,48 @@ const wireCase = (requirementId: string, suffix: string, assertion: string, grou
     if (!trace) {
       return unverified("The operator supplied no sanitized lifecycle records.");
     }
-    return wireVerdict(
-      evaluateWire(
-        trace,
-        { endpoint: new URL(published, fixture.metadataUrl).href, issuer, proofWindowMs: trace.proofWindowMs },
-        group
-      )
-    );
+    const endpoint = new URL(published, fixture.metadataUrl).href;
+    if (trace.configuration && (trace.configuration.endpoint !== endpoint || trace.configuration.issuer !== issuer)) {
+      return unverified("The records' configured endpoint or issuer differs from live RFC 8414 discovery.");
+    }
+    return wireVerdict(evaluateWire(trace, { endpoint, issuer, proofWindowMs: trace.proofWindowMs }, group));
   });
+
+/**
+ * Client-role cases judge only what the client's own capture shows it sent.
+ * No outbound request is made: the adapter or client hands over records.
+ */
+const clientWireCase = (suffix: string, assertion: string, group: WireGroup): ConformanceCase => ({
+  caseId: `CL-21/${suffix}`,
+  requirementId: "CL-21",
+  assertion,
+  observation: { kind: "adapter-observed" },
+  async run({ adapter, client }) {
+    const read = client?.lifecycleWireTrace ?? adapter.lifecycleWireTrace;
+    if (!read) {
+      return unverified("No passive record reader for the client's lifecycle requests.");
+    }
+    const trace = await read();
+    if (!trace?.configuration) {
+      return unverified("The operator supplied no records with a configured lifecycle endpoint and issuer.");
+    }
+    const verdict = wireVerdict(
+      evaluateWire(trace, { ...trace.configuration, proofWindowMs: trace.proofWindowMs }, group)
+    );
+    return {
+      ...verdict,
+      observation: {
+        kind: "adapter-observed",
+        deployment: {
+          adapterId: trace.provenance.captureId,
+          operationSurfaces: ["lifecycle requests as the client captured them"],
+          storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
+          failureDomains: ["the operator's own captured records"],
+        },
+      },
+    };
+  },
+});
 
 export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
   wireCase(
@@ -77,6 +112,12 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
   ),
   wireCase(
     "AS-39",
+    "D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+    "D2d. The AS answers a malformed request, a missing required parameter, an unknown parameter value, and a request carrying both report and pdpp_disposition with HTTP 400 invalid_request.",
+    "invalid-request"
+  ),
+  wireCase(
+    "AS-39",
     "D2c-observed-disabled-never-presented-token-is-refused",
     "D2c. A token disabled before its first use is refused for lifecycle as invalid_token, and no disabled credential authenticates.",
     "disabled-token"
@@ -92,5 +133,25 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "P4b-observed-retry-with-revoked-credential-authorizes-nothing-new",
     "P4b. After a revocation took effect, a retry with that credential completes only the retained operation and records no other scope, disposition or report.",
     "revocation-retry"
+  ),
+  clientWireCase(
+    "observed-client-names-grants-as-lifecycle-requires",
+    "A public client sends grant_id once, and every write the client sent names exactly one grant.",
+    "client-request-shape"
+  ),
+  clientWireCase(
+    "observed-client-authentication-and-assertions",
+    "A confidential client authenticates with its registered token-endpoint method, and its JWT assertions name the issuer and a non-empty jti.",
+    "client-authentication"
+  ),
+  clientWireCase(
+    "observed-client-dpop-proof-claims",
+    "The client's DPoP proofs for the lifecycle endpoint carry htm POST, the endpoint URL and, for an access token, its digest.",
+    "client-dpop-claims"
+  ),
+  clientWireCase(
+    "observed-client-recovers-lifecycle-access",
+    "A client whose token was disabled and refused later recovers lifecycle access with no data grant or read authority.",
+    "client-recovery"
   ),
 ] as const;

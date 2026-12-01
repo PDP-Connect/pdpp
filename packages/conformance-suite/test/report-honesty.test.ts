@@ -160,10 +160,10 @@ describe("the report cannot present a partial run as complete", () => {
     assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
     assert.equal(exitCodeFor(report), 2);
     assert.equal(exitCodeFor(build({ ...packet, outcome: "fail" })), 1);
-    const executableGap = build({ ...packet, clauseId: "7.21-4" });
+    const executableGap = build({ ...packet, clauseId: "6.0-1" });
     assert.equal(executableGap.reviewEvidence[0]?.outcome, "pass");
     assert.equal(executableGap.evidenceReadiness[0]?.reviewed, 0);
-    assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "7.21-4"));
+    assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.0-1"));
     assert.equal(exitCodeFor(executableGap), 2);
     const mixedGap = build({ ...packet, clauseId: "6.6-3" });
     assert.equal(mixedGap.reviewEvidence[0]?.outcome, "pass");

@@ -11,6 +11,7 @@ import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
 import { CONSENT_IDENTITY_CASES } from "../../src/tests/consent-identity-evidence.ts";
+import { CONSENT_LANGUAGE_CASES } from "../../src/tests/consent-language-evidence.ts";
 import { DECLARATION_ADMISSION_CASES } from "../../src/tests/declaration-admission.ts";
 import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "../../src/tests/held-data-clock.ts";
@@ -29,6 +30,7 @@ import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-rete
 import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../../src/tests/lifecycle-wire-observation.ts";
 import { OPERATOR_HTTP_CASES } from "../../src/tests/operator-http.ts";
+import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../../src/tests/passive-operator-evidence.ts";
 import { PROCESSING_PROFILE_CASES } from "../../src/tests/processing-profiles.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../../src/tests/selection-resolution.ts";
@@ -730,6 +732,26 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof:
       "oracle-discrimination.test.ts: exposes a withheld identifier or changes claim type or count after a hidden edit",
   },
+  {
+    caseId: "4.7-3/proof-covers-refs",
+    proof:
+      "evidence-binding.test.ts: a profile whose proof omits refs fails, and an unpinned, unconvincing or absent verifier is skipped",
+  },
+  {
+    caseId: "4.7-8/mapping-proof-authenticates-referenced-item-and-identifier",
+    proof:
+      "evidence-binding.test.ts: a mapping proof over only the referenced item's id, or without the attester record identifier, fails",
+  },
+  {
+    caseId: "RS-17/unrecognized-source-kind-is-not-routed-as-known",
+    proof:
+      "provenance-policy.test.ts: an RS that routes an unrecognized kind down the known-only path fails; treating it as unknown or refusing passes; absent or unevidenced policy is skipped",
+  },
+  {
+    caseId: "4.2-4/unrecognized-semantics-gets-neither-known-write-behavior",
+    proof:
+      "unrecognized-semantics.test.ts: an unrecognized stream that conflicts like append_only or replaces like mutable_state fails",
+  },
   ...OPERATOR_HTTP_CASES.map(({ caseId }) => ({
     caseId,
     proof: "operator-http.test.ts: independent setup and observed response fault fixtures",
@@ -850,6 +872,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   ...[...AUTHORIZATION_REVIEW_PRIVACY_CASES, ...SELECTION_REQUEST_SHAPE_CASES, ...SELECTION_RESOLUTION_CASES].map(
     ({ caseId }) => ({ caseId, proof: "selection-conformance.test.ts: conforming and mutated adapter observations" })
   ),
+  ...CONSENT_LANGUAGE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "consent-language-evidence.test.ts: conforming, omitted, inaccurate and unmatched displays",
+  })),
   ...CONSENT_IDENTITY_CASES.map(({ caseId }) => ({
     caseId,
     proof: "consent-identity-evidence.test.ts: conforming and mutated audit, renderer and approval observations",
@@ -892,6 +918,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
       proof: `lifecycle-durability.test.ts: ${defect}`,
     }))
   ),
+  ...PASSIVE_OPERATOR_EVIDENCE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "passive-operator-evidence.test.ts: injected wrong status, scope and reply outcomes, missing controls and out-of-contract fields",
+  })),
   ...LIFECYCLE_WIRE_OBSERVATION_CASES.map(({ caseId }) => ({
     caseId,
     proof:
@@ -947,6 +978,22 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: records-invalid-mime",
   },
   { caseId: "RS-1/blob-outside-grant-refused", proof: "oracle-discrimination.test.ts: leaks-out-of-grant-blob" },
+  {
+    caseId: "RS-1/blob-range-support-is-advertised",
+    proof: "blob-boundary.test.ts: honours Range with stored bytes but omits Accept-Ranges, or returns other bytes",
+  },
+  {
+    caseId: "RS-1/blob-referenced-outside-projection-refused",
+    proof: "blob-boundary.test.ts: serves the projection-excluded blob, answers 403, or denies the control blob",
+  },
+  {
+    caseId: "RS-1/blob-referencing-record-outside-window-refused",
+    proof: "blob-boundary.test.ts: serves the window-excluded blob, answers 403, or denies the control blob",
+  },
+  {
+    caseId: "RS-5/owner-filter-narrows-and-never-widens",
+    proof: "blob-boundary.test.ts: ignores an owner filter or widens an empty match to the whole read",
+  },
   { caseId: "RS-1/blob-unauthenticated-refused", proof: "oracle-discrimination.test.ts: leaks-unauthenticated" },
 ];
 

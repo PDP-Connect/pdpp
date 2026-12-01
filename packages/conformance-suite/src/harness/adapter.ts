@@ -22,9 +22,12 @@ import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
 import type { OperatorHttpFixture } from "./operator-http.ts";
 import type { OpenProviderAction } from "./provider-action.ts";
 import type {
@@ -33,11 +36,23 @@ import type {
   EvidenceDisclosureFixture,
   FixtureSemantics,
   ProjectionMeaningFixture,
+  ProvenancePolicyFixture,
   RecordOperatorFixture,
   UnrecognizedSemanticsFixture,
 } from "./record-operator-fixture.ts";
 import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
+import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
+
+/** Operator-held records for the passive cases. Each section is independent. */
+export interface PassiveOperatorEvidence {
+  /** Core 10.3-1: one controlled corrupted-grant trial from an archived storage and read audit. */
+  readonly grantIntegrity?: GrantIntegrityEvidence;
+  /** Core 3.0-1: a live passthrough read, its upstream grant and complete upstream log. */
+  readonly liveUpstreamScope?: LiveUpstreamScopeEvidence;
+  /** Core 2.2-3, 8.3-21, 10.2-2: one signed token's issuance, revocation and status history. */
+  readonly signedTokenStatus?: SignedTokenStatusEvidence;
+}
 
 /**
  * Thrown by an adapter (or a shared harness step) that could not ARRANGE the
@@ -768,12 +783,31 @@ export interface BlobFixture {
    */
   readonly outOfGrantBlobId?: string;
   /**
+   * A real blob, in the SAME instance as `blobId`, that a record references only
+   * through a field the named grant's projection excludes. The grant must still
+   * read `blobId` through its records (the positive control) and must not be
+   * able to read any record or field that references `blobId`'s sibling here.
+   *
+   * Section 8 "Get a blob": the RS must not serve a blob unless a record the
+   * token is currently authorized to read references it, and the `blob_ref`
+   * field is in the authorized projection. Optional: absence reports
+   * `RS-1/blob-referenced-outside-projection-refused` `skip`.
+   */
+  readonly projectionExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
+  /**
    * The exact bytes stored at upload time, when the adapter can hold them in
    * memory. Mutually exclusive in practice with `digest` — supply whichever is
    * cheaper for the target to retain; the case only needs one independent way
    * to prove the returned bytes are the ones that were stored, not both.
    */
   readonly rawBytes?: Uint8Array;
+  /**
+   * A real blob, in the same instance as `blobId`, whose only referencing record
+   * lies outside the named grant's frozen time window, plus that grant, which
+   * still reads `blobId` through a record inside the window. Optional: absence
+   * reports `RS-1/blob-referencing-record-outside-window-refused` `skip`.
+   */
+  readonly windowExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
 }
 
 /** The grant shape a test needs. The adapter arranges consent out of band. */
@@ -1063,6 +1097,13 @@ export interface TargetAdapter {
   readonly heldDataDeployment?: HeldDataDeployment;
 
   /**
+   * Operator-supplied SHA-256 digests, held apart from the fixture so a fixture cannot vouch for
+   * its own bytes. When present, a fixture's own digest must equal it. Absent, the case still
+   * checks the bytes against the fixture's digest and records no independent pin.
+   */
+  independentPins?: { readonly evidenceVerifierSha256?: string; readonly provenancePolicySha256?: string };
+
+  /**
    * Credentials a resource server uses to authenticate at the introspection
    * endpoint (RFC 7662 Section 2.1 client authentication).
    *
@@ -1102,6 +1143,12 @@ export interface TargetAdapter {
    */
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
   readonly lifecycleDeployment?: LifecycleDeployment;
+  /**
+   * Passive, sanitized lifecycle records of the operator's own client and AS.
+   * Reading them sends nothing. A client-only adapter may supply them on
+   * `ClientUnderTest` instead.
+   */
+  readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
 
   /**
    * Offer a URL-hosted client identity document as the `client_id` of an
@@ -1151,8 +1198,23 @@ export interface TargetAdapter {
 
   /** An owner token for the seeded subject, when the target issues them. */
   ownerToken: () => Promise<string | null>;
+
+  /**
+   * Sanitized records the operator already holds: a signed token's status
+   * history and a synthetic upstream's grant and request log. Reading them sends
+   * nothing and constructs no token. Fields follow explicit artifact contracts
+   * (`harness/signed-token-status.ts`, `harness/live-upstream-scope.ts`). Digests
+   * and labels only.
+   */
+  passiveOperatorEvidence?: () => Promise<PassiveOperatorEvidence | null>;
   readonly processingSupport?: ProcessingSupportEvidence;
   projectionMeaningFixture?: () => Promise<ProjectionMeaningFixture | null>;
+  /**
+   * Sibling grants over one record that differ only in `source.kind`, with the RS's own record of
+   * where each read was routed. Null when the deployment configures no provenance-dependent
+   * decision, which leaves clause 6.7-3 unverified, naming this hook. See {@link ProvenancePolicyFixture}.
+   */
+  provenancePolicyFixture?: () => Promise<ProvenancePolicyFixture | null>;
 
   /** Independently established resource identifier for a provider-native declaration control. */
   readonly providerNativeResourceId?: string;

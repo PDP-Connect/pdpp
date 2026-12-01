@@ -36,10 +36,26 @@ export interface AssertionClaims {
   readonly jti?: string;
 }
 
+/** Presence and non-secret values of the form parameters. Parameter values that carry credentials are never recorded. */
+export interface LifecycleForm {
+  /** Name of the client authentication method the request used, never the secret itself. */
+  readonly authMethod?: string;
+  readonly contentType: string;
+  readonly disposition?: string;
+  readonly grantIdCount: number;
+  readonly instructionIdPresent: boolean;
+  readonly malformed?: boolean;
+  readonly report?: string;
+  readonly reportedAt?: string;
+  readonly retainedUntil?: string;
+  readonly tokenTypeHint?: string;
+}
+
 /** What one lifecycle request carried, with every credential reduced to a digest. */
 export interface WireClaims {
   readonly assertion?: AssertionClaims;
   readonly dpop?: DpopClaims;
+  readonly form?: LifecycleForm;
   readonly method: string;
   readonly operation: "query" | "write";
   readonly url: string;
@@ -58,6 +74,8 @@ export interface CredentialControl {
   readonly id: string;
   readonly issuedAt: EpochMs;
   readonly kind: CredentialKind;
+  /** The client's registered token endpoint authentication method. */
+  readonly registeredAuthMethod?: string;
   /** Lowercase hex SHA-256 of the token. Absent for a client-assertion credential. */
   readonly tokenSha256?: string;
 }
@@ -132,14 +150,19 @@ export interface InstructionRecord {
 
 export interface LifecycleWireTrace {
   readonly approvals: readonly RecoveryApproval[];
+  /** The deployment's configured lifecycle endpoint and issuer, stated apart from the captured claims. */
+  readonly configuration?: { readonly endpoint: string; readonly issuer: string };
   readonly controls: readonly CredentialControl[];
   readonly decisions: readonly AsDecision[];
   readonly egress: readonly ClientEgress[];
   readonly instructions: readonly InstructionRecord[];
-  /** Only ordinary operator traffic can verify a deployment. */
   /** The deployment's configured proof acceptance window, from its configuration. */
   readonly proofWindowMs: number;
-  readonly provenance: { readonly origin: "operator-ordinary-traffic" | "synthetic-fixture" };
+  /** Only ordinary operator traffic can verify a deployment. */
+  readonly provenance: {
+    readonly captureId: string;
+    readonly origin: "operator-ordinary-traffic" | "synthetic-fixture";
+  };
   readonly retries: readonly RevocationRetry[];
   readonly revocations: readonly RetainedRevocation[];
 }
@@ -167,9 +190,14 @@ export type WireGroup =
   | "dpop-binding"
   | "dpop-checks"
   | "assertion"
+  | "invalid-request"
   | "disabled-token"
   | "recovery"
-  | "revocation-retry";
+  | "revocation-retry"
+  | "client-request-shape"
+  | "client-authentication"
+  | "client-dpop-claims"
+  | "client-recovery";
 
 type ProofDefect =
   | "dpop-missing"
@@ -182,7 +210,24 @@ type ProofDefect =
   | "dpop-stale"
   | "assertion-missing"
   | "assertion-aud"
-  | "assertion-jti";
+  | "assertion-jti"
+  | FormDefect;
+
+type FormDefect =
+  | "form-both-report-and-disposition"
+  | "form-malformed"
+  | "form-missing-parameter"
+  | "form-unknown-value";
+
+const FORM_DEFECTS: readonly FormDefect[] = [
+  "form-malformed",
+  "form-missing-parameter",
+  "form-unknown-value",
+  "form-both-report-and-disposition",
+];
+const REPORT_VALUES = ["received", "completed", "retained"];
+const HINT_VALUES = ["access_token", "refresh_token"];
+const FORM_TYPE = "application/x-www-form-urlencoded";
 
 const DPOP_BINDING: readonly ProofDefect[] = ["dpop-missing", "dpop-key", "dpop-htm", "dpop-htu", "dpop-ath"];
 const DPOP_CHECKS: readonly ProofDefect[] = ["dpop-jti", "dpop-alg", "dpop-stale"];
@@ -318,19 +363,51 @@ function dpopDefects(
   return defects;
 }
 
+function formDefects(form: LifecycleForm | undefined): FormDefect[] {
+  if (!form) {
+    return [];
+  }
+  const defects: FormDefect[] = [];
+  const { report, disposition } = form;
+  if (form.contentType !== FORM_TYPE || form.malformed) {
+    defects.push("form-malformed");
+  }
+  const missing =
+    form.grantIdCount === 0 ||
+    (report !== undefined && !(form.instructionIdPresent && form.reportedAt)) ||
+    (report === "retained" && !form.retainedUntil);
+  if (missing) {
+    defects.push("form-missing-parameter");
+  }
+  const unknown =
+    (report !== undefined && !REPORT_VALUES.includes(report)) ||
+    (disposition !== undefined && disposition !== "delete") ||
+    (form.tokenTypeHint !== undefined && !HINT_VALUES.includes(form.tokenTypeHint));
+  if (unknown) {
+    defects.push("form-unknown-value");
+  }
+  if (report !== undefined && disposition !== undefined) {
+    defects.push("form-both-report-and-disposition");
+  }
+  return defects;
+}
+
 function proofDefects(
   claims: WireClaims,
   control: CredentialControl,
   receivedAt: EpochMs,
   expected: WireExpectations
 ): ProofDefect[] {
+  const form = formDefects(claims.form);
   if (control.kind === "client-assertion") {
-    return assertionDefects(claims, expected);
+    return [...assertionDefects(claims, expected), ...form];
   }
-  return control.boundKeyThumbprint ? dpopDefects(claims, control, receivedAt, expected) : [];
+  return control.boundKeyThumbprint ? [...dpopDefects(claims, control, receivedAt, expected), ...form] : form;
 }
 
 interface Transaction {
+  /** The client's own capture of the same request exists. */
+  readonly captured: boolean;
   readonly control: CredentialControl;
   readonly decision: AsDecision;
   readonly defects: readonly ProofDefect[];
@@ -382,6 +459,7 @@ function buildTransactions(
       problems.push(problem);
     } else if (control && decision.claims.method === "POST" && sameUrl(decision.claims.url, expected.endpoint)) {
       out.push({
+        captured: egress.has(decision.transactionId),
         control,
         decision,
         defects: proofDefects(decision.claims, control, decision.receivedAt, expected),
@@ -400,8 +478,13 @@ const verified = (facet: string, detail: string): WireFinding => ({ facet, state
 const violated = (facet: string, detail: string): WireFinding => ({ facet, state: "violated", detail });
 const unobserved = (facet: string, detail: string): WireFinding => ({ facet, state: "unobserved", detail });
 
-const usesProof = (family: "dpop" | "assertion") => (tx: Transaction) =>
-  family === "assertion" ? tx.control.kind === "client-assertion" : Boolean(tx.control.boundKeyThumbprint);
+type Family = "dpop" | "assertion" | "form";
+const usesProof = (family: Family) => (tx: Transaction) => {
+  if (family === "form") {
+    return true;
+  }
+  return family === "assertion" ? tx.control.kind === "client-assertion" : Boolean(tx.control.boundKeyThumbprint);
+};
 
 const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => tx.decision.transactionId).join(", ");
 
@@ -413,7 +496,7 @@ const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => t
 function asFacet(
   facet: string,
   transactions: readonly Transaction[],
-  family: "dpop" | "assertion",
+  family: Family,
   defect: ProofDefect
 ): WireFinding {
   const pool = transactions.filter(usesProof(family));
@@ -528,13 +611,9 @@ function dpopFindings(transactions: readonly Transaction[], group: "dpop-binding
 }
 
 /** The positive control. A refusal of conforming claims proves nothing here: it may be a reuse whose first use is unrecorded. */
-function asAcceptsValid(
-  family: "dpop" | "assertion",
-  transactions: readonly Transaction[],
-  windowMs: number
-): WireFinding {
+function asAcceptsValid(family: Family, transactions: readonly Transaction[], windowMs: number): WireFinding {
   const facet = `as-accepts-valid:${family}`;
-  const reused = new Set(reuses(transactions, family, windowMs));
+  const reused = new Set<Transaction>(family === "form" ? [] : reuses(transactions, family, windowMs));
   const control = transactions
     .filter(usesProof(family))
     .some((tx) => tx.defects.length === 0 && !reused.has(tx) && accepted(tx.decision.status));
@@ -695,6 +774,113 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   ];
 }
 
+/** Core 7.21 fixes the refusal for a malformed request: HTTP 400 `invalid_request`. */
+function invalidRequestFacet(transactions: readonly Transaction[], defect: FormDefect): WireFinding {
+  const facet = `as-rejects-with-invalid-request:${defect}`;
+  const wrong = transactions.filter(
+    (tx) =>
+      refused(tx.decision.status) &&
+      tx.defects.length === 1 &&
+      tx.defects[0] === defect &&
+      !(tx.decision.status === 400 && tx.decision.error === "invalid_request")
+  );
+  if (wrong.length) {
+    return violated(facet, `The AS refused ${defect} without HTTP 400 invalid_request: ${ids(wrong)}.`);
+  }
+  return asFacet(facet, transactions, "form", defect);
+}
+
+const invalidRequestFindings = (transactions: readonly Transaction[]) => [
+  ...FORM_DEFECTS.map((defect) => invalidRequestFacet(transactions, defect)),
+  asAcceptsValid("form", transactions, 0),
+];
+
+/** Requests the client really sent, judged by its own capture and the independent credential records. */
+function clientFacet(
+  facet: string,
+  transactions: readonly Transaction[],
+  applies: (tx: Transaction) => boolean,
+  defective: (tx: Transaction) => boolean,
+  what: string
+): WireFinding {
+  const sent = transactions.filter((tx) => tx.captured && applies(tx));
+  const bad = sent.filter(defective);
+  if (bad.length) {
+    return violated(facet, `The client sent ${what} wrongly in ${ids(bad)}.`);
+  }
+  return sent.length
+    ? verified(facet, `${sent.length} captured client request(s) carry ${what} correctly.`)
+    : unobserved(facet, `No captured client request carried ${what}.`);
+}
+
+const writes = (tx: Transaction) =>
+  tx.decision.claims.form?.report !== undefined || tx.decision.claims.form?.disposition !== undefined;
+const hasForm = (tx: Transaction) => tx.decision.claims.form !== undefined;
+const proofDefected =
+  (...interest: readonly ProofDefect[]) =>
+  (tx: Transaction) =>
+    tx.defects.some((defect) => interest.includes(defect));
+
+function clientFindings(
+  transactions: readonly Transaction[],
+  group: "client-request-shape" | "client-authentication" | "client-dpop-claims"
+): WireFinding[] {
+  const bound = (tx: Transaction) => Boolean(tx.control.boundKeyThumbprint);
+  if (group === "client-request-shape") {
+    return [
+      clientFacet(
+        "client-public-names-the-grant-once",
+        transactions,
+        (tx) => tx.control.clientType === "public" && hasForm(tx),
+        (tx) => tx.decision.claims.form?.grantIdCount !== 1,
+        "grant_id once"
+      ),
+      clientFacet(
+        "client-write-names-exactly-one-grant",
+        transactions,
+        writes,
+        (tx) => tx.decision.claims.form?.grantIdCount !== 1,
+        "exactly one grant in a write"
+      ),
+    ];
+  }
+  if (group === "client-authentication") {
+    return [
+      clientFacet(
+        "client-confidential-authenticates-as-at-token-endpoint",
+        transactions,
+        (tx) =>
+          tx.control.clientType === "confidential" && tx.control.registeredAuthMethod !== undefined && hasForm(tx),
+        (tx) => tx.decision.claims.form?.authMethod !== tx.control.registeredAuthMethod,
+        "its registered token-endpoint authentication method"
+      ),
+      clientFacet(
+        "client-assertion-audience-and-jti",
+        transactions,
+        (tx) => tx.control.kind === "client-assertion",
+        proofDefected("assertion-missing", "assertion-aud", "assertion-jti"),
+        "assertion audience and jti"
+      ),
+    ];
+  }
+  return [
+    clientFacet(
+      "client-dpop-proof-method-and-endpoint",
+      transactions,
+      bound,
+      proofDefected("dpop-missing", "dpop-htm", "dpop-htu"),
+      "DPoP htm and htu"
+    ),
+    clientFacet(
+      "client-dpop-proof-binds-access-token",
+      transactions,
+      (tx) => bound(tx) && (tx.control.kind === "access" || tx.control.kind === "recovery"),
+      proofDefected("dpop-missing", "dpop-ath"),
+      "DPoP ath"
+    ),
+  ];
+}
+
 export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
   if (trace.provenance.origin !== "operator-ordinary-traffic") {
@@ -717,10 +903,17 @@ export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectatio
       return { problems, findings: dpopFindings(transactions, group, expected.proofWindowMs) };
     case "assertion":
       return { problems, findings: assertionFindings(transactions) };
-    case "disabled-token":
-      return { problems, findings: [disabledTokenFinding(trace, transactions)] };
+    case "invalid-request":
+      return { problems, findings: invalidRequestFindings(transactions) };
+    case "client-request-shape":
+    case "client-authentication":
+    case "client-dpop-claims":
+      return { problems, findings: clientFindings(transactions, group) };
+    case "client-recovery":
     case "recovery":
       return { problems, findings: [recoveredFacet(trace, transactions)] };
+    case "disabled-token":
+      return { problems, findings: [disabledTokenFinding(trace, transactions)] };
     case "revocation-retry":
       return { problems, findings: retryFindings(trace) };
     default:

@@ -364,7 +364,8 @@ test("an uncovered, observable clause is not-tested and a review-only clause is 
   assert.equal(byId.get("12.4-3")?.result, "not-tested");
   assert.equal(byId.get("2.2-2")?.observable, "adapter-observed");
   assert.equal(byId.get("2.2-2")?.result, "not-tested");
-  assert.equal(byId.get("10.3-1")?.result, "untestable");
+  assert.equal(byId.get("10.3-1")?.result, "not-tested");
+  assert.equal(byId.get("6.12-30")?.result, "untestable");
 
   const separated = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "8.3-8");
   assert.ok(separated);

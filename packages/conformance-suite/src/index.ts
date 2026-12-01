@@ -13,6 +13,7 @@ export type {
   FieldRefusalFixture,
   GrantRequest,
   IssuedGrant,
+  PassiveOperatorEvidence,
   ResourceReferenceFixture,
   SeededStream,
   SignedBlobDeadline,
@@ -36,6 +37,7 @@ export type {
   IsolatedRecordReader,
   OpenRecordReader,
 } from "./harness/client-record-reader.ts";
+export type { GrantIntegrityEvidence } from "./harness/grant-integrity-audit.ts";
 export type {
   DisclosureCapture,
   DisclosureReadState,
@@ -58,6 +60,7 @@ export type {
   LifecyclePackageFixture,
   RevocationOptions,
 } from "./harness/lifecycle-deployment.ts";
+export type { LiveUpstreamScopeEvidence } from "./harness/live-upstream-scope.ts";
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
 export type {
   ProcessingProfilePin,
@@ -82,6 +85,9 @@ export type {
   FixtureRecordWrite,
   FixtureSemantics,
   ProjectionMeaningFixture,
+  ProvenancePolicyFixture,
+  ProvenanceRouting,
+  ProvenanceSibling,
   RecordOperatorFixture,
   UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
@@ -95,6 +101,7 @@ export type { SelectionFixture } from "./harness/selection-fixture.ts";
 export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
+export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type {
   ClauseCaseEntry,

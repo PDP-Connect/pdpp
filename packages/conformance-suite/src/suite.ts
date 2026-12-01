@@ -17,10 +17,12 @@ import { CLIENT_CASES } from "./tests/client.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "./tests/consent-artifact.ts";
 import { CONSENT_IDENTITY_CASES } from "./tests/consent-identity-evidence.ts";
+import { CONSENT_LANGUAGE_CASES } from "./tests/consent-language-evidence.ts";
 import { CROSS_STREAM_LOOKUP } from "./tests/cross-stream-lookup.ts";
 import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "./tests/declaration-validity.ts";
+import { EVIDENCE_BINDING_CASES } from "./tests/evidence-binding.ts";
 import { FIELD_REFUSAL_CASES } from "./tests/field-refusal.ts";
 import { GRANT_DELIVERY_CASES } from "./tests/grant-delivery.ts";
 import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
@@ -43,8 +45,10 @@ import { LIFECYCLE_REVOCATION_CASES } from "./tests/lifecycle-revocation.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
 import { MULTI_INSTANCE_CASES } from "./tests/multi-instance.ts";
 import { OPERATOR_HTTP_CASES } from "./tests/operator-http.ts";
+import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "./tests/passive-operator-evidence.ts";
 import { PROCESSING_PROFILE_CASES } from "./tests/processing-profiles.ts";
 import { PROCESSING_REFUSAL } from "./tests/processing-refusal.ts";
+import { PROVENANCE_POLICY_CASES } from "./tests/provenance-policy.ts";
 import { PROVIDER_ACTION_CASES } from "./tests/provider-action.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surface.ts";
 import { RECORD_CONTINUATION_CASES } from "./tests/record-continuation.ts";
@@ -61,6 +65,7 @@ import { SELECTION_VALIDATION_CASES } from "./tests/selection-validation.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "./tests/signed-blob-expiry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./tests/token-lifecycle.ts";
+import { UNRECOGNIZED_SEMANTICS_CASES } from "./tests/unrecognized-semantics.ts";
 import { VIEW_CASES } from "./tests/views.ts";
 
 /**
@@ -79,7 +84,10 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   CROSS_STREAM_LOOKUP,
   ...RECORD_WIRE_CASES,
   ...RECORD_DISCLOSURE_CASES,
+  ...EVIDENCE_BINDING_CASES,
   ...RECORD_OPERATOR_CASES,
+  ...UNRECOGNIZED_SEMANTICS_CASES,
+  ...PROVENANCE_POLICY_CASES,
   ...RECORD_CONTINUATION_CASES,
   ...RECORD_SYNC_CASES,
   ...FIELD_REFUSAL_CASES,
@@ -109,6 +117,8 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...SELECTION_REQUEST_SHAPE_CASES,
   ...SELECTION_RESOLUTION_CASES,
   ...CONSENT_IDENTITY_CASES,
+  ...CONSENT_LANGUAGE_CASES,
+  ...PASSIVE_OPERATOR_EVIDENCE_CASES,
   ...VIEW_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,

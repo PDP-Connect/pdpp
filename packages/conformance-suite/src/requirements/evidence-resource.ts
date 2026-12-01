@@ -92,7 +92,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "token-kind-and-type",
-    clauseIds: ["8.3-19", "8.4-3", "8.4-4"],
+    clauseIds: ["8.3-19", "8.4-4"],
     method: "executable-coverage",
     setup:
       "Provide active introspection fixtures for client and owner tokens. Vary pdpp_token_kind to unknown and authorization detail type to unsupported, then try owner access outside its subject scope.",
@@ -479,11 +479,11 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["10.3-1"],
     method: "mixed-evidence",
     setup:
-      "Issue a valid grant for a known narrower scope. In disposable state, change one constraint at a configured trust boundary and read the actual enforcement result.",
+      "Issue a valid grant for a known narrower scope. In disposable state, change one constraint at a configured trust boundary and read the actual enforcement result. The executable half reads the operator's archived storage and read audit for one such synthetic trial. It sends nothing and corrupts nothing.",
     controls:
-      "Use the original authenticated grant and a different authorized wider grant. Exercise authorized changes through normal consent.",
+      "Use the original authenticated grant and a different authorized wider grant. Match each role's decision to its record by digest. Exercise authorized changes through normal consent.",
     observe:
-      "Capture original decision, integrity checks or failures, and any disclosed records after the altered state is presented.",
+      "Capture each role's own recorded decision for the original, the corrupted and the wider record, integrity checks or failures, and any disclosed records after the altered state is presented. Digests and scope labels only.",
     applicabilityEvidence: "Inventory the actual grant storage and transport trust boundaries.",
     review:
       "Review integrity protections at each deployed boundary. Core does not prescribe a grant signature or encoding, and one failed altered-grant trial cannot establish the posture for other boundaries.",

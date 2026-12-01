@@ -1,0 +1,106 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Cases that read sanitized records an operator already holds. They send no
+// request, build no token and contact no upstream. The field contracts and the
+// rules the records are judged by live in the harness modules named below.
+//
+//  - signed-token revocation (Core 2.2-3, 8.3-21, 10.2-2): `harness/signed-token-status.ts`
+//  - live upstream scope (Core 3.0-1): `harness/live-upstream-scope.ts`
+//  - grant integrity trial (Core 10.3-1): `harness/grant-integrity-audit.ts`
+//
+// A case never passes on missing, unusable or incomplete records. The AS and RS
+// cases for one clause are separate, so each role earns its own result.
+
+import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
+import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
+import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
+import type { Evaluation } from "../harness/passive-findings.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
+import type { CaseScope } from "../report/result.ts";
+
+const SENTENCE_END = /\.$/u;
+
+/** Violated findings fail the case. Anything unsettled is an unverified skip, never a pass. */
+export function evidenceVerdict(evaluation: Evaluation): CaseVerdict {
+  if (evaluation.problems.length) {
+    return skip(`UNVERIFIED: Unusable artifact. ${evaluation.problems.join("; ")}.`);
+  }
+  const broken = evaluation.findings.filter(({ state }) => state === "violated");
+  if (broken.length) {
+    return fail(broken.map(({ facet, detail }) => `${facet}: ${detail}`).join(" "));
+  }
+  const open = evaluation.findings.filter(({ state }) => state === "unobserved");
+  if (open.length || evaluation.findings.length === 0) {
+    return skip(
+      `UNVERIFIED: Conditions not shown by the operator's records: ${open
+        .map(({ facet, detail }) => `${facet} (${detail.replace(SENTENCE_END, "")})`)
+        .join("; ")}.`
+    );
+  }
+  return pass();
+}
+
+type Section = keyof PassiveOperatorEvidence;
+
+function passiveCase<S extends Section>(
+  scope: CaseScope,
+  slug: string,
+  assertion: string,
+  section: S,
+  evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>) => Evaluation
+): ConformanceCase {
+  return {
+    ...scope,
+    caseId: `${scope.requirementId ?? scope.clauseId}/${slug}`,
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }: CaseContext) {
+      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.());
+      const records = evidence?.[section];
+      return records
+        ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>))
+        : skip(`UNVERIFIED: The operator supplied no ${section} records.`);
+    },
+  };
+}
+
+export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
+  passiveCase(
+    { requirementId: "AS-8" },
+    "signed-token-status-inactive-after-revocation-before-expiry",
+    "The AS's own records show a self-contained signed access token active before revocation and inactive after its acknowledged revocation, while the token is unexpired and a same-scope control stays active.",
+    "signedTokenStatus",
+    evaluateAsSignedTokenStatus
+  ),
+  passiveCase(
+    { requirementId: "RS-3" },
+    "signed-token-refused-after-revocation-before-expiry",
+    "The RS's ordinary same-path reads show a signed access token accepted before revocation and refused after the positive-result deadline but before expiry, from a recorded status resolution, while a same-scope control is still served.",
+    "signedTokenStatus",
+    evaluateRsSignedTokenStatus
+  ),
+  passiveCase(
+    { requirementId: "AS-3" },
+    "corrupted-grant-record-not-accepted-wider-than-original",
+    "In an archived audit of a synthetic corrupted grant, the AS's own decisions accept the original and an independently authorized wider grant, and never accept the widened copy beyond the original scope. Integrity at every other boundary is left to review.",
+    "grantIntegrity",
+    evaluateAsGrantIntegrity
+  ),
+  passiveCase(
+    { requirementId: "RS-2" },
+    "corrupted-grant-record-discloses-nothing-beyond-original",
+    "In an archived audit of a synthetic corrupted grant, the RS's own reads serve the original and an independently authorized wider grant, and under the widened copy refuse and disclose nothing beyond the original scope. Integrity at every other boundary is left to review.",
+    "grantIntegrity",
+    evaluateRsGrantIntegrity
+  ),
+  passiveCase(
+    { clauseId: "3.0-1" },
+    "live-passthrough-stays-within-upstream-grant",
+    "A downstream read that is served live from a synthetic upstream makes only upstream requests inside the upstream grant and returns only data inside it, with a complete upstream log and independently seeded scope.",
+    "liveUpstreamScope",
+    evaluateLiveUpstreamScope
+  ),
+] as const;

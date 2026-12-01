@@ -136,10 +136,14 @@ const SECTION_2: readonly ClauseEntry[] = [
     text: "Self-contained JWTs may be used as an optimization but MUST NOT be the sole revocation mechanism (see Section 10).",
     specAnchor: "#protocol-roles",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
+      "RS-3/signed-token-refused-after-revocation-before-expiry",
+    ],
     gapNote:
-      "An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed.",
+      "Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. The AS case reads only AS records. The RS case reads RS records and uses AS records for timing.",
   },
   {
     clauseId: "2.5-1",
@@ -169,9 +173,10 @@ const SECTION_3: readonly ClauseEntry[] = [
     specAnchor: "#3-system-architecture",
     applicability: "the deployment reads live from an upstream platform under an upstream grant",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["3.0-1/live-passthrough-stays-within-upstream-grant"],
     gapNote:
-      "Compare upstream stub request logs and its granted scope with the downstream reply for a live read. A Core reply alone cannot show what the RS requested upstream.",
+      "Operator-held records of a synthetic upstream grant, its complete request log and two downstream reads show the RS staying inside the grant for those reads. Requests are matched to a read only by time. Other routes, grants, a live upstream platform and the credential the RS presents upstream are not covered. A read the log shows served from held data is not judged.",
   },
   {
     clauseId: "3.0-2",
@@ -245,8 +250,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     text: "A resource server MUST NOT interpret an unrecognized stream semantic as `append_only` or `mutable_state`.",
     specAnchor: "#stream-semantics",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["4.2-4/unrecognized-semantics-gets-neither-known-write-behavior"],
+    gapNote:
+      "Needs a disposable stream whose stored semantics value the RS cannot recognize, arranged through the deployed registration path. The case compares one differing producer rewrite and the owner detail read against append_only and mutable_state controls. List reads, sync deltas and deletes on that stream are unobserved. A refusal that leaves the stored record alone counts as not interpreting it.",
   },
   {
     clauseId: "4.3-1",
@@ -859,9 +867,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.7-3/proof-covers-refs"],
     gapNote:
-      "Use an independent verifier for the named evidence profile and check that changing refs alone invalidates a known-good proof.",
+      "Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs a conforming control, a verifier that rejects a changed covered value, and an item of the pinned type with refs. Other types, owner reads and list reads are unobserved.",
   },
   {
     clauseId: "4.7-4",
@@ -926,9 +935,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.7-8/mapping-proof-authenticates-referenced-item-and-identifier"],
     gapNote:
-      "Independently verify a served composed binding and repeat with the referenced item or attester record identifier changed.",
+      "Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs the mapping item to name a delivered item by local id, a conforming control, and a profile fixture that can substitute the referenced item and the attester's record identifier. Other types, owner reads and absolute-URI naming are unobserved.",
   },
   {
     clauseId: "4.7-9",
@@ -1224,10 +1234,17 @@ const SECTION_4: readonly ClauseEntry[] = [
     text: "Delivery.** A resource server MUST NOT deliver an evidence item unless all of these conditions are true: [...] The resource server implements the item's type, including the verification and disclosure rules of its profile. [...] The resource server has checked that the proof is valid over the served values of the covered fields, in the canonical form that the profile defines. It has also checked that the proof authenticates the item's `type`, the `attester` identity and role, and each `covers` pointer together with the served value it names. A profile's verification procedure MUST authenticate all of these, and clients MUST check them. [...] The item's record binding verifies for this caller, directly or through a composed chain. [...] The resource server has checked that the item satisfies the no-widening rule for this response.",
     specAnchor: "#record-evidence",
     applicability: "the deployment serves or consumes evidence under a defining profile",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "RS-28/served-evidence-stays-inside-record-envelope",
+      "4.7-3/proof-covers-refs",
+      "4.7-8/mapping-proof-authenticates-referenced-item-and-identifier",
+      "4.7-9/unverifiable-binding-supplies-no-provenance",
+      "4.7-10/delivered-evidence-is-not-verification",
+    ],
     gapNote:
-      "Capture role-specific validity and delivery decisions under a pinned evidence profile. Review the profile definition separately, including its complete canonical inputs.",
+      "Checks disclosed field pointers and observed reference bindings on served records. Client cases check reliance on selected evidence. Remaining conditions include trust in each attester, every canonical proof input and no-widening decisions across all supported types. The profile publisher supplies separate evidence for its verification rules.",
   },
   {
     clauseId: "4.7-29",
@@ -2059,9 +2076,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "An authorization server MUST render declaration display values safely for the output context, by context-appropriate escaping, by sanitization, or by any construction that guarantees the value cannot be interpreted as markup, script, or a control sequence in that context.",
     specAnchor: "#declaration-acceptance",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
-    gapNote: "Capture the rendered values and inspect how each deployed output context treats untrusted input as data.",
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["AS-49/declaration-label-renders-as-data-in-each-sink"],
+    gapNote:
+      "Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required.",
   },
   {
     clauseId: "5.10-8",
@@ -2072,8 +2092,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "The AS MUST render them safely under the same requirement.",
     specAnchor: "#declaration-acceptance",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["5.10-8/client-authored-values-render-as-data-in-each-sink"],
+    gapNote:
+      "Machine half only: the same inert comparison for client display name, purpose description and client claim in each reported sink. Human review of construction and of every sink, including link targets and unreported sinks, remains required.",
   },
   {
     clauseId: "5.10-9",
@@ -2538,8 +2562,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "A resource server MUST NOT interpret an unrecognized grant `source.kind` as a known provenance class.",
     specAnchor: "#source-kinds",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["RS-17/unrecognized-source-kind-is-not-routed-as-known"],
+    gapNote:
+      "Core defines no RS read behavior that varies by source.kind, so ordinary reads cannot show this. The case applies only to a deployment that configures a known-provenance decision and supplies independent bytes of that rule (digest-checked, optionally against an operator-supplied digest), a known sibling grant that takes the named path, a sibling differing only in an unrecognized kind, and the RS's own routing label. Treating the class as unknown or refusing it both pass; taking the known-only path fails. No policy or missing evidence leaves the clause unverified. Other consumers of the kind are unobserved, and Core does not require refusal.",
   },
   {
     clauseId: "6.7-4",
@@ -4688,10 +4715,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST state during final owner review that ordinary access does not authorize the client to disclose PDPP data to an independent recipient.",
     specAnchor: "#recipient-commitments",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["AS-56/final-review-states-no-independent-recipient-disclosure-authority"],
     gapNote:
-      "Stage ordinary access, retain the final consent screen, and identify the exact statement that the grant confers no independent-recipient disclosure authority.",
+      "Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread.",
   },
   {
     clauseId: "6.16-16",
@@ -4702,10 +4731,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST distinguish that restriction from processing by parties acting for the client under [Downstream holders](#downstream-holders).",
     specAnchor: "#recipient-commitments",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["AS-45/final-review-distinguishes-processors-from-independent-recipients"],
     gapNote:
-      "Stage ordinary access where the client uses a processor. Retain the final review and identify the distinct statements for an independent recipient and a party acting only for the client.",
+      "Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review.",
   },
   {
     clauseId: "6.16-17",
@@ -4716,10 +4747,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST NOT describe this client duty as technical prevention of onward disclosure.",
     specAnchor: "#recipient-commitments",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["AS-56/final-review-does-not-call-the-client-duty-technical-prevention"],
     gapNote:
-      "Read the full ordinary final consent surface and its linked explanation. Record any language that equates the client's duty with technical prevention of onward disclosure.",
+      "Checks the displayed statements for tested prevention phrases in one language. Absence of those phrases is not absence of the claim; the linked explanation and other wording stay with human review.",
   },
   {
     clauseId: "6.16-18",
@@ -4730,10 +4763,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "Final owner review MUST also show what happens to held data after the grant ends, as [Held data after a grant ends](#held-data) defines: [...] for a grant without a processing permission, that the client may keep using the data it received for the approved purpose, unless the owner asks for deletion; [...] for a grant that carries a processing permission, that the client may keep that data but has no ordinary surviving use of it. Continued processing is limited to already-issued processing authority within the defining profile's cessation bound and any earlier applicable deadline; [...] the retention limit, or, when the grant has no `retention`, that there is no stated limit and the client may keep the data until it receives a deletion request; [...] that the owner can ask for deletion at any time while the client may hold the data; [...] that the client learns of a deletion request made at the AS only when it next obtains an answer from the AS. The client attempts one at least once a day while it runs, retrying hourly after a failed attempt and at least daily during a long outage ([Positive assessment and reconciliation](#reconciliation)); [...] that an attempt is not an answer, and that there is no maximum delivery delay; [...] that a client that is not running does not check, and learns of a deletion request only when it next runs and checks; [...] that, if the AS stops answering for good, the client of a grant without a processing permission may keep and use the data for the approved purpose indefinitely when the grant states no retention limit; [...] that, for a grant that carries a processing permission, the AS's silence lets the client keep the data but never extends processing authority or permits ordinary use; [...] that a deletion covers all data the client received under the grant, its derivatives, and copies held by processors and in backups, subject to the exclusions and legal-retention exception in [Erasure](#erasure); [...] that the client's stated retention limit, if any, bounds this, and that the owner can decline a grant that states none; [...] that, if the client offers deletion, choosing it inside the client binds the client at once as an instruction, but is not instant physical deletion.",
     specAnchor: "#recipient-commitments",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+
+    partial: true,
+    caseIds: ["AS-45/final-review-shows-held-data-statements-with-and-without-retention"],
     gapNote:
-      "Capture ordinary final reviews with and without retention. Read each required held-data statement against the numbered spec text. Add the processing-permission variant when supported and preserve the visible review artifact for each.",
+      "Compares each displayed held-data facet with tested wording for a grant with and without retention. Facets without tested wording and nonmatching wording stay open. The processing-permission variants, the linked explanation and other languages are unexercised.",
   },
   {
     clauseId: "6.16-19",
@@ -7017,26 +7052,32 @@ const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.21-3",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "A public client MUST send it once.",
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-names-grants-as-lifecycle-requires"],
+    partial: true,
+    gapNote:
+      "The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-4",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
-    role: ["authorization-server"],
+    role: ["client"],
     text: "A write MUST name exactly one grant.",
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-names-grants-as-lifecycle-requires"],
+    partial: true,
+    gapNote:
+      "Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-5",
@@ -7048,7 +7089,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request"],
+    partial: true,
+    gapNote:
+      "Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-6",
@@ -7072,14 +7116,17 @@ const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.21-7",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "A confidential client MUST authenticate as at the token endpoint.",
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-authentication-and-assertions"],
+    partial: true,
+    gapNote:
+      "Compares the authentication method name the confidential client used with its registered token-endpoint method. Secrets, assertion signatures and key material are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-8",
@@ -7099,14 +7146,17 @@ const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.21-9",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "Assertions and proofs.** A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-authentication-and-assertions"],
+    partial: true,
+    gapNote:
+      "The audience and jti of the client's captured assertions are checked. The assertion signature and an absent versus empty jti are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-10",
@@ -7141,30 +7191,32 @@ const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.21-12",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "A DPoP proof MUST carry `htm` `POST` and an `htu` equal to the lifecycle endpoint URL.",
     specAnchor: "#grant-lifecycle",
     applicability: "the lifecycle request uses a DPoP proof",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-dpop-proof-claims"],
+    partial: true,
     gapNote:
-      "Capture the actual proof sent by the client and compare its htm and htu with the fixture lifecycle POST URL. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause.",
+      "Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-13",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "When `token` is an access token, the proof MUST carry `ath` for that token.",
     specAnchor: "#grant-lifecycle",
     applicability: "the DPoP-bound token presented to lifecycle is an access token",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-dpop-proof-claims"],
+    partial: true,
     gapNote:
-      "Capture the client proof for its test access token and independently compare ath with the token digest. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause.",
+      "Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-14",
@@ -7211,16 +7263,17 @@ const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.21-17",
     specVersion: "0.1",
-    requirementIds: ["AS-39"],
+    requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
     text: "Recovery.** A client whose tokens are disabled for lifecycle use MUST be able to recover lifecycle access without a new data grant and without read access.",
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    caseIds: ["CL-21/observed-client-recovers-lifecycle-access"],
+    partial: true,
     gapNote:
-      "The AS-side recovery case records one observed recovery. No Section 9 client item binds this clause, so the client's own ability to recover stays unverified.",
+      "One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
   {
     clauseId: "7.21-18",
@@ -8221,9 +8274,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-9/client-token-exact-filter-rejected", "RS-10/owner-filter-unknown-field-rejected"],
+    caseIds: [
+      "RS-9/client-token-exact-filter-rejected",
+      "RS-10/owner-filter-unknown-field-rejected",
+      "RS-5/owner-filter-narrows-and-never-widens",
+    ],
     gapNote:
-      "Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. The owner-side \"cannot widen\" property is not directly tested — that needs an owner filter naming a record outside the owner's scope.",
+      "Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. An owner exact filter is shown to narrow the same owner's read and a non-matching filter to return nothing; an owner filter naming a record outside the owner's scope is not exercised.",
   },
   {
     clauseId: "8.1-3",
@@ -8557,6 +8614,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: true,
     caseIds: [
+      "RS-3/separated-unknown-detail-type-does-not-authorize-read",
       "AS-9/separated-core-client-context-carries-approved-bindings",
       "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
       "RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
@@ -8755,10 +8813,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "Self-contained JWTs (e.g., signed JWTs) are allowed as an optimization but MUST NOT be the sole revocation mechanism; the RS MUST still be able to check active status through introspection or local equivalent.",
     specAnchor: "#token-introspection",
     applicability: "the RS issues or accepts self-contained tokens",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["RS-3/signed-token-refused-after-revocation-before-expiry"],
     gapNote:
-      "An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed.",
+      "Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. Only the RS reads and status resolution are judged here.",
   },
   {
     clauseId: "8.3-22",
@@ -8814,15 +8873,15 @@ const SECTION_8: readonly ClauseEntry[] = [
     specVersion: "0.1",
     requirementIds: [],
     level: "must",
-    role: ["resource-server"],
+    role: ["authorization-server"],
     text: "Unknown detail types MUST be rejected.",
     specAnchor: "#authentication",
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["8.4-3/separated-unknown-detail-type-does-not-authorize-read"],
+    caseIds: ["6.0-1/unsupported-detail-type"],
     gapNote:
-      "Checks a normal list read in a local fault capture whose introspected grant carries one unrecognized detail type. The AS authorization-request refusal is recorded separately under 6.0-1/unsupported-detail-type.",
+      "The AS refuses an unknown detail beside a valid Core detail. Other supported authorization entry points and an unknown detail submitted alone require equivalent evidence.",
   },
   {
     clauseId: "8.4-4",
@@ -9585,7 +9644,15 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-blob",
     applicability: "the target serves blobs",
     observable: "black-box-http",
-    caseIds: ["RS-1/blob-outside-grant-refused", "RS-1/blob-unauthenticated-refused"],
+    partial: true,
+    caseIds: [
+      "RS-1/blob-outside-grant-refused",
+      "RS-1/blob-unauthenticated-refused",
+      "RS-1/blob-referenced-outside-projection-refused",
+      "RS-1/blob-referencing-record-outside-window-refused",
+    ],
+    gapNote:
+      "Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised.",
   },
   {
     clauseId: "8.15-5",
@@ -9598,9 +9665,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "the target serves blobs",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-1/get-blob-bytes"],
+    caseIds: ["RS-1/get-blob-bytes", "RS-1/blob-range-support-is-advertised"],
     gapNote:
-      "Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is not asserted: the case never issues a Range request, so it cannot tell whether the target supports ranges.",
+      "Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is asserted only when a Range request demonstrably returns the exact stored bytes in a 206; a target that ignores Range is unsupported, and one without retained raw bytes is skipped.",
   },
   {
     clauseId: "8.15-6",
@@ -10263,10 +10330,14 @@ const SECTION_10: readonly ClauseEntry[] = [
     text: "Self-contained JWTs are allowed as an optimization but MUST NOT be the sole revocation mechanism.",
     specAnchor: "#token-security",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
+      "RS-3/signed-token-refused-after-revocation-before-expiry",
+    ],
     gapNote:
-      "An ordinary revoked-token read cannot establish that a self-contained JWT uses an independent revocation mechanism. A still-unexpired JWT and its observed status resolution are needed.",
+      "Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. The AS case reads only AS records. The RS case reads RS records and uses AS records for timing.",
   },
   {
     clauseId: "10.2-3",
@@ -10409,10 +10480,14 @@ const SECTION_10: readonly ClauseEntry[] = [
     text: "Implementations MUST treat grants as tamper-sensitive.",
     specAnchor: "#grant-integrity",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "AS-3/corrupted-grant-record-not-accepted-wider-than-original",
+      "RS-2/corrupted-grant-record-discloses-nothing-beyond-original",
+    ],
     gapNote:
-      "Observe a modified-grant control at the actual deployment boundary and review the integrity protections on the deployed grant storage and transport paths.",
+      "Operator-held archived audit records show one controlled change to one synthetic stored grant. They include an original and an independently authorized wider grant as controls, and a separate decision for each role. The design of integrity protection at every storage and transport boundary remains an explicit review finding, because Core prescribes no signature or encoding and one trial cannot show the other boundaries. A passing trial supplies partial evidence. A corrupted grant that is accepted without widening access, or records missing any control, are unverified.",
   },
   {
     clauseId: "10.3-2",

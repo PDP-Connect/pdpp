@@ -6,7 +6,7 @@ import type { EvidenceProcedure } from "./evidence-plans.ts";
 export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "rar-type-and-members",
-    clauseIds: ["6.0-1", "6.6-5", "6.6-6"],
+    clauseIds: ["6.0-1", "6.6-5", "6.6-6", "8.4-3"],
     method: "executable-coverage",
     setup:
       "Submit one valid PDPP authorization detail, then send an unsupported detail type, an invalid supported detail, and an undefined member in separate requests.",

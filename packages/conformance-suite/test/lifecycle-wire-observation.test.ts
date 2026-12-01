@@ -49,11 +49,23 @@ const proof = (over: Partial<NonNullable<WireClaims["dpop"]>> = {}): NonNullable
   typ: "dpop+jwt",
   ...over,
 });
-const dpopClaims = (over: Partial<NonNullable<WireClaims["dpop"]>> = {}): WireClaims => ({
+const FORM_TYPE = "application/x-www-form-urlencoded";
+const form = (over: Partial<NonNullable<WireClaims["form"]>> = {}): NonNullable<WireClaims["form"]> => ({
+  contentType: FORM_TYPE,
+  grantIdCount: 1,
+  instructionIdPresent: false,
+  ...over,
+});
+const WRITE = { report: "received", instructionIdPresent: true, reportedAt: "2026-07-01T00:00:00Z" } as const;
+const dpopClaims = (
+  over: Partial<NonNullable<WireClaims["dpop"]>> = {},
+  formOver: Partial<NonNullable<WireClaims["form"]>> = {}
+): WireClaims => ({
   method: "POST",
   operation: "query",
   url: ENDPOINT,
   dpop: proof(over),
+  form: form(formOver),
 });
 
 const decision = (row: Row, origin: AsDecision["origin"]): AsDecision => ({
@@ -102,9 +114,17 @@ const ordinary: Row[] = [
       operation: "query",
       url: ENDPOINT,
       assertion: { aud: ISSUER, jti: "as-1", exp: T + 600_000 },
+      form: form({ authMethod: "private_key_jwt" }),
     },
     status: 200,
     at: T + 2000,
+  },
+  {
+    id: "ok-write",
+    credentialId: "pub-access",
+    claims: dpopClaims({ jti: "jti-valid-3", iat: T + 7000 }, { ...WRITE }),
+    status: 200,
+    at: T + 7500,
   },
 ];
 const refusal = (id: string, claims: WireClaims, at = T + 10_000, credentialId = "pub-access"): Row => ({
@@ -114,12 +134,21 @@ const refusal = (id: string, claims: WireClaims, at = T + 10_000, credentialId =
   status: 401,
   at,
 });
+const invalid = (id: string, formOver: Partial<NonNullable<WireClaims["form"]>>, jti: string): Row => ({
+  ...refusal(id, dpopClaims({ jti }, formOver)),
+  status: 400,
+  error: "invalid_request",
+});
 const audit: Row[] = [
   refusal("r-missing", { method: "POST", operation: "query", url: ENDPOINT }),
   refusal("r-key", dpopClaims({ jwkThumbprint: "jkt-other", jti: "j-k" })),
   refusal("r-htm", dpopClaims({ htm: "GET", jti: "j-m" })),
   refusal("r-htu", dpopClaims({ htu: "https://as.example/other", jti: "j-u" })),
   refusal("r-ath", dpopClaims({ ath: "bm90LXRoZS1kaWdlc3Q", jti: "j-a" })),
+  invalid("f-malformed", { contentType: "application/json" }, "j-f1"),
+  invalid("f-missing", { grantIdCount: 0 }, "j-f2"),
+  invalid("f-unknown", { ...WRITE, report: "bogus" }, "j-f3"),
+  invalid("f-both", { ...WRITE, disposition: "delete" }, "j-f4"),
   refusal("r-jti", dpopClaims({ jti: "" })),
   refusal("r-alg", dpopClaims({ alg: "none", jti: "j-n" })),
   refusal("r-stale", dpopClaims({ iat: T - 10 * WINDOW, jti: "j-s" })),
@@ -199,6 +228,7 @@ const fixtureTrace = (): LifecycleWireTrace => {
         clientId: "conf-client",
         clientType: "confidential",
         kind: "client-assertion",
+        registeredAuthMethod: "private_key_jwt",
         grantIds: ["grant-2"],
         issuedAt: T - 1000,
       },
@@ -235,7 +265,8 @@ const fixtureTrace = (): LifecycleWireTrace => {
       },
     ],
     proofWindowMs: WINDOW,
-    provenance: { origin: "operator-ordinary-traffic" },
+    configuration: { endpoint: ENDPOINT, issuer: ISSUER },
+    provenance: { captureId: "wire-proof-capture", origin: "operator-ordinary-traffic" },
     retries: [
       {
         credentialId: "rev-refresh",
@@ -287,12 +318,32 @@ const reclaim = (trace: MutableTrace, id: string, claims: WireClaims, status?: n
     }
   }
 };
+/** Change a transaction's claims on both sides, keeping digests honest. */
+const tweak = (trace: MutableTrace, id: string, change: (claims: WireClaims) => WireClaims) => {
+  for (const row of [...trace.decisions, ...trace.egress]) {
+    if (row.transactionId === id) {
+      reclaim(trace, id, change(row.claims));
+      return;
+    }
+  }
+};
+const withForm =
+  (over: Partial<NonNullable<WireClaims["form"]>>) =>
+  (claims: WireClaims): WireClaims => ({
+    ...claims,
+    form: { ...(claims.form ?? form()), ...over },
+  });
 const states = (trace: LifecycleWireTrace, group: WireGroup) =>
   Object.fromEntries(evaluateWire(trace, EXPECTED, group).findings.map(({ facet, state }) => [facet, state]));
 const allIn = (trace: LifecycleWireTrace, group: WireGroup, state: string) =>
   Object.values(states(trace, group)).every((value) => value === state);
 
 const GROUPS: readonly WireGroup[] = [
+  "invalid-request",
+  "client-request-shape",
+  "client-authentication",
+  "client-dpop-claims",
+  "client-recovery",
   "dpop-binding",
   "dpop-checks",
   "assertion",
@@ -314,8 +365,8 @@ it("verifies every facet from complete operator records", () => {
 
 it("does not credit a refusal that has no accepted valid request beside it", () => {
   const trace = edit((t) => {
-    t.decisions = t.decisions.filter((row) => !["ok-1", "ok-2"].includes(row.transactionId));
-    t.egress = t.egress.filter((row) => !["ok-1", "ok-2"].includes(row.transactionId));
+    t.decisions = t.decisions.filter((row) => !["ok-1", "ok-2", "ok-write"].includes(row.transactionId));
+    t.egress = t.egress.filter((row) => !["ok-1", "ok-2", "ok-write"].includes(row.transactionId));
   });
   assert.equal(states(trace, "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
   assert.equal(states(trace, "dpop-binding")["as-accepts-valid:dpop"], "unobserved");
@@ -432,7 +483,7 @@ it("ignores a record's own passed label, expected outcome and stated reason", ()
 
 it("verifies nothing from synthetic fixture traffic or from records that hold credential material", () => {
   const synthetic = edit((t) => {
-    Object.assign(t, { provenance: { origin: "synthetic-fixture" } });
+    Object.assign(t, { provenance: { captureId: "wire-proof-capture", origin: "synthetic-fixture" } });
   });
   assert.ok(evaluateWire(synthetic, EXPECTED, "dpop-binding").problems.length > 0);
   const jwt = "eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJ4In0.c2ln";
@@ -567,6 +618,106 @@ it("leaves the retry obligation unobserved without its matching control or a dif
   assert.equal(states(noRevocation, "revocation-retry")[retry], "unobserved");
 });
 
+it("verifies each isolated invalid_request rejection and credits none that has another departure or code", () => {
+  for (const [id, facet] of [
+    ["f-malformed", "as-rejects-with-invalid-request:form-malformed"],
+    ["f-missing", "as-rejects-with-invalid-request:form-missing-parameter"],
+    ["f-unknown", "as-rejects-with-invalid-request:form-unknown-value"],
+    ["f-both", "as-rejects-with-invalid-request:form-both-report-and-disposition"],
+  ] as const) {
+    const gone = edit((t) => {
+      t.decisions = t.decisions.filter((row) => row.transactionId !== id);
+    });
+    assert.equal(states(gone, "invalid-request")[facet], "unobserved", facet);
+    const accepted = edit((t) => {
+      Object.assign(t.decisions.find((row) => row.transactionId === id) ?? {}, { status: 200, error: undefined });
+    });
+    assert.equal(states(accepted, "invalid-request")[facet], "violated", facet);
+    for (const wrong of [
+      { status: 401, error: "invalid_token" },
+      { status: 400, error: "invalid_grant" },
+    ]) {
+      const trace = edit((t) => {
+        Object.assign(t.decisions.find((row) => row.transactionId === id) ?? {}, wrong);
+      });
+      assert.equal(states(trace, "invalid-request")[facet], "violated", `${facet} ${JSON.stringify(wrong)}`);
+    }
+    const rateLimited = edit((t) => {
+      Object.assign(t.decisions.find((row) => row.transactionId === id) ?? {}, { status: 429 });
+    });
+    assert.equal(states(rateLimited, "invalid-request")[facet], "unobserved", facet);
+  }
+  const two = edit((t) => tweak(t, "f-both", withForm({ grantIdCount: 0 })));
+  assert.equal(
+    states(two, "invalid-request")["as-rejects-with-invalid-request:form-both-report-and-disposition"],
+    "unobserved"
+  );
+});
+
+it("fails the client whose own capture breaks a request-shape rule, and ignores foreign audit records", () => {
+  const publicTwice = edit((t) => tweak(t, "ok-1", withForm({ grantIdCount: 2 })));
+  assert.equal(states(publicTwice, "client-request-shape")["client-public-names-the-grant-once"], "violated");
+  const wideWrite = edit((t) => tweak(t, "ok-write", withForm({ grantIdCount: 2 })));
+  assert.equal(states(wideWrite, "client-request-shape")["client-write-names-exactly-one-grant"], "violated");
+  const noWrite = edit((t) => {
+    t.decisions = t.decisions.filter((row) => row.transactionId !== "ok-write");
+    t.egress = t.egress.filter((row) => row.transactionId !== "ok-write");
+  });
+  assert.equal(states(noWrite, "client-request-shape")["client-write-names-exactly-one-grant"], "unobserved");
+  // A multi-grant write seen only in the AS refusal audit is not the client's capture.
+  const foreign = edit((t) => {
+    const refusalRow = t.decisions.find((row) => row.transactionId === "f-both");
+    if (refusalRow) {
+      reclaim(t, "f-both", withForm({ grantIdCount: 3 })(refusalRow.claims));
+    }
+  });
+  assert.equal(states(foreign, "client-request-shape")["client-write-names-exactly-one-grant"], "verified");
+});
+
+it("fails the client that authenticates differently from its registration or sends a bad assertion", () => {
+  const mismatch = edit((t) => tweak(t, "ok-assert", withForm({ authMethod: "client_secret_basic" })));
+  assert.equal(
+    states(mismatch, "client-authentication")["client-confidential-authenticates-as-at-token-endpoint"],
+    "violated"
+  );
+  const unregistered = edit((t) => {
+    Object.assign(t.controls.find((row) => row.id === "conf-assertion") ?? {}, { registeredAuthMethod: undefined });
+  });
+  assert.equal(
+    states(unregistered, "client-authentication")["client-confidential-authenticates-as-at-token-endpoint"],
+    "unobserved"
+  );
+  for (const assertion of [
+    { aud: "https://evil.example", jti: "as-1" },
+    { aud: ISSUER, jti: "" },
+  ]) {
+    const bad = edit((t) => tweak(t, "ok-assert", (claims) => ({ ...claims, assertion })));
+    assert.equal(
+      states(bad, "client-authentication")["client-assertion-audience-and-jti"],
+      "violated",
+      JSON.stringify(assertion)
+    );
+  }
+});
+
+it("fails the client whose own proof names the wrong method, endpoint or token, but not a foreign audit record", () => {
+  for (const [over, facet] of [
+    [{ htm: "GET" }, "client-dpop-proof-method-and-endpoint"],
+    [{ htu: "https://as.example/other" }, "client-dpop-proof-method-and-endpoint"],
+    [{ ath: "bm90LXRoZS1kaWdlc3Q" }, "client-dpop-proof-binds-access-token"],
+  ] as const) {
+    const trace = edit((t) => tweak(t, "ok-1", (claims) => ({ ...claims, dpop: proof({ ...over }) })));
+    assert.equal(states(trace, "client-dpop-claims")[facet], "violated", facet);
+  }
+  // r-htm, r-htu and r-ath are bad proofs known only from the AS refusal audit.
+  assert.ok(allIn(fixtureTrace(), "client-dpop-claims", "verified"));
+  const noClient = edit((t) => {
+    t.egress = t.egress.filter((row) => !["ok-1", "ok-2", "ok-write"].includes(row.transactionId));
+    t.decisions = t.decisions.filter((row) => !["ok-1", "ok-2", "ok-write"].includes(row.transactionId));
+  });
+  assert.equal(states(noClient, "client-dpop-claims")["client-dpop-proof-method-and-endpoint"], "unobserved");
+});
+
 // Case level: the real cases against a minimal metadata server.
 async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Promise<T>): Promise<T> {
   const server = createServer((_req, res) => {
@@ -614,6 +765,7 @@ const targetFor = (
       singleUseGrants: true,
       views: false,
     },
+    lifecycleWireTrace: () => Promise.resolve(wire?.(origin) ?? null),
     lifecycleDeployment: {
       ...base,
       open: async (time) => {
@@ -657,7 +809,7 @@ it("passes every case on complete operator records and records the exact conditi
 it("never passes a deployment on synthetic fixture records, absent records or a missing reader", async () => {
   const synthetic = await outcomes((origin) => {
     const trace = redigest(retarget(fixtureTrace(), origin));
-    return { ...trace, provenance: { origin: "synthetic-fixture" } };
+    return { ...trace, provenance: { captureId: "wire-proof-capture", origin: "synthetic-fixture" } };
   });
   const absent = await outcomes(() => null);
   const noReader = await withMetadata(async (metadataUrl, origin) => {
@@ -721,7 +873,29 @@ it("fails each case when the operator's own records show the departure the case 
       (t) => Object.assign(t.retries[1] ?? {}, { status: 200 }),
     ],
   ];
-  for (const [caseId, mutate] of guards) {
+  const clientGuards: readonly [string, (trace: MutableTrace) => void][] = [
+    [
+      "AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "f-both") ?? {}, { status: 200 }),
+    ],
+    [
+      "CL-21/observed-client-names-grants-as-lifecycle-requires",
+      (t) => tweak(t, "ok-write", withForm({ grantIdCount: 2 })),
+    ],
+    [
+      "CL-21/observed-client-authentication-and-assertions",
+      (t) => tweak(t, "ok-assert", withForm({ authMethod: "client_secret_basic" })),
+    ],
+    [
+      "CL-21/observed-client-dpop-proof-claims",
+      (t) => tweak(t, "ok-1", (claims) => ({ ...claims, dpop: proof({ htm: "GET" }) })),
+    ],
+    [
+      "CL-21/observed-client-recovers-lifecycle-access",
+      (t) => Object.assign(t.approvals[0] ?? {}, { refreshTokenIssued: true }),
+    ],
+  ];
+  for (const [caseId, mutate] of [...guards, ...clientGuards]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each mutation needs its own metadata server and fixture.
     const results = await outcomes((origin) => {
       const trace: MutableTrace = retarget(fixtureTrace(), origin);
