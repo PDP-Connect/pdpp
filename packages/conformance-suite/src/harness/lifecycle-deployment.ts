@@ -137,12 +137,19 @@ export interface LifecycleRecoveryProbe {
   }>;
 }
 
+export interface HeldPositiveIntrospection {
+  readonly active: true;
+  /** RFC 7662 exp in seconds, when present on the held AS response. */
+  readonly exp?: number;
+  readonly requestedAt: number;
+}
+
 export interface LifecycleIntrospectionProbe {
   /** Observe the positive result's original request timestamp and local cache lifetime. */
   cached?: (token: string) => Promise<{ readonly requestedAt: number; readonly lifetimeMs: number } | null>;
   /** Buffer the next computed positive result before delivery to the RS. The probe must bound its wait. */
   holdNextPositive?: () => Promise<{
-    readonly computed: Promise<{ readonly requestedAt: number; readonly active: true } | null>;
+    readonly computed: Promise<HeldPositiveIntrospection | null>;
     readonly release: () => Promise<void>;
   }>;
   /** Exercise the actual RS surface with PDPP-Version 0.1 and confirm selection before crediting access. */
@@ -171,6 +178,13 @@ export interface PersistedReaderObservation {
   /** Independently read from the input to the actual authorization-state reader. */
   readonly inputs: readonly PersistedAuthorizationInput[];
   readonly supportedVersions: readonly string[];
+}
+
+export interface FrozenLifecycleReplica {
+  readonly endpoint: string;
+  readonly instanceId?: string;
+  /** Route normal fixture requests to the captured replica. */
+  takeOver?: () => Promise<void>;
 }
 
 export interface LifecycleFixture {
@@ -203,7 +217,14 @@ export interface LifecycleFixture {
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */
-  freezeLifecycleReplica?: () => Promise<{ readonly endpoint: string }>;
+  freezeLifecycleReplica?: () => Promise<FrozenLifecycleReplica>;
+  /** Bound the wait for an AS introspection request paused before it reads authoritative grant state. */
+  holdIntrospectionDecision?: () => Promise<{
+    /** Read the instance that handled this specific request from the AS decision trace after release. */
+    readonly decidedBy: () => Promise<string | null>;
+    readonly started: Promise<boolean>;
+    readonly release: () => Promise<void>;
+  }>;
   /** Pause the next real lifecycle request after arrival and before its authority decision. */
   holdLifecycleRequest?: (operation: "query" | "write") => Promise<{
     readonly started: Promise<boolean>;
@@ -297,6 +318,8 @@ export interface LifecycleFixture {
     options?: RevocationOptions
   ) => Promise<number | null>;
   securityRevoke?: (grantId: string, reason: string) => Promise<void>;
+  /** Read the serving process generation through an independent routing or process observation. */
+  servingInstance?: () => Promise<string | null>;
   /** Prepare an approved unredeemed exchange or a pending token delivery for the supplied grant. */
   stageIssuance?: (path: IssuancePath, grant: LifecycleGrantFixture) => Promise<IssuanceAttempt | null>;
   /** Approve a fresh single-use authorization without exchanging its code. */

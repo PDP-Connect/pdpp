@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
@@ -131,3 +132,70 @@ it("leaves an unwitnessed version upgrade unverified even when both legacy famil
   assert.equal(result.outcome, "skip");
   assert.ok(result.detail?.startsWith("UNVERIFIED"));
 });
+
+const incompleteObservations: readonly {
+  suffix: string;
+  arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture>;
+  detail: string;
+}[] = [
+  {
+    suffix: "D1-in-flight-introspection-rechecks-history-at-takeover",
+    arrange: () => ({ servingInstance: () => Promise.resolve("unchanged") }),
+    detail: "intact successor",
+  },
+  {
+    suffix: "P4-family-delete-survives-takeover-and-reopen",
+    arrange: () => ({ restartFromDurableHistory: () => Promise.resolve() }),
+    detail: "new serving process",
+  },
+  {
+    suffix: "D1a-late-introspection-past-token-expiry-records",
+    arrange: (fixture) => {
+      const probe = fixture.introspectionProbe;
+      assert.ok(probe);
+      return {
+        introspectionProbe: {
+          ...probe,
+          async read(token, surface) {
+            const response = await probe.read(token, surface);
+            if (!response.authorized) {
+              throw new Error("simulated lost response");
+            }
+            return response;
+          },
+        },
+      };
+    },
+    detail: "explicit RS refusal",
+  },
+];
+
+for (const { suffix, arrange, detail } of incompleteObservations) {
+  it(`${suffix} leaves an incomplete observation unverified`, async () => {
+    const scenario = [...LIFECYCLE_RECORDED_EVENT_CASES, ...LIFECYCLE_REVOCATION_CASES, ...LIFECYCLE_CACHE_CASES].find(
+      ({ caseId }) => caseId.endsWith(suffix)
+    );
+    assert.ok(scenario);
+    const target = createTarget();
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    const result = await runCase(
+      scenario,
+      makeContext(
+        {
+          ...target,
+          lifecycleDeployment: {
+            ...deployment,
+            async open(time) {
+              const fixture = await deployment.open(time);
+              return fixture && { ...fixture, ...arrange(fixture) };
+            },
+          },
+        },
+        []
+      )
+    );
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.ok(result.detail?.startsWith("UNVERIFIED") && result.detail.includes(detail), result.detail ?? "");
+  });
+}

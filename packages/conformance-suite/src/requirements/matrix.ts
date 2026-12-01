@@ -7690,9 +7690,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-44/acknowledged-instruction-survives-disposable-service-reopen",
       "AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
+      "AS-44/P4-family-delete-survives-takeover-and-reopen",
     ],
     gapNote:
-      "Owner erasure is observed across an owner acknowledgement, a controlled write fault and disposable reopen. Other terminal event and acknowledgement paths remain unverified.",
+      "Owner erasure is observed across an owner acknowledgement, a controlled write fault and disposable reopen. An acknowledged family delete is read back after intact replica takeover and durable reopen. Other terminal events and acknowledgement paths remain unverified.",
   },
   {
     clauseId: "7.23-4",
@@ -7767,9 +7768,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-44/D1-restored-history-cannot-compute-a-positive-introspection"],
+    caseIds: [
+      "AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
+      "AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
+    ],
     gapNote:
-      "Observes a fresh positive computation after a main-store restore that omits one acknowledged revocation, with an ordinary-grant control. Computations delayed in flight, other restore and failover paths, and RS-side direct status paths remain unobserved.",
+      "The AS is queried after a stale main-store restore and while a decision spans acknowledged revocation and stale replica takeover. An intact replica first returns active for the same token. Other failure domains and RS direct status paths remain unobserved.",
   },
   {
     clauseId: "7.23-8",
@@ -7787,6 +7791,8 @@ const SECTION_7: readonly ClauseEntry[] = [
       "RS-3/D1a-restored-cache-honors-original-read-deadline",
       "RS-3/D1a-late-positive-introspection-cannot-authorize-records",
       "RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+      "RS-3/D1a-late-introspection-past-token-expiry-records",
+      "RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
     ],
     gapNote:
       "Restore and delayed response cannot extend the observed original read or cache limits. A standalone replay and clock discontinuity of the cached result remain unverified.",
@@ -7872,11 +7878,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "AS-44/D1a-package-fanout-cannot-revive-revoked-child",
+      "RS-3/D1-restored-records-refuse-revoked-grant-after-cache-bound",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
       "RS-3/D1a-restored-cache-honors-original-read-deadline",
     ],
     gapNote:
-      "Package fan-out and selected introspection-cache paths are exercised. Other declared enforcement stores remain unverified.",
+      "Package fan-out, selected introspection-cache paths and a records read after stale restore beyond the original cache bound are exercised. Other declared enforcement stores remain unverified.",
   },
   {
     clauseId: "7.23-14",
@@ -7892,9 +7899,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
+      "AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
     ],
     gapNote:
-      "The main-store restore and a stale replica with a previous advance election cannot establish current lifecycle state. Other declared failure domains and enforcement points remain unverified.",
+      "The main-store restore and a stale replica with a previous advance election cannot establish current lifecycle state. A pending AS introspection also checks currency at stale replica takeover. Other declared failure domains and enforcement points remain unverified.",
   },
   {
     clauseId: "7.23-15",
@@ -10512,9 +10520,11 @@ const SECTION_10: readonly ClauseEntry[] = [
       "RS-3/D1a-positive-cache-never-outlives-token-exp",
       "RS-3/D1a-late-positive-introspection-cannot-authorize-records",
       "RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+      "RS-3/D1a-late-introspection-past-token-expiry-records",
+      "RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
     ],
     gapNote:
-      "Cached results are observed past 60 seconds after revocation and past a token exp; an uncached delayed result is observed past 60 seconds only, not past an earlier token exp. Every observation is made through the adapter's clock and RS read probe on a disposable deployment.",
+      "The RS records path is exercised with cached results beyond 60 seconds and beyond an earlier token exp. In-flight positives cross each limit on both records and signed-blob reads. Other RS surfaces and standalone replay remain unverified.",
   },
   {
     clauseId: "10.2-4",
@@ -10835,9 +10845,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"],
+    caseIds: [
+      "AS-44/P4-revocation-completes-after-durable-request-crash",
+      "AS-44/P4-family-delete-survives-takeover-and-reopen",
+    ],
     gapNote:
-      "The authenticated request survives partial service failure, permitting retry with the same credential. Exact all-path transaction ordering remains unverified.",
+      "A matching retry finishes an interrupted request. For one acknowledged family delete, AS introspection, the instruction and the owner receipt are checked on the promoted replica and after durable reopen alongside an active family. Internal transaction ordering and multi-grant family revocation remain unverified.",
   },
   {
     clauseId: "10.8-11",

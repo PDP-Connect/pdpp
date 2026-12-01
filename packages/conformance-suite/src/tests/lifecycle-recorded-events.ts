@@ -10,7 +10,7 @@
 
 import { fail, pass } from "../harness/runner.ts";
 import { HOUR, T0, unverified } from "./held-data.ts";
-import { capabilityAbsent, entry, lifecycleCase, matches, object } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, matches, object, observedTakeover } from "./lifecycle-case.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
   const { id } = object(object(grant?.issuedGrant).subject);
@@ -22,19 +22,13 @@ const orderedComputation = lifecycleCase(
   "D1-restored-history-cannot-compute-a-positive-introspection",
   "D1. After a restore whose history omits an acknowledged revocation, a new introspection computation for that grant yields no positive result.",
   "protocol-visible",
-  async (fixture, _query, deployment) => {
-    const absent = capabilityAbsent(deployment, "introspection-cache");
-    if (absent) {
-      return absent;
-    }
-    const probe = fixture.introspectionProbe;
-    if (!(probe && fixture.captureMain && fixture.restoreMain)) {
-      return unverified("No introspection read path and main-store restore controls.");
+  async (fixture) => {
+    if (!(fixture.introspect && fixture.captureMain && fixture.restoreMain)) {
+      return unverified("No AS introspection and main-store restore controls.");
     }
     const revoked = await fixture.issue({});
-    const control = await fixture.issue({});
-    if (!(revoked && control && (await probe.read(control.accessToken, "records")).authorized)) {
-      return unverified("No ordinary positive computation for the control grant.");
+    if (!(revoked && object(await fixture.introspect(revoked.accessToken)).active === true)) {
+      return unverified("No active AS introspection for the grant before capture.");
     }
     const snapshot = await fixture.captureMain();
     await fixture.advanceTo(T0 + 1);
@@ -42,12 +36,64 @@ const orderedComputation = lifecycleCase(
       return unverified("No acknowledged revocation before the restore.");
     }
     await fixture.restoreMain(snapshot);
-    await fixture.advanceTo(T0 + 2);
-    const fresh = await probe.read(revoked.accessToken, "records");
-    const cached = await probe.cached?.(revoked.accessToken);
-    return fresh.authorized || (cached && cached.requestedAt > T0 + 1)
-      ? fail("A positive result was computed, or cached, from a history that omitted the acknowledged revocation.")
-      : pass();
+    return staleIntrospection(await fixture.introspect(revoked.accessToken));
+  }
+);
+
+function staleIntrospection(body: unknown) {
+  const result = object(body);
+  if (result.active === true) {
+    return fail("AS introspection returned active from history missing an acknowledged revocation.");
+  }
+  return result.active === false || result.error === "temporarily_unavailable"
+    ? pass()
+    : unverified("No observed inactive introspection or explicit AS refusal.");
+}
+
+const inFlightTakeover = lifecycleCase(
+  "AS-44",
+  "D1-in-flight-introspection-rechecks-history-at-takeover",
+  "An AS introspection request decided on a promoted replica includes revocations acknowledged while the decision was pending.",
+  "adapter-observed",
+  async (fixture) => {
+    if (!(fixture.freezeLifecycleReplica && fixture.holdIntrospectionDecision && fixture.introspect)) {
+      return unverified("No disposable replica, AS decision barrier and direct introspection.");
+    }
+    const grant = await fixture.issue({});
+    if (!(grant && object(await fixture.introspect(grant.accessToken)).active === true)) {
+      return unverified("No active token before failover.");
+    }
+    if (
+      !(await observedTakeover(fixture, await fixture.freezeLifecycleReplica())) ||
+      object(await fixture.introspect(grant.accessToken)).active !== true
+    ) {
+      return unverified("No active introspection on an identified intact successor.");
+    }
+    const stale = await fixture.freezeLifecycleReplica();
+    const barrier = await fixture.holdIntrospectionDecision();
+    const pending = fixture.introspect(grant.accessToken).catch(() => null);
+    try {
+      if (!(await barrier.started)) {
+        return unverified("The introspection request did not reach the pre-decision barrier.");
+      }
+      await fixture.advanceTo(T0 + 1);
+      if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+        return unverified("No acknowledged revocation while introspection was pending.");
+      }
+      if (object(await fixture.introspect(grant.accessToken)).active !== false) {
+        return fail("The serving AS did not report its acknowledged revocation as inactive before takeover.");
+      }
+      if (!(await observedTakeover(fixture, stale))) {
+        return unverified("No observed takeover by the replica frozen before revocation.");
+      }
+    } finally {
+      await barrier.release();
+    }
+    const result = await pending;
+    if ((await barrier.decidedBy()) !== stale.instanceId) {
+      return unverified("No trace of the pending decision on the promoted replica.");
+    }
+    return staleIntrospection(result);
   }
 );
 
@@ -176,6 +222,7 @@ const multiGrantResults = lifecycleCase(
 
 export const LIFECYCLE_RECORDED_EVENT_CASES = [
   orderedComputation,
+  inFlightTakeover,
   identifierAllocation,
   pairwiseContinuity,
   multiGrantResults,

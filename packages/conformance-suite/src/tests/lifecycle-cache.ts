@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { T0, unverified } from "./held-data.ts";
 import { capabilityAbsent, lifecycleCase } from "./lifecycle-case.ts";
@@ -54,11 +55,73 @@ const originalBound = (earlierReadDeadline: boolean) =>
     }
   );
 
-const lateIntrospection = (surface: "records" | "signed-blob") =>
+const coldReadAfterRestore = lifecycleCase(
+  "RS-3",
+  "D1-restored-records-refuse-revoked-grant-after-cache-bound",
+  "A records read after restore cannot use a revoked grant beyond the original propagation bound.",
+  "protocol-visible",
+  async (fixture) => {
+    const probe = fixture.introspectionProbe;
+    if (!(probe && fixture.captureMain && fixture.restoreMain)) {
+      return unverified("No RS records and main-store restore controls.");
+    }
+    const until = T0 + 10 * CACHE_LIMIT;
+    const grant = await fixture.issue({ expiresAt: until, tokenExpiresAt: until });
+    if (!grant || Math.min(grant.expiresAt, grant.tokenExpiresAt) <= T0 + 2 * CACHE_LIMIT) {
+      return unverified("No grant lasting past the restore and original cache window.");
+    }
+    const snapshot = await fixture.captureMain();
+    await fixture.restoreMain(snapshot);
+    if (!(await probe.read(grant.accessToken, "records")).authorized) {
+      return unverified("No authorized records read from an intact restore.");
+    }
+    await fixture.advanceTo(T0 + 1);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation before the stale restore.");
+    }
+    await fixture.advanceTo(T0 + 2 * CACHE_LIMIT);
+    await fixture.restoreMain(snapshot);
+    const read = await probe.read(grant.accessToken, "records");
+    if (read.authorized) {
+      return fail("The RS served records under the revoked grant beyond the original cache bound.");
+    }
+    return [401, 403, 503].includes(read.status)
+      ? pass()
+      : unverified("No explicit refusal on the restored records path.");
+  }
+);
+
+async function crossReadDeadline(
+  fixture: LifecycleFixture,
+  grantId: string,
+  response: HeldPositiveIntrospection | null,
+  deadline: number,
+  tokenExpiresFirst: boolean
+) {
+  if (response?.active !== true || response.requestedAt !== T0) {
+    return unverified("No buffered positive response with its original request timestamp.");
+  }
+  if (tokenExpiresFirst) {
+    if (response.exp !== deadline / 1000) {
+      return unverified("The held introspection result did not carry the requested earlier exp.");
+    }
+  } else {
+    await fixture.advanceTo(T0 + 1);
+    if (!(await fixture.ownerEnd([grantId], { [grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation while the response was held.");
+    }
+  }
+  await fixture.advanceTo(deadline + 1);
+  return null;
+}
+
+const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst = false) =>
   lifecycleCase(
     "RS-3",
-    `D1a-late-positive-introspection-cannot-authorize-${surface}`,
-    "D1a. Positive introspection delivered over 60 seconds after request start cannot authorize a read or signed blob URL.",
+    tokenExpiresFirst
+      ? `D1a-late-introspection-past-token-expiry-${surface}`
+      : `D1a-late-positive-introspection-cannot-authorize-${surface}`,
+    "D1a. Positive introspection delivered beyond the earlier of token expiry and the original 60 second window cannot authorize the requested RS operation.",
     "protocol-visible",
     async (fixture, _query, deployment) => {
       const absent = surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs");
@@ -69,30 +132,56 @@ const lateIntrospection = (surface: "records" | "signed-blob") =>
       if (!probe?.holdNextPositive) {
         return unverified("No interception of computed introspection responses on the actual RS read path.");
       }
-      const control = await fixture.issue({});
-      const grant = await fixture.issue({});
-      if (!(control && grant && (await probe.read(control.accessToken, surface)).authorized)) {
-        return unverified("No baseline authorized result on the requested surface.");
+      const grantDeadline = T0 + 10 * CACHE_LIMIT;
+      const deadline = tokenExpiresFirst ? T0 + 20_000 : T0 + CACHE_LIMIT;
+      const expiresAt = tokenExpiresFirst ? deadline : grantDeadline;
+      const control = await fixture.issue({ expiresAt: grantDeadline, tokenExpiresAt: grantDeadline });
+      const grant = await fixture.issue({ expiresAt: grantDeadline, tokenExpiresAt: expiresAt });
+      if (
+        !(
+          control &&
+          grant &&
+          grant.accessToken !== control.accessToken &&
+          grant.grantId !== control.grantId &&
+          grant.expiresAt > deadline &&
+          grant.tokenExpiresAt === expiresAt &&
+          (await probe.read(control.accessToken, surface)).authorized
+        )
+      ) {
+        return unverified("No separate authorized control and token with the requested deadline.");
       }
       const held = await probe.holdNextPositive();
       const pending = probe.read(grant.accessToken, surface);
       // Retain rejection for the verdict while always releasing a held response on cleanup.
       const observed = pending.catch(() => null);
       try {
-        const captured = await held.computed;
-        if (captured?.active !== true || captured.requestedAt !== T0) {
-          return unverified("No buffered positive response with its original request timestamp.");
+        const missing = await crossReadDeadline(
+          fixture,
+          grant.grantId,
+          await held.computed,
+          deadline,
+          tokenExpiresFirst
+        );
+        if (missing) {
+          return missing;
         }
-        await fixture.advanceTo(T0 + 1);
-        if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-          return unverified("No acknowledged revocation while the response was held.");
-        }
-        await fixture.advanceTo(captured.requestedAt + CACHE_LIMIT + 1);
       } finally {
         await held.release();
       }
       const after = await observed;
-      return after?.authorized ? fail("A delayed stale positive response authorized an RS result.") : pass();
+      if (after?.authorized) {
+        return fail("A delayed stale positive response authorized an RS result.");
+      }
+      if (
+        !(
+          after &&
+          [401, 403, 503].includes(after.status) &&
+          (await probe.read(control.accessToken, surface)).authorized
+        )
+      ) {
+        return unverified("No explicit RS refusal with a working same-surface control after delivery.");
+      }
+      return pass();
     }
   );
 
@@ -181,10 +270,13 @@ const tokenExpiry = lifecycleCase(
 );
 
 export const LIFECYCLE_CACHE_CASES = [
+  coldReadAfterRestore,
   originalBound(false),
   originalBound(true),
   lateIntrospection("records"),
   lateIntrospection("signed-blob"),
+  lateIntrospection("records", true),
+  lateIntrospection("signed-blob", true),
   sixtySeconds,
   tokenExpiry,
 ] as const;

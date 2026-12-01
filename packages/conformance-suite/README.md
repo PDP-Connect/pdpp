@@ -171,6 +171,15 @@ observed history while the owner changes authoritative state. Bind
 For recovery, capture the owner review through `recoveryProbe.stage` before
 approval, then read the approval and retained consent from their normal outputs.
 
+For takeover checks, expose the frozen replica's process generation in
+`instanceId` and route the disposable service to that replica with `takeOver`.
+Read `servingInstance` from routing or process state before and after takeover
+and after restart. For AS introspection, pause the next request at
+`holdIntrospectionDecision` before it reads grant state. Return the generation
+that decided that request through `decidedBy`. For RS reads, buffer the
+computed positive response with `holdNextPositive` and preserve its original
+request time and any RFC 7662 `exp` in seconds.
+
 `wireTrace` is passive. It returns sanitized records the operator already
 holds and makes the suite send nothing: ordinary valid lifecycle requests as the
 client captured them, the AS's recorded decision for each, credential records,

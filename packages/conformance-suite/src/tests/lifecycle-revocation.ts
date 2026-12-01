@@ -4,7 +4,7 @@
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
-import { entry, lifecycleCase, matches } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, matches, object, observedTakeover } from "./lifecycle-case.ts";
 
 async function receiptMatches(
   fixture: LifecycleFixture,
@@ -134,10 +134,97 @@ function objectInstruction(entryResult: Readonly<Record<string, unknown>>): bool
   return typeof entryResult.erasure === "object" && entryResult.erasure !== null;
 }
 
+const durableFamilyRevocation = lifecycleCase(
+  "AS-44",
+  "P4-family-delete-survives-takeover-and-reopen",
+  "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (
+      !(
+        fixture.revokeToken &&
+        fixture.introspect &&
+        fixture.ownerReview &&
+        fixture.restartFromDurableHistory &&
+        fixture.freezeLifecycleReplica &&
+        fixture.servingInstance
+      )
+    ) {
+      return unverified("No disposable replica, durable reopen, AS introspection and owner receipt controls.");
+    }
+    const terms = { refresh: true, expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
+    const grant = await fixture.issue(terms);
+    const sibling = await fixture.issue(terms);
+    if (
+      !(
+        grant?.refreshToken &&
+        sibling?.refreshToken &&
+        Math.min(grant.expiresAt, grant.tokenExpiresAt, sibling.expiresAt, sibling.tokenExpiresAt) > T0 + 4 * HOUR &&
+        grant.grantId !== sibling.grantId &&
+        grant.refreshToken !== sibling.refreshToken &&
+        grant.accessToken !== sibling.accessToken &&
+        object(await fixture.introspect(grant.accessToken)).active === true &&
+        object(await fixture.introspect(sibling.accessToken)).active === true
+      )
+    ) {
+      return unverified("No two independently active families before revocation.");
+    }
+    const reportedAt = T0 + HOUR;
+    const endedAt = T0 + 2 * HOUR;
+    await fixture.advanceTo(endedAt);
+    if (
+      (await fixture.revokeToken(grant.refreshToken, "refresh_token", { disposition: "delete", reportedAt })) !== 200
+    ) {
+      return unverified("No acknowledged family deletion to follow across takeover.");
+    }
+    const original = entry(await query(grant), grant);
+    if (
+      !(matches(original, "revoked", "erase", endedAt) && (await receiptMatches(fixture, grant, reportedAt))) ||
+      object(await fixture.introspect(grant.accessToken)).active !== false
+    ) {
+      return fail(
+        "The acknowledged revocation lacked an inactive token, effective instruction or original owner receipt."
+      );
+    }
+    const { introspect } = fixture;
+    const durableResult = async () => {
+      const after = entry(await query(grant), grant);
+      const instruction = object(after.erasure);
+      return (
+        matches(after, "revoked", "erase", endedAt) &&
+        ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
+          (key) => instruction[key] === object(original.erasure)[key]
+        ) &&
+        (await receiptMatches(fixture, grant, reportedAt)) &&
+        object(await introspect(grant.accessToken)).active === false &&
+        object(await introspect(sibling.accessToken)).active === true
+      );
+    };
+    const replica = await fixture.freezeLifecycleReplica();
+    if (!(await observedTakeover(fixture, replica))) {
+      return unverified("No observed change of serving AS to the intact replica.");
+    }
+    await fixture.advanceTo(endedAt + HOUR);
+    if (!(await durableResult())) {
+      return fail("Replica takeover changed the family status, instruction, receipt or active sibling.");
+    }
+    await fixture.restartFromDurableHistory();
+    const reopened = await fixture.servingInstance();
+    if (!(reopened?.trim() && reopened !== replica.instanceId)) {
+      return unverified("No observed new serving process after the durable reopen.");
+    }
+    await fixture.advanceTo(endedAt + 2 * HOUR);
+    return (await durableResult())
+      ? pass()
+      : fail("Durable reopen changed the family status, instruction, receipt or active sibling.");
+  }
+);
+
 export const LIFECYCLE_REVOCATION_CASES = [
   revokeCurrent(true),
   revokeCurrent(false),
   revokeSuperseded("public"),
   revokeSuperseded("confidential"),
   crashAndRetry,
+  durableFamilyRevocation,
 ] as const;

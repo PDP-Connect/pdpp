@@ -4,7 +4,12 @@
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
-import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  FrozenLifecycleReplica,
+  LifecycleDeployment,
+  LifecycleFixture,
+  LifecycleGrantFixture,
+} from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unsupported } from "../harness/runner.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
@@ -152,4 +157,16 @@ export function matches(
     time(erasure.accepted_at) <= time(erasure.effective_at) &&
     time(erasure.stop_use_by) === time(erasure.effective_at) + 2 * DAY
   );
+}
+
+export async function observedTakeover(fixture: LifecycleFixture, replica: FrozenLifecycleReplica): Promise<boolean> {
+  if (!(replica.instanceId?.trim() && replica.takeOver && fixture.servingInstance)) {
+    return false;
+  }
+  const previous = await fixture.servingInstance();
+  if (!previous?.trim() || previous === replica.instanceId) {
+    return false;
+  }
+  await replica.takeOver();
+  return (await fixture.servingInstance()) === replica.instanceId;
 }

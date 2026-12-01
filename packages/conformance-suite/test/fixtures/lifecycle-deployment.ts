@@ -4,6 +4,7 @@
 
 import { createServer } from "node:http";
 import type {
+  HeldPositiveIntrospection,
   LifecycleDeployment,
   LifecycleFixture,
   LifecycleGrantFixture,
@@ -80,6 +81,10 @@ export type LifecycleDefect =
   | "compaction-drops-completed-currency-evidence"
   | "terminal-history-copies-deleted-record-body"
   | "positive-cache-from-unordered-state"
+  | "introspect-from-unordered-history"
+  | "introspect-from-pre-takeover-state"
+  | "deliver-positive-past-token-exp"
+  | "forget-family-receipt-on-reopen"
   | "reuse-grant-id-after-restore"
   | "reuse-instruction-id-after-restore"
   | "reassign-pairwise-after-restore"
@@ -142,7 +147,7 @@ function firstTokenResponse(grant: Grant) {
   };
 }
 
-function persistedObservation(caseId: string) {
+function lifecycleObservation(caseId: string) {
   if (caseId.includes("persisted-reader-rejects")) {
     return {
       operationSurfaces: ["introspection", "records", "fresh consent"],
@@ -155,6 +160,34 @@ function persistedObservation(caseId: string) {
       operationSurfaces: ["legacy issuance", "upgrade", "introspection", "records", "refresh", "fresh consent"],
       storageSurfaces: ["versioned family and bearer records"],
       failureDomains: ["old writer to current reader"],
+    };
+  }
+  if (caseId.includes("introspection-rechecks-history-at-takeover")) {
+    return {
+      operationSurfaces: ["AS introspection", "owner revocation", "AS serving instance"],
+      storageSurfaces: ["replica grant history", "acknowledgement position"],
+      failureDomains: ["intact and stale replica takeover with a pending AS decision"],
+    };
+  }
+  if (caseId.includes("family-delete-survives-takeover")) {
+    return {
+      operationSurfaces: ["family revocation", "AS introspection", "lifecycle", "owner erasure receipt"],
+      storageSurfaces: ["replica grant history", "durable family and instruction records"],
+      failureDomains: ["intact replica takeover and durable reopen"],
+    };
+  }
+  if (caseId.includes("restored-records-refuse")) {
+    return {
+      operationSurfaces: ["RS records", "owner revocation", "fixture clock"],
+      storageSurfaces: ["grant history captured before revocation"],
+      failureDomains: ["intact and stale main-store restore"],
+    };
+  }
+  if (caseId.includes("/D1a-late-")) {
+    return {
+      operationSurfaces: ["RS read", "introspection response delivery", "fixture clock"],
+      storageSurfaces: [],
+      failureDomains: ["buffered response crossing the original authorization deadline"],
     };
   }
   return null;
@@ -170,9 +203,9 @@ export function createLifecycleDeployment(
     storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
     observationFor(caseId) {
-      const persisted = persistedObservation(caseId);
-      if (persisted) {
-        return persisted;
+      const observation = lifecycleObservation(caseId);
+      if (observation) {
+        return observation;
       }
       let domain = "None exercised";
       if (RESTORE_CASE.test(caseId)) {
@@ -232,11 +265,14 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let servingInstance = "primary";
+      let generation = 0;
       let replica: { history: Map<string, Grant>; sequence: number } | undefined;
       let held:
         | {
-            operation: "query" | "write";
+            operation: "query" | "write" | "introspection";
             started: PromiseWithResolvers<boolean>;
+            decisionInstance: string | null;
             release: PromiseWithResolvers<void>;
           }
         | undefined;
@@ -265,7 +301,7 @@ export function createLifecycleDeployment(
         defect === "cache-ignores-token-exp" ? grant.expiresAt : Math.min(grant.expiresAt, grant.tokenExpiresAt);
       let buffered:
         | {
-            computed: PromiseWithResolvers<{ requestedAt: number; active: true } | null>;
+            computed: PromiseWithResolvers<HeldPositiveIntrospection | null>;
             released: PromiseWithResolvers<void>;
           }
         | undefined;
@@ -326,6 +362,41 @@ export function createLifecycleDeployment(
         sequence += 1;
         acknowledged = sequence;
       };
+
+      function introspectCurrent(token: string) {
+        const grant = grantWithToken(token);
+        if (grant && persistedReader && !persistedReader.load(grant.grantId, "introspection")) {
+          return { active: false };
+        }
+        if (defect === "introspect-from-unordered-history" && grant && readState(grant) === "active") {
+          return { active: true };
+        }
+        return active(token) && grant
+          ? {
+              active: true,
+              grant_id: grant.grantId,
+              ...(defect !== "omit-single-use-expiry" && { exp: Math.floor(grant.tokenExpiresAt / 1000) }),
+            }
+          : { active: false };
+      }
+
+      function armDecision(operation: "query" | "write" | "introspection") {
+        const reached = Promise.withResolvers<boolean>();
+        const release = Promise.withResolvers<void>();
+        const timer = setTimeout(() => reached.resolve(false), 3000);
+        const gate = { operation, started: reached, release, decisionInstance: null as string | null };
+        held = gate;
+        return {
+          started: reached.promise,
+          decidedBy: () => Promise.resolve(gate.decisionInstance),
+          release: () => {
+            clearTimeout(timer);
+            held = undefined;
+            release.resolve();
+            return Promise.resolve();
+          },
+        };
+      }
 
       function recordLegalEnd(grant: Grant, fields: URLSearchParams): boolean {
         if (!grant.erasure) {
@@ -857,27 +928,41 @@ export function createLifecycleDeployment(
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
         },
+        async servingInstance() {
+          return servingInstance;
+        },
         async restartFromDurableHistory() {
+          generation += 1;
+          servingInstance = `reopened-${generation}`;
           history = new Map([...durable].map(([id, grant]) => [id, copyGrant(grant)]));
+          if (defect === "forget-family-receipt-on-reopen") {
+            for (const grant of history.values()) {
+              if (grant.erasure) {
+                const { receipt: _lost, ...rest } = grant.erasure;
+                grant.erasure = rest;
+              }
+            }
+          }
         },
         async holdLifecycleRequest(operation) {
-          const reached = Promise.withResolvers<boolean>();
-          const release = Promise.withResolvers<void>();
-          const timer = setTimeout(() => reached.resolve(false), 3000);
-          held = { operation, started: reached, release };
-          return {
-            started: reached.promise,
-            release: () => {
-              clearTimeout(timer);
-              held = undefined;
-              release.resolve();
-              return Promise.resolve();
-            },
-          };
+          return armDecision(operation);
+        },
+        async holdIntrospectionDecision() {
+          return armDecision("introspection");
         },
         async freezeLifecycleReplica() {
-          replica = { history: new Map([...history].map(([id, grant]) => [id, copyGrant(grant)])), sequence };
-          return { endpoint: "/replica-lifecycle" };
+          const captured = { history: new Map([...history].map(([id, grant]) => [id, copyGrant(grant)])), sequence };
+          replica = captured;
+          generation += 1;
+          const instance = `replica-${generation}`;
+          return {
+            endpoint: "/replica-lifecycle",
+            instanceId: instance,
+            async takeOver() {
+              ({ history, sequence } = captured);
+              servingInstance = instance;
+            },
+          };
         },
         async compactLifecycleHistory() {
           const compacted = new Map<string, Grant>();
@@ -944,17 +1029,18 @@ export function createLifecycleDeployment(
           return { status: 200, clientId: enforced.clientId, grantId: enforced.grantId, recordIds: ["fixture-record"] };
         },
         async introspect(token) {
-          const grant = grantWithToken(token);
-          if (grant && persistedReader && !persistedReader.load(grant.grantId, "introspection")) {
-            return { active: false };
+          if (held?.operation === "introspection") {
+            const waiting = held;
+            held = undefined;
+            const atArrival = defect === "introspect-from-pre-takeover-state" ? active(token) : undefined;
+            waiting.started.resolve(true);
+            await waiting.release.promise;
+            waiting.decisionInstance = servingInstance;
+            if (atArrival !== undefined) {
+              return { active: atArrival };
+            }
           }
-          return active(token) && grant
-            ? {
-                active: true,
-                grant_id: grant.grantId,
-                ...(defect !== "omit-single-use-expiry" && { exp: Math.floor(grant.tokenExpiresAt / 1000) }),
-              }
-            : { active: false };
+          return introspectCurrent(token);
         },
         introspectionProbe: {
           async cached(token) {
@@ -964,12 +1050,15 @@ export function createLifecycleDeployment(
               : (entry ?? null);
           },
           async holdNextPositive() {
-            const computed = Promise.withResolvers<{ requestedAt: number; active: true } | null>();
+            const computed = Promise.withResolvers<HeldPositiveIntrospection | null>();
             const released = Promise.withResolvers<void>();
+            const timer = setTimeout(() => computed.resolve(null), 3000);
             buffered = { computed, released };
             return {
               computed: computed.promise,
               release: () => {
+                clearTimeout(timer);
+                buffered = undefined;
                 released.resolve();
                 return Promise.resolve();
               },
@@ -992,10 +1081,15 @@ export function createLifecycleDeployment(
             if (buffered) {
               const { computed, released } = buffered;
               buffered = undefined;
-              computed.resolve(allowed ? { requestedAt, active: true } : null);
+              computed.resolve(
+                allowed ? { requestedAt, active: true, exp: Math.floor(allowed.tokenExpiresAt / 1000) } : null
+              );
               await released.promise;
             }
             if (!(allowed && (now - requestedAt <= 60_000 || defect === "honor-late-positive-introspection"))) {
+              return refuse;
+            }
+            if (now >= cacheReadDeadline(allowed) && defect !== "deliver-positive-past-token-exp") {
               return refuse;
             }
             positiveCache.set(token, {
@@ -1058,6 +1152,7 @@ export function createLifecycleDeployment(
                 grant.erasure.receipt = reported ?? now;
               }
             }
+            durable.set(grant.grantId, copyGrant(grant));
             retainedRevocations.delete(token);
           }
           return 200;
