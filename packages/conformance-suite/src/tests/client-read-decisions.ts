@@ -78,7 +78,7 @@ async function narrowerGrantControl(client: Parameters<typeof withReader>[0], to
         ? pass()
         : skip("The application did not read both streams under a grant covering both.");
     },
-    token
+    token === undefined ? {} : { token }
   );
 }
 
@@ -101,7 +101,7 @@ async function narrowerGrantObservation(
       }
       return requested.streams.has(OTHER_STREAM) ? fail(complaint) : pass();
     },
-    token
+    token === undefined ? {} : { token }
   );
 }
 

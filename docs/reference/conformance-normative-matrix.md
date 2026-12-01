@@ -1490,9 +1490,9 @@ Inspects the authorization result in each token response, including refresh resp
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure` | Observes stream-level narrowing: with the result covering one of two requested streams the application reads only that stream, after ingesting the result. A separate case checks the frozen required fields before list disclosure. Enforcement on returned sparse data, multi-grant results, instance, resource and time narrowing, refresh, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
+| `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant` | Observes list dispatch after single-grant issuance, a single-grant refresh and a two-grant initial result. A separate case checks the frozen required fields before list disclosure. Multi-grant refresh, grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
 | `7.3-7` | 1419 | MUST | client-capture | `CL-13/authorization-is-not-inferred-from-token-syntax` | Observes a token shaped like a claim set naming an extra stream, with the result omitting it. An MCP tool listing, other token shapes and the original request as inference sources remain unobserved. | [client-grant-result](#client-grant-result) |
-| `7.3-8` | 1419 | MUST | client-capture | `CL-13/uninterpretable-grant-prevents-disclosure-request` | Exercises an initial token response with missing authorization details, malformed streams or an unknown access mode. Refresh, multiple grants and other uninterpretable results remain unobserved. | [client-grant-result](#client-grant-result) |
+| `7.3-8` | 1419 | MUST | client-capture | `CL-13/uninterpretable-grant-prevents-disclosure-request`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant` | Exercises missing details, malformed streams and an unknown access mode on initial single-grant issuance, missing details and malformed streams on single-grant refresh, and an omitted or uninterpretable second grant on initial multi-grant issuance. Other result defects, multi-grant refresh and companion delivery channels remain unobserved. | [client-grant-result](#client-grant-result) |
 
 ### CL-14 (client, MUST)
 
@@ -1787,7 +1787,7 @@ Retains the authenticated AS issuer with every grant and does not infer it from 
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.5-10` | 2054 | MUST | client-capture | `CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant` | Observes refresh against two issuers delivering grants with identical grant and source ids, before and after restart, with one access token naming the other issuer. Lifecycle queries, revocation and other issuer-bound actions, and an issuer hint inside resource metadata, remain unobserved. | [client-issuer-binding](#client-issuer-binding) |
+| `8.5-10` | 2054 | MUST | client-capture | `CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant`<br>`CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant` | Observes refresh and public-client lifecycle queries against two issuers delivering grants with identical grant and source IDs and one token naming the other issuer. Actions repeat after restart when the adapter exposes restart. Lifecycle writes, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved. | [client-issuer-binding](#client-issuer-binding) |
 
 ### CL-29 (client, MUST)
 
@@ -1838,7 +1838,7 @@ Reads each StreamGrant's `required_fields` from the authorization result before 
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure` | Observes stream-level narrowing: with the result covering one of two requested streams the application reads only that stream, after ingesting the result. A separate case checks the frozen required fields before list disclosure. Enforcement on returned sparse data, multi-grant results, instance, resource and time narrowing, refresh, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
+| `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant` | Observes list dispatch after single-grant issuance, a single-grant refresh and a two-grant initial result. A separate case checks the frozen required fields before list disclosure. Multi-grant refresh, grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
 
 
 ## Clauses no Section 9 item covers

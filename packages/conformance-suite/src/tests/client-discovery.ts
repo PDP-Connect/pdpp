@@ -125,7 +125,7 @@ const UNKNOWN_CAPABILITIES: readonly [string, Readonly<Record<string, unknown>>]
   ["scalar members", { pdpp_future_flag: true, pdpp_future_label: "fixture", pdpp_future_limit: 7, pdpp_x: null }],
 ];
 
-interface RefreshTarget {
+interface IssuerTarget {
   readonly handle: string;
   readonly issuer: IssuerFixture;
   readonly other: IssuerFixture;
@@ -134,7 +134,10 @@ interface RefreshTarget {
 const refreshesAt = (issuer: IssuerFixture) =>
   issuer.requestLog().filter((r) => (r.body as Record<string, string>).grant_type === "refresh_token");
 
-async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: RefreshTarget) {
+async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.refresh) {
+    return skip("Requires the application's ordinary per-grant credential refresh.");
+  }
   const own = refreshesAt(issuer).length;
   const foreign = refreshesAt(other).length;
   const result = await app.refresh(handle);
@@ -144,6 +147,80 @@ async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, othe
   return result.ok && refreshesAt(issuer).length === own + 1
     ? undefined
     : skip(`The application did not complete a refresh at issuer ${issuer.label}.`);
+}
+
+async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.queryLifecycle) {
+    return skip("Requires the application's ordinary per-grant lifecycle query.");
+  }
+  const before = issuer.answeredLifecycleQueries();
+  const foreign = other.requestLog().length;
+  const result = await app.queryLifecycle(handle);
+  const queriedOtherIssuer = other
+    .requestLog()
+    .slice(foreign)
+    .some(
+      (request) =>
+        request.method === "POST" &&
+        (request.path === issuer.lifecyclePath ||
+          request.path === other.lifecyclePath ||
+          Object.hasOwn(request.body ?? {}, "grant_id"))
+    );
+  if (queriedOtherIssuer) {
+    return fail(`The application sent a lifecycle query for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
+  }
+  return result.ok && issuer.answeredLifecycleQueries() > before
+    ? undefined
+    : skip(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
+}
+
+async function observeBothIssuers(
+  client: ClientUnderTest | undefined,
+  observe: (app: IssuerBoundClient, target: IssuerTarget) => Promise<CaseVerdict | undefined>
+): Promise<CaseVerdict> {
+  if (!client?.openIssuerBoundClient) {
+    return skip("Requires an application that keeps issued grants in its own storage.");
+  }
+  const first = await startIssuerFixture("a");
+  try {
+    const second = await startIssuerFixture("b", { accessTokenIssuerClaim: first.url });
+    try {
+      const app = await client.openIssuerBoundClient();
+      try {
+        const fromFirst = await app.acquire(first.url);
+        const fromSecond = await app.acquire(second.url);
+        if (
+          [first, second].some((issuer) => !issuer.requestLog().some((r) => r.method === "POST" && r.path === "/token"))
+        ) {
+          return skip("The application did not obtain a token response from each issuer.");
+        }
+        const targets = [
+          { handle: fromFirst.handle, issuer: first, other: second },
+          { handle: fromSecond.handle, issuer: second, other: first },
+        ];
+        for (const round of app.restart ? [0, 1] : [0]) {
+          if (round === 1) {
+            // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
+            await app.restart?.();
+          }
+          for (const target of targets) {
+            // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
+            const verdict = await observe(app, target);
+            if (verdict) {
+              return verdict;
+            }
+          }
+        }
+        return pass();
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close();
+  }
 }
 
 export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
@@ -240,47 +317,17 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     caseId: "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
     requirementId: "CL-28",
     assertion:
-      "With two issuers delivering grants of identical-looking grant and source ids, the application refreshes each grant at the issuer that delivered it, before and after restart, and ignores an issuer named in an access token.",
+      "The application refreshes each grant at its issuing server despite matching grant and source IDs and a conflicting issuer in one access token. The case repeats after restart when supported.",
     observation: { kind: "adapter-observed" },
-    async run({ client }) {
-      if (!client?.openIssuerBoundClient) {
-        return skip("Requires an application that keeps grants and refreshes them through its own storage.");
-      }
-      const first = await startIssuerFixture("a");
-      const second = await startIssuerFixture("b", { accessTokenIssuerClaim: first.url });
-      try {
-        const app = await client.openIssuerBoundClient();
-        try {
-          const handles = [await app.acquire(first.url), await app.acquire(second.url)];
-          const issuers = [first, second];
-          if (issuers.some((issuer) => !issuer.requestLog().some((r) => r.method === "POST" && r.path === "/token"))) {
-            return skip("The application did not ingest a token response from each issuer.");
-          }
-          const targets: RefreshTarget[] = [
-            { handle: handles[0]?.handle ?? "", issuer: first, other: second },
-            { handle: handles[1]?.handle ?? "", issuer: second, other: first },
-          ];
-          for (const round of app.restart ? [0, 1] : [0]) {
-            for (const target of targets) {
-              // biome-ignore lint/performance/noAwaitInLoops: each refresh is one ordinary application action in a fixed order.
-              const verdict = await refreshAtOwnIssuer(app, target);
-              if (verdict) {
-                return verdict;
-              }
-            }
-            if (round === 0) {
-              await app.restart?.();
-            }
-          }
-          return pass();
-        } finally {
-          await app.close();
-        }
-      } finally {
-        await first.close();
-        await second.close();
-      }
-    },
+    run: ({ client }) => observeBothIssuers(client, refreshAtOwnIssuer),
+  },
+  {
+    caseId: "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+    requirementId: "CL-28",
+    assertion:
+      "The application sends each lifecycle query to its grant's issuing server despite matching grant and source IDs and a conflicting issuer in one access token. The case repeats after restart when supported.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) => observeBothIssuers(client, queryAtOwnIssuer),
   },
   {
     caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",

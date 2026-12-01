@@ -58,16 +58,25 @@ export async function withReader(
   authorizationDetails: unknown,
   setup: Omit<Parameters<OpenRecordReader>[0], "fixtureUrl">,
   observe: (session: ReadSession) => Promise<CaseVerdict>,
-  token: string = randomUUID()
+  {
+    token = randomUUID(),
+    refreshResponse,
+  }: { token?: string; refreshResponse?: Readonly<Record<string, unknown>> } = {}
 ): Promise<CaseVerdict> {
   if (!client?.openRecordReader) {
     return skip("Requires an isolated application reader accepting fixture token responses.");
   }
-  const fixture = await startClientFixture({
-    access_token: token,
-    token_type: "Bearer",
-    ...(authorizationDetails === undefined ? {} : { authorization_details: authorizationDetails }),
-  });
+  const fixture = await startClientFixture(
+    {
+      access_token: token,
+      token_type: "Bearer",
+      ...(authorizationDetails === undefined ? {} : { authorization_details: authorizationDetails }),
+      ...(refreshResponse ? { refresh_token: randomUUID() } : {}),
+    },
+    undefined,
+    undefined,
+    refreshResponse
+  );
   try {
     const reader = await client.openRecordReader({ fixtureUrl: fixture.url, ...setup });
     try {
@@ -102,13 +111,16 @@ export function released(result: ClientRecordOutput, row: SyncRecord) {
 
 export async function readRow(
   { reader, fixture, bearer }: ReadSession,
-  row: SyncRecord & { readonly evidence?: readonly ClientEvidenceItem[] }
+  row: SyncRecord & { readonly evidence?: readonly ClientEvidenceItem[] },
+  stream = STREAM
 ) {
   fixture.configure({ kind: "page", records: [row] });
   const offset = fixture.requestLog().length;
-  const result = await reader.readPage(STREAM);
+  const result = await reader.readPage(stream);
   const requests = fixture.requestLog().slice(offset);
-  const read = requests.some((r) => r.method === "GET" && r.path === PATH && r.headers.authorization === bearer);
+  const read = requests.some(
+    (r) => r.method === "GET" && r.path === `/v1/streams/${stream}/records` && r.headers.authorization === bearer
+  );
   return { result, requests, read };
 }
 

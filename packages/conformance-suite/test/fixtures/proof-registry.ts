@@ -738,11 +738,34 @@ export const CLIENT_DISCOVERY_PROOFS = [
     caseId: "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
     defects: ["issuer-from-grant-id", "issuer-from-token-claim"],
   },
+  {
+    caseId: "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+    defects: [
+      "lifecycle-issuer-from-source-id",
+      "lifecycle-issuer-from-token-claim",
+      "lifecycle-issuer-lost-on-restart",
+    ],
+  },
   { caseId: "8.5-6/metadata-is-obtained-without-version-negotiation", defects: ["require-metadata-version"] },
   { caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract", defects: ["version-from-base"] },
   {
     caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",
     defects: ["reject-unknown-metadata-member"],
+  },
+] as const;
+
+export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
+  {
+    caseId: "CL-13/refresh-disclosure-requires-an-interpretable-result",
+    defects: ["ignore-missing-refresh-result", "ignore-malformed-refresh-result"],
+    allowed: ["keep-original-credential"],
+    incomplete: ["refresh-reports-ok-without-wire", "initial-issuance-only"],
+  },
+  {
+    caseId: "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+    defects: ["request-omitted-stream", "ignore-malformed-sibling"],
+    allowed: ["refuse-whole-mixed-result"],
+    incomplete: ["only-supports-one-grant", "claim-read-without-wire"],
   },
 ] as const;
 
@@ -982,7 +1005,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId: "AS-14/malformed-permissions-no-fallback",
     proof: "processing-profiles.test.ts: null permission falls back to ordinary issuance",
   },
-  ...CLIENT_RECORD_PROOFS.map(({ caseId, defects }) => ({
+  ...[...CLIENT_RECORD_PROOFS, ...CLIENT_AUTHORIZATION_RESULT_PROOFS].map(({ caseId, defects }) => ({
     caseId,
     proof: `client-records.test.ts: ${defects.join(", ")}`,
   })),

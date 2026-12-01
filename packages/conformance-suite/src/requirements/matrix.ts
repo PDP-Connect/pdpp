@@ -5314,9 +5314,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "CL-13/disclosure-requests-follow-the-issued-result",
       "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+      "CL-13/refresh-disclosure-requires-an-interpretable-result",
+      "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
     ],
     gapNote:
-      "Observes stream-level narrowing: with the result covering one of two requested streams the application reads only that stream, after ingesting the result. A separate case checks the frozen required fields before list disclosure. Enforcement on returned sparse data, multi-grant results, instance, resource and time narrowing, refresh, detail and blob reads remain unobserved.",
+      "Observes list dispatch after single-grant issuance, a single-grant refresh and a two-grant initial result. A separate case checks the frozen required fields before list disclosure. Multi-grant refresh, grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved.",
   },
   {
     clauseId: "7.3-7",
@@ -5344,9 +5346,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-13/uninterpretable-grant-prevents-disclosure-request"],
+    caseIds: [
+      "CL-13/uninterpretable-grant-prevents-disclosure-request",
+      "CL-13/refresh-disclosure-requires-an-interpretable-result",
+      "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+    ],
     gapNote:
-      "Exercises an initial token response with missing authorization details, malformed streams or an unknown access mode. Refresh, multiple grants and other uninterpretable results remain unobserved.",
+      "Exercises missing details, malformed streams and an unknown access mode on initial single-grant issuance, missing details and malformed streams on single-grant refresh, and an omitted or uninterpretable second grant on initial multi-grant issuance. Other result defects, multi-grant refresh and companion delivery channels remain unobserved.",
   },
   {
     clauseId: "7.3-9",
@@ -9213,9 +9219,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
+    caseIds: [
+      "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+      "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+    ],
     gapNote:
-      "Observes refresh against two issuers delivering grants with identical grant and source ids, before and after restart, with one access token naming the other issuer. Lifecycle queries, revocation and other issuer-bound actions, and an issuer hint inside resource metadata, remain unobserved.",
+      "Observes refresh and public-client lifecycle queries against two issuers delivering grants with identical grant and source IDs and one token naming the other issuer. Actions repeat after restart when the adapter exposes restart. Lifecycle writes, revocation, other issuer-bound actions and issuer hints in resource metadata remain unobserved.",
   },
   {
     clauseId: "8.6-1",

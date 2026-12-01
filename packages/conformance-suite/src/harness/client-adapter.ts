@@ -100,6 +100,8 @@ export interface ClientFixture {
     readonly selection: ClientSelection;
     readonly accessToken: string;
   }[];
+  /** Whether the fixture served the configured successful refresh response. */
+  readonly issuedRefresh?: () => boolean;
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
 }
@@ -126,7 +128,7 @@ export interface ClientUnderTest {
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
   /** Fresh application that discovers its record base from resource metadata. */
   readonly openDiscoveredReader?: OpenDiscoveredReader;
-  /** Fresh application that retains each grant's issuer and refreshes against it. */
+  /** Fresh application that uses each grant's issuer for refresh or lifecycle queries. */
   readonly openIssuerBoundClient?: OpenIssuerBoundClient;
   /** Fresh client identity/cache and application output for isolated grant and record reads. */
   readonly openRecordReader?: OpenRecordReader;
@@ -322,15 +324,17 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
 export async function startClientFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
   registration?: { clientId: string; redirectUri?: string },
-  discovery?: ClientFixtureDiscovery
+  discovery?: ClientFixtureDiscovery,
+  refreshResponse?: Readonly<Record<string, unknown>>
 ): Promise<ClientFixture> {
-  return await startFixture(tokenResponse, registration, discovery);
+  return await startFixture(tokenResponse, registration, discovery, refreshResponse);
 }
 
 async function startFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
   registration?: { clientId: string; redirectUri?: string },
-  discovery?: ClientFixtureDiscovery
+  discovery?: ClientFixtureDiscovery,
+  refreshResponse?: Readonly<Record<string, unknown>>
 ): Promise<ClientFixture & { readonly accessToken: string }> {
   const recordPattern = recordsPath(discovery?.queryBase ?? DEFAULT_QUERY_BASE);
   const accessToken = randomBytes(24).toString("base64url");
@@ -338,6 +342,7 @@ async function startFixture(
   const requests: ClientRequest[] = [];
   let respondedWithExpiry = false;
   let tokenIssued = false;
+  let refreshIssued = false;
   let configuredResponse: ClientFixtureResponse = {
     kind: "page",
     nextChangesSince: "changes-since-fixture-token",
@@ -383,6 +388,22 @@ async function startFixture(
     if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("Pragma", "no-cache");
+      const form = new URLSearchParams(typeof body === "string" ? body : "");
+      if (refreshResponse && form.get("grant_type") === "refresh_token") {
+        if (
+          !tokenIssued ||
+          refreshIssued ||
+          typeof tokenResponse.refresh_token !== "string" ||
+          form.get("refresh_token") !== tokenResponse.refresh_token ||
+          request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded"
+        ) {
+          writeJson(response, 400, { error: "invalid_grant" });
+          return;
+        }
+        refreshIssued = true;
+        writeJson(response, 200, refreshResponse);
+        return;
+      }
       if (tokenIssued) {
         writeJson(response, 400, { error: "invalid_grant" });
         return;
@@ -434,6 +455,9 @@ async function startFixture(
       (tokenIssued &&
         typeof tokenResponse?.access_token === "string" &&
         bearer === `Bearer ${tokenResponse.access_token}`) ||
+      (refreshIssued &&
+        typeof refreshResponse?.access_token === "string" &&
+        bearer === `Bearer ${refreshResponse.access_token}`) ||
       authorize.issuedAuthorizations().some((grant) => bearer === `Bearer ${grant.accessToken}`);
     if (!active) {
       response.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
@@ -522,6 +546,7 @@ async function startFixture(
     configureAuthorizationServer: authorize.configureMetadata,
     accessToken,
     issuedAuthorizations: authorize.issuedAuthorizations,
+    ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
     requestLog: () => requests.slice(),
     url: `http://127.0.0.1:${address.port}`,
   };

@@ -28,25 +28,76 @@ const KNOWN_MEMBERS = new Set([
 
 /** Grants and refresh tokens persist across restart, as a real client's storage would. */
 function openIssuerApp(defect?: string): OpenIssuerBoundClient {
-  const stored = new Map<string, { issuer: string; refreshToken: string; grantId: string; accessToken: string }>();
+  interface StoredGrant {
+    accessToken: string;
+    grantId: string;
+    issuer: string;
+    refreshToken: string;
+    sourceId: string;
+  }
+  let stored = new Map<string, StoredGrant>();
   const lastIssuerForGrant = new Map<string, string>();
+  const lastIssuerForSource = new Map<string, string>();
+  let restarted = false;
+  async function queryLifecycle(handle: string) {
+    if (defect === "lifecycle-reports-ok-without-wire") {
+      return { ok: true, status: 200 };
+    }
+    const grant = stored.get(handle);
+    if (!grant) {
+      return { ok: false, status: 0 };
+    }
+    const claimed = defect === "lifecycle-issuer-from-token-claim" ? tokenIssuerClaim(grant.accessToken) : undefined;
+    const fromSource =
+      defect === "lifecycle-issuer-from-source-id" ? lastIssuerForSource.get(grant.sourceId) : undefined;
+    const issuer = claimed ?? fromSource ?? grant.issuer;
+    const metadata = (await (await fetch(`${issuer}/.well-known/oauth-authorization-server`)).json()) as {
+      pdpp_grant_lifecycle_endpoint: string;
+    };
+    const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
+      method: "POST",
+      body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
+    });
+    const body = (await response.json()) as { grants?: { held_data?: string }[] };
+    return { ok: response.ok && body.grants?.[0]?.held_data === "permitted", status: response.status };
+  }
   return () =>
     Promise.resolve({
       close: () => Promise.resolve(),
-      restart: () => Promise.resolve(),
+      ...(defect === "no-lifecycle-hook" ? {} : { queryLifecycle }),
+      ...(defect === "no-restart-hook"
+        ? {}
+        : {
+            restart: () => {
+              const saved = JSON.stringify([...stored]);
+              stored = new Map(JSON.parse(saved) as [string, StoredGrant][]);
+              if (defect === "lifecycle-issuer-lost-on-restart") {
+                for (const grant of stored.values()) {
+                  grant.issuer = lastIssuerForSource.get(grant.sourceId) ?? grant.issuer;
+                }
+              }
+              restarted = true;
+              return Promise.resolve();
+            },
+          }),
       async acquire(issuerUrl) {
+        assert.equal(restarted, false, "Grant acquisition must not run again after restart.");
         const token = (await (await fetch(`${issuerUrl}/token`, { method: "POST" })).json()) as {
           access_token: string;
           refresh_token: string;
-          authorization_details: { grant: { grant_id: string } }[];
+          authorization_details: { grant: { grant_id: string; source: { id: string } } }[];
         };
-        const grantId = token.authorization_details[0]?.grant.grant_id ?? "";
+        const issued = token.authorization_details[0]?.grant;
+        assert.ok(issued);
+        const grantId = issued.grant_id;
         lastIssuerForGrant.set(grantId, issuerUrl);
+        lastIssuerForSource.set(issued.source.id, issuerUrl);
         const handle = `handle-${stored.size}`;
         stored.set(handle, {
           issuer: issuerUrl,
           refreshToken: token.refresh_token,
           grantId,
+          sourceId: issued.source.id,
           accessToken: token.access_token,
         });
         return { handle };
@@ -70,6 +121,29 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
       },
     });
 }
+
+it("lifecycle issuer binding requires a real query and can be observed without refresh or restart hooks", async (t) => {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith("CL-28/lifecycle-query"));
+  assert.ok(testCase);
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const run = (behavior: string) =>
+    runCase(testCase, { ...context, client: { ...client, openIssuerBoundClient: openIssuerApp(behavior) } });
+  assert.equal((await run("no-lifecycle-hook")).outcome, "skip");
+  assert.equal((await run("lifecycle-reports-ok-without-wire")).outcome, "skip");
+  const onlyLifecycle = await runCase(testCase, {
+    ...context,
+    client: {
+      ...client,
+      async openIssuerBoundClient() {
+        const { refresh: _refresh, ...app } = await openIssuerApp("no-restart-hook")();
+        return app;
+      },
+    },
+  });
+  assert.equal(onlyLifecycle.outcome, "pass", onlyLifecycle.detail ?? "");
+});
 
 function tokenIssuerClaim(token: string): string | undefined {
   try {
