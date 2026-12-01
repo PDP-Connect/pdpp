@@ -4515,7 +4515,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Observe.** Check that the RS refuses the original, unexpired checkpoint with 400 invalid_cursor. For a client that syncs owner views, capture its receipt of that refusal and its subsequent beginning request for the same view without a cursor.
 
-**Applicability evidence.** Pin the active resolved field sets independently of the reads. Retain the same owner, effective scope, endpoint, view name and HTTP contract across the archive.
+**Applicability evidence.** Pin the active resolved field sets independently of the reads. Record the checkpoint's issuance deadline and independently establish that the server still holds its required history at replay. Use the same owner, effective scope, view name and HTTP contract on the evaluated server's list endpoint.
 
 - [`8.12-26` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client (the client syncs a named owner view and its resolved field set changes)
 

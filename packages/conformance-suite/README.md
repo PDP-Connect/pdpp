@@ -262,9 +262,14 @@ route, and a missing control leaves the case unverified.
 For Core 8.12-25, supply `passiveOperatorEvidence.ownerViewSync` from
 ordinary owner reads of a disposable stream. Archive both resolved field sets
 from the serving view resolver and the original checkpoint's expiration from
-issuance.
+issuance. In `originalHistory`, record an independent storage or retention
+observation for that checkpoint, using the replay timestamp. The observation
+shows whether the history needed to resume the checkpoint is still available.
+Core can require `410 cursor_expired` before the issuance deadline if the
+required history is lost.
 Match each read to its active revision. Use only `view` and `changes_since` in
-the query and keep the same owner credential, effective scope and endpoint.
+the query and keep the same owner credential, effective scope and list endpoint
+on the evaluated resource server under its configured query base.
 Supply a populated beginning session and a terminal continuation on each side
 of the change, and capture the original checkpoint's replay before expiration.
 Hash credentials and checkpoints before supplying the capture. The suite reads
@@ -295,9 +300,12 @@ Save the original session through its terminal page, the resume from that
 checkpoint, and a final fresh sync showing current state. Include the complete
 committed change log from the baseline through the final read and the
 independently resolved owner subject, scope, source and query context for each
-read. Preserve all rows in wire order. Supply digests for complete projected
-data and exact checkpoint and cursor strings. Derive the victim's expected
-projection separately from the seeded data and the committed upsert.
+read. Record the actual request origin and list path in each query context and
+in the seed for the evaluated resource server. Preserve all rows in wire order.
+Supply digests for complete projected data and exact checkpoint and cursor
+strings. The original terminal checkpoint must differ from `beginning` and
+every captured page cursor. Derive the victim's expected projection separately
+from the seeded data and the committed upsert.
 [Capture contract](src/harness/withheld-record-evidence.ts)
 
 For clock probes, drive the client's time dependency with `setClockUncertainty`

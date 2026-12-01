@@ -250,7 +250,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     observe:
       "Check that the RS refuses the original, unexpired checkpoint with 400 invalid_cursor. For a client that syncs owner views, capture its receipt of that refusal and its subsequent beginning request for the same view without a cursor.",
     applicabilityEvidence:
-      "Pin the active resolved field sets independently of the reads. Retain the same owner, effective scope, endpoint, view name and HTTP contract across the archive.",
+      "Pin the active resolved field sets independently of the reads. Record the checkpoint's issuance deadline and independently establish that the server still holds its required history at replay. Use the same owner, effective scope, view name and HTTP contract on the evaluated server's list endpoint.",
   },
   {
     id: "single-record-instance",

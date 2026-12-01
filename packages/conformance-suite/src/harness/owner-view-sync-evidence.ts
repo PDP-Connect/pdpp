@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ObjectContract } from "./artifact-contract.ts";
 import { contractProblems } from "./artifact-contract.ts";
@@ -67,6 +68,12 @@ export interface OwnerViewSyncEvidence {
   readonly changedResume: SyncRead;
   readonly newResolution: ViewResolution;
   readonly oldResolution: ViewResolution;
+  /** From the history store at replay time, independently of the replay reply and issuance deadline. */
+  readonly originalHistory?: {
+    readonly checkpointSha256: string;
+    readonly observedAt: number;
+    readonly retained: boolean;
+  };
   /** Checkpoint expiration from the issuance record, independent of the replay reply. */
   readonly originalIssuance: { readonly checkpointSha256: string; readonly expiresAt: number };
   readonly originalOpen: SyncRead;
@@ -142,6 +149,9 @@ const READ: ObjectContract = {
 
 const CONTRACT: ObjectContract = {
   provenance: { literal: "operator-ordinary-owner-sync" },
+  originalHistory: {
+    optional: { fields: { checkpointSha256: "sha256", observedAt: "epoch-ms", retained: "boolean" } },
+  },
   originalIssuance: { fields: { checkpointSha256: "sha256", expiresAt: "epoch-ms" } },
   oldResolution: { fields: RESOLUTION },
   newResolution: { fields: RESOLUTION },
@@ -185,14 +195,15 @@ const CLIENT_CONTRACT: ObjectContract = {
   },
 };
 
-const LIST_PATH = /\/streams\/[^/]+\/records$/u;
 const STREAM_RECORDS_SUFFIX = /^[^/]+\/records$/u;
+const BEGINNING = createHash("sha256").update("beginning").digest("hex");
 
 function terminalCheckpoint({ response }: SyncRead): string | undefined {
   if (
     response.status === 200 &&
     response.version === "0.1" &&
     response.hasMore === false &&
+    response.checkpointSha256 !== BEGINNING &&
     response.code === undefined &&
     response.type === undefined
   ) {
@@ -223,15 +234,15 @@ function control(facet: string, holds: boolean, evidence: string): Finding {
   return holds ? verified(facet, evidence) : unobserved(facet, `Missing control: ${evidence}`);
 }
 
-export function evaluateOwnerViewSync(evidence: OwnerViewSyncEvidence): Evaluation {
+export function evaluateOwnerViewSync(evidence: OwnerViewSyncEvidence, targetStreams: URL): Evaluation {
   const problems = contractProblems(evidence, CONTRACT);
   if (problems.length) {
     return { problems, findings: [] };
   }
-  return evaluateTrial(evidence);
+  return evaluateTrial(evidence, targetStreams);
 }
 
-function evaluateTrial(evidence: OwnerViewSyncEvidence): Evaluation {
+function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Evaluation {
   const { originalOpen, originalResume, oldResolution, newResolution, replay, changedOpen, changedResume } = evidence;
   const reads = [originalOpen, originalResume, replay, changedOpen, changedResume];
   if (reads.some(({ response }) => response.recordCount < 0 || response.status < 200 || response.status > 599)) {
@@ -240,8 +251,12 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence): Evaluation {
 
   const oldFields = new Set(oldResolution.fields);
   const newFields = new Set(newResolution.fields);
+  const { origin, path } = oldResolution.context;
   const sameContext =
-    LIST_PATH.test(oldResolution.context.path) &&
+    origin === targetStreams.origin &&
+    path.startsWith(targetStreams.pathname) &&
+    STREAM_RECORDS_SUFFIX.test(path.slice(targetStreams.pathname.length)) &&
+    new URL(path, targetStreams).pathname === path &&
     isDeepStrictEqual(oldResolution.context, newResolution.context) &&
     reads.every(
       (read) =>
@@ -261,11 +276,12 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence): Evaluation {
     changedOpen.at < changedResume.at;
 
   const originalCheckpoint = terminalCheckpoint(originalOpen);
+  const { originalHistory } = evidence;
   const controls = [
     control(
       "same-owner-view",
       sameContext,
-      "All reads use the same owner credential, scope, list endpoint and view name."
+      "All reads use the same owner credential, scope and view name at a list endpoint of the evaluated resource server."
     ),
     control(
       "view-resolution",
@@ -278,7 +294,14 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence): Evaluation {
         usesCheckpoint(replay, originalCheckpoint) &&
         originalCheckpoint === evidence.originalIssuance.checkpointSha256 &&
         replay.at < evidence.originalIssuance.expiresAt,
-      "The original checkpoint works before the change and is retried before its original expiration."
+      "The original checkpoint works before the change and is retried before its issuance deadline."
+    ),
+    control(
+      "retained-history",
+      originalHistory?.retained === true &&
+        originalHistory.checkpointSha256 === originalCheckpoint &&
+        originalHistory.observedAt === replay.at,
+      "Independent storage evidence shows the original checkpoint's required history is available at replay."
     ),
     control(
       "new-checkpoint",
@@ -311,14 +334,13 @@ export function evaluateOwnerViewSyncRestart(
     return { problems, findings: [] };
   }
   const { trial, capture, replayExchangeSha256 } = evidence;
-  const comparison = evaluateTrial(trial);
+  const comparison = evaluateTrial(trial, target.streamsUrl);
   if (comparison.problems.length) {
     return comparison;
   }
 
   const { replay } = trial;
   const { rejected, nextRequest } = capture;
-  const { origin, path } = replay.request.context;
   const { status, code, type } = replay.response;
   const controls = [
     control(
@@ -330,10 +352,6 @@ export function evaluateOwnerViewSyncRestart(
       "client-delivery",
       capture.targetId === target.targetId &&
         capture.targetVersion === target.targetVersion &&
-        origin === target.streamsUrl.origin &&
-        path.startsWith(target.streamsUrl.pathname) &&
-        STREAM_RECORDS_SUFFIX.test(path.slice(target.streamsUrl.pathname.length)) &&
-        new URL(path, target.streamsUrl).pathname === path &&
         rejected.exchangeSha256 === replayExchangeSha256 &&
         rejected.credentialSha256 === replay.credentialSha256 &&
         isDeepStrictEqual(rejected.request, replay.request) &&

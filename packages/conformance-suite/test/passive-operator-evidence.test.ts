@@ -702,11 +702,14 @@ it("rejects grant-integrity artifacts with secrets, extra fields, missing sectio
 
 // ---- registered cases ------------------------------------------------------
 
-function target(evidence: PassiveOperatorEvidence | null | "absent"): TargetAdapter {
+function target(
+  evidence: PassiveOperatorEvidence | null | "absent",
+  { baseUrl = "https://rs.example", queryBase = "/query" } = {}
+): TargetAdapter {
   const base = new ReferenceTargetAdapter();
   Object.defineProperties(base, {
-    baseUrl: { value: "https://rs.example" },
-    queryBase: { value: "/query" },
+    baseUrl: { value: baseUrl },
+    queryBase: { value: queryBase },
   });
   return Object.defineProperties(
     base,
@@ -716,11 +719,11 @@ function target(evidence: PassiveOperatorEvidence | null | "absent"): TargetAdap
   );
 }
 
-async function outcomes(evidence: PassiveOperatorEvidence | null | "absent") {
+async function outcomes(evidence: PassiveOperatorEvidence | null | "absent", endpoint?: Parameters<typeof target>[1]) {
   const results: Record<string, { detail: string; outcome: string }> = {};
   for (const scenario of PASSIVE_OPERATOR_EVIDENCE_CASES) {
     // biome-ignore lint/performance/noAwaitInLoops: Cases run in order on one inert adapter.
-    const result = await runCase(scenario, makeContext(target(evidence), []));
+    const result = await runCase(scenario, makeContext(target(evidence, endpoint), []));
     results[scenario.caseId] = { outcome: result.outcome, detail: result.detail ?? "" };
   }
   return results;
@@ -740,7 +743,7 @@ const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
 const OWNER_VIEW_CASE = "RS-21/owner-view-field-change-invalidates-checkpoint";
 const OWNER_VIEW_RESTART_CASE = "8.12-26/recorded-owner-view-sync-restart";
 
-function ownerViewSync(path = PATH): OwnerViewSyncEvidence {
+function ownerViewSync(path = "/query/streams/items/records"): OwnerViewSyncEvidence {
   const context = {
     origin: "https://rs.example",
     path,
@@ -778,6 +781,7 @@ function ownerViewSync(path = PATH): OwnerViewSyncEvidence {
   const changed = sha("new checkpoint");
   return {
     provenance: "operator-ordinary-owner-sync",
+    originalHistory: { checkpointSha256: old, observedAt: T0 + 4, retained: true },
     originalIssuance: { checkpointSha256: old, expiresAt: T0 + 100 },
     oldResolution: { ...resolution, revision: "old", fields: ["id", "title"], effectiveAt: T0 },
     newResolution: { ...resolution, revision: "new", fields: ["id", "note"], effectiveAt: T0 + 3 },
@@ -1325,7 +1329,7 @@ it("leaves the owner view restart unverified without a linked refusal, next requ
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
   const faults = {
     acceptsOld: { status: 200, code: undefined, type: undefined, checkpointSha256: sha("accepted") },
-    expired: { status: 410, code: "cursor_expired" },
+    claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error" },
     wrongType: { type: "server_error" },
     returnsRecord: { recordCount: 1 },
   };
@@ -1336,6 +1340,32 @@ it("fails an old checkpoint accepted under the changed view and requires the exa
       assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "fail", name);
     })
   );
+});
+
+it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {
+  const trace = ownerViewSync();
+  const response = { status: 410, code: "cursor_expired", type: "gone_error", recordCount: 0 };
+  const expired = edited(trace, (draft: Loose) => {
+    draft.originalHistory.retained = false;
+    draft.replay.response = response;
+  });
+  const { originalHistory: _history, ...noHistory } = expired;
+  for (const artifact of [expired, noHistory]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each archive must independently be inconclusive.
+    const results = await outcomes({ ownerViewSync: artifact });
+    assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "skip");
+  }
+});
+
+it("leaves owner view evidence unverified if its original checkpoint is beginning", async () => {
+  const artifact = edited(ownerViewSync(), (draft: Loose) => {
+    const beginning = sha("beginning");
+    draft.originalOpen.response.checkpointSha256 = beginning;
+    draft.originalIssuance.checkpointSha256 = beginning;
+    draft.originalResume.request.query.changesSinceSha256 = beginning;
+    draft.replay.request.query.changesSinceSha256 = beginning;
+  });
+  assert.equal(outcomeOf(await outcomes({ ownerViewSync: artifact }), OWNER_VIEW_CASE), "skip");
 });
 
 it("leaves owner view rejection unverified when a capture or its controls do not establish the comparison", async () => {
@@ -1375,6 +1405,16 @@ it("leaves owner view rejection unverified when a capture or its controls do not
     },
     wrongIssuance: (draft) => {
       draft.originalIssuance.checkpointSha256 = sha("unrelated issuance");
+    },
+    missingHistory: (draft) => {
+      draft.originalHistory = undefined;
+      draft.replay.response = { status: 200, recordCount: 1 };
+    },
+    wrongHistory: (draft) => {
+      draft.originalHistory.checkpointSha256 = sha("another checkpoint");
+    },
+    historyObservedBeforeReplay: (draft) => {
+      draft.originalHistory.observedAt = draft.replay.at - 1;
     },
     expiredBeforeReplay: (draft) => {
       draft.originalIssuance.expiresAt = draft.replay.at;
@@ -1460,6 +1500,8 @@ const REINSERTED_CASE = "RS-7/next-owner-session-returns-withheld-reinserted-rec
 
 function withheldCapture(reinserted: boolean) {
   const context = {
+    origin: "https://rs.example",
+    path: "/query/streams/items/records",
     ownerScopeSha256: sha("owner subject and scope"),
     querySha256: sha("Core 0.1; order desc; limit 1"),
     source: "synthetic-source",
@@ -1555,6 +1597,35 @@ it("fails when the next owner sync omits the tombstone or returns a stale reinse
   assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: otherInstance } }), REINSERTED_CASE), "fail");
 });
 
+for (const [name, endpoint] of [
+  ["origin", { baseUrl: "https://other-rs.example" }],
+  ["query base", { queryBase: "/different/query" }],
+] as const) {
+  it(`leaves both owner sync archives unverified on a different target ${name}`, async () => {
+    const results = await outcomes(
+      { ownerViewSync: ownerViewSync(), withheldRecord: { deleted: withheldCapture(false) } },
+      endpoint
+    );
+    assert.deepEqual([outcomeOf(results, OWNER_VIEW_CASE), outcomeOf(results, DELETED_CASE)], ["skip", "skip"]);
+  });
+}
+
+for (const [name, token] of [
+  ["beginning", sha("beginning")],
+  ["a page cursor", sha("original")],
+] as const) {
+  it(`leaves withheld-record evidence unverified when its original checkpoint is ${name}`, async () => {
+    const capture = withheldCapture(true);
+    const [, terminal] = capture.original;
+    const [resume] = capture.next;
+    assert.ok(terminal && "nextCheckpointSha256" in terminal && resume);
+    terminal.nextCheckpointSha256 = token;
+    resume.checkpointSha256 = token;
+    const results = await outcomes({ withheldRecord: { reinserted: capture } });
+    assert.equal(outcomeOf(results, REINSERTED_CASE), "skip");
+  });
+}
+
 it("skips withheld-record evidence when the session link, scope or lifecycle controls are absent", async () => {
   const deleted = withheldCapture(false);
   const reinserted = withheldCapture(true);
@@ -1568,11 +1639,17 @@ it("skips withheld-record evidence when the session link, scope or lifecycle con
   const wrongScope = edited(deleted, (draft) =>
     Object.assign(draft.next[0]?.context ?? {}, { ownerScopeSha256: sha("another owner scope") })
   );
+  const wrongEndpoint = edited(deleted, (draft) =>
+    Object.assign(draft.next[0]?.context ?? {}, { path: "/query/streams/another-stream/records" })
+  );
+  const missingEndpoint = edited(deleted, (draft: Loose) => {
+    draft.seed.context.origin = undefined;
+  });
   const wrongSource = edited(deleted, (draft) =>
     Object.assign(draft.mutations.entries[0] ?? {}, { source: "another source" })
   );
   const missingStable = { ...deleted, current: [] };
-  for (const capture of [wrongCheckpoint, wrongScope, wrongSource, missingStable]) {
+  for (const capture of [wrongCheckpoint, wrongScope, wrongEndpoint, missingEndpoint, wrongSource, missingStable]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each variant must independently be inconclusive.
     const result = await outcomes({ withheldRecord: { deleted: capture } });
     assert.equal(outcomeOf(result, DELETED_CASE), "skip");

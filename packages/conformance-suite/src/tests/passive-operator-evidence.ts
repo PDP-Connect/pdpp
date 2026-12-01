@@ -143,17 +143,19 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "next-owner-session-returns-withheld-tombstone",
     "The next owner sync under the same scope and query returns a tombstone for a record withheld after deletion.",
     "withheldRecord",
-    ({ deleted }) =>
-      deleted ? evaluateWithheldRecord(deleted, "deleted") : { problems: ["Missing deletion trial"], findings: [] }
+    ({ deleted }, context) =>
+      deleted
+        ? evaluateWithheldRecord(deleted, "deleted", targetStreamsUrl(context))
+        : { problems: ["Missing deletion trial"], findings: [] }
   ),
   passiveCase(
     { requirementId: "RS-7" },
     "next-owner-session-returns-withheld-reinserted-record",
     "The next owner sync under the same scope and query returns the current version of the withheld record after reinsertion with identical projected data.",
     "withheldRecord",
-    ({ reinserted }) =>
+    ({ reinserted }, context) =>
       reinserted
-        ? evaluateWithheldRecord(reinserted, "reinserted")
+        ? evaluateWithheldRecord(reinserted, "reinserted", targetStreamsUrl(context))
         : { problems: ["Missing reinsertion trial"], findings: [] }
   ),
   passiveCase(
@@ -168,7 +170,7 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "owner-view-field-change-invalidates-checkpoint",
     "The resource server refuses an existing owner sync checkpoint after the same named view resolves to different fields. The checkpoint works before the change and a fresh session works after it.",
     "ownerViewSync",
-    evaluateOwnerViewSync
+    (records, context) => evaluateOwnerViewSync(records, targetStreamsUrl(context))
   ),
   passiveCase(
     { clauseId: "8.12-26" },

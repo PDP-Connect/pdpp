@@ -10,8 +10,12 @@ import { unobserved, verified, violated } from "./passive-findings.ts";
 import type { FixtureSemantics } from "./record-operator-fixture.ts";
 
 interface ReadContext {
+  /** Origin of the resource server's actual list endpoint. */
+  readonly origin: string;
   /** Digest of the owner subject and effective scope, independently resolved at request time. */
   readonly ownerScopeSha256: string;
+  /** Path of the actual list endpoint, including the query base. */
+  readonly path: string;
   /** Digest of the full request context including PDPP version, excluding the sync checkpoint and page cursor. */
   readonly querySha256: string;
   readonly source: string;
@@ -88,6 +92,8 @@ export interface WithheldRecordCapture {
 }
 
 const CONTEXT: ObjectContract = {
+  origin: "label",
+  path: "path",
   ownerScopeSha256: "sha256",
   querySha256: "sha256",
   source: "label",
@@ -261,20 +267,45 @@ function proveWithholding(setup: WithheldRecordCapture, variant: "deleted" | "re
   return { original, stable, victim, reinsertion };
 }
 
-export function evaluateWithheldRecord(setup: WithheldRecordCapture, variant: "deleted" | "reinserted"): Evaluation {
+export function evaluateWithheldRecord(
+  setup: WithheldRecordCapture,
+  variant: "deleted" | "reinserted",
+  targetStreams: URL
+): Evaluation {
   const problems = contractProblems(setup, CONTRACT, "withheldRecord");
   if (problems.length) {
     return { problems, findings: [] };
   }
 
   const inconclusive = (detail: string): Evaluation => ({ problems, findings: [unobserved(FACET, detail)] });
+  const { origin, path, stream } = setup.seed.context;
+  if (
+    origin !== targetStreams.origin ||
+    !stream.isWellFormed() ||
+    path !== `${targetStreams.pathname}${encodeURIComponent(stream)}/records`
+  ) {
+    return inconclusive("The seed does not identify a list endpoint of the evaluated resource server.");
+  }
   const before = proveWithholding(setup, variant);
   if (!before) {
     return inconclusive("The baseline, unchanged control, withheld page or committed mutation sequence was not shown.");
   }
 
+  const { checkpoint } = before.original;
+  const pageGroups = [setup.baseline, [setup.unchanged], setup.original, setup.next, setup.current];
+  if (
+    checkpoint === BEGINNING ||
+    pageGroups.some((pages) =>
+      pages.some((page) => page.cursorSha256 === checkpoint || page.nextCursorSha256 === checkpoint)
+    )
+  ) {
+    return inconclusive(
+      "The original terminal checkpoint is indistinguishable from beginning or a captured page cursor."
+    );
+  }
+
   const { seed } = setup;
-  const resumed = completedSession(setup.next, seed.context, before.original.checkpoint);
+  const resumed = completedSession(setup.next, seed.context, checkpoint);
   const current = completedSession(setup.current, seed.context, BEGINNING);
   if (
     !(resumed && current && ordered(before.original.last, resumed.first) && ordered(resumed.last, current.first)) ||
