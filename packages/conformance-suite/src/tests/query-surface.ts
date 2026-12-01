@@ -21,6 +21,7 @@ import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+import { clientSyncCheckpointContext } from "./record-context.ts";
 import { object, rows } from "./record-wire.ts";
 import { observedFrozenWindow, resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -1489,65 +1490,8 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
     caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
     requirementId: "RS-21",
     assertion:
-      "A valid sync checkpoint resumes under its original grant and fields, and fails with invalid_cursor under another grant or fieldset.",
-    async run({ adapter, streams, path }) {
-      const stream = streams.find(
-        (entry) => entry.recordCount > 0 && entry.recordCount <= 100 && entry.fields.length > 1
-      );
-      if (!stream) {
-        return skip("Requires a disposable stream with up to 100 records and two selectable fields.");
-      }
-      const requestShape = { streams: [{ name: stream.name, fields: stream.fields }] };
-      const original = await adapter.issueGrant(requestShape);
-      const other = await adapter.issueGrant(requestShape);
-      if (!(original && other) || original.grantId === other.grantId) {
-        return skip("Requires two independently issued grants over the same fixture stream and fields.");
-      }
-      const [firstField, secondField] = stream.fields;
-      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const read = (token: string, fields: string | undefined, changesSince: string) =>
-        requestCore(adapter.baseUrl, endpoint, { token, query: { fields, changes_since: changesSince, limit: "100" } });
-      const opened = await read(original.accessToken, firstField, "beginning");
-      const checkpoint = object(opened.json)?.next_changes_since;
-      const evidence = [opened.evidence];
-      if (
-        opened.status !== 200 ||
-        !rows(opened.json)?.length ||
-        typeof checkpoint !== "string" ||
-        object(opened.json)?.has_more !== false
-      ) {
-        return skip("The first client sync did not populate its copy and return a terminal checkpoint.");
-      }
-      const unchanged = await read(original.accessToken, firstField, checkpoint);
-      const otherGrantBaseline = await read(other.accessToken, firstField, "beginning");
-      const otherFieldsBaseline = await read(original.accessToken, secondField, "beginning");
-      evidence.push(unchanged.evidence, otherGrantBaseline.evidence, otherFieldsBaseline.evidence);
-      if (
-        [unchanged, otherGrantBaseline, otherFieldsBaseline].some(
-          (control) => control.status !== 200 || !rows(control.json)
-        )
-      ) {
-        return fail(
-          "The original checkpoint or one of the independent changed-context beginning controls could not read the fixture stream.",
-          evidence
-        );
-      }
-      const changedGrant = await read(other.accessToken, firstField, checkpoint);
-      const changedFields = await read(original.accessToken, secondField, checkpoint);
-      evidence.push(changedGrant.evidence, changedFields.evidence);
-      if (changedGrant.status !== 400 || errorBody(changedGrant)?.code !== "invalid_cursor") {
-        return fail(
-          "Sharing the exact checkpoint with a different valid grant did not return 400 invalid_cursor.",
-          evidence
-        );
-      }
-      return changedFields.status === 400 && errorBody(changedFields)?.code === "invalid_cursor"
-        ? pass(evidence)
-        : fail(
-            "Using a different valid fields parameter under the original grant did not return 400 invalid_cursor.",
-            evidence
-          );
-    },
+      "A valid client sync checkpoint resumes under its original grant, fields, order and stream, and fails with invalid_cursor under another grant, fieldset, order or stream.",
+    run: clientSyncCheckpointContext,
   },
   {
     caseId: "RS-20/time-window-tombstones-only-for-visible-records",

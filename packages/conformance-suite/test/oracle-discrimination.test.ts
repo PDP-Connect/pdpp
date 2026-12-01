@@ -63,6 +63,7 @@ import { FIELD_REFUSAL_CASES } from "../src/tests/field-refusal.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
+import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
 import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "../src/tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
@@ -100,6 +101,7 @@ const CASES: readonly ConformanceCase[] = [
   ...GRANT_LIFECYCLE_CASES,
   ...QUERY_SURFACE_CASES,
   ...SYNC_VISIBILITY_CASES,
+  ...RECORD_CONTEXT_CASES,
   ...RECORD_WIRE_CASES,
   ...RESOURCE_METADATA_CASES,
   ...MULTI_INSTANCE_CASES,
@@ -193,6 +195,30 @@ describe("positive controls hold", () => {
       const result = await runAgainst(caseId, []);
       assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
     });
+  }
+});
+
+it("ordinary continuation reports the unobserved owner subject when its independent fixture is absent", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  Object.defineProperty(adapter, "foreignSubjectRecordIds", { configurable: true, value: () => Promise.resolve(null) });
+  const { streams } = await adapter.setup();
+  try {
+    for (const caseId of [
+      "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case reads the same synthetic namespace in isolation.
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      const detail = result.detail ?? "(no detail)";
+      assert.equal(result.outcome, "skip", detail);
+      assert.ok(detail.includes("observed the owner fields selection"), detail);
+      assert.ok(
+        detail.includes("another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds"),
+        detail
+      );
+    }
+  } finally {
+    await adapter.teardown();
   }
 });
 

@@ -54,6 +54,7 @@ import { PROCESSING_REFUSAL } from "./tests/processing-refusal.ts";
 import { PROVENANCE_POLICY_CASES } from "./tests/provenance-policy.ts";
 import { PROVIDER_ACTION_CASES } from "./tests/provider-action.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surface.ts";
+import { RECORD_CONTEXT_CASES } from "./tests/record-context.ts";
 import { RECORD_CONTINUATION_CASES } from "./tests/record-continuation.ts";
 import { RECORD_DISCLOSURE_CASES } from "./tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "./tests/record-operator.ts";
@@ -95,6 +96,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...PROVENANCE_POLICY_CASES,
   ...RECORD_CONTINUATION_CASES,
   ...RECORD_SYNC_CASES,
+  ...RECORD_CONTEXT_CASES,
   ...FIELD_REFUSAL_CASES,
   ...SIGNED_BLOB_EXPIRY_CASES,
   ...RESOURCE_METADATA_CASES,

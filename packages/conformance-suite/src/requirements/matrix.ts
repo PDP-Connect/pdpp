@@ -1169,9 +1169,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-21/sync-checkpoint-binds-grant-and-requested-fields"],
+    caseIds: [
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    ],
     gapNote:
-      "Observes changes_since checkpoint binding to the client grant and request fields. A page cursor and owner scope require separate controls.",
+      "Checks client page cursor and sync checkpoint binding to independent grants and sparse field selections. The cases use one disposable fixture and a limited set of field selections.",
   },
   {
     clauseId: "4.7-24",
@@ -9521,7 +9524,7 @@ const SECTION_8: readonly ClauseEntry[] = [
   {
     clauseId: "8.12-12",
     specVersion: "0.1",
-    requirementIds: ["RS-6", "CL-3"],
+    requirementIds: ["RS-6", "RS-21", "CL-3"],
     level: "must",
     role: ["resource-server", "client"],
     text: "A client MUST follow a `next_cursor` with the same context that produced it. To change the context, the client MUST restart pagination without a cursor. Resource servers MUST reject a page cursor used with a different context as `invalid_cursor`.",
@@ -9529,9 +9532,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-6/order-mismatched-cursor-rejected", "CL-32/pins-http-version-through-sync-pagination"],
+    caseIds: [
+      "RS-6/order-mismatched-cursor-rejected",
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "CL-32/pins-http-version-through-sync-pagination",
+    ],
     gapNote:
-      "The resource-server half is covered. For the client, the only observed part of the continuation context is the pinned HTTP contract on the request that follows a next_cursor. The ClientUnderTest hooks cannot vary fields, order, view or filters, so following a cursor with those unchanged and restarting without a cursor to change them is unverified.",
+      "Resource-server cases vary grant or owner subject, stream, fields, owner view, order, and adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart.",
   },
   {
     clauseId: "8.12-13",
@@ -9559,9 +9567,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-7/sync-eligibility-computed-on-the-authorized-projection",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+      "RS-7/owner-sync-eligibility-follows-session-fields-and-view",
     ],
     gapNote:
-      "Covers both a change outside the grant and a change inside the grant but outside the requested sparse fieldset. Owner scopes are unobserved.",
+      "Client cases distinguish a change outside the frozen grant from a change inside it but outside the sparse response. The owner case observes scoped sessions using fields and a resolved view on a writable disposable record. Combined changes and other owner scopes are unobserved.",
   },
   {
     clauseId: "8.12-15",
@@ -9574,9 +9583,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-21/sync-checkpoint-binds-grant-and-requested-fields"],
+    caseIds: [
+      "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+      "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    ],
     gapNote:
-      "Varies the client grant and fields, holding other inputs fixed. Repeat with changes to stream, owner subject/scope, view resolution and other permitted query dimensions.",
+      "Varies client grant or owner subject, stream, fields, owner view selection, and order one at a time. Changes to the same subject's effective scope, a named view's resolved fields under an unchanged view name, and owner filters are unobserved.",
   },
   {
     clauseId: "8.12-16",
@@ -9679,7 +9691,7 @@ const SECTION_8: readonly ClauseEntry[] = [
   {
     clauseId: "8.12-23",
     specVersion: "0.1",
-    requirementIds: ["RS-1"],
+    requirementIds: ["RS-1", "RS-21"],
     level: "must",
     role: ["resource-server"],
     text: "A page cursor is bound to the query context of the first page",
@@ -9687,9 +9699,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-1/list-has-more-carries-next-cursor-across-instances", "RS-6/order-mismatched-cursor-rejected"],
+    caseIds: [
+      "RS-1/list-has-more-carries-next-cursor-across-instances",
+      "RS-6/order-mismatched-cursor-rejected",
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    ],
     gapNote:
-      "Checks continuing a multi-instance walk with next_cursor and changing order on a prior page cursor. Other context dimensions are unobserved.",
+      "Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved.",
   },
   {
     clauseId: "8.13-1",
@@ -10038,7 +10055,7 @@ const SECTION_8: readonly ClauseEntry[] = [
   {
     clauseId: "8.16-8",
     specVersion: "0.1",
-    requirementIds: ["RS-6"],
+    requirementIds: ["RS-6", "RS-21"],
     level: "must",
     role: ["resource-server"],
     text: "Page cursor or `changes_since` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.",
@@ -10050,9 +10067,13 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-6/malformed-cursor-rejected",
       "RS-6/cursor-not-accepted-as-changes-since",
       "RS-6/order-mismatched-cursor-rejected",
+      "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+      "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+      "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
     ],
     gapNote:
-      "Checks malformed cursor, token-space mismatch and a changed order. Cross-grant and other query-context mismatches remain unobserved.",
+      "Checks malformed page cursor, token-space mismatch and exact errors for ordinary context changes on fresh page cursors and sync checkpoints. Other malformed or unrecognized tokens, owner scope within one subject, and advanced query contexts remain unobserved.",
   },
   {
     clauseId: "8.16-9",

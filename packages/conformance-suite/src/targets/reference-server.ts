@@ -377,6 +377,33 @@ export type Defect =
   | "emit-outside-window-tombstone"
   | "accept-sync-checkpoint-under-another-grant"
   | "accept-sync-checkpoint-under-another-query"
+  /** Serves a page cursor minted for one client grant to another grant's token (8.12-23). */
+  | "accept-page-cursor-under-another-grant"
+  /** Serves a page cursor minted for one owner subject to another subject's owner token (8.12-23). */
+  | "accept-page-cursor-under-another-owner-subject"
+  /** Serves a page cursor under another stream (8.12-23). */
+  | "accept-page-cursor-under-another-stream"
+  /** Serves a page cursor under another `fields` selection (8.12-23). */
+  | "accept-page-cursor-under-another-fields"
+  /** Serves a page cursor under another owner `view` (8.12-23). */
+  | "accept-page-cursor-under-another-view"
+  /** Lets a different opening sync input replace the one selected by the page cursor (8.12-23). */
+  | "accept-page-cursor-with-another-opening-checkpoint"
+  /** Serves a `changes_since` token minted for one owner subject to another subject's owner token (8.12-15). */
+  | "accept-sync-checkpoint-under-another-owner-subject"
+  /** Serves a `changes_since` token under another stream (8.12-15). */
+  | "accept-sync-checkpoint-under-another-stream"
+  /** Serves a `changes_since` token under another `fields` selection (8.12-15). */
+  | "accept-sync-checkpoint-under-another-fields"
+  /** Serves a `changes_since` token under another owner `view` (8.12-15). */
+  | "accept-sync-checkpoint-under-another-view"
+  /** Serves a `changes_since` token under the opposite `order` (8.12-15). */
+  | "accept-sync-checkpoint-under-another-order"
+  /**
+   * Computes an owner `changes_since` session's eligibility on the whole stream, not on the session's effective
+   * `fields` or resolved `view`, so a change outside the owner's requested projection redelivers the record.
+   */
+  | "ignore-owner-session-projection-for-sync-eligibility"
   /** Skips the grant's frozen time_constraint when selecting records (RS-2). */
   | "ignore-time-constraint"
   /** Approves a staged request without checking the review revision (AS-15). */
@@ -672,23 +699,59 @@ function recordKey(stream: string, recordId: string): string {
   return `${stream}\n${recordId}`;
 }
 
-interface SyncCheckpoint {
-  readonly horizon: number;
-  readonly query: string;
+/**
+ * The independently variable parts of a continuation context. The page's opening
+ * checkpoint is stored separately because later pages may omit it.
+ */
+interface RecordContext {
+  readonly fields: string;
+  readonly order: string;
+  /** Every other parameter, such as an owner `filter[...]`. */
+  readonly rest: string;
+  /** The caller: a client grant, or an owner subject. */
   readonly scope: string;
+  readonly stream: string;
+  readonly view: string;
 }
 
-/** The checkpoint context excludes pagination and the token that opened the session. */
-function syncQueryContext(url: URL): string {
+const CONTEXT_PARTS = ["scope", "stream", "fields", "view", "order", "rest"] as const;
+type ContextPart = (typeof CONTEXT_PARTS)[number];
+
+function recordContext(url: URL, scope: string): RecordContext {
   const query = new URLSearchParams(url.searchParams);
   for (const name of ["changes_since", "cursor", "limit"]) {
     query.delete(name);
   }
-  if (!query.has("order")) {
-    query.set("order", "desc");
-  }
+  const take = (name: string): string => {
+    const value = query.get(name) ?? "";
+    query.delete(name);
+    return value;
+  };
+  const fields = take("fields");
+  const view = take("view");
+  const order = take("order") || "desc";
   query.sort();
-  return JSON.stringify([SUPPORTED_VERSION, url.pathname, query.toString()]);
+  return {
+    scope,
+    stream: url.pathname,
+    fields,
+    view,
+    order,
+    rest: query.toString(),
+  };
+}
+
+interface PageCursor {
+  readonly context: RecordContext;
+  readonly offset: number;
+  readonly openingToken: string | null;
+  readonly sessionHorizon: number;
+  readonly syncHorizon: number | null;
+}
+
+interface SyncCheckpoint {
+  readonly context: RecordContext;
+  readonly horizon: number;
 }
 
 const RECORDS_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
@@ -804,12 +867,41 @@ export class ReferenceServer {
    * Empty by default: expiry is a MAY and this server retires nothing on its
    * own.
    */
+  private readonly pageCursors = new Map<string, PageCursor>();
   private readonly syncCheckpoints = new Map<string, SyncCheckpoint>();
 
   private issueSyncCheckpoint(checkpoint: SyncCheckpoint): string {
     const token = `sync:${randomUUID()}`;
     this.syncCheckpoints.set(token, checkpoint);
     return token;
+  }
+
+  /**
+   * Whether a page cursor or `changes_since` token minted under `bound` may serve a request in `now`. Each
+   * defect ignores exactly one part of the context, so a case can be shown to fail for that part alone.
+   */
+  private bindsContext(
+    family: "page" | "sync",
+    bound: RecordContext,
+    now: RecordContext,
+    grant: GrantState | undefined
+  ): boolean {
+    const sync = family === "sync";
+    const queryDefect = sync && this.has("accept-sync-checkpoint-under-another-query");
+    const stem = sync ? "accept-sync-checkpoint" : "accept-page-cursor";
+    const ignored = (part: ContextPart): boolean => {
+      if (part === "scope") {
+        return this.has(`${stem}-under-another-${grant ? "grant" : "owner-subject"}`);
+      }
+      if (queryDefect) {
+        return true;
+      }
+      if (part === "order") {
+        return this.has(sync ? "accept-sync-checkpoint-under-another-order" : "accept-order-mismatched-cursor");
+      }
+      return part !== "rest" && this.has(`${stem}-under-another-${part}`);
+    };
+    return CONTEXT_PARTS.every((part) => bound[part] === now[part] || ignored(part));
   }
 
   private readonly expiredSyncTokens = new Set<string>();
@@ -1637,7 +1729,16 @@ export class ReferenceServer {
 
     // Stream access: grant membership for a client, subject scope for an owner.
     const grantedStream = grant?.streams.find((g) => g.name === streamName);
-    const denial = this.denyStreamAccess(principal.kind, streamName, grantedStream !== undefined, subjectScoped);
+    // A foreign owner reading a record list reaches its own subject's store, which this fixture leaves empty. That
+    // gives the subject-binding cases a valid read of a different subject; every other operation stays refused.
+    const foreignOwnerList =
+      recordsMatch !== null &&
+      principal.kind === "owner" &&
+      !subjectScoped &&
+      !this.has("declare-self-export-but-refuse");
+    const denial = foreignOwnerList
+      ? undefined
+      : this.denyStreamAccess(principal.kind, streamName, grantedStream !== undefined, subjectScoped);
     if (denial) {
       // The misclassification defect still refuses the request — enforcement is
       // intact — but reports it outside the Section 8 error table, which is
@@ -1829,12 +1930,11 @@ export class ReferenceServer {
       // reason to fall back to a full read — falling back would silently return
       // the whole stream to a client that asked for a delta.
       const scope = JSON.stringify(grant ? ["client", grant.grantId] : ["owner", subjectId]);
-      const queryContext = syncQueryContext(parsed);
+      const context = recordContext(parsed, scope);
       const checkpoint = syncCursor === null ? undefined : this.syncCheckpoints.get(syncCursor);
-      const scopeMatches = checkpoint?.scope === scope || this.has("accept-sync-checkpoint-under-another-grant");
-      const queryMatches = checkpoint?.query === queryContext || this.has("accept-sync-checkpoint-under-another-query");
+      const boundToContext = checkpoint !== undefined && this.bindsContext("sync", checkpoint.context, context, grant);
       let syncHorizon = syncCursor === "beginning" ? 0 : (checkpoint?.horizon ?? null);
-      if (syncCursor !== null && syncCursor !== "beginning" && !(checkpoint && scopeMatches && queryMatches)) {
+      if (syncCursor !== null && syncCursor !== "beginning" && !(checkpoint && boundToContext)) {
         error(
           400,
           "invalid_cursor",
@@ -1859,55 +1959,23 @@ export class ReferenceServer {
         return;
       }
 
-      // Section 8 "Stable sort": page cursors are direction-bound. This server
-      // mints `ok:<order>:<offset>`, so the direction a cursor was produced
-      // under travels with it and a mismatch is detectable — which is what
-      // makes the requirement observable at all. Under
-      // `accept-order-mismatched-cursor` the comparison is skipped and the page
-      // is served against the wrong direction.
-      const requestedOrder = parsed.searchParams.get("order") ?? "desc";
-      let cursorOffset = 0;
-      /** Session horizon carried by a sync-session page cursor (clause 8.9-14). */
-      let cursorHorizon: number | null = null;
-      if (rawCursor?.startsWith("ok:")) {
-        const [, cursorOrder, offsetText, horizonText, fromText] = rawCursor.split(":");
-        if (
-          cursorOrder !== undefined &&
-          cursorOrder !== requestedOrder &&
-          !this.has("accept-order-mismatched-cursor")
-        ) {
-          error(
-            400,
-            "invalid_cursor",
-            "invalid_request_error",
-            `Cursor was issued for order=${cursorOrder} and cannot be followed with order=${requestedOrder}.`
-          );
-          return;
-        }
-        const parsedOffset = Number(offsetText);
-        cursorOffset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
-        // The fourth component, present only within a sync session, is the
-        // horizon that session was anchored to on its first page (clause
-        // 8.9-14). Carrying it in the cursor is what makes the anchoring
-        // survive across pages without the server holding session state.
-        //
-        // Under `re-anchor-sync-session-per-page` it is discarded, so each page
-        // re-reads the clock and writes that arrived mid-session leak into
-        // later pages of the session that should not contain them.
-        const parsedHorizon = Number(horizonText);
-        if (horizonText !== undefined && Number.isInteger(parsedHorizon)) {
-          cursorHorizon = this.has("re-anchor-sync-session-per-page") ? null : parsedHorizon;
-        }
-        // The fifth component is the session's lower bound (the `changes_since`
-        // token that opened it). Core says to pass `changes_since` on the first
-        // request and follow `next_cursor` on later pages, so a cursor alone
-        // must be enough to continue the session; an explicit `changes_since`
-        // on a later page still wins.
-        const parsedFrom = Number(fromText);
-        if (syncHorizon === null && fromText !== undefined && Number.isInteger(parsedFrom)) {
-          syncHorizon = parsedFrom;
-        }
+      const page = rawCursor?.startsWith("ok:") ? this.pageCursors.get(rawCursor) : undefined;
+      if (
+        rawCursor?.startsWith("ok:") &&
+        (!(page && this.bindsContext("page", page.context, context, grant)) ||
+          (syncCursor !== null &&
+            syncCursor !== page.openingToken &&
+            !this.has("accept-page-cursor-with-another-opening-checkpoint")))
+      ) {
+        error(400, "invalid_cursor", "invalid_request_error", "Cursor is unknown or belongs to another query context.");
+        return;
       }
+      const requestedOrder = context.order;
+      const cursorOffset = page?.offset ?? 0;
+      // A later page may omit the opening checkpoint and inherits its session's bounds.
+      syncHorizon = page?.syncHorizon ?? syncHorizon;
+      const cursorHorizon =
+        page?.syncHorizon !== null && !this.has("re-anchor-sync-session-per-page") ? page?.sessionHorizon : undefined;
 
       const projection =
         principal.kind === "client" && !this.has("ignore-field-projection")
@@ -1963,7 +2031,13 @@ export class ReferenceServer {
           return true;
         }
         const touched = this.changedFields.get(key);
-        return touched === undefined || [...touched].some((field) => projection.includes(field));
+        // An owner session's projection is its effective `fields` or resolved `view` (Section 8 "Incremental
+        // sync"), which this server derives below from the same request.
+        const eligibility =
+          principal.kind === "owner" && !this.has("ignore-owner-session-projection-for-sync-eligibility")
+            ? ownerSessionFields()
+            : projection;
+        return touched === undefined || [...touched].some((field) => eligibility.includes(field));
       };
 
       // Sparse fieldset (Section 8 `fields`): the request narrows what the
@@ -1978,6 +2052,12 @@ export class ReferenceServer {
         error(400, "invalid_request", "invalid_request_error", `View '${rawView}' is not defined.`);
         return;
       }
+      /** The owner session's effective field set: its resolved view, narrowed by `fields` plus the required floor. */
+      const sessionBase = viewFields ?? fixture.fields;
+      const ownerSessionFields = (): readonly string[] =>
+        requestedFields === undefined
+          ? sessionBase
+          : sessionBase.filter((field) => requestedFields.has(field) || required.includes(field));
       const dataFields =
         requestedFields === undefined
           ? projection
@@ -2034,7 +2114,8 @@ export class ReferenceServer {
         ),
       });
 
-      const eligible = fixture.records.filter(inGrantInstances).filter(withinWindow).filter(eligibleForSync);
+      const storeRecords = foreignOwnerList && !this.has("ignore-subject-scope") ? [] : fixture.records;
+      const eligible = storeRecords.filter(inGrantInstances).filter(withinWindow).filter(eligibleForSync);
       // Clause 4.3-6: a changes_since feed on a grant that lists several
       // instances is still a changes_since feed (Section 9 RS item 7).
       if (isSync && (instanceIds?.length ?? 0) > 1 && this.has("reject-multi-instance-changes-since")) {
@@ -2070,7 +2151,7 @@ export class ReferenceServer {
       // envelope for `fields=name` and strips everything but `id` for
       // `fields=id`.
       const deletions =
-        syncHorizon === null || this.has("omit-tombstones")
+        syncHorizon === null || this.has("omit-tombstones") || storeRecords !== fixture.records
           ? []
           : [...this.tombstones.values()]
               .filter((tombstone) => {
@@ -2144,16 +2225,22 @@ export class ReferenceServer {
         send(200, { ok: true });
         return;
       }
+      let nextCursor: string | undefined;
+      if (hasMore && !omitNextCursor) {
+        nextCursor = `ok:${randomUUID()}`;
+        this.pageCursors.set(nextCursor, {
+          context,
+          offset: nextOffset,
+          openingToken: page?.openingToken ?? syncCursor,
+          sessionHorizon,
+          syncHorizon,
+        });
+      }
       send(200, {
         object: "list",
         url: path,
         has_more: hasMore,
-        // The cursor carries the order it was minted under, so the
-        // direction-binding check above has something to compare against, and
-        // — within a sync session — the horizon that session is anchored to.
-        ...(hasMore && !omitNextCursor
-          ? { next_cursor: `ok:${requestedOrder}:${nextOffset}${isSync ? `:${sessionHorizon}:${syncHorizon}` : ""}` }
-          : {}),
+        ...(nextCursor === undefined ? {} : { next_cursor: nextCursor }),
         // Clause 8.9-15: the terminal page of a changes_since response carries
         // the token for the NEXT session. It names this session's horizon, so
         // writes that arrived mid-session are picked up next time rather than
@@ -2161,7 +2248,7 @@ export class ReferenceServer {
         ...(isSync &&
         (!hasMore || this.has("publish-sync-token-before-terminal-page")) &&
         !this.has("omit-next-changes-since")
-          ? { next_changes_since: this.issueSyncCheckpoint({ horizon: sessionHorizon, scope, query: queryContext }) }
+          ? { next_changes_since: this.issueSyncCheckpoint({ context, horizon: sessionHorizon }) }
           : {}),
         ...(clamped && !this.has("silent-limit-clamp")
           ? { meta: { warnings: [{ code: "limit_clamped", message: "limit clamped to 100" }] } }
@@ -2252,7 +2339,11 @@ export class ReferenceServer {
       return [];
     }
     const corrupt = isOwner && this.has("corrupt-owner-views");
-    return [{ id: "basic", label: "Basic", fields: corrupt ? [fixture.fields[0]] : [...fixture.fields] }];
+    return [
+      { id: "basic", label: "Basic", fields: corrupt ? [fixture.fields[0]] : [...fixture.fields] },
+      // The stream's named views are also owner-readable, so an owner session can resolve a strict subset of fields.
+      ...(fixture.views ?? []).map(({ id, fields }) => ({ id, label: id, fields: [...fields] })),
+    ];
   }
 
   /** The fields of the published view an owner `view` names. Identifiers match exactly, as opaque strings. */

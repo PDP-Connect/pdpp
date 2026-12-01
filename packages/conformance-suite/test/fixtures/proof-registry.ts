@@ -575,6 +575,87 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
     defect: "accept-sync-checkpoint-under-another-query",
   },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-grant",
+  },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-stream",
+  },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-fields",
+  },
+  { caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order", defect: "accept-order-mismatched-cursor" },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-with-another-opening-checkpoint",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-owner-subject",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-stream",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-fields",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-view",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-order-mismatched-cursor",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-with-another-opening-checkpoint",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-owner-subject",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-stream",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-fields",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-view",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-order",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-stream",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-fields",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-order",
+  },
+  {
+    caseId: "RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+    defect: "ignore-owner-session-projection-for-sync-eligibility",
+  },
+  {
+    caseId: "RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+    defect: "ignore-projection-for-sync-eligibility",
+  },
   { caseId: "RS-16/protected-resource-metadata-published", defect: "omit-pdpp-resource-metadata" },
   {
     caseId: "AS-3/resolved-grant-matches-observable-schema-fields",

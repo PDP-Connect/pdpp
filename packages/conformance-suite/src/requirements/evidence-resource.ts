@@ -208,10 +208,11 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.16-8"],
     method: "executable-coverage",
     setup:
-      "Obtain valid page and sync tokens. Cross-use them after individually changing field selection, order, grant, subject, owner scope or query context. Inject malformed tokens and replay the original context.",
+      "Use disposable fixture records and valid page and sync continuations. Compare one changed input at a time. To extend the evidence, use distinct effective scopes for one owner, a changed resolved view, owner filters or expansion where permitted, or another supported HTTP contract.",
     controls:
-      "Continue the original session and have a fixture client change query context deliberately without carrying the prior page cursor.",
-    observe: "Capture client requests, exact context and response status/code for each cursor-reuse attempt.",
+      "Continue the original session and open a fresh read in the changed context. Resume its own token when one is issued. For client-role evidence, observe a client deliberately restart a changed query without the previous cursor.",
+    observe:
+      "Capture the exact context and structured error status, code and type on a fresh token used with a changed context.",
     applicabilityEvidence:
       "Archive effective contexts and show the original page and horizon tokens identify working sessions.",
   },

@@ -464,7 +464,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
         // the metadata endpoint under test returns.
         expectedOwnerMetadata: {
           query: { range_filters: { [f.cursorField ?? "id"]: ["gte"] } },
-          views: [{ id: "basic", label: "Basic", fields: [...f.fields] }],
+          views: [
+            { id: "basic", label: "Basic", fields: [...f.fields] },
+            ...(f.views ?? []).map(({ id, fields }) => ({ id, label: id, fields: [...fields] })),
+          ],
           relationships: (f.relationships ?? []).map((r) => ({
             id: r.id,
             target_stream: r.targetStream,
