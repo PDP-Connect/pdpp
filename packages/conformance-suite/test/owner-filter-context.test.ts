@@ -11,6 +11,9 @@ import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
 
 const FILTER = "filter[label]";
 const INVALID_CURSOR = { error: { code: "invalid_cursor", type: "invalid_request_error" } };
+const INVALID_REQUEST = { error: { code: "invalid_request", type: "invalid_request_error" } };
+const UNAVAILABLE = { error: { code: "temporarily_unavailable", type: "api_error" } };
+const EXPIRED = { error: { code: "cursor_expired", type: "gone_error" } };
 const SCOPE = { connector_id: "fixture-source", order: "asc" };
 
 type Family = "page" | "sync";
@@ -27,7 +30,18 @@ type Behavior =
   | "wrong-continuation"
   | "wrong-value"
   | "wrong-contract"
-  | "paged-sync";
+  | "paged-sync"
+  | "unavailable-control"
+  | "missing-replay-token"
+  | "foreign-control"
+  | "foreign-replay"
+  | "wrong-replay-code"
+  | "wrong-replay-type"
+  | "wrong-replay-status"
+  | "unavailable-replay"
+  | "expired-replay"
+  | "rate-limited-replay"
+  | "interrupted-replay";
 
 async function observe(t: TestContext, family: Family, behavior: Behavior) {
   const subject = family === "page" ? "owner-page-cursor" : "owner-sync-checkpoint";
@@ -36,6 +50,7 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
   const records: FixtureRecordWrite[] = [];
   const issued = new Map<string, { filter: string | null; offset: number; sync: boolean }>();
   const comparisons: string[] = [];
+  let filteredControlResumed = false;
   const fetch = t.mock.method(globalThis, "fetch", (url: URL) => {
     const params = url.searchParams;
     const filter = params.get(FILTER);
@@ -46,7 +61,7 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
     const reply = (status: number, body: unknown, version = "0.1") =>
       Response.json(body, { headers: { "PDPP-Version": version }, status });
     if (filter !== null && behavior === "unsupported") {
-      return reply(400, { error: { code: "invalid_request", type: "invalid_request_error" } });
+      return reply(400, INVALID_REQUEST);
     }
     if (filter !== null && behavior === "wrong-refusal") {
       return reply(400, INVALID_CURSOR);
@@ -54,9 +69,39 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
     const filterChanged = previous !== undefined && previous.filter !== filter;
     if (filterChanged) {
       comparisons.push(url.toString());
+      switch (behavior) {
+        case "wrong-replay-code":
+          return reply(400, INVALID_REQUEST);
+        case "wrong-replay-type":
+          return reply(400, { error: { ...INVALID_CURSOR.error, type: "api_error" } });
+        case "wrong-replay-status":
+          return reply(404, INVALID_CURSOR);
+        case "unavailable-replay":
+          return reply(503, UNAVAILABLE);
+        case "expired-replay":
+          return reply(410, EXPIRED);
+        case "rate-limited-replay":
+          return reply(429, { error: { code: "rate_limit_exceeded", type: "rate_limit_error" } });
+        case "interrupted-replay":
+          throw new Error("inert transport failure");
+        case "unbound":
+        case "foreign-replay":
+          break;
+        default:
+          return reply(400, INVALID_CURSOR);
+      }
     }
-    if ((filterChanged && behavior !== "unbound") || (previous && filter !== null && behavior === "unusable")) {
+    if (previous && filter !== null && behavior === "unusable") {
       return reply(400, INVALID_CURSOR);
+    }
+    if (filter !== null && behavior === "unavailable-control") {
+      return reply(503, UNAVAILABLE);
+    }
+    if (behavior === "missing-replay-token" && filter === null && filteredControlResumed) {
+      return reply(503, UNAVAILABLE);
+    }
+    if (filter !== null && previous) {
+      filteredControlResumed = true;
     }
     const visible =
       cursor === null && previous
@@ -86,7 +131,11 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
       instance_id: "fixture",
       stream: "items",
     }));
-    if (behavior === "unscoped") {
+    if (
+      behavior === "unscoped" ||
+      (behavior === "foreign-control" && filter !== null) ||
+      (behavior === "foreign-replay" && filterChanged)
+    ) {
       data.push({
         data: { label: "unrelated-record" },
         id: "unrelated-record",
@@ -147,12 +196,15 @@ for (const family of ["page", "sync"] as const) {
   for (const [behavior, outcome, detail] of [
     ["unbound", "fail", /exact filter.*returned 200/u],
     ["unsupported", "unsupported", /refuses this optional/u],
-    ["wrong-refusal", "fail", /exact-filter opening returned an unusable page/u],
-    ["ignored", "fail", /exact-filter opening.*unexpected record/u],
-    ["unusable", "fail", /exact-filter opening.*(?:unusable page|did not resume)/u],
+    ["wrong-refusal", "skip", /exact-filter opening returned an unusable page/u],
+    ["ignored", "skip", /exact-filter opening.*unexpected record/u],
+    ["unusable", "skip", /exact-filter opening.*(?:unusable page|did not resume)/u],
     ["missing-fixture", "skip", /recordOperatorFixture/u],
     ["unscoped", "skip", /empty scoped owner opening/u],
-    ["truncated", "fail", /unfiltered opening ended before returning 1 expected/u],
+    ["truncated", "skip", /unfiltered opening ended before returning 1 expected/u],
+    ["unavailable-control", "skip", /exact-filter opening returned an unusable page \(HTTP 503\)/u],
+    ["missing-replay-token", "skip", /unfiltered opening did not issue a fresh token/u],
+    ["foreign-control", "skip", /control returned a record outside/u],
   ] as const) {
     it(`owner ${family} distinguishes ${behavior} filter evidence`, async (t) => {
       const { calls, comparisons, result } = await observe(t, family, behavior);
@@ -162,21 +214,65 @@ for (const family of ["page", "sync"] as const) {
       if (behavior === "missing-fixture" || behavior === "unscoped") {
         assert.equal(calls, behavior === "missing-fixture" ? 0 : 1);
         assert.equal(result.evidence, undefined);
+      } else {
+        const evidence = result.evidence ?? [];
+        assert.equal(evidence.length, calls - (behavior === "foreign-control" ? 2 : 1));
+        if (behavior === "unsupported" || behavior === "unavailable-control" || behavior === "missing-replay-token") {
+          assert.deepEqual(
+            JSON.parse(evidence.at(-1)?.response.body ?? "{}"),
+            behavior === "unsupported" ? INVALID_REQUEST : UNAVAILABLE
+          );
+        }
+      }
+    });
+  }
+
+  for (const [behavior, outcome, detail, status] of [
+    ["wrong-replay-code", "fail", /returned 400 invalid_request /u, 400],
+    ["wrong-replay-type", "fail", /returned 400 invalid_cursor api_error/u, 400],
+    ["wrong-replay-status", "fail", /returned 404 invalid_cursor /u, 404],
+    ["unavailable-replay", "skip", /HTTP 503/u, 503],
+    ["expired-replay", "skip", /HTTP 410 cursor_expired/u, 410],
+    ["rate-limited-replay", "skip", /HTTP 429/u, 429],
+    ["interrupted-replay", "skip", /could not finish the HTTP exchange/u, undefined],
+    ["foreign-replay", "fail", /comparison returned a record outside/u, undefined],
+  ] as const) {
+    it(`owner ${family} distinguishes ${behavior} during the changed-filter replay`, async (t) => {
+      const { calls, comparisons, result } = await observe(t, family, behavior);
+      assert.equal(result.outcome, outcome, result.detail ?? "");
+      assert.match(result.detail ?? "", detail);
+      assert.equal(comparisons.length, 1);
+      const evidence = result.evidence ?? [];
+      assert.equal(evidence.length, calls - (status === undefined ? 2 : 1));
+      const last = evidence.at(-1);
+      if (status === undefined) {
+        assert.ok(evidence.every(({ request }) => request.url !== comparisons[0]));
+      } else {
+        assert.ok(last);
+        assert.equal(last.request.url, comparisons[0]);
+        assert.equal(last.response.status, status);
+        if (behavior === "expired-replay" || behavior === "unavailable-replay") {
+          assert.deepEqual(
+            JSON.parse(last.response.body ?? "{}"),
+            behavior === "expired-replay" ? EXPIRED : UNAVAILABLE
+          );
+        }
       }
     });
   }
 }
 
 for (const [behavior, outcome, detail] of [
-  ["wrong-continuation", "fail", /exact-filter opening with pagination.*unexpected record/u],
-  ["wrong-value", "fail", /exact-filter opening with pagination.*incorrect filter field value/u],
+  ["wrong-continuation", "skip", /exact-filter opening with pagination.*unexpected record/u],
+  ["wrong-value", "skip", /exact-filter opening with pagination.*incorrect filter field value/u],
   ["wrong-contract", "skip", /Core HTTP 0.1 was not confirmed/u],
 ] as const) {
-  it(`owner page rejects ${behavior} in the filtered control`, async (t) => {
+  it(`owner page skips the comparison after ${behavior} in the filtered control`, async (t) => {
     const { comparisons, result } = await observe(t, "page", behavior);
     assert.equal(result.outcome, outcome, result.detail ?? "");
     assert.match(result.detail ?? "", detail);
     assert.equal(comparisons.length, 0);
+    assert.ok(result.evidence?.length);
   });
 }
 

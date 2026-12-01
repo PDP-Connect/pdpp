@@ -926,6 +926,14 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "record-continuation.test.ts: issues page cursors that carry a seeded key or field value",
   },
   {
+    caseId: "RS-21/owner-page-cursor-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: accepts a page cursor after an exact filter is added",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: accepts a sync checkpoint after an exact filter is added",
+  },
+  {
     caseId: "4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation",
     proof: "record-continuation.test.ts: derives the sync token from a field outside the grant",
   },

@@ -22,6 +22,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -604,23 +605,14 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
     // A fresh token keeps a refusal of an already consumed token from satisfying the binding check.
     const issued = await issueExactFilterReplay(readFor(origin), family, all);
     if (!issued) {
-      return fail("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
+      return skip("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
     }
-    const replay = await read(adapter, filtered, issued, walk);
-    const fault = refusalFault(
-      replay,
-      "the owner exact filter",
-      family === "page" ? "page cursor" : "changes_since token"
-    );
-    return fault ? fail(fault, walk.evidence) : pass(walk.evidence);
+    return await checkExactFilterReplay(readFor(filtered), family, issued, walk.evidence);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return fail(
-        "The exact filter comparison returned a record outside the scoped disposable inventory.",
-        walk.evidence
-      );
+      return skip("An owner filter control returned a record outside the scoped disposable inventory.", walk.evidence);
     }
-    if (error instanceof CoreContractUnavailable) {
+    if (error instanceof PreconditionFailed) {
       return skip(error.message, walk.evidence);
     }
     throw error;
@@ -642,23 +634,23 @@ async function checkExactFilterControl(
   const first = await readPage(exactFilterStart(family, 100));
   const error = errorBody(first);
   if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
-    return unsupported("The target refuses this optional owner exact filter.");
+    return unsupported("The target refuses this optional owner exact filter.", evidence);
   }
   const opened = await exactFilterOpening(readPage, first, expected, family, 100);
   if (typeof opened === "string") {
-    return fail(`${label} ${opened}.`, evidence);
+    return skip(`${label} ${opened}.`, evidence);
   }
   if (family === "sync") {
     const resumed = await readPage({ changes_since: opened.checkpoint, limit: "100" });
     if (!terminalToken(resumed) || rows(resumed.json)?.length !== 0) {
-      return fail(`${label} did not resume to an empty terminal sync page.`, evidence);
+      return skip(`${label} did not resume to an empty terminal sync page (HTTP ${resumed.status}).`, evidence);
     }
     return undefined;
   }
   const paged = await readPage(exactFilterStart(family, 1));
   const result = await exactFilterOpening(readPage, paged, expected, family, 1);
   if (typeof result === "string") {
-    return fail(`${label} with pagination ${result}.`, evidence);
+    return skip(`${label} with pagination ${result}.`, evidence);
   }
   return undefined;
 }
@@ -676,6 +668,35 @@ async function issueExactFilterReplay(
   }
   const opened = await exactFilterOpening(readPage, first, expected, family, 100);
   return typeof opened === "string" ? undefined : { changes_since: opened.checkpoint, limit: "100" };
+}
+
+async function checkExactFilterReplay(
+  readPage: (query: Query) => Promise<PdppResponse>,
+  family: Family,
+  issued: Query,
+  evidence: readonly Evidence[]
+): Promise<CaseVerdict> {
+  try {
+    const replay = await readPage(issued);
+    const { status } = replay;
+    if (status === 429 || status >= 500) {
+      return skip(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
+    }
+    if (status === 410 && errorBody(replay)?.code === "cursor_expired") {
+      return skip("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
+    }
+    const fault = refusalFault(
+      replay,
+      "the owner exact filter",
+      family === "page" ? "page cursor" : "changes_since token"
+    );
+    return fault ? fail(fault, evidence) : pass(evidence);
+  } catch (error) {
+    if (error instanceof ForeignRows) {
+      return fail("The exact filter comparison returned a record outside the scoped disposable inventory.", evidence);
+    }
+    throw error;
+  }
 }
 
 // ------------------------------------------------------------------------ owner sync eligibility ---

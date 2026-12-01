@@ -64,7 +64,7 @@ export type CaseVerdict = { readonly observation?: CaseObservation } & (
       readonly evidence?: readonly Evidence[];
     }
   | { readonly outcome: "skip"; readonly detail: string; readonly evidence?: readonly Evidence[] }
-  | { readonly outcome: "unsupported"; readonly detail: string }
+  | { readonly outcome: "unsupported"; readonly detail: string; readonly evidence?: readonly Evidence[] }
 );
 
 export type ConformanceCase = CaseScope & {
@@ -108,10 +108,8 @@ export const advisory = (detail: string, evidence?: readonly Evidence[]): CaseVe
 export const skip = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "skip", detail, evidence } : { outcome: "skip", detail };
 
-export const unsupported = (detail: string): CaseVerdict => ({
-  outcome: "unsupported",
-  detail,
-});
+export const unsupported = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
+  evidence ? { outcome: "unsupported", detail, evidence } : { outcome: "unsupported", detail };
 
 /**
  * Adapter hooks that ARRANGE a case's precondition (mint a token, issue or
