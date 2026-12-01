@@ -372,6 +372,167 @@ test("Source checks both sides of a local consent-time reference", () => {
   }
 });
 
+test("Source checks the consent-time field against applicable stream schema constraints", async (t) => {
+  const date = { type: "string", format: "date" };
+  const reference = { $ref: "#/$defs/temporal" };
+  const dateOrInteger = { ...date, type: ["string", "integer"] };
+  type Verdict = "pass" | "fail" | "not-tested";
+  const rows: Array<{
+    name: string;
+    nameOfField?: string;
+    root: Record<string, unknown>;
+    schemaIssue?: string;
+    temporal?: Record<string, unknown>;
+    type: Verdict;
+    field: Verdict;
+  }> = [
+    {
+      name: "allOf contradicts the referenced type",
+      root: { allOf: [{ properties: { checked_out: { type: "integer" } } }] },
+      type: "fail",
+      field: "not-tested",
+    },
+    {
+      name: "matching pattern contradicts the referenced type",
+      root: { patternProperties: { "^checked_": { type: "integer" } } },
+      type: "fail",
+      field: "not-tested",
+    },
+    {
+      name: "matching pattern contributes a competing format",
+      root: { patternProperties: { "^checked_": { format: "date-time" } } },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "allOf contributes a competing format",
+      root: { allOf: [{ properties: { checked_out: { format: "date-time" } } }] },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "nested allOf narrows the referenced type to string",
+      temporal: dateOrInteger,
+      root: { allOf: [{ allOf: [{ properties: { checked_out: { type: "string" } } }] }] },
+      type: "pass",
+      field: "pass",
+    },
+    {
+      name: "a matching pattern declares the format",
+      temporal: { type: "string" },
+      root: { patternProperties: { checked_out: { format: "date" } } },
+      type: "pass",
+      field: "pass",
+    },
+    {
+      name: "nested additionalProperties applies without a sibling property declaration",
+      root: { allOf: [{ properties: { id: true, title: true }, additionalProperties: { type: "integer" } }] },
+      type: "fail",
+      field: "not-tested",
+    },
+    {
+      name: "a conditional can narrow the field based on another field",
+      root: {
+        if: { required: ["title"] },
+        // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+        then: { properties: { checked_out: { type: "integer" } } },
+      },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "a dependent schema may constrain the time when another field is present",
+      root: { dependentSchemas: { title: { properties: { checked_out: { type: "integer" } } } } },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "an alternative may constrain the time alongside a different field",
+      root: { anyOf: [{ properties: { checked_out: { type: "integer" } } }, { required: ["title"] }] },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "nested resource references cannot be resolved in the stream root scope",
+      root: {
+        allOf: [
+          {
+            $id: "urn:example:nested",
+            $defs: { temporal: { type: "integer" } },
+            properties: { checked_out: reference },
+          },
+        ],
+      },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "root references can constrain the time through the whole record",
+      root: { $ref: "#/$defs/wholeRecord" },
+      type: "not-tested",
+      field: "not-tested",
+    },
+    {
+      name: "a field declared only inside a composition lacks a top-level declaration",
+      root: { allOf: [{ properties: { unlisted: date } }] },
+      nameOfField: "unlisted",
+      type: "fail",
+      field: "fail",
+    },
+    {
+      name: "malformed composition fails stream metaschema validation",
+      root: { allOf: {} },
+      type: "not-tested",
+      field: "not-tested",
+      schemaIssue: "invalid-stream-metaschema",
+    },
+    {
+      name: "record-only constraints and subschemas on other values do not change the time field",
+      root: {
+        minProperties: 3,
+        propertyNames: { pattern: "^[a-z_]+$" },
+        additionalProperties: { type: "integer" },
+        unevaluatedProperties: { type: "integer" },
+        patternProperties: { "^title$": { type: "string" } },
+        allOf: [{ properties: { title: { type: "string", minLength: 2 } } }],
+        anyOf: [{ properties: { title: { type: "string" } } }, { required: ["id"] }],
+        dependentSchemas: { checked_out: { properties: { title: { minLength: 1 } } } },
+      },
+      type: "pass",
+      field: "pass",
+    },
+  ];
+  for (const { name, root, temporal = date, nameOfField = "checked_out", type, field, schemaIssue } of rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: Report each independent schema in fixture order.
+    await t.test(name, () => {
+      const declaration = declarationWithConsentTime(reference, {
+        temporal,
+        wholeRecord: { properties: { checked_out: { type: "integer" } } },
+      });
+      const [books, loans] = declaration.streams;
+      assert.ok(books && loans);
+      const checked = checkDeclaration({
+        ...declaration,
+        streams: [{ ...books, consent_time_field: nameOfField, schema: { ...books.schema, ...root } }, loans],
+      });
+      const evidence = declarationEvidence(checked);
+      assert.equal(evidence.find(({ clause_id }) => clause_id === "5.6-2")?.result, type);
+      assert.equal(evidence.find(({ clause_id }) => clause_id === "5.3-5")?.result, field);
+      assert.equal(checked.status, schemaIssue === undefined ? type : "fail");
+      if (schemaIssue !== undefined) {
+        assert.ok("issues" in checked && checked.issues.some(({ code }) => code === schemaIssue));
+      }
+      if (checked.status === "pass") {
+        assert.deepEqual(checked.streams[0]?.consentTime, { field: "checked_out", format: "date" });
+        const data = { id: "book-1", title: "A Book", checked_out: "2026-02-01" };
+        assert.equal(checked.streams[0]?.validate(data), true);
+        assert.equal(checked.streams[0]?.validate({ ...data, checked_out: 7 }), false);
+        assert.equal(checked.streams[0]?.validate({ ...data, title: "" }), false);
+      }
+    });
+  }
+});
+
 test("source validates each stored consent time using the declared RFC 3339 format", async (t) => {
   const examples = [
     { format: "date", valid: ["2024-02-29"], invalid: ["2026-02-29", "2024-02-29\n", 1_707_523_200] },

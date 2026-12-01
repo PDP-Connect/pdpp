@@ -237,47 +237,141 @@ const simpleConsentTimeKeywords = new Set([
   "writeOnly",
 ]);
 
+function adjacentFieldSchemas(record: Record<string, unknown>, field: string): unknown[] | undefined {
+  const matching: unknown[] = [];
+  if (isObject(record.properties) && Object.hasOwn(record.properties, field)) {
+    matching.push(record.properties[field]);
+  }
+  try {
+    if (isObject(record.patternProperties)) {
+      for (const [pattern, schema] of Object.entries(record.patternProperties)) {
+        if (new RegExp(pattern, "u").test(field)) {
+          matching.push(schema);
+        }
+      }
+    }
+  } catch {
+    return;
+  }
+  // additionalProperties only looks at adjacent properties and patterns.
+  // unevaluatedProperties can also depend on annotations from other applicators.
+  if (matching.length > 0) {
+    return matching;
+  }
+  if (record.additionalProperties !== undefined) {
+    return [record.additionalProperties];
+  }
+  return record.unevaluatedProperties === undefined || record.unevaluatedProperties === true ? matching : undefined;
+}
+
+const unresolvedRecordConstraints = ["$ref", "$dynamicRef", "not", "const", "enum"];
+
+function hasConditionalTimeConstraints(record: Record<string, unknown>, field: string): boolean {
+  const branches = [
+    ...(record.if === undefined ? [] : [record.if, record.then, record.else]),
+    ...(Array.isArray(record.anyOf) ? record.anyOf : []),
+    ...(Array.isArray(record.oneOf) ? record.oneOf : []),
+    ...(isObject(record.dependentSchemas) ? Object.values(record.dependentSchemas) : []),
+    ...(isObject(record.dependencies) ? Object.values(record.dependencies) : []),
+  ];
+  return branches.some(
+    (branch) => branch === false || (isObject(branch) && !consentTimeSchemas(branch, field).next().done)
+  );
+}
+
+// Project unconditional constraints from the record to the named property.
+// Tests of other values (including property names) stay with record validation.
+// An undefined entry marks an applicable constraint we cannot resolve.
+function* consentTimeSchemas(
+  record: Record<string, unknown>,
+  field: string,
+  withinStreamResource = true
+): Generator<unknown> {
+  if (
+    unresolvedRecordConstraints.some((key) => Object.hasOwn(record, key)) ||
+    hasConditionalTimeConstraints(record, field)
+  ) {
+    yield;
+    return;
+  }
+  const matching = adjacentFieldSchemas(record, field);
+  if (matching === undefined) {
+    yield;
+    return;
+  }
+  for (const schema of matching) {
+    yield !withinStreamResource && isObject(schema) && Object.hasOwn(schema, "$ref") ? undefined : schema;
+  }
+  if (Array.isArray(record.allOf)) {
+    for (const branch of record.allOf) {
+      if (isObject(branch)) {
+        yield* consentTimeSchemas(branch, field, withinStreamResource && !Object.hasOwn(branch, "$id"));
+      } else if (branch === false) {
+        yield;
+      }
+    }
+  }
+}
+
+function resolveConsentTimeSchemas(candidates: Iterable<unknown>, resolveReference: (reference: string) => unknown) {
+  const schemas: Record<string, unknown>[] = [];
+  let hasReference = false;
+  for (const property of candidates) {
+    if (property === true) {
+      continue;
+    }
+    if (!isObject(property)) {
+      return;
+    }
+    const { $ref, ...siblings } = property;
+    schemas.push(siblings);
+    if ($ref !== undefined) {
+      // Resolve one hop only, from a property in the stream's schema resource.
+      const target = typeof $ref === "string" && siblings.$id === undefined ? resolveReference($ref) : undefined;
+      if (!isObject(target)) {
+        return;
+      }
+      hasReference = true;
+      schemas.push(target);
+    }
+  }
+  return { schemas, hasReference };
+}
+
 function checkConsentTime(
-  { consent_time_field: field, schema: { properties } }: Stream,
+  { consent_time_field: field, schema: record }: Stream,
   path: string,
   resolveReference: ((reference: string) => unknown) | undefined
 ) {
   if (field === undefined) {
     return { status: "pass", consentTime: undefined } as const;
   }
-  const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
+  const { properties } = record;
   const invalidType = {
     status: "fail",
     issue: { path, code: "invalid-consent-time-field", clauses: ["5.6-2"] },
   } as const;
   const invalidFormat = { ...invalidType, issue: { ...invalidType.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
-  if (!isObject(property)) {
+  if (!(isObject(properties) && Object.hasOwn(properties, field) && properties[field] !== false)) {
     return invalidFormat;
   }
   const unverified = { status: "not-tested", issue: { path, code: "unverified-consent-time-schema" } } as const;
-  const { $ref, ...siblings } = property;
-  let referenced: Record<string, unknown> | undefined;
-  if ($ref !== undefined) {
-    // A root property without its own $id resolves fragments against the stream schema.
-    const target = typeof $ref === "string" && siblings.$id === undefined ? resolveReference?.($ref) : undefined;
-    if (!isObject(target)) {
-      return unverified;
-    }
-    referenced = target;
+  const resolved = resolveReference && resolveConsentTimeSchemas(consentTimeSchemas(record, field), resolveReference);
+  if (resolved === undefined) {
+    return unverified;
   }
-  const schemas = referenced === undefined ? [siblings] : [siblings, referenced];
+  const { schemas, hasReference } = resolved;
   if (schemas.some((schema) => Object.keys(schema).some((key) => !simpleConsentTimeKeywords.has(key)))) {
     return unverified;
   }
 
-  // Draft 2020-12 applies $ref alongside its siblings. Format annotations do
-  // not override one another, and Core requires one format for the time bound.
+  // All collected constraints apply together. Core needs one format for the time bound.
   const formats = new Set(schemas.map((schema) => schema.format).filter((value) => value !== undefined));
   if (formats.size > 1) {
     return unverified;
   }
   const [format] = formats;
-  if (format === undefined && referenced !== undefined) {
+  if (format === undefined && hasReference) {
     return { status: "not-tested", issue: { path, code: "unverified-consent-time-format" } } as const;
   }
   if (format !== "date" && format !== "date-time") {
@@ -304,7 +398,7 @@ function* schemaObjects(value: unknown): Generator<Record<string, unknown>> {
     return;
   }
   yield value;
-  for (const key of ["$defs", "definitions", "properties", "patternProperties", "dependentSchemas"]) {
+  for (const key of ["$defs", "definitions", "properties", "patternProperties", "dependentSchemas", "dependencies"]) {
     const map = value[key];
     if (isObject(map)) {
       for (const child of Object.values(map)) {
