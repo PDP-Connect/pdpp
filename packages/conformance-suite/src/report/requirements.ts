@@ -191,13 +191,14 @@ function decidingDetail(
 
 function entryFor(
   clause: ClauseEntry,
-  locate: (fragment: string) => number | undefined,
+  locate: (fragment: string, section?: string) => number | undefined,
   results: ReadonlyMap<string, { outcome: Outcome; detail?: string }>
 ): RequirementEntry {
   const first = clauseFragments(clause.text)[0] ?? clause.text;
-  const specLine = locate(first);
+  const section = sectionOf(clause);
+  const specLine = locate(first, section);
   if (specLine === undefined) {
-    throw new Error(`Clause ${clause.clauseId} text is not found in the spec; the matrix and spec have drifted.`);
+    throw new Error(`Clause ${clause.clauseId} text is not found in section ${section} of the spec.`);
   }
   const cases: ClauseCaseEntry[] = clause.caseIds.map((caseId) => ({
     caseId,
@@ -209,7 +210,7 @@ function entryFor(
     clauseId: clause.clauseId,
     level: clause.level as "must" | "should",
     role: clause.role,
-    section: sectionOf(clause),
+    section,
     specLine,
     text: clause.text,
     sectionNineItems: clause.requirementIds,
