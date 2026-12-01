@@ -3,11 +3,11 @@
     "target": "sha256:19d89ecb15cf72c4a469895283d4ace573251726c1aa7363bd76dd9065412274",
     "targetVersion": "sha256:58e114c8916e07efe522de07928853b22c3f085f0a9134cf5b43d861ed29b7ff",
     "deploymentSha256": "db11069fa9c39bc5aa74170fa6121452776f8879293933a31631f35bf95d1449",
-    "adapterFixtureSha256": "f1092eb53b04055599cc152cdab7bfab33a446932811bdd1412a242c14d18c38",
+    "adapterFixtureSha256": "9ba8e25826613e36ba5be667784c2af5964fffc022b040eafb32c195200519dd",
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "f74acc3b35f56e57dd753b2610765fdd14a0ee8f3da77d1ed71f152657c3fdff",
+    "suiteSha256": "8091b34d3379255a0ef6bbda3d79a0b27f5dd098153e740fe716601352169922",
     "reportVersion": "2"
   },
   "numbered": {
@@ -549,6 +549,7 @@
     "RS-25/freshness-advances-after-committed-collection": "skip",
     "RS-25/freshness-capability-is-discoverable": "skip",
     "RS-25/freshness-collection-captures-omit-failure-time": "skip",
+    "RS-25/freshness-collection-membership-matches-frozen-grant": "skip",
     "RS-25/freshness-covers-instances-absent-from-record-pages": "skip",
     "RS-25/freshness-page-membership-matches-frozen-grant": "skip",
     "RS-25/freshness-snapshot-survives-collection-between-sync-pages": "skip",
