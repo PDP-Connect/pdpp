@@ -219,6 +219,15 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
 class ReviewReadingAdapter extends ReferenceTargetAdapter {
   private readonly reviewed = new Map<string, readonly { name: string; fields: readonly string[] }[]>();
 
+  override async setup() {
+    const { streams } = await super.setup();
+    // This synthetic declaration permits every declared field and its ordinary
+    // approval selects the full requested scope without owner edits.
+    return {
+      streams: streams.map((stream) => ({ ...stream, expectedUnnarrowedWildcardFields: [...stream.fields] })),
+    };
+  }
+
   override async stageApproval(request: GrantRequest): Promise<StagedApproval | null> {
     const staged = await super.stageApproval(request);
     const artifact = (await staged?.approvalArtifact?.()) as
@@ -272,6 +281,57 @@ describe("hook-gated oracles discriminate conforming from violating targets", ()
       );
       assert.ok(violating.detail, `${caseId} failed without a reviewable detail`);
     });
+  }
+});
+
+it("AS-4 fails when the wildcard review or issued grant omits one permitted field", async () => {
+  const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === "AS-4/wildcard-fields-expanded-before-issuance");
+  assert.ok(conformanceCase);
+  const adapter = new ReviewReadingAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const read = adapter.reviewedStreams;
+    const context = makeContext(adapter, streams);
+    const clean = await runCase(conformanceCase, context);
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+
+    adapter.reviewedStreams = async (handle) =>
+      (await read(handle))?.map((stream) => ({ ...stream, fields: stream.fields.slice(0, -1) })) ?? null;
+    const partialReview = await runCase(conformanceCase, context);
+    assert.equal(partialReview.outcome, "fail", partialReview.detail ?? "");
+    assert.ok(partialReview.detail);
+    assert.ok(partialReview.detail.startsWith("The owner review"));
+    assert.ok(partialReview.detail.includes('Missing: ["tags"]'));
+
+    adapter.reviewedStreams = read;
+    const stage = adapter.stageApproval.bind(adapter);
+    adapter.stageApproval = async (request) => {
+      const staged = await stage(request);
+      assert.ok(staged);
+      return {
+        ...staged,
+        approve: async (revision) => {
+          const grant = await staged.approve(revision);
+          assert.ok(grant);
+          const body = structuredClone(grant.tokenResponseBody) as {
+            authorization_details: [{ grant: { streams: [{ fields: string[] }] } }];
+          };
+          body.authorization_details[0].grant.streams[0].fields.pop();
+          return { ...grant, tokenResponseBody: body };
+        },
+      };
+    };
+    const partialGrant = await runCase(conformanceCase, context);
+    assert.equal(partialGrant.outcome, "fail", partialGrant.detail ?? "");
+    assert.ok(partialGrant.detail);
+    assert.ok(partialGrant.detail.startsWith("The issued grant"));
+    assert.ok(partialGrant.detail.includes('Missing: ["tags"]'));
+
+    const unverifiedStreams = streams.map(({ expectedUnnarrowedWildcardFields: _expected, ...stream }) => stream);
+    const noControl = await runCase(conformanceCase, makeContext(adapter, unverifiedStreams));
+    assert.equal(noControl.outcome, "skip", noControl.detail ?? "");
+  } finally {
+    await adapter.teardown();
   }
 });
 

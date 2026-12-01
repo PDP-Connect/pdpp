@@ -15,10 +15,11 @@ import type { RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { introspectByAnyRoute } from "./authorization-server.ts";
+import { dataAccessGrant, introspectByAnyRoute } from "./authorization-server.ts";
 import { pollResourceServerRefusal, REVOCATION_TIMING } from "./grant-lifecycle.ts";
+import { object } from "./record-wire.ts";
 
 const isGrant = (value: RefreshableGrant | RefreshRefusal): value is RefreshableGrant => "refreshToken" in value;
 
@@ -27,12 +28,24 @@ const isGrant = (value: RefreshableGrant | RefreshRefusal): value is Refreshable
  * the harness captured. Shaped the same so a reader does not have to care which.
  */
 function resolvedGrantEvidence(
-  streams: readonly { readonly name: string; readonly fields: readonly string[] }[]
+  streams: unknown,
+  step = "stageApproval",
+  permittedFields?: readonly string[]
 ): Evidence {
   return {
-    request: { method: "POST", url: "stageApproval: stream requested with wildcard fields", headers: {} },
-    response: { status: 200, headers: {}, body: JSON.stringify({ streams }) },
+    request: { method: "POST", url: `${step}: stream requested with wildcard fields`, headers: {} },
+    response: { status: 200, headers: {}, body: JSON.stringify({ streams, permittedFields }) },
   };
+}
+
+function wildcardFieldMismatch(surface: string, actual: unknown, expected: readonly string[]): string | undefined {
+  const fields = Array.isArray(actual) ? actual : [];
+  const missing = expected.filter((field) => !fields.includes(field));
+  const extra = fields.filter((field) => !expected.includes(field));
+  if (!(missing.length || extra.length)) {
+    return;
+  }
+  return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}.`;
 }
 
 /**
@@ -87,11 +100,12 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-4/wildcard-fields-expanded-before-issuance",
     requirementId: "AS-4",
-    assertion: 'A stream requested with fields ["*"] is expanded to concrete declared fields before issuance.',
+    assertion: 'With no owner narrowing, fields ["*"] expands to every permitted field in review and issuance.',
     async run({ adapter, streams }) {
-      const [seeded] = streams;
-      if (!seeded) {
-        return skip("No seeded stream to request.");
+      const seeded = streams.find((stream) => stream.expectedUnnarrowedWildcardFields?.length);
+      const expected = seeded?.expectedUnnarrowedWildcardFields;
+      if (!(seeded && expected)) {
+        return skip("No independently known permitted field set for an unnarrowed wildcard request.");
       }
       if (!adapter.stageApproval) {
         return skip("The adapter has no stageApproval hook, so the resolved grant cannot be read before approval.");
@@ -107,29 +121,34 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           "The adapter cannot read the reviewed grant for a staged request, so field expansion is not observable."
         );
       }
-      const stream = reviewed.find((s) => s.name === seeded.name);
-      if (!stream) {
-        return fail(
-          `The reviewed grant names no stream "${seeded.name}", so the requested selection did not survive into the grant at all.`
-        );
+      const evidence = [resolvedGrantEvidence(reviewed, "stageApproval", expected)];
+      const reviewFields = reviewed.find((stream) => stream.name === seeded.name)?.fields;
+      const reviewMismatch = wildcardFieldMismatch("owner review", reviewFields, expected);
+      if (reviewMismatch) {
+        return fail(reviewMismatch, evidence);
       }
-      if (stream.fields.length === 0) {
-        return fail(
-          "A stream requested with wildcard fields was carried into the grant still with no field list. Section 9 AS item 4 requires expansion before issuance: an unresolved field list is not a frozen authorization but a live reference to the current declaration, so the grant widens whenever the declaration does — over data the owner never reviewed.",
-          [resolvedGrantEvidence(reviewed)]
-        );
+
+      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
+      const grant =
+        issued?.rawGrant === undefined
+          ? dataAccessGrant(object(issued?.tokenResponseBody)?.authorization_details)
+          : issued.rawGrant;
+      if (grant === undefined) {
+        return {
+          outcome: "skip",
+          detail: "The issued grant artifact for the reviewed wildcard selection was unavailable.",
+          evidence,
+        };
       }
-      // The resolved list must also be real: fields the declaration actually
-      // has. A server could "expand" to a wildcard string and satisfy a naive
-      // length check.
-      const undeclared = stream.fields.filter((f) => !seeded.fields.includes(f));
-      if (undeclared.length > 0) {
-        return fail(
-          `The expanded field list contains ${undeclared.map((f) => `"${f}"`).join(", ")}, which the seeded declaration does not declare. Expansion must resolve to the declared schema, not to a placeholder or a wildcard.`,
-          [resolvedGrantEvidence(reviewed)]
-        );
-      }
-      return pass([resolvedGrantEvidence(reviewed)]);
+      const issuedStreams = object(grant)?.streams;
+      const issuedStream = Array.isArray(issuedStreams)
+        ? issuedStreams.map(object).find((stream) => stream?.name === seeded.name)
+        : undefined;
+      evidence.push(
+        resolvedGrantEvidence(issuedStream ? [{ name: issuedStream.name, fields: issuedStream.fields }] : [], "approve")
+      );
+      const issuanceMismatch = wildcardFieldMismatch("issued grant", issuedStream?.fields, expected);
+      return issuanceMismatch ? fail(issuanceMismatch, evidence) : pass(evidence);
     },
   },
 

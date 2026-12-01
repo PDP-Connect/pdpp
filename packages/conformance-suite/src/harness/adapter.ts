@@ -134,6 +134,14 @@ export interface SeededStream {
     readonly schemaRequired?: readonly string[];
     readonly views?: readonly unknown[];
   };
+  /**
+   * Complete field set permitted for this stream's wildcard request, including
+   * schema-required fields. Establish it from the retained synthetic declaration
+   * and applicable policy independently of review and issuance. Supply only
+   * when stageApproval and approve exercise ordinary consent on that snapshot
+   * with the test owner accepting the entire permitted selection without edits.
+   */
+  readonly expectedUnnarrowedWildcardFields?: readonly string[];
   /** Field names present in the declared schema. */
   readonly fields: readonly string[];
   readonly name: string;

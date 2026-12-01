@@ -171,7 +171,7 @@ async function introspect(
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
 const AI_TRAINING_PERMISSION = "https://pdpp.dev/processing/ai_training";
 
-function dataAccessGrant(details: unknown): Record<string, unknown> | undefined {
+export function dataAccessGrant(details: unknown): Record<string, unknown> | undefined {
   if (!Array.isArray(details) || details.length !== 1) {
     return;
   }
