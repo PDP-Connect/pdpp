@@ -58,6 +58,16 @@ test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or
   );
 });
 
+test("one quoted clause cannot cover a sentence with two MUST obligations", () => {
+  const sentence = "The server MUST reject the request and the client MUST retry with a fresh token.";
+  const [scanned] = scanSpecSentences(`## 4. Synthetic\n\n${sentence}\n`);
+  assert.equal(scanned?.text, sentence);
+  const first = "The server MUST reject the request";
+  const second = "the client MUST retry with a fresh token.";
+  assert.equal(everyKeywordQuoted(scanned.text, [first]), false);
+  assert.equal(everyKeywordQuoted(scanned.text, [first, second]), true);
+});
+
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {
   const gaps = leadInGaps(SPEC, CLAUSE_TEXTS);
   assert.deepEqual(gaps, [], `List items governed by a MUST lead-in but missing from the matrix:\n${gaps.join("\n")}`);
