@@ -1149,7 +1149,23 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "RS-25/client-freshness-uses-closed-intervals",
-    proof: "oracle-discrimination.test.ts: varies granularity and freshness entries over HTTP",
+    proof: "oracle-discrimination.test.ts: compares aligned timestamps from closed and open intervals over HTTP",
+  },
+  {
+    caseId: "RS-25/client-freshness-granularity-is-advertised",
+    proof: "operator-http.test.ts: omits the metadata member and checks the isolated report failure",
+  },
+  {
+    caseId: "RS-25/client-freshness-omits-failure-time",
+    proof: "operator-http.test.ts: serves last_failure_at with otherwise valid client freshness over HTTP",
+  },
+  {
+    caseId: "RS-25/client-freshness-granularity-is-at-least-an-hour",
+    proof: "operator-http.test.ts: advertises 1800 seconds with aligned, closed freshness",
+  },
+  {
+    caseId: "RS-25/client-freshness-aligns-with-declared-granularity",
+    proof: "operator-http.test.ts: serves a 02:01 timestamp at hourly granularity over HTTP",
   },
   {
     caseId: "RS-25/client-freshness-matches-frozen-instance-membership",

@@ -3,8 +3,8 @@
 
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, request, requestCore } from "../harness/http.ts";
-import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, shareObservation, skip, unsupported } from "../harness/runner.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -12,42 +12,12 @@ const VERSION_HEADER = "PDPP-Version";
 const CORE_VERSION = "0.1";
 const TRAILING_SLASH = /\/$/u;
 
-function inspectFreshnessTiming(
-  freshness: unknown,
-  intervalMs: number,
-  receivedAt: number
-): { failure: string } | { observedTimestamp: boolean } {
-  if (!Array.isArray(freshness)) {
-    return { failure: "A freshness member was not an array." };
-  }
-  let observedTimestamp = false;
-  for (const item of freshness) {
-    const entry = object(item);
-    if (!entry) {
-      return { failure: "A freshness entry was not an object." };
-    }
-    if (Object.hasOwn(entry, "last_failure_at")) {
-      return { failure: "Client freshness disclosed last_failure_at." };
-    }
-    if (entry.last_success_at === null) {
-      continue;
-    }
-    const value = typeof entry.last_success_at === "string" ? Date.parse(entry.last_success_at) : Number.NaN;
-    if (!Number.isFinite(value) || value % intervalMs !== 0) {
-      return { failure: "Client last_success_at did not identify a boundary at the declared granularity." };
-    }
-    if (value + intervalMs > receivedAt) {
-      return { failure: "Client last_success_at disclosed a freshness interval before the interval ended." };
-    }
-    observedTimestamp = true;
-  }
-  return { observedTimestamp };
-}
-
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
   const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
   const listing = await requestCore(adapter.baseUrl, path("/streams"), { token });
+  const listingAt = Date.now();
   const metadata = await requestCore(adapter.baseUrl, streamPath, { token });
+  const metadataAt = Date.now();
   const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
   const receivedAt = Date.now();
   const evidence = [listing.evidence, metadata.evidence, records.evidence];
@@ -60,10 +30,121 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
     !streamMetadata ||
     !recordPage
   ) {
-    return { samples: null, evidence, receivedAt };
+    return { samples: null, evidence };
   }
-  const samples = [streamItem, streamMetadata, recordPage].filter((item) => Object.hasOwn(item, "freshness"));
-  return { samples, evidence, receivedAt };
+  const samples = [
+    { body: streamItem, receivedAt: listingAt },
+    { body: streamMetadata, receivedAt: metadataAt },
+    { body: recordPage, receivedAt },
+  ].filter(({ body }) => Object.hasOwn(body, "freshness"));
+  return { samples, evidence };
+}
+
+async function captureClientFreshnessWithMetadata(context: CaseContext) {
+  const { adapter, streams, wellKnownPath } = context;
+  const [stream] = streams;
+  if (!stream) {
+    return {
+      kind: "unavailable" as const,
+      verdict: skip("Requires a seeded stream whose authorized collections can produce freshness."),
+    };
+  }
+  const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+  if (!grant) {
+    return {
+      kind: "unavailable" as const,
+      verdict: skip("Could not issue the fixture grant to read client freshness."),
+    };
+  }
+  const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+  if (!samples) {
+    return {
+      kind: "unavailable" as const,
+      verdict: skip("Requires successful reads of the sampled Core freshness surfaces.", evidence),
+    };
+  }
+  if (!samples.length) {
+    return {
+      kind: "unavailable" as const,
+      verdict: unsupported("The stream listing, metadata and record page attached no freshness.", evidence),
+    };
+  }
+  const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
+    Array.isArray(body.freshness)
+      ? body.freshness.map((item: unknown) => ({ entry: object(item), receivedAt }))
+      : [{ entry: undefined, receivedAt }]
+  );
+  // Metadata is a prerequisite to grading interval values. A failure-time
+  // verdict can still use the captured client responses.
+  const readMetadata = async () => {
+    const response = await request(adapter.baseUrl, wellKnownPath());
+    const metadata = response.status === 200 ? object(response.json) : undefined;
+    return { metadata, evidence: [...evidence, response.evidence] };
+  };
+  let metadataRead: ReturnType<typeof readMetadata> | undefined;
+  return {
+    kind: "observed" as const,
+    samplesWithEntries,
+    evidence,
+    metadata: () => {
+      metadataRead ??= readMetadata();
+      return metadataRead;
+    },
+  };
+}
+
+type FreshnessObservation = Awaited<ReturnType<typeof captureClientFreshnessWithMetadata>>;
+const observeClientFreshness = shareObservation(captureClientFreshnessWithMetadata);
+
+function freshnessCase(
+  slug: string,
+  assertion: string,
+  judge: (capture: Extract<FreshnessObservation, { kind: "observed" }>) => CaseVerdict | Promise<CaseVerdict>
+): ConformanceCase {
+  return {
+    caseId: `RS-25/${slug}`,
+    requirementId: "RS-25",
+    assertion,
+    async run(context) {
+      const capture = await observeClientFreshness(context);
+      return capture.kind === "unavailable" ? capture.verdict : judge(capture);
+    },
+  };
+}
+
+function advertisedGranularity(metadata: ReturnType<typeof object>): number | undefined {
+  const value = metadata?.pdpp_freshness_granularity_seconds;
+  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+}
+
+function freshnessIntervalCase(slug: string, assertion: string, check: "alignment" | "closure"): ConformanceCase {
+  return freshnessCase(slug, assertion, async ({ samplesWithEntries, metadata }) => {
+    const { metadata: body, evidence } = await metadata();
+    const granularity = advertisedGranularity(body);
+    if (granularity === undefined || granularity <= 0) {
+      return skip("Requires a declared positive integer freshness granularity to assess timestamps.", evidence);
+    }
+    const intervalMs = granularity * 1000;
+    const timestamps = samplesWithEntries.flatMap(({ entry, receivedAt }) => {
+      if (entry?.last_success_at === null) {
+        return [];
+      }
+      const value = typeof entry?.last_success_at === "string" ? Date.parse(entry.last_success_at) : Number.NaN;
+      return [{ value, receivedAt, aligned: Number.isFinite(value) && value % intervalMs === 0, readable: !!entry }];
+    });
+    if (check === "alignment" && timestamps.some(({ readable, aligned }) => readable && !aligned)) {
+      return fail("Client last_success_at did not identify a boundary at the declared granularity.", evidence);
+    }
+    if (
+      check === "closure" &&
+      timestamps.some(({ aligned, value, receivedAt }) => aligned && value + intervalMs > receivedAt)
+    ) {
+      return fail("Client last_success_at disclosed a freshness interval before the interval ended.", evidence);
+    }
+    return timestamps.length > 0 && timestamps.every(({ aligned }) => aligned)
+      ? pass(evidence)
+      : skip("Requires an observable success interval to assess client freshness timestamps.", evidence);
+  });
 }
 
 export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
@@ -241,51 +322,54 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         : fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
     },
   },
-  {
-    caseId: "RS-25/client-freshness-uses-closed-intervals",
-    requirementId: "RS-25",
-    assertion:
-      "Client freshness is published only at a declared granularity of at least one hour and never in an open interval or with last_failure_at.",
-    async run(context) {
-      const { adapter, streams, wellKnownPath } = context;
-      const [stream] = streams;
-      if (!stream) {
-        return skip("Requires a seeded stream whose authorized collections can produce freshness.");
-      }
-      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
-      if (!grant) {
-        return skip("Could not issue the fixture grant to read client freshness.");
-      }
-      const { samples, evidence, receivedAt } = await captureClientFreshness(context, stream.name, grant.accessToken);
-      if (!samples) {
-        return fail("The client grant could not read all three Core freshness surfaces.", evidence);
-      }
-      if (!samples.length) {
-        return unsupported("The stream listing, metadata and record page attached no freshness.");
-      }
-      const protectedMetadata = await request(adapter.baseUrl, wellKnownPath());
-      evidence.push(protectedMetadata.evidence);
-      const granularity = object(protectedMetadata.json)?.pdpp_freshness_granularity_seconds;
-      if (
-        protectedMetadata.status !== 200 ||
-        typeof granularity !== "number" ||
-        !Number.isInteger(granularity) ||
-        granularity < 3600
-      ) {
-        return fail("Client freshness requires declared granularity in integer seconds of at least 3600.", evidence);
-      }
-      const checks = samples.map((item) => inspectFreshnessTiming(item.freshness, granularity * 1000, receivedAt));
-      const fault = checks.find((check) => "failure" in check);
-      if (fault) {
-        return fail(fault.failure, evidence);
-      }
-      return checks.some((check) => "observedTimestamp" in check && check.observedTimestamp)
+  freshnessCase(
+    "client-freshness-granularity-is-advertised",
+    "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
+    async (capture) => {
+      const { metadata, evidence } = await capture.metadata();
+      return metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds")
         ? pass(evidence)
-        : skip(
-            "Freshness was present but had no non-null timestamp. Arrange a completed authorized collection in a prior interval to assess coarsening."
+        : fail(
+            "Client freshness was present without a granularity declaration in protected resource metadata.",
+            evidence
           );
-    },
-  },
+    }
+  ),
+  freshnessCase(
+    "client-freshness-omits-failure-time",
+    "Sampled client freshness entries omit last_failure_at.",
+    ({ samplesWithEntries, evidence }) => {
+      if (samplesWithEntries.some(({ entry }) => entry && Object.hasOwn(entry, "last_failure_at"))) {
+        return fail("Client freshness disclosed last_failure_at.", evidence);
+      }
+      return samplesWithEntries.every(({ entry }) => entry)
+        ? pass(evidence)
+        : skip("Requires readable client freshness entries to check for last_failure_at.", evidence);
+    }
+  ),
+  freshnessCase(
+    "client-freshness-granularity-is-at-least-an-hour",
+    "The advertised client freshness granularity is an integer of at least 3600 seconds.",
+    async (capture) => {
+      const { metadata, evidence } = await capture.metadata();
+      if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
+        return skip("Requires a declared client freshness granularity.", evidence);
+      }
+      return (advertisedGranularity(metadata) ?? 0) >= 3600
+        ? pass(evidence)
+        : fail("Client freshness granularity must be an integer of at least 3600 seconds.", evidence);
+    }
+  ),
+  freshnessIntervalCase(
+    "client-freshness-aligns-with-declared-granularity",
+    "Each sampled client freshness timestamp identifies a boundary at the declared granularity.",
+    "alignment"
+  ),
+  freshnessIntervalCase(
+    "client-freshness-uses-closed-intervals",
+    "An aligned client freshness timestamp is visible only after its interval ends.",
+    "closure"
+  ),
   {
     caseId: "RS-25/client-freshness-matches-frozen-instance-membership",
     requirementId: "RS-25",
@@ -309,7 +393,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!samples.length) {
         return unsupported("The stream listing, metadata and record page attached no freshness.");
       }
-      return samples.every(({ freshness }) => matchesFreshnessMembership(freshness, instances))
+      return samples.every(({ body }) => matchesFreshnessMembership(body.freshness, instances))
         ? pass(evidence)
         : fail(
             "A client freshness array did not list exactly the frozen grant's instance handles without stream.",

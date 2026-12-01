@@ -30,6 +30,8 @@ export interface CaseContext {
   readonly adapter: TargetAdapter;
   /** Present only when a client-under-test run is driving the case. */
   readonly client?: ClientUnderTest;
+  /** Identity for observations shared by cases in one runCases invocation. */
+  readonly observationScope?: object;
   /**
    * Compose a Section 8 endpoint path under the target's query base, so a case
    * never assumes a "/v1" prefix that Core does not fix. Section 8 publishes
@@ -272,19 +274,39 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       };
 }
 
+/** Reuse an observation across related cases in one run, including concurrent consumers. */
+export function shareObservation<T>(
+  capture: (context: CaseContext) => Promise<T>
+): (context: CaseContext) => Promise<T> {
+  const observations = new WeakMap<object, Promise<T>>();
+  return (context) => {
+    const scope = context.observationScope;
+    if (!scope) {
+      return capture(context);
+    }
+    let observation = observations.get(scope);
+    if (!observation) {
+      observation = capture(context);
+      observations.set(scope, observation);
+    }
+    return observation;
+  };
+}
+
 /** Run every case in order against one target. */
 export async function runCases(
   cases: readonly ConformanceCase[],
   context: CaseContext
 ): Promise<readonly CaseResult[]> {
   const results: CaseResult[] = [];
+  const runContext = { ...context, observationScope: {} };
   for (const conformanceCase of cases) {
     // Sequential by design, not by oversight: cases share one target and mutate
     // its state (issuing and revoking grants). Running them concurrently would
     // let one case's revocation surface as another's failure, so the suite
     // trades wall-clock time for attributable results.
     // biome-ignore lint/performance/noAwaitInLoops: cases share mutable target state and must not interleave.
-    results.push(await runCase(conformanceCase, context));
+    results.push(await runCase(conformanceCase, runContext));
   }
   return results;
 }

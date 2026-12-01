@@ -8,9 +8,10 @@ import { it } from "node:test";
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { ApprovedGrantTerms } from "../src/harness/approved-grant-terms.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../src/harness/operator-http.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
-import { assessClause } from "../src/report/requirements.ts";
-import { clauseById } from "../src/requirements/matrix.ts";
+import { makeContext, runCase, runCases } from "../src/harness/runner.ts";
+import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
+import { buildReport } from "../src/report/result.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
@@ -363,15 +364,22 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
-// Run the cases selected by the real matrix so a timing failure mapped to the
-// membership clause is visible in the same rollup used by the report.
+// Exercise clause attribution through the same matrix and report used by a conformance run.
 it("RS-25 attributes freshness timing and frozen instance membership independently", async (t) => {
-  const membership = clauseById("8.10-7");
-  const timing = clauseById("8.10-5");
-  assert.ok(membership && timing);
+  const spec = readSpecText();
+  const clauseIds = ["8.5-4", "8.10-2", "8.10-3", "8.10-4", "8.10-5", "8.10-6", "8.10-7", "8.10-11", "12.4-2"];
+  const clauses = CLAUSE_MATRIX.filter(({ clauseId }) => clauseIds.includes(clauseId));
   const clean = fixture();
-  const pageCoverage = clean.freshnessPageCoverage;
+  const { freshness: collection, freshnessPageCoverage: pageCoverage } = clean;
+  assert.ok(collection);
+  const offBoundary = "2026-01-01T02:01:00Z";
+  const offBoundaryEntry = { ...COLLECTED, last_success_at: offBoundary };
+  const offBoundaryCapture = { ...clean, freshness: { ...collection, afterIncluded: withFreshness(offBoundary) } };
   assert.ok(pageCoverage);
+  const operatorFixture = (change: Partial<typeof collection>): OperatorHttpFixture => ({
+    ...clean,
+    freshness: { ...collection, ...change },
+  });
   const rawGrant = { ...GRANT, streams: [{ ...GRANT.streams[0], instance_ids: pageCoverage.instances }] };
   const emptyPage = (freshness: unknown): OperatorHttpFixture => ({
     ...clean,
@@ -384,15 +392,69 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
     },
   });
 
-  for (const [label, granularity, wireFreshness, pageFixture, grantArtifact, expected] of [
-    ["invalid granularity alone", 1800, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["fail", "partial"]],
+  for (const [label, granularity, wireFreshness, pageFixture, grantArtifact, failed, membership = "partial"] of [
+    ["clean capture", 3600, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, []],
+    ["invalid granularity alone", 1800, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["8.10-5"]],
+    ["02:01 in both captures", 3600, [offBoundaryEntry, NEVER_COLLECTED], offBoundaryCapture, rawGrant, ["8.10-4"]],
+    ["02:01 in the operator capture", 3600, [COLLECTED, NEVER_COLLECTED], offBoundaryCapture, rawGrant, ["8.10-4"]],
+    ["missing metadata member", undefined, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["8.5-4"]],
+    [
+      "missing operator metadata member",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ protectedMetadata: { ...collection.protectedMetadata, body: {} } }),
+      rawGrant,
+      ["8.5-4", "12.4-2"],
+    ],
+    [
+      "operator capture leaks a failure time",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({
+        afterIncluded: observed({ ...LIST, freshness: [{ ...COLLECTED, last_failure_at: null }, NEVER_COLLECTED] }),
+      }),
+      rawGrant,
+      ["8.10-3"],
+    ],
+    [
+      "out-of-scope collection changes freshness",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ afterExcluded: collection.afterIncluded }),
+      rawGrant,
+      ["8.10-2"],
+    ],
+    [
+      "committed collection does not advance freshness",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      operatorFixture({ afterIncluded: collection.before }),
+      rawGrant,
+      ["8.10-11"],
+    ],
+    [
+      "forbidden failure time",
+      3600,
+      [{ ...COLLECTED, last_failure_at: null }, NEVER_COLLECTED],
+      clean,
+      rawGrant,
+      ["8.10-3"],
+    ],
+    [
+      "open aligned interval",
+      3600,
+      [{ ...COLLECTED, last_success_at: "2999-01-01T02:00:00Z" }, NEVER_COLLECTED],
+      clean,
+      rawGrant,
+      ["8.10-6"],
+    ],
     [
       "empty page has a bad success time",
       3600,
       [COLLECTED, NEVER_COLLECTED],
       emptyPage([{ ...COLLECTED, last_success_at: "invalid" }, NEVER_COLLECTED]),
       rawGrant,
-      ["pass", "partial"],
+      [],
     ],
     [
       "empty page omits a handle",
@@ -400,7 +462,8 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       [COLLECTED, NEVER_COLLECTED],
       emptyPage([COLLECTED]),
       rawGrant,
-      ["pass", "fail"],
+      ["8.10-7"],
+      "fail",
     ],
     [
       "empty page adds a stream member",
@@ -408,16 +471,20 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       [COLLECTED, NEVER_COLLECTED],
       emptyPage([COLLECTED, { ...NEVER_COLLECTED, stream: STREAM.name }]),
       rawGrant,
-      ["pass", "fail"],
+      ["8.10-7"],
+      "fail",
     ],
-    ["wire response duplicates a handle", 3600, [COLLECTED, COLLECTED], clean, rawGrant, ["pass", "fail"]],
-    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], clean, undefined, ["pass", "skip"]],
-    ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, ["pass", "skip"]],
+    ["wire response duplicates a handle", 3600, [COLLECTED, COLLECTED], clean, rawGrant, ["8.10-7"], "fail"],
+    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], clean, undefined, [], "skip"],
+    ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, [], "skip"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each subtest owns a disposable wire fixture.
     await t.test(label, async (subtest) => {
+      const requests = new Map<string, number>();
+      let operatorReads = 0;
       const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://fixture.invalid");
+        requests.set(url.pathname, (requests.get(url.pathname) ?? 0) + 1);
         const sample = { name: STREAM.name, freshness: wireFreshness };
         const payloads: Record<string, unknown> = {
           "/.well-known/oauth-protected-resource": { pdpp_freshness_granularity_seconds: granularity },
@@ -440,6 +507,10 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       assert.ok(address && typeof address !== "string");
       const adapter = adapterWith(pageFixture, {
         baseUrl: `http://127.0.0.1:${address.port}`,
+        operatorHttpFixture: () => {
+          operatorReads += 1;
+          return Promise.resolve(pageFixture);
+        },
         issueGrant: () =>
           Promise.resolve({
             accessToken: "fixture-client-token",
@@ -449,20 +520,51 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
           }),
       });
       const context = makeContext(adapter, [STREAM]);
-      const findings = new Map(
-        await Promise.all(
-          [...new Set([...membership.caseIds, ...timing.caseIds])].map(async (id) => {
-            const candidate = ALL_CASES.find(({ caseId }) => caseId === id);
-            assert.ok(candidate, id);
-            return [id, await runCase(candidate, context)] as const;
-          })
-        )
-      );
-      const roles = new Set(["resource-server"] as const);
+      const selected = ALL_CASES.filter(({ caseId }) => clauses.some(({ caseIds }) => caseIds.includes(caseId)));
+      const cases = await runCases(selected, context);
+      const report = buildReport({
+        suite: { name: "freshness", version: "0" },
+        target: { id: "fixture", version: "0", baseUrl: adapter.baseUrl, roles: ["resource-server"] },
+        run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
+        cases,
+      });
+      const selectedIds = new Set(cases.map(({ caseId }) => caseId));
+      const linked = CLAUSE_MATRIX.filter(({ caseIds }) => caseIds.some((id) => selectedIds.has(id)));
+      const { must } = buildRequirementsReport(report, spec, linked);
       assert.deepEqual(
-        [assessClause(timing, findings, roles).result, assessClause(membership, findings, roles).result],
-        expected
+        must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
+        failed
       );
+      const resultOf = (id: string) => must.find(({ clauseId }) => clauseId === id)?.result;
+      assert.equal(resultOf("8.10-7"), membership);
+      if (label === "clean capture") {
+        assert.equal(operatorReads, 2);
+        assert.deepEqual(
+          clauseIds.map(resultOf),
+          clauseIds.map((id) => (id === "8.10-5" ? "pass" : "partial"))
+        );
+        assert.deepEqual(
+          requests,
+          new Map([
+            ["/.well-known/oauth-protected-resource", 1],
+            ["/v1/streams", 2],
+            ["/v1/streams/items", 2],
+            ["/v1/streams/items/records", 2],
+          ])
+        );
+      }
+      if (label === "02:01 in both captures") {
+        assert.equal(resultOf("8.5-4"), "partial");
+        assert.equal(resultOf("8.10-3"), "partial");
+        assert.equal(resultOf("8.10-5"), "pass");
+        assert.equal(resultOf("8.10-6"), "skip");
+      }
+      if (label === "missing metadata member") {
+        assert.equal(resultOf("8.10-3"), "partial");
+        assert.equal(resultOf("8.10-4"), "skip");
+        assert.equal(resultOf("8.10-5"), "skip");
+        assert.equal(resultOf("8.10-6"), "skip");
+      }
     });
   }
 });
@@ -1086,6 +1188,11 @@ it("the proof fixtures account for every operator HTTP case", () => {
       TIME_WINDOW_CASE,
       OWNER_SORT_CASE,
       FRESHNESS_PAGE_MEMBERSHIP_CASE,
+      // These cases have isolated faults in the freshness report replay above.
+      "freshness-capability-is-discoverable",
+      "freshness-collection-captures-omit-failure-time",
+      "freshness-advances-after-committed-collection",
+      "freshness-truncates-known-collection-completion",
     ])
   );
 });

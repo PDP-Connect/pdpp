@@ -1802,18 +1802,17 @@ describe("Core record evidence, references and freshness wire controls", () => {
     assert.equal(partial.outcome, "fail", partial.detail ?? "");
   });
 
-  it("checks the declared granularity, UTC alignment, closed interval and absence of last_failure_at", async () => {
+  it("judges interval closure only for aligned client freshness timestamps", async () => {
     const hour = 3_600_000;
     const currentInterval = Math.floor(Date.now() / hour) * hour;
     const previous = new Date(currentInterval - hour).toISOString();
     const sample = { instance_id: instance, last_success_at: previous };
     for (const [granularity, entry, expected] of [
       [3600, sample, "pass"],
-      [undefined, sample, "fail"],
-      [1800, sample, "fail"],
-      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "fail"],
+      [undefined, sample, "skip"],
+      [3600, { ...sample, last_success_at: null }, "skip"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "skip"],
       [3600, { ...sample, last_success_at: new Date(currentInterval + hour).toISOString() }, "fail"],
-      [3600, { ...sample, last_failure_at: null }, "fail"],
     ] as const) {
       const freshness = [entry];
       // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before changing the observed metadata.

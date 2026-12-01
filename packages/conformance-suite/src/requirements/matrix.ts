@@ -9186,12 +9186,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: [
-      "RS-25/client-freshness-uses-closed-intervals",
-      "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
-    ],
+    caseIds: ["RS-25/client-freshness-granularity-is-advertised", "RS-25/freshness-capability-is-discoverable"],
     gapNote:
-      "Checks the independent client granularity against protected resource metadata and completed intervals in ordinary record-list captures.",
+      "Checks for a granularity declaration when sampled client responses or ordinary collection captures attach freshness.",
   },
   {
     clauseId: "8.5-5",
@@ -9383,9 +9380,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "a client-token response attaches freshness",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-25/client-freshness-uses-closed-intervals"],
+    caseIds: ["RS-25/client-freshness-omits-failure-time", "RS-25/freshness-collection-captures-omit-failure-time"],
     gapNote:
-      "Checks last_failure_at on each of the three sampled client surfaces that attaches freshness. Other failure-time signals and behavior after a controlled failed collection are unobserved.",
+      "Checks last_failure_at on the sampled client surfaces and in ordinary record-list captures around collections. Other failure-time signals and behavior after a controlled failed collection are unobserved.",
   },
   {
     clauseId: "8.10-4",
@@ -9399,8 +9396,8 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: true,
     caseIds: [
-      "RS-25/client-freshness-uses-closed-intervals",
-      "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
+      "RS-25/client-freshness-aligns-with-declared-granularity",
+      "RS-25/freshness-truncates-known-collection-completion",
     ],
     gapNote:
       "Checks interval alignment on the sampled client responses and exact truncation of one independently timed collection on a record list. Exact truncation on the other response surfaces remains unobserved.",
@@ -9415,7 +9412,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "a client-token response attaches freshness",
     observable: "black-box-http",
-    caseIds: ["RS-25/client-freshness-uses-closed-intervals"],
+    caseIds: ["RS-25/client-freshness-granularity-is-at-least-an-hour"],
   },
   {
     clauseId: "8.10-6",
@@ -9503,7 +9500,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "the RS attaches freshness",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress"],
+    caseIds: ["RS-25/freshness-advances-after-committed-collection"],
     gapNote:
       "Checks a completed in-scope client collection with committed writes. Completed no-change checks and partial progress in unfinished or failed operations remain unobserved.",
   },
@@ -11505,7 +11502,7 @@ const SECTION_12: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: true,
     caseIds: [
-      "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
+      "RS-25/freshness-capability-is-discoverable",
       "AS-25/advertises-supported-revocation-endpoint",
       "AS-47/advertises-lifecycle-recovery-authorization-detail",
     ],
