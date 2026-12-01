@@ -14,7 +14,7 @@ import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import type { Observable } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
-import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
+import { clauseFragments, clauseSection, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
@@ -281,6 +281,18 @@ test("section citations disambiguate repeated text and fail closed on drift", ()
   );
 });
 
+test("an elided clause cannot quote a fragment from another section", () => {
+  const first = "Clients MUST keep the value.";
+  const second = "Servers MUST return a checkpoint.";
+  const [seed] = CLAUSE_MATRIX;
+  assert.ok(seed);
+  const clause = { ...seed, clauseId: "3.0-test", text: `${first} [...] ${second}`, level: "must" as const };
+  const report = reportWith(() => "pass");
+  const spec = `## 3. First\n${first}\n## 4. Second\n${second}`;
+  assert.throws(() => buildRequirementsReport(report, spec, [clause]), MISSING_CITATION);
+  assert.equal(buildRequirementsReport(report, `## 3. First\n${first}\n\n${second}`, [clause]).must[0]?.specLine, 2);
+});
+
 test("locator windows cannot cross a same-level heading, including unnumbered headings", () => {
   const locate = makeSpecLocator(
     "## 2. First\nClients MUST\n## Notes\nkeep the value.\n## Appendix A\nClients MUST\nkeep the value."
@@ -295,9 +307,8 @@ test("every real clause cites its own section", () => {
   const lines = SPEC.split("\n");
   const locate = makeSpecLocator(SPEC);
   for (const clause of CLAUSE_MATRIX) {
-    const section = clause.clauseId.split(".")[0] ?? "";
-    const fragment = clauseFragments(clause.text)[0] ?? clause.text;
-    const line = locate(fragment, section);
+    const section = clauseSection(clause.clauseId);
+    const line = locate(clause.text, section);
     assert.ok(line !== undefined, clause.clauseId);
     const heading = lines.slice(0, line).findLast((raw) => raw.startsWith("## "));
     const match = SECTION_HEADING.exec(heading ?? "");

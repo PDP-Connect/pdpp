@@ -1061,6 +1061,20 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: ["AS-15/rendered-client-claims-bound-with-attribution"],
   },
   {
+    clauseId: "7.2-7",
+    specVersion: "0.1",
+    requirementIds: [],
+    level: "must",
+    role: ["authorization-server"],
+    text: "Retained consent evidence MUST preserve that binding.",
+    specAnchor: "#streamgrant-fields",
+    applicability: "`client_claims` are rendered on the final review surface",
+    observable: "review-only",
+    caseIds: [],
+    gapNote:
+      "The case for final approval observes the staged artifact. Review evidence must show the binding survives in retained consent evidence.",
+  },
+  {
     clauseId: "7.4-1",
     specVersion: "0.1",
     requirementIds: [],

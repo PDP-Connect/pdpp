@@ -18,7 +18,7 @@ import { readSpecText } from "../src/report/requirements.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import type { ClauseEntry } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX, clausesForRequirement, clausesWithoutRequirement } from "../src/requirements/matrix.ts";
-import { clauseFragments, makeSpecLocator } from "../src/requirements/spec-scan.ts";
+import { clauseSection, makeSpecLocator } from "../src/requirements/spec-scan.ts";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(PACKAGE_ROOT, "..", "..");
@@ -39,8 +39,8 @@ const locateInSpec = makeSpecLocator(readSpecText());
 
 /** The spec-core.md line a clause starts on; throws when the matrix and the spec have drifted. */
 function specLineOf(clause: ClauseEntry): number {
-  const section = clause.clauseId.split(".")[0] ?? "";
-  const line = locateInSpec(clauseFragments(clause.text)[0] ?? clause.text, section);
+  const section = clauseSection(clause.clauseId);
+  const line = locateInSpec(clause.text, section);
   if (line === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in section ${section} of spec-core.md.`);
   }

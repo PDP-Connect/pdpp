@@ -48,13 +48,13 @@ one that exists today.
 
 ## Totals
 
-Clauses enumerated: **144**.
+Clauses enumerated: **145**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **119** |
+| Total | **120** |
 | With at least one case | **85** |
-| Untestable (review-only, no case) | **26** |
+| Untestable (review-only, no case) | **27** |
 | Not yet tested (observable, no case) | **8** |
 
 The last three rows partition the total. 2 of the clauses with a case are
@@ -66,14 +66,14 @@ whether it passes is a separate question a run answers.
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 119 |
+| MUST | 120 |
 | MAY | 12 |
 | SHOULD | 13 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 59 |
-| authorization-server | 72 |
+| authorization-server | 73 |
 | client | 27 |
 | source-declaration | 10 |
 
@@ -83,7 +83,7 @@ above the clause total.
 | Observable | Clauses |
 | --- | --- |
 | black-box-http | 83 |
-| review-only | 39 |
+| review-only | 40 |
 | client-capture | 15 |
 | declaration-static | 7 |
 
@@ -575,6 +575,7 @@ reports.
 | `5.6-3` | 602 | MUST | black-box-http | `AS-13/unrecognized-view-uri-treated-as-opaque` | — |
 | `6.1-3` | 700 | MAY | black-box-http | — | — |
 | `6.2-1` | 716 | MAY | black-box-http | — | — |
+| `7.2-7` | 897 | MUST | review-only | — | The case for final approval observes the staged artifact. Review evidence must show the binding survives in retained consent evidence. |
 | `7.4-1` | 913 | MUST | review-only | — | A design constraint on implementations rather than a checkable wire behaviour; its observable consequences are the three axis rows, recorded separately as 7.4-2, AS-17, and RS-11. |
 | `7.8-1` | 949 | SHOULD | review-only | — | — |
 | `8.8-1` | 1257 | MAY | black-box-http | — | — |

@@ -193,14 +193,15 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
 }
 
 /**
- * Builds a lookup from verbatim spec text to the 1-indexed line it starts on.
+ * Locates the first fragment of a quote after checking that every fragment
+ * appears in the requested section.
  *
  * The narrowest window of consecutive lines that contains the text wins, which
  * pins a list item or wrapped paragraph to its first line. Text that occurs
  * twice resolves to the earlier occurrence within the requested section.
  * Omitting section preserves the historical whole-document lookup.
  */
-export function makeSpecLocator(specText: string): (fragment: string, section?: string) => number | undefined {
+export function makeSpecLocator(specText: string): (quote: string, section?: string) => number | undefined {
   const lines = specText.split("\n");
   let currentSection = "";
   let boundary = 0;
@@ -217,8 +218,7 @@ export function makeSpecLocator(specText: string): (fragment: string, section?: 
       normalizeSpecText(lines.slice(i, i + w + 1).join(" "))
     )
   );
-  return (fragment, section) => {
-    const needle = normalizeSpecText(fragment);
+  const locateFragment = (needle: string, section?: string): number | undefined => {
     const at = windows
       .map((row, width) =>
         row.findIndex(
@@ -231,6 +231,26 @@ export function makeSpecLocator(specText: string): (fragment: string, section?: 
       .find((i) => i !== -1);
     return at === undefined ? undefined : at + 1;
   };
+  return (quote, section) => {
+    const [first, ...rest] = clauseFragments(quote);
+    if (first === undefined || rest.some((fragment) => locateFragment(fragment, section) === undefined)) {
+      return;
+    }
+    return locateFragment(first, section);
+  };
+}
+
+interface ClauseQuote {
+  readonly clauseId: string;
+  readonly text: string;
+}
+
+export function clauseSection(clauseId: string): string {
+  return clauseId.split(".")[0] ?? "";
+}
+
+export function clauseTextsInSection(clauses: readonly ClauseQuote[], section: string): readonly string[] {
+  return clauses.filter((clause) => clauseSection(clause.clauseId) === section).map((clause) => clause.text);
 }
 
 /**
@@ -298,6 +318,7 @@ export interface SpecLeadIn {
   readonly items: readonly { readonly line: number; readonly text: string }[];
   readonly leadIn: string;
   readonly line: number;
+  readonly section: string;
 }
 
 /**
@@ -337,7 +358,7 @@ export function scanLeadIns(specText: string): readonly SpecLeadIn[] {
       items.push({ line: head.line, text: normalizeSpecText(next.lines.map((l) => l.text).join(" ")) });
     }
     if (items.length > 0) {
-      found.push({ line: leadIn.line, leadIn: leadIn.text, items });
+      found.push({ line: leadIn.line, leadIn: leadIn.text, items, section: unit.section });
     }
   }
   return found;
@@ -347,10 +368,12 @@ export function scanLeadIns(specText: string): readonly SpecLeadIn[] {
  * Lead-in items no clause quotes. Candidate clauses are those that quote the
  * lead-in's own keyword; each item must appear verbatim in one of them.
  */
-export function leadInGaps(specText: string, clauseTexts: readonly string[]): readonly string[] {
+export function leadInGaps(specText: string, clauses: readonly ClauseQuote[]): readonly string[] {
   const gaps: string[] = [];
-  for (const { line, leadIn, items } of scanLeadIns(specText)) {
-    const candidates = clauseTexts.filter((text) => everyKeywordQuoted(leadIn, [text])).map(normalizeSpecText);
+  for (const { line, leadIn, items, section } of scanLeadIns(specText)) {
+    const candidates = clauseTextsInSection(clauses, section)
+      .filter((text) => everyKeywordQuoted(leadIn, [text]))
+      .map(normalizeSpecText);
     for (const item of items) {
       if (!candidates.some((text) => text.includes(item.text))) {
         gaps.push(`L${item.line}: "${item.text}" (governed by L${line}: ${leadIn})`);

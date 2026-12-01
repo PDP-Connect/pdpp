@@ -15,6 +15,7 @@ import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import {
+  clauseTextsInSection,
   everyKeywordQuoted,
   leadInGaps,
   normalizeSpecText,
@@ -48,7 +49,7 @@ function isExcluded(text: string): boolean {
 
 test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or excluded", (t) => {
   const unmapped = mustSentences
-    .filter((s) => !(everyKeywordQuoted(s.text, CLAUSE_TEXTS) || isExcluded(s.text)))
+    .filter((s) => !(everyKeywordQuoted(s.text, clauseTextsInSection(CLAUSE_MATRIX, s.section)) || isExcluded(s.text)))
     .map((s) => `L${s.line} (section ${s.section}): ${s.text}`);
   t.diagnostic(`MUST-family sentences outside Section 9: ${mustSentences.length}; unmapped: ${unmapped.length}`);
   assert.deepEqual(
@@ -68,27 +69,42 @@ test("one quoted clause cannot cover a sentence with two MUST obligations", () =
   assert.equal(everyKeywordQuoted(scanned.text, [first, second]), true);
 });
 
+test("a MUST is uncovered when quoted only by a clause in another section", () => {
+  const text = "The server MUST return a checkpoint.";
+  const [sentence] = scanSpecSentences(`## 5. Checkpoints\n\n${text}\n`);
+  assert.ok(sentence);
+  const clause = { clauseId: "4.1-1", text: `The client MUST keep the value. [...] ${text}` };
+  assert.equal(everyKeywordQuoted(sentence.text, [clause.text]), true);
+  assert.equal(everyKeywordQuoted(sentence.text, clauseTextsInSection([clause], sentence.section)), false);
+  assert.equal(
+    everyKeywordQuoted(sentence.text, clauseTextsInSection([{ clauseId: "5.1-1", text }], sentence.section)),
+    true
+  );
+});
+
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {
-  const gaps = leadInGaps(SPEC, CLAUSE_TEXTS);
+  const gaps = leadInGaps(SPEC, CLAUSE_MATRIX);
   assert.deepEqual(gaps, [], `List items governed by a MUST lead-in but missing from the matrix:\n${gaps.join("\n")}`);
 });
 
 test("a clause that keeps the MUST lead-in but elides a list item fails the lead-in check", () => {
   const elided = CLAUSE_MATRIX.map((clause) =>
-    clause.clauseId === "8.12-2" ? clause.text.replace(" [...] `Cache-Control: private, no-store`", "") : clause.text
+    clause.clauseId === "8.12-2"
+      ? { ...clause, text: clause.text.replace(" [...] `Cache-Control: private, no-store`", "") }
+      : clause
   );
-  assert.notEqual(elided.join("\n"), CLAUSE_TEXTS.join("\n"), "the doctored clause must differ");
+  assert.notDeepEqual(elided, CLAUSE_MATRIX, "the doctored clause must differ");
   const gaps = leadInGaps(SPEC, elided);
   assert.ok(
     gaps.some((gap) => gap.includes("Cache-Control: private, no-store")),
     `expected the dropped item to be reported, got: ${gaps.join(" | ")}`
   );
   // The sentence-level check alone cannot see it: the MUST keyword is still quoted.
-  assert.ok(everyKeywordQuoted("Direct response MUST include:", elided));
+  assert.ok(everyKeywordQuoted("Direct response MUST include:", clauseTextsInSection(elided, "8")));
 });
 
 describe("lead-in scan handles the list layouts Markdown allows", () => {
-  const gapsFor = (spec: string, clause: string) => leadInGaps(spec, [clause]);
+  const gapsFor = (spec: string, text: string) => leadInGaps(spec, [{ clauseId: "5.1-1", text }]);
 
   it("binds a list separated from its lead-in by a blank line", () => {
     const spec = "## 5. X\n\nThe response MUST include:\n\n- alpha item\n- beta item\n";
