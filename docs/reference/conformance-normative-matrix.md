@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **773**.
+Clauses enumerated: **774**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **704** |
-| With an AS, RS or client case | **627** |
+| Total | **705** |
+| With an AS, RS or client case | **628** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -50,7 +50,7 @@ Clauses enumerated: **773**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **482** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,20 +58,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 368 | 93 | 253 | 22 |
+| authorization-server | 369 | 93 | 254 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
 | client | 119 | 29 | 84 | 6 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 704 |
+| MUST | 705 |
 | MAY | 28 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 223 |
-| authorization-server | 392 |
+| authorization-server | 393 |
 | client | 139 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -85,7 +85,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 385 |
+| black-box-http | 386 |
 | adapter-observed | 156 |
 | review-only | 85 |
 | declaration-static | 23 |
@@ -164,6 +164,7 @@ For Core `data-access` details, issues grants that conform to the grant schema d
 | `7.1-1` | 1371 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. | — |
 | `7.2-2` | 1405 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | — | — |
 | `7.2-16` | 1411 | MUST | black-box-http | `AS-3/client-claims-stay-outside-the-resolved-grant`<br>`RS-2/client-claims-do-not-change-enforcement` | The AS case searches the issued grant for the claim text. The RS case compares a field-narrowed list read, and a read naming an omitted field that a claim also names, with and without claims. Other enforcement terms (time window, resources, instances) and bound display text are unobserved. | [grant-review-binding](#grant-review-binding) |
+| `7.2-18` | 1397 | MUST | black-box-http | `AS-3/wildcard-grant-stream-names-are-unique` | The normative StreamGrant name row supplies this rule. Checks grants observed for one unnarrowed wildcard selection. Other selection and issuance paths are unobserved. | [grant-fields-contract](#grant-fields-contract) |
 | `8.3-9` | 2008 | MUST | black-box-http | `AS-3/resolved-grant-matches-observable-schema-fields`<br>`AS-9/separated-core-client-context-carries-approved-bindings`<br>`AS-51/separated-context-keeps-floor-after-declaration-change` | Checks initial separated Core issuance and the same grant after an independent declaration change. Other bindings, optional or empty scope fixture variants, and co-located enforcement remain separate. | [required-field-introspection](#required-field-introspection) |
 | `10.3-1` | 2749 | MUST | adapter-observed | `AS-3/corrupted-grant-record-not-accepted-wider-than-original`<br>`RS-2/corrupted-grant-record-discloses-nothing-beyond-original` | Operator-held archived audit records show one controlled change to one synthetic stored grant. They include an original and an independently authorized wider grant as controls, and a separate decision for each role. The design of integrity protection at every storage and transport boundary remains an explicit review finding, because Core prescribes no signature or encoding and one trial cannot show the other boundaries. A passing trial supplies partial evidence. A corrupted grant that is accepted without widening access, or records missing any control, are unverified. | [grant-integrity-boundary](#grant-integrity-boundary) |
 
@@ -561,8 +562,8 @@ Returns one `{ type, grant }` element per covered grant in every token response 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.2-5` | 1407 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-9/separated-core-client-context-carries-approved-bindings`<br>`AS-51/separated-context-keeps-floor-after-declaration-change` | Checks initial separated Core issuance and the same grant after an independent declaration change. Other bindings, optional or empty scope fixture variants, and co-located enforcement remain separate. | [reviewed-required-fields](#reviewed-required-fields) |
-| `7.3-1` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved. | [oauth-grant-delivery](#oauth-grant-delivery) |
-| `7.3-2` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved. | [oauth-grant-delivery](#oauth-grant-delivery) |
+| `7.3-1` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants`<br>`AS-32/wildcard-token-response-carries-one-result` | Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved. The wildcard trial also counts the result for a single wildcard field selection. | [oauth-grant-delivery](#oauth-grant-delivery) |
+| `7.3-2` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants`<br>`AS-32/wildcard-token-grant-preserves-approved-fields` | Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved. The wildcard trial compares fields with the unnarrowed owner review. | [oauth-grant-delivery](#oauth-grant-delivery) |
 | `7.3-3` | 1415 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Rejects observed lossy summaries or changed grants in ordinary refresh and companion issuance. Other issuance and profile-defined result paths remain unobserved. | [oauth-grant-delivery](#oauth-grant-delivery) |
 | `7.3-4` | 1417 | MUST | black-box-http | `AS-32/token-response-carries-granted-authorization-details`<br>`AS-32/refresh-result-preserves-immutable-grant`<br>`AS-32/package-token-result-contains-distinct-immutable-grants`<br>`AS-32/package-refresh-preserves-distinct-immutable-grants` | Compares all observed immutable facts and independently scoped package fields, instances and resources. Terms absent from the issued grants, such as processing or selected temporal constraints, remain unverified. | [oauth-grant-delivery](#oauth-grant-delivery) |
 | `7.3-5` | 1417 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-32/client-result-contains-only-approved-inventory` | Covers a successful initial Core result after declining a stream. Refresh, companion grants and non-token result channels need separate captures. | [oauth-grant-delivery](#oauth-grant-delivery) |
@@ -3365,6 +3366,20 @@ own evidence record and leaves the automated result unchanged.
 - [`6.16-16` (line 1284)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server
 - [`6.16-17` (line 1284)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server
 - [`6.16-18` (line 1286)](../../packages/conformance-suite/spec/spec-core.md#recipient-commitments) — authorization-server
+
+### grant-fields-contract
+
+**Method.** executable-coverage. **Profile scope.** Core 0.1.
+
+**Setup.** Build one canonical grant fixture from the normative Grant field table and mutate individual field types, required properties and extension identifiers. Repeat a stream name in an otherwise complete issued grant.
+
+**Controls.** Validate the untouched table-based fixture. When the convenience type differs, use a vector distinguishing the two interpretations.
+
+**Observe.** Capture the tested field values, parsed grant and rejection or acceptance in the AS and each consumer.
+
+**Applicability evidence.** Record the locked table edition and distinguish any companion-added members.
+
+- [`7.2-18` (line 1397)](../../packages/conformance-suite/spec/spec-core.md#streamgrant-fields) — authorization-server
 
 ### grant-review-binding
 

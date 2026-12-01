@@ -14,7 +14,7 @@
 import type { IssuedGrant, RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { dataAccessGrant, introspectByAnyRoute } from "./authorization-server.ts";
@@ -48,46 +48,46 @@ function wildcardFieldMismatch(surface: string, actual: unknown, expected: reado
   return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}.`;
 }
 
-function frozenWildcardMismatch(
-  artifact: unknown,
-  surface: string,
-  streamName: string,
-  expected: readonly string[],
-  evidence: Evidence[]
-): string | undefined {
-  const streams = object(artifact)?.streams;
-  const rows = Array.isArray(streams) ? streams.map(object).filter((row) => row?.name === streamName) : [];
-  evidence.push(
-    resolvedGrantEvidence(
-      rows.map((row) => ({ name: row?.name, fields: row?.fields })),
-      surface
-    )
-  );
-  if (rows.length !== 1) {
-    return `The ${surface} has ${rows.length} rows for "${streamName}". Section 7's grant fields require one.`;
+async function stageWildcardFields({ adapter, streams }: CaseContext) {
+  const seeded = streams.find((stream) => stream.expectedUnnarrowedWildcardFields?.length);
+  const expected = seeded?.expectedUnnarrowedWildcardFields;
+  if (!(seeded && expected)) {
+    return { reason: "No independently known permitted field set for an unnarrowed wildcard request." };
   }
-  return wildcardFieldMismatch(surface, rows[0]?.fields, expected);
+  const staged = await adapter.stageApproval?.({ streams: [{ name: seeded.name, fields: ["*"] }] });
+  if (!staged) {
+    return { reason: "The adapter could not stage an unnarrowed wildcard field request." };
+  }
+  return { staged, name: seeded.name, expected };
 }
 
-function oauthWildcardMismatch(
-  issued: IssuedGrant,
-  streamName: string,
-  expected: readonly string[],
-  evidence: Evidence[]
-): string | undefined {
-  if (issued.tokenResponseBody === undefined) {
+function issuedStreamRows(artifact: unknown): readonly Record<string, unknown>[] | undefined {
+  const streams = object(artifact)?.streams;
+  if (!Array.isArray(streams)) {
     return;
   }
-  const surface = "issued grant in the OAuth token response (§7.3)";
-  const details = object(issued.tokenResponseBody)?.authorization_details;
-  const tokenGrant = dataAccessGrant(details);
-  if (tokenGrant?.grant_id === issued.grantId) {
-    return frozenWildcardMismatch(tokenGrant, surface, streamName, expected, evidence);
+  return streams.map(object).filter((row) => row !== undefined);
+}
+
+function oauthGrant(issued: IssuedGrant) {
+  const grant = dataAccessGrant(object(issued.tokenResponseBody)?.authorization_details);
+  return grant?.grant_id === issued.grantId ? grant : undefined;
+}
+
+function issuedWildcardFields(artifact: unknown, name: string, expected: readonly string[], surface: string) {
+  const rows = (issuedStreamRows(artifact) ?? []).filter((row) => row.name === name);
+  const evidence = [
+    resolvedGrantEvidence(
+      rows.map(({ name: stream, fields }) => ({ name: stream, fields })),
+      surface,
+      expected
+    ),
+  ];
+  if (rows.length > 1) {
+    return skip(`The ${surface} has ambiguous fields because it repeats the stream "${name}".`, evidence);
   }
-  evidence.push(
-    resolvedGrantEvidence({ authorizationDetailsCount: Array.isArray(details) ? details.length : 0 }, surface)
-  );
-  return "The OAuth token response (§7.3) must carry one data-access result for the issued grant.";
+  const mismatch = wildcardFieldMismatch(surface, rows[0]?.fields, expected);
+  return mismatch ? fail(mismatch, evidence) : pass(evidence);
 }
 
 /**
@@ -133,75 +133,137 @@ function observeIntrospection(response: PdppResponse | null | undefined): Intros
 }
 
 export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
-  // ----------------------------------------------------------------- AS-4 ---
-  // Section 9 AS item 4: expand request-time conveniences into explicit stream
-  // names, fields, instance handles and frozen time constraints BEFORE issuing.
-  //
-  // The explicit wildcard requests all permitted fields. Review must resolve it
-  // into concrete names to prevent future schema additions from widening the grant.
   {
     caseId: "AS-4/wildcard-fields-expanded-before-issuance",
     requirementId: "AS-4",
-    assertion: 'With no owner narrowing, fields ["*"] expands to every permitted field in review and issuance.',
-    async run({ adapter, streams }) {
-      const seeded = streams.find((stream) => stream.expectedUnnarrowedWildcardFields?.length);
-      const expected = seeded?.expectedUnnarrowedWildcardFields;
-      if (!(seeded && expected)) {
-        return skip("No independently known permitted field set for an unnarrowed wildcard request.");
+    assertion: 'With no owner narrowing, fields ["*"] expands to every permitted field in review.',
+    async run(context) {
+      const trial = await stageWildcardFields(context);
+      if (!trial.staged) {
+        return skip(trial.reason);
       }
-      if (!adapter.stageApproval) {
-        return skip("The adapter has no stageApproval hook, so the resolved grant cannot be read before approval.");
-      }
-      const staged = await adapter.stageApproval({ streams: [{ name: seeded.name, fields: ["*"] }] });
-      if (!staged) {
-        return skip("The target refused to stage a selection request requesting wildcard fields.");
-      }
-
-      const reviewed = await adapter.reviewedStreams?.(staged.handle);
+      const reviewed = await context.adapter.reviewedStreams?.(trial.staged.handle);
       if (!reviewed) {
-        return skip(
-          "The adapter cannot read the reviewed grant for a staged request, so field expansion is not observable."
-        );
+        return skip("The adapter cannot read the reviewed wildcard selection.");
       }
-      const evidence = [resolvedGrantEvidence(reviewed, "stageApproval", expected)];
-      const reviewFields = reviewed.find((stream) => stream.name === seeded.name)?.fields;
-      const reviewMismatch = wildcardFieldMismatch("owner review", reviewFields, expected);
-      if (reviewMismatch) {
-        return fail(reviewMismatch, evidence);
+      const evidence = [resolvedGrantEvidence(reviewed, "stageApproval", trial.expected)];
+      const fields = reviewed.find((stream) => stream.name === trial.name)?.fields;
+      const mismatch = wildcardFieldMismatch("owner review", fields, trial.expected);
+      return mismatch ? fail(mismatch, evidence) : pass(evidence);
+    },
+  },
+  {
+    caseId: "AS-4/approval-grant-freezes-expanded-wildcard-fields",
+    requirementId: "AS-4",
+    assertion: "The grant captured independently of token delivery freezes the unnarrowed wildcard fields.",
+    async run(context) {
+      const trial = await stageWildcardFields(context);
+      if (!trial.staged) {
+        return skip(trial.reason);
       }
-
+      const { staged, name, expected } = trial;
+      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
+      if (issued?.rawGrant === undefined) {
+        return skip("No issued grant artifact was captured independently of OAuth token delivery.");
+      }
+      return issuedWildcardFields(issued.rawGrant, name, expected, "issued grant from approval");
+    },
+  },
+  {
+    caseId: "AS-32/wildcard-token-response-carries-one-result",
+    requirementId: "AS-32",
+    assertion: "The successful OAuth token response for a single wildcard selection carries one result for that grant.",
+    async run(context) {
+      const trial = await stageWildcardFields(context);
+      if (!trial.staged) {
+        return skip(trial.reason);
+      }
+      const { staged } = trial;
+      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
+      if (issued?.tokenResponseBody === undefined) {
+        return skip("No OAuth token response was captured for the wildcard selection.");
+      }
+      const details = object(issued.tokenResponseBody)?.authorization_details;
+      const count = Array.isArray(details) ? details.length : 0;
+      const evidence = [resolvedGrantEvidence({ authorizationDetailsCount: count }, "OAuth token response")];
+      return count === 1
+        ? pass(evidence)
+        : fail("The OAuth token response must carry one authorization result for the wildcard selection.", evidence);
+    },
+  },
+  {
+    caseId: "AS-32/wildcard-token-grant-preserves-approved-fields",
+    requirementId: "AS-32",
+    assertion: "The OAuth result for an unnarrowed wildcard selection carries the complete approved field set.",
+    async run(context) {
+      const trial = await stageWildcardFields(context);
+      if (!trial.staged) {
+        return skip(trial.reason);
+      }
+      const { staged, name, expected } = trial;
+      const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
+      const fields = reviewed?.find((stream) => stream.name === name)?.fields;
+      if (!fields || wildcardFieldMismatch("owner review", fields, expected)) {
+        return skip("The complete unnarrowed field set was not observed in owner review.");
+      }
+      const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
+      if (issued?.tokenResponseBody === undefined) {
+        return skip("No OAuth token response was captured for the wildcard selection.");
+      }
+      // A conflicting issuance capture makes the approved scope an ambiguous
+      // oracle for delivery. The issuance and stream uniqueness cases judge it.
+      if (issued.rawGrant !== undefined) {
+        const issuance = issuedWildcardFields(issued.rawGrant, name, fields, "issued grant from approval");
+        if (issuance.outcome === "fail" || issuance.outcome === "skip") {
+          return skip("The independently captured grant did not establish the approved fields.", issuance.evidence);
+        }
+      }
+      const details = object(issued.tokenResponseBody)?.authorization_details;
+      if (!Array.isArray(details) || details.length !== 1) {
+        return skip("There is no single authorization result to compare with the reviewed wildcard selection.");
+      }
+      const grant = oauthGrant(issued);
+      if (!grant) {
+        const [detail] = details;
+        const observed = { type: object(detail)?.type, grantId: object(object(detail)?.grant)?.grant_id };
+        return fail("The OAuth authorization result must contain the data-access grant for this approval.", [
+          resolvedGrantEvidence(observed, "OAuth token response"),
+        ]);
+      }
+      return issuedWildcardFields(grant, name, fields, "issued grant in the OAuth token response");
+    },
+  },
+  {
+    caseId: "AS-3/wildcard-grant-stream-names-are-unique",
+    requirementId: "AS-3",
+    assertion: "Each observed grant for the wildcard field selection names each stream at most once.",
+    async run(context) {
+      const trial = await stageWildcardFields(context);
+      if (!trial.staged) {
+        return skip(trial.reason);
+      }
+      const { staged } = trial;
       const issued = await arrange("approve wildcard selection", () => staged.approve(staged.reviewRevision));
       if (!issued) {
-        return {
-          outcome: "skip",
-          detail: "Approval yielded no issued grant for the reviewed wildcard selection.",
-          evidence,
-        };
+        return skip("Approval yielded no grant for the wildcard selection.");
       }
-
-      const approvalMismatch =
-        issued.rawGrant === undefined
-          ? undefined
-          : frozenWildcardMismatch(issued.rawGrant, "issued grant from approval", seeded.name, expected, evidence);
-      const oauthMismatch = oauthWildcardMismatch(issued, seeded.name, expected, evidence);
-      const mismatches = [approvalMismatch, oauthMismatch].filter(Boolean);
-      if (mismatches.length > 0) {
-        return fail(mismatches.join(" "), evidence);
+      const evidence: Evidence[] = [];
+      const artifacts = [
+        { surface: "issued grant from approval", grant: issued.rawGrant },
+        { surface: "issued grant in the OAuth token response", grant: oauthGrant(issued) },
+      ];
+      for (const { surface, grant } of artifacts) {
+        const rows = issuedStreamRows(grant);
+        if (!rows) {
+          continue;
+        }
+        const names = rows.map((row) => row.name).filter((name) => typeof name === "string");
+        evidence.push(resolvedGrantEvidence(names, surface));
+        if (new Set(names).size !== names.length) {
+          return fail(`The ${surface} repeats a stream name, which Section 7.2 requires to be unique.`, evidence);
+        }
       }
-
-      // The captured token body establishes OAuth issuance for older adapters.
-      // A raw grant by itself does not identify the binding.
-      const issuanceObserved =
-        staged.issuanceBinding === "non-oauth" ? issued.rawGrant !== undefined : issued.tokenResponseBody !== undefined;
-      if (!issuanceObserved) {
-        return {
-          outcome: "skip",
-          detail:
-            "The issuance artifact required for this approval's binding was unavailable or the binding was unidentified.",
-          evidence,
-        };
-      }
-      return pass(evidence);
+      return evidence.length > 0 ? pass(evidence) : skip("No issued stream rows were captured.");
     },
   },
 

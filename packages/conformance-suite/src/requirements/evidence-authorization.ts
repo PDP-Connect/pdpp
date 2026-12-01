@@ -500,10 +500,10 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "grant-fields-contract",
-    clauseIds: ["7.1-1"],
+    clauseIds: ["7.1-1", "7.2-18"],
     method: "executable-coverage",
     setup:
-      "Build one canonical grant fixture from the normative Grant field table and mutate individual field types, required properties and extension identifiers.",
+      "Build one canonical grant fixture from the normative Grant field table and mutate individual field types, required properties and extension identifiers. Repeat a stream name in an otherwise complete issued grant.",
     controls:
       "Validate the untouched table-based fixture. When the convenience type differs, use a vector distinguishing the two interpretations.",
     observe: "Capture the tested field values, parsed grant and rejection or acceptance in the AS and each consumer.",

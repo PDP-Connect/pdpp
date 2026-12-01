@@ -5239,6 +5239,21 @@ const SECTION_7: readonly ClauseEntry[] = [
       "The case rejects approval of a revision the AS never issued. It never makes a previously valid revision stale, nor changes instance eligibility after review, so the stale-after-change obligation is not exercised. Missing case: approve a revision after eligibility changes.",
   },
   {
+    clauseId: "7.2-18",
+    specVersion: "0.1",
+    requirementIds: ["AS-3"],
+    level: "must",
+    role: ["authorization-server"],
+    text: "Unique stream name within the grant.",
+    specAnchor: "#streamgrant-fields",
+    applicability: "always",
+    observable: "black-box-http",
+    partial: true,
+    caseIds: ["AS-3/wildcard-grant-stream-names-are-unique"],
+    gapNote:
+      "The normative StreamGrant name row supplies this rule. Checks grants observed for one unnarrowed wildcard selection. Other selection and issuance paths are unobserved.",
+  },
+  {
     clauseId: "7.3-1",
     specVersion: "0.1",
     requirementIds: ["AS-32"],
@@ -5254,9 +5269,10 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
+      "AS-32/wildcard-token-response-carries-one-result",
     ],
     gapNote:
-      "Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved.",
+      "Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved. The wildcard trial also counts the result for a single wildcard field selection.",
   },
   {
     clauseId: "7.3-2",
@@ -5274,9 +5290,10 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
+      "AS-32/wildcard-token-grant-preserves-approved-fields",
     ],
     gapNote:
-      "Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved.",
+      "Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved. The wildcard trial compares fields with the unnarrowed owner review.",
   },
   {
     clauseId: "7.3-3",

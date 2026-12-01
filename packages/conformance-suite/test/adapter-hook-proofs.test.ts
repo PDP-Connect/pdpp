@@ -27,6 +27,9 @@ import type {
   TargetAdapter,
 } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
+import { buildReport } from "../src/report/result.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import type { Defect } from "../src/targets/reference-server.ts";
@@ -284,7 +287,7 @@ describe("hook-gated oracles discriminate conforming from violating targets", ()
   }
 });
 
-it("AS-4 fails when the wildcard review or issued grant omits one permitted field", async () => {
+it("the wildcard review and OAuth delivery detect independently omitted fields", async () => {
   const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === "AS-4/wildcard-fields-expanded-before-issuance");
   assert.ok(conformanceCase);
   const adapter = new ReviewReadingAdapter();
@@ -321,11 +324,14 @@ it("AS-4 fails when the wildcard review or issued grant omits one permitted fiel
         },
       };
     };
-    const partialGrant = await runCase(conformanceCase, context);
+    const deliveryCase = ALL_CASES.find(
+      ({ caseId }) => caseId === "AS-32/wildcard-token-grant-preserves-approved-fields"
+    );
+    assert.ok(deliveryCase);
+    const partialGrant = await runCase(deliveryCase, context);
     assert.equal(partialGrant.outcome, "fail", partialGrant.detail ?? "");
-    assert.ok(partialGrant.detail);
-    assert.ok(partialGrant.detail.startsWith("The issued grant"));
-    assert.ok(partialGrant.detail.includes('Missing: ["tags"]'));
+    assert.ok(partialGrant.detail?.includes('Missing: ["tags"]'));
+    assert.equal((await runCase(conformanceCase, context)).outcome, "pass");
 
     const unverifiedStreams = streams.map(({ expectedUnnarrowedWildcardFields: _expected, ...stream }) => stream);
     const noControl = await runCase(conformanceCase, makeContext(adapter, unverifiedStreams));
@@ -335,100 +341,130 @@ it("AS-4 fails when the wildcard review or issued grant omits one permitted fiel
   }
 });
 
-describe("AS-4 reads the frozen wildcard selection on each available issuance surface", () => {
+describe("wildcard field checks attribute each defect to the observed surface", () => {
   const grantId = "fixture-grant";
   const fields = ["id", "title", "note"];
   const stream = { name: "notes", fields };
   const complete = { grant_id: grantId, streams: [stream] };
   const incomplete = { ...complete, streams: [{ ...stream, fields: ["id", "title"] }] };
   const duplicate = { ...complete, streams: [...complete.streams, ...incomplete.streams] };
-  const tokenBody = (grant: typeof complete) => ({
+  const oauth = (grant: typeof complete) => ({
     authorization_details: [{ type: "https://pdpp.dev/data-access", grant }],
   });
+  const reviewCase = "AS-4/wildcard-fields-expanded-before-issuance";
+  const approvalCase = "AS-4/approval-grant-freezes-expanded-wildcard-fields";
+  const countCase = "AS-32/wildcard-token-response-carries-one-result";
+  const tokenCase = "AS-32/wildcard-token-grant-preserves-approved-fields";
+  const uniquenessCase = "AS-3/wildcard-grant-stream-names-are-unique";
+  const verifiedCases = [reviewCase, approvalCase, countCase, tokenCase, uniquenessCase] as const;
 
   const scenarios: readonly {
     readonly name: string;
+    readonly review?: "incomplete" | "unobserved";
     readonly issuanceBinding?: StagedApproval["issuanceBinding"];
     readonly rawGrant?: unknown;
     readonly tokenResponseBody?: unknown;
-    readonly outcome: "pass" | "fail" | "skip";
-    readonly diagnostic?: readonly string[];
+    readonly outcomes?: Partial<Record<(typeof verifiedCases)[number], "fail" | "skip">>;
+    readonly failedClauses?: readonly string[];
   }[] = [
     {
-      name: "a complete approval grant and complete token grant",
+      name: "complete review, approval and OAuth grant",
       rawGrant: complete,
-      tokenResponseBody: tokenBody(complete),
-      outcome: "pass",
+      tokenResponseBody: oauth(complete),
     },
     {
-      name: "a complete approval grant and incomplete token grant",
+      name: "only review omits a field",
+      review: "incomplete",
       rawGrant: complete,
-      tokenResponseBody: tokenBody(incomplete),
-      outcome: "fail",
-      diagnostic: ["§7.3", 'Missing: ["note"]'],
+      tokenResponseBody: oauth(complete),
+      outcomes: { [reviewCase]: "fail", [tokenCase]: "skip" },
+      failedClauses: ["6.13-1"],
     },
     {
-      name: "an incomplete approval grant and complete token grant",
+      name: "only OAuth grant omits a field",
+      rawGrant: complete,
+      tokenResponseBody: oauth(incomplete),
+      outcomes: { [tokenCase]: "fail" },
+      failedClauses: ["7.3-2"],
+    },
+    {
+      name: "only approval grant omits a field",
       rawGrant: incomplete,
-      tokenResponseBody: tokenBody(complete),
-      outcome: "fail",
-      diagnostic: ["approval", 'Missing: ["note"]'],
+      tokenResponseBody: oauth(complete),
+      outcomes: { [approvalCase]: "fail", [tokenCase]: "skip" },
     },
     {
-      name: "a complete token row followed by an incomplete duplicate",
+      name: "OAuth delivers the same incomplete grant issued at approval",
+      rawGrant: incomplete,
+      tokenResponseBody: oauth(incomplete),
+      outcomes: { [approvalCase]: "fail", [tokenCase]: "skip" },
+    },
+    {
+      name: "duplicate stream in the OAuth grant",
       rawGrant: complete,
-      tokenResponseBody: tokenBody(duplicate),
-      outcome: "fail",
-      diagnostic: ["§7.3", "2 rows"],
+      tokenResponseBody: oauth(duplicate),
+      outcomes: { [tokenCase]: "skip", [uniquenessCase]: "fail" },
+      failedClauses: ["7.2-18"],
     },
     {
-      name: "a complete approval row followed by an incomplete duplicate",
+      name: "duplicate stream in the approval grant",
       rawGrant: duplicate,
-      tokenResponseBody: tokenBody(complete),
-      outcome: "fail",
-      diagnostic: ["approval", "2 rows"],
+      tokenResponseBody: oauth(complete),
+      outcomes: { [approvalCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "fail" },
+      failedClauses: ["7.2-18"],
     },
     {
-      name: "an OAuth approval grant with no token response capture",
+      name: "OAuth approval grant without a token response capture",
       issuanceBinding: "oauth-rar",
       rawGrant: complete,
-      outcome: "skip",
+      outcomes: { [countCase]: "skip", [tokenCase]: "skip" },
     },
     {
-      name: "a non-OAuth approval grant with no OAuth token response",
+      name: "non-OAuth approval grant without a token response",
       issuanceBinding: "non-oauth",
       rawGrant: complete,
-      outcome: "pass",
+      outcomes: { [countCase]: "skip", [tokenCase]: "skip" },
     },
     {
-      name: "a complete approval grant from an unidentified binding",
+      name: "OAuth token grant without an independent issuance capture",
+      tokenResponseBody: oauth(complete),
+      outcomes: { [approvalCase]: "skip" },
+    },
+    {
+      name: "approval and token response both unobserved",
+      outcomes: { [approvalCase]: "skip", [countCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "skip" },
+    },
+    {
+      name: "review unobserved",
+      review: "unobserved",
       rawGrant: complete,
-      outcome: "skip",
+      tokenResponseBody: oauth(complete),
+      outcomes: { [reviewCase]: "skip", [tokenCase]: "skip" },
     },
     {
-      name: "a captured OAuth response without authorization details",
-      issuanceBinding: "oauth-rar",
+      name: "OAuth response with no authorization details",
       rawGrant: complete,
       tokenResponseBody: {},
-      outcome: "fail",
-      diagnostic: ["§7.3", "one data-access result"],
+      outcomes: { [countCase]: "fail", [tokenCase]: "skip" },
+      failedClauses: ["7.3-1"],
     },
     {
-      name: "a token result for a different grant",
+      name: "OAuth response carries a different grant",
       rawGrant: complete,
-      tokenResponseBody: tokenBody({ ...complete, grant_id: "other-grant" }),
-      outcome: "fail",
-      diagnostic: ["§7.3", "one data-access result"],
+      tokenResponseBody: oauth({ ...complete, grant_id: "other-grant" }),
+      outcomes: { [tokenCase]: "fail" },
+      failedClauses: ["7.3-2"],
     },
   ];
-  for (const { name, issuanceBinding, rawGrant, tokenResponseBody, outcome, diagnostic } of scenarios) {
-    it(`reports ${outcome} for ${name}`, async () => {
-      const conformanceCase = ALL_CASES.find(
-        ({ caseId }) => caseId === "AS-4/wildcard-fields-expanded-before-issuance"
-      );
-      assert.ok(conformanceCase);
+  for (const { name, review, issuanceBinding, rawGrant, tokenResponseBody, outcomes, failedClauses } of scenarios) {
+    it(name, async () => {
       const adapter: TargetAdapter = new ReferenceTargetAdapter();
-      adapter.reviewedStreams = async () => [stream];
+      adapter.reviewedStreams = () => {
+        if (review === "unobserved") {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve(review === "incomplete" ? incomplete.streams : complete.streams);
+      };
       adapter.stageApproval = async () => ({
         handle: "fixture-review",
         ...(issuanceBinding === undefined ? {} : { issuanceBinding }),
@@ -440,21 +476,53 @@ describe("AS-4 reads the frozen wildcard selection on each available issuance su
           tokenResponseBody,
         }),
       });
-      const result = await runCase(
-        conformanceCase,
-        makeContext(adapter, [
-          {
-            ...stream,
-            primaryKey: ["id"],
-            recordCount: 0,
-            semantics: "mutable_state",
-            expectedUnnarrowedWildcardFields: fields,
-          },
-        ])
+      const context = makeContext(adapter, [
+        {
+          ...stream,
+          primaryKey: ["id"],
+          recordCount: 0,
+          semantics: "mutable_state",
+          expectedUnnarrowedWildcardFields: fields,
+        },
+      ]);
+      const streamCase = "AS-4/wildcard-stream-name-expanded-before-issuance";
+      const cases = await Promise.all(
+        ([...verifiedCases, streamCase] as const).map(async (id) => {
+          const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
+          assert.ok(conformanceCase, id);
+          const result = await runCase(conformanceCase, context);
+          if (id !== streamCase) {
+            assert.equal(result.outcome, outcomes?.[id] ?? "pass", `${id}: ${result.detail ?? "No detail"}`);
+          }
+          return result;
+        })
       );
-      assert.equal(result.outcome, outcome, result.detail ?? "No detail");
-      for (const text of diagnostic ?? []) {
-        assert.ok(result.detail?.includes(text), result.detail ?? "No detail");
+      const report = buildReport({
+        suite: { name: "wildcard", version: "0" },
+        target: { id: "fixture", version: "0", baseUrl: adapter.baseUrl, roles: ["authorization-server"] },
+        run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
+        cases,
+      });
+      const as4 = report.requirements.find(({ requirement }) => requirement.id === "AS-4");
+      const reviewOutcome = outcomes?.[reviewCase];
+      const as4CaseOutcomes = [reviewOutcome, outcomes?.[approvalCase]];
+      const as4Outcome = (["fail", "skip"] as const).find((outcome) => as4CaseOutcomes.includes(outcome)) ?? "pass";
+      assert.equal(as4?.caseOutcome, as4Outcome);
+
+      const caseIds = new Set(cases.map(({ caseId }) => caseId));
+      const linkedClauses = CLAUSE_MATRIX.filter((clause) => clause.caseIds.some((id) => caseIds.has(id)));
+      const { must } = buildRequirementsReport(report, readSpecText(), linkedClauses);
+      assert.deepEqual(
+        must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
+        failedClauses ?? []
+      );
+      assert.equal(must.find(({ clauseId }) => clauseId === "6.13-1")?.result, reviewOutcome ?? "partial");
+      assert.equal(must.find(({ clauseId }) => clauseId === "7.2-18")?.result, outcomes?.[uniquenessCase] ?? "partial");
+      for (const clauseId of ["7.3-1", "7.3-2"]) {
+        const clause = must.find((entry) => entry.clauseId === clauseId);
+        const id = clauseId === "7.3-1" ? countCase : tokenCase;
+        assert.deepEqual(clause?.role, ["authorization-server"]);
+        assert.equal(clause?.cases.find(({ caseId }) => caseId === id)?.outcome, outcomes?.[id] ?? "pass");
       }
     });
   }

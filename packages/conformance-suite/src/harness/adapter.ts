@@ -305,8 +305,8 @@ export interface StagedApproval {
   readonly handle: string;
   /**
    * Binding exercised by this staged approval. Declare it even when its
-   * issuance response cannot be captured. AS-4 needs the OAuth token result
-   * for OAuth/RAR, or the issued grant artifact for a non-OAuth flow.
+   * issuance response cannot be captured. A binding declaration by itself
+   * does not establish what the approval or token endpoint returned.
    */
   readonly issuanceBinding?: "oauth-rar" | "non-oauth";
   /**

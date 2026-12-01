@@ -829,6 +829,22 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "owner-filter-context.test.ts: owner sync distinguishes unbound filter evidence",
   },
   {
+    caseId: "AS-4/approval-grant-freezes-expanded-wildcard-fields",
+    proof: "adapter-hook-proofs.test.ts: only approval grant omits a field",
+  },
+  {
+    caseId: "AS-32/wildcard-token-response-carries-one-result",
+    proof: "adapter-hook-proofs.test.ts: OAuth response with no authorization details",
+  },
+  {
+    caseId: "AS-32/wildcard-token-grant-preserves-approved-fields",
+    proof: "adapter-hook-proofs.test.ts: only OAuth grant omits a field",
+  },
+  {
+    caseId: "AS-3/wildcard-grant-stream-names-are-unique",
+    proof: "adapter-hook-proofs.test.ts: duplicate stream in each issued grant",
+  },
+  {
     caseId: "RS-7/beginning-sync-returns-known-visible-records",
     proof: "incremental-sync-applicability.test.ts: RS-8 ordinary sync reports page two falsely claims to be terminal",
   },
