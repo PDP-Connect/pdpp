@@ -122,12 +122,12 @@ The command reads the file offline and prints one JSON result. Exit `0` means pa
 
 Each observation file is a JSON object with these members.
 
-| Member | Value |
-| --- | --- |
-| `formatVersion` | `1` |
-| `clauseId` | `"7.3-11"`, `"7.8-2"`, or `"8.17-2"` |
-| `provenance` | `"deployment"` for captures from the pinned deployment using synthetic records. Use `"synthetic"` for hand-built evaluator examples. |
-| `profile` | `documentSha256` of the exact companion document, its `version`, the `binding` name, `deploymentSha256` of the verified deployment manifest, and `featureInventorySha256` of the binding's feature inventory on that deployment. |
+| Member          | Value                                                                                                                                                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formatVersion` | `1`                                                                                                                                                                                                                              |
+| `clauseId`      | `"7.3-11"`, `"7.8-2"`, or `"8.17-2"`                                                                                                                                                                                             |
+| `provenance`    | `"deployment"` for captures from the pinned deployment using synthetic records. Use `"synthetic"` for hand-built evaluator examples.                                                                                             |
+| `profile`       | `documentSha256` of the exact companion document, its `version`, the `binding` name, `deploymentSha256` of the verified deployment manifest, and `featureInventorySha256` of the binding's feature inventory on that deployment. |
 | `applicability` | `"applicable"` with the relevant `evidence` below. Use `"not-applicable"` and omit `evidence` if the pinned feature inventory establishes that the clause's condition is absent. Missing or unknown applicability is incomplete. |
 
 Use lowercase SHA-256 digests of exact scrubbed artifact bytes. Give each independent observation its own `captureSha256`. Use the same deterministic normalization for comparisons. For credential, family and signed URL references, assign inert aliases at capture time and hash those aliases. Keep raw credentials, signed URLs and personal data out of the input and every hashed artifact. The result includes the Core and suite digests, the profile and deployment pins, hashes of the version and binding labels, and the digest of the observation file. The evaluator trusts supplied provenance and normalized facts. Reviewers verify the underlying artifacts and their link to the deployed build. Synthetic examples exercise the evaluator only.
@@ -136,10 +136,10 @@ Use lowercase SHA-256 digests of exact scrubbed artifact bytes. Give each indepe
 
 Provide an `evidence.children` array with two children. Freeze distinct grants and sources with the same local stream or record name and distinguishable approved projections. The child grants can share an approved client. Capture the issued multi-grant credential in `evidence.package` with `captureSha256`, its inert `credentialRef`, and the two `grantSha256s` from issuance. Each child has three independently captured objects.
 
-| Object | Required facts besides `captureSha256` |
-| --- | --- |
-| `approved` | `grantSha256` of the frozen grant, the overlapping `localName`, `sourceRef`, `clientRef`, `resourceRef`, and expected `projectionSha256`. Derive the association and expected fixture projection from owner approval and fixture data. |
-| `control` | The same source, client, resource and projection fields independently observed on a known-good single-grant read, with its own `credentialRef` and `outcome: "allowed"`. |
+| Object     | Required facts besides `captureSha256`                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `approved` | `grantSha256` of the frozen grant, the overlapping `localName`, `sourceRef`, `clientRef`, `resourceRef`, and expected `projectionSha256`. Derive the association and expected fixture projection from owner approval and fixture data.                                                                                                                                                                                                                   |
+| `control`  | The same source, client, resource and projection fields independently observed on a known-good single-grant read, with its own `credentialRef` and `outcome: "allowed"`.                                                                                                                                                                                                                                                                                 |
 | `dispatch` | The package `credentialRef` and `requestedChild` at the companion boundary, `dispatchedChild` on its actual dispatch, and `enforcedGrantSha256` at the resource. Identify each child by its frozen grant digest. Capture the actual `sourceRef`, `clientRef` and `resourceRef` used at enforcement, plus the observed `outcome` and successful `projectionSha256`. Use `null` for an explicitly observed absent association and omit it when unobserved. |
 
 Digest the nonsecret source, client and resource aliases consistently. Observe the resolved client association at the enforcement point. A package token may cover grants for the same client, and the comparison does not depend on sender-constrained credentials.
