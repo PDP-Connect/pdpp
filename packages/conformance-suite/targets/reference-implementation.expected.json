@@ -3,11 +3,11 @@
     "target": "sha256:19d89ecb15cf72c4a469895283d4ace573251726c1aa7363bd76dd9065412274",
     "targetVersion": "sha256:58e114c8916e07efe522de07928853b22c3f085f0a9134cf5b43d861ed29b7ff",
     "deploymentSha256": "db11069fa9c39bc5aa74170fa6121452776f8879293933a31631f35bf95d1449",
-    "adapterFixtureSha256": "da7851e1c4cbc6a95d1daebeaf91fa367d60db88b686e27d33cb1caa7927c06c",
+    "adapterFixtureSha256": "d51b59f5df280e60715d0d33688dd69bd26433a78fa57ba669ef20e32c0ebb13",
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "a0e60b042ab2ce88007907fe8b69ee493aa9af84c7facc2eeea16abf74e5b0d7",
+    "suiteSha256": "8c0a9cc5a7f83a7ae0d0867d04c5b9f292ed2eefc8af5d577afdb7a655cde198",
     "reportVersion": "2"
   },
   "numbered": {
@@ -1367,6 +1367,7 @@
     "AS-47/D3-recovery-only-queries-and-writes-covered-grants": "UNVERIFIED",
     "C4.owner-deletion-date": "UNVERIFIED",
     "C7.each-supported-profile": "UNVERIFIED",
+    "C7.owner-stop-time": "UNVERIFIED",
     "D4.loss-across-other-enforcement-paths": "UNVERIFIED",
     "D4.outside-evidence-and-suffix": "UNVERIFIED",
     "D4.single-store-snapshot": "UNVERIFIED",
