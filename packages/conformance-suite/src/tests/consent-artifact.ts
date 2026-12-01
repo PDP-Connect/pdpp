@@ -30,6 +30,7 @@
 // why every case here needs `stageApproval` plus `approvalArtifact`, and
 // reports `skip` naming the missing hook when a target has neither.
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AuthorizationPrivacyTranscript,
@@ -53,6 +54,7 @@ const COMMITMENTS = [
   "Data used only for this study and deleted at its conclusion.",
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
+const REFERENCE_APPROVAL_REVIEW_VERSION = "reference.approval-review.v1";
 
 const LOCALIZED_LABEL: LocalizedConsentInput = {
   label: {
@@ -531,7 +533,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     requirementId: "AS-15",
     assertion:
-      "Client claims rendered on the review surface are bound into the final approval artifact exactly as submitted and attributed to the client.",
+      "The staged approval artifact and its revision carry the exact submitted commitments attributed to the requesting client.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -544,34 +546,69 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       if ("reason" in staged) {
         return skip(staged.reason);
       }
-      const evidence = [artifactEvidence("final approval artifact with client_claims", staged.artifact)];
-      const artifact = staged.artifact as Record<string, unknown>;
-      const bound = artifact.client_claims as { attributed_to?: unknown; commitments?: unknown } | undefined;
-
-      if (!bound) {
-        // Core gates this clause on the claims being RENDERED. A target that
-        // renders none is outside its applicability rather than in violation,
-        // and saying so is more honest than failing it.
-        return skip(
-          "The staged artifact carries no client_claims, so this deployment does not render them on the final review surface and clause 6.3-2's condition is not met. A target that renders claims binds them here."
-        );
+      const evidence = [artifactEvidence("staged approval artifact with client_claims", staged.artifact)];
+      const { requestClientId, reviewRevision } = staged.staged;
+      if (!requestClientId) {
+        return skip("The initiating client ID is unavailable independently of the review response.", evidence);
       }
 
-      const commitments = Array.isArray(bound.commitments) ? bound.commitments.map(String) : [];
-      const missing = COMMITMENTS.filter((c) => !commitments.includes(c));
-      if (missing.length > 0) {
-        return fail(
-          `The artifact binds client claims that are not the ones submitted. Missing verbatim: ${missing.map((c) => JSON.stringify(c)).join(", ")}; bound instead: ${JSON.stringify(commitments)}. Core Section 6: rendered claims MUST be normalized and bound EXACTLY. Retained consent evidence that says something the client did not say cannot support the consent it records.`,
-          evidence
-        );
+      const response = staged.artifact as {
+        approval_review?: {
+          version?: unknown;
+          client?: { client_id?: unknown };
+          client_claims?: unknown;
+        };
+        approval_review_revision?: unknown;
+        batch?: unknown;
+        request_uri?: unknown;
+        review_revision?: unknown;
+        client_claims?: { attributed_to?: unknown; commitments?: unknown };
+      };
+      if (staged.staged.approvalArtifactFormat === "reference-approval-review-v1") {
+        const review = response.approval_review;
+        if (
+          review?.version !== REFERENCE_APPROVAL_REVIEW_VERSION ||
+          response.batch !== false ||
+          response.request_uri !== staged.staged.handle
+        ) {
+          return fail(
+            "The review response does not carry the single approval artifact for this pending request.",
+            evidence
+          );
+        }
+        // DataConnect hashes the whole artifact using JSON with recursively
+        // sorted object keys. Bind both sibling fields through that digest.
+        const canonical = JSON.stringify(review, (_key, value: unknown) => {
+          if (value === null || typeof value !== "object" || Array.isArray(value)) {
+            return value;
+          }
+          const object = value as Record<string, unknown>;
+          // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
+          const keys = Object.keys(object).sort();
+          return Object.fromEntries(keys.map((key) => [key, object[key]]));
+        });
+        const digest = createHash("sha256").update(canonical).digest("base64url");
+        if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
+          return fail("The issued review revision does not digest the returned approval artifact.", evidence);
+        }
+        if (review.client?.client_id !== requestClientId) {
+          return fail("The approval artifact attributes commitments to a different client than the request.", evidence);
+        }
+        return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
+          ? pass(evidence)
+          : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
       }
-      if (bound.attributed_to === undefined || bound.attributed_to === null || bound.attributed_to === "") {
-        return fail(
-          `The artifact binds the client claims but carries no client attribution for them. Core Section 6 requires the claims to be bound "with client attribution", and the trust boundary is the reason: claims are self-asserted and unverifiable, so an unattributed commitment reads on the review surface as a term the protocol enforces rather than as a promise by the requesting client.`,
-          evidence
-        );
+
+      const bound = response.client_claims;
+      if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
+        return skip("The staged response does not expose claims together with its issued review revision.", evidence);
       }
-      return pass(evidence);
+      if (bound.attributed_to !== requestClientId) {
+        return fail("The approval artifact does not attribute the commitments to the requesting client.", evidence);
+      }
+      return isDeepStrictEqual(bound.commitments, [...COMMITMENTS])
+        ? pass(evidence)
+        : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
     },
   },
 

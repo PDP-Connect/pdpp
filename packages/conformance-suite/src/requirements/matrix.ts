@@ -2396,7 +2396,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-15/rendered-client-claims-bound-with-attribution"],
     gapNote:
-      "The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence.",
+      "Checks the exact submitted commitments and requesting client in the staged artifact, including the digest where the wire format defines one. Rendered presentation, approval mutation, and retained consent evidence require independent observations.",
   },
   {
     clauseId: "6.3-3",
@@ -5131,7 +5131,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-15/rendered-client-claims-bound-with-attribution"],
     gapNote:
-      "The legacy case checks claims in the approval artifact. It does not observe the rendered surface, revision input, or retained consent evidence.",
+      "Checks the exact submitted commitments and requesting client in the staged artifact, including the digest where the wire format defines one. Rendered presentation, approval mutation, and retained consent evidence require independent observations.",
   },
   {
     clauseId: "7.2-11",

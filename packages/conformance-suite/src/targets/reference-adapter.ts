@@ -824,6 +824,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
     return {
       handle,
+      requestClientId: CLIENT_IDENTITY,
       reviewRevision: revision,
       approvalArtifact: async () => artifact,
       approve: async (approveRevision?: string) => {

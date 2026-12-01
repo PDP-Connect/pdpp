@@ -301,6 +301,8 @@ export interface StagedApproval {
    * publishes no separable artifact, which reports the cases `skip`.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
+  /** Wire format of the artifact response, when the adapter knows its contract. */
+  readonly approvalArtifactFormat?: "reference-approval-review-v1";
   /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
   /**
@@ -340,6 +342,8 @@ export interface StagedApproval {
     readonly errorCode?: string;
     readonly accessToken?: string;
   } | null>;
+  /** Requesting client ID from staging, independently of the review response. */
+  readonly requestClientId?: string;
   /**
    * The revision or digest the server bound the reviewed facts to, if it
    * publishes one. Absent when the server has no such concept.

@@ -635,6 +635,8 @@ export class ReferenceAsAdapter implements TargetAdapter {
       handle: started.requestUri,
       issuanceBinding: "oauth-rar" as const,
       approvalArtifact: () => Promise.resolve(reviewed.body),
+      approvalArtifactFormat: "reference-approval-review-v1" as const,
+      requestClientId: started.clientId,
       approve: async (revision?: string) => (await approveWithTokenResponse(revision)).grant,
       approveWithTokenResponse,
       replayLastCode: async () => {

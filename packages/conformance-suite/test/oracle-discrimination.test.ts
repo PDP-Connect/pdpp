@@ -1499,6 +1499,112 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   }
 });
 
+describe("AS-15 observes attributable commitments in the reference consent review response", () => {
+  // Reduced replay of the single-review wire contract in DataConnect
+  // 59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113 (auth.ts and routes/as-consent.ts).
+  // Fixture digests were prepared separately from the check. The response never
+  // copies values from the live request, even where the fixture should agree.
+  const clientId = "registered-client";
+  const requestUri = "urn:fixture:pending-consent";
+  const commitments = [
+    "Data used only for this study and deleted at its conclusion.",
+    "No third-party sharing of any record retrieved under this grant.",
+  ];
+  const review = {
+    version: "reference.approval-review.v1",
+    client: { registration_mode: "dynamic", client_id: clientId },
+    client_claims: { commitments },
+    subject: { id: "fixture-owner" },
+  };
+  const response = {
+    approval_review: review,
+    approval_review_revision: "reference.approval-review.v1:sha256:1rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
+    batch: false,
+    request_uri: requestUri,
+  };
+
+  for (const replay of [
+    { name: "accepts the exact attributed commitments", body: response, failure: null },
+    {
+      name: "rejects an artifact for another pending request",
+      body: { ...response, request_uri: "urn:fixture:other-consent" },
+      failure: "pending request",
+    },
+    {
+      name: "rejects a revision that does not digest the returned commitments",
+      body: {
+        ...response,
+        approval_review_revision: "reference.approval-review.v1:sha256:2rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
+      },
+      failure: "does not digest",
+    },
+    {
+      name: "rejects an extra commitment even with a matching digest",
+      body: {
+        ...response,
+        approval_review: { ...review, client_claims: { commitments: [...commitments, "An unsubmitted commitment."] } },
+        approval_review_revision: "reference.approval-review.v1:sha256:2IWkX7r0Tv4LBwPv0oXCmZeNBFCzs3AqZ6tJD-Wa-Tk",
+      },
+      failure: "exact submitted client commitments",
+    },
+    {
+      name: "rejects a different artifact client even with a matching digest",
+      body: {
+        ...response,
+        approval_review: { ...review, client: { ...review.client, client_id: "unrelated-client" } },
+        approval_review_revision: "reference.approval-review.v1:sha256:beviASgtkbtEQ35OWv3HFqsl-yifchbIbKpS1XuoXgI",
+      },
+      failure: "different client",
+    },
+  ]) {
+    it(replay.name, async (t) => {
+      const fetch = t.mock.method(globalThis, "fetch", (input: URL | string, init?: RequestInit) => {
+        const url = new URL(input);
+        switch (url.pathname) {
+          case "/oauth/register":
+            return Promise.resolve(Response.json({ client_id: clientId }, { status: 201 }));
+          case "/oauth/authorize": {
+            assert.equal(url.searchParams.get("client_id"), clientId);
+            const [detail] = JSON.parse(url.searchParams.get("authorization_details") ?? "[]");
+            assert.deepEqual(detail?.client_claims, { commitments });
+            return Promise.resolve(
+              Response.redirect(`http://fixture.invalid/consent?request_uri=${encodeURIComponent(requestUri)}`)
+            );
+          }
+          case "/consent/review":
+            assert.equal(init?.method, "POST");
+            assert.deepEqual(JSON.parse(String(init?.body)), { request_uri: requestUri, subject_id: "fixture-owner" });
+            return Promise.resolve(Response.json(replay.body));
+          default:
+            assert.fail(`Unexpected request to ${url.pathname}`);
+        }
+      });
+      const adapter = new ReferenceAsAdapter({
+        asUrl: "http://fixture.invalid",
+        rsUrl: "http://fixture.invalid",
+        capabilities: new ReferenceTargetAdapter().capabilities,
+        dcrInitialAccessToken: "fixture-dcr-token",
+        roles: ["authorization-server"],
+        source: { kind: "connector", id: "https://fixture.invalid/connector" },
+        streams: [{ name: "items", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 }],
+        subjectId: "fixture-owner",
+        targetId: "fixture",
+        targetVersion: "fixture",
+      });
+      const { streams } = await adapter.setup();
+      const result = await runCase(
+        caseById("AS-15/rendered-client-claims-bound-with-attribution"),
+        makeContext(adapter, streams)
+      );
+      assert.equal(fetch.mock.callCount(), 3);
+      assert.equal(result.outcome, replay.failure ? "fail" : "pass", result.detail ?? "(no detail)");
+      if (replay.failure) {
+        assert.ok(result.detail?.includes(replay.failure), result.detail ?? "(no detail)");
+      }
+    });
+  }
+});
+
 /**
  * Drive the regular case through disposable HTTP responses. The synthetic
  * wire routes support one small operation per case and expose no backend state.
