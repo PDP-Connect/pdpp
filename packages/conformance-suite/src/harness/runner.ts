@@ -105,10 +105,8 @@ export const fail = (detail: string, evidence?: readonly Evidence[]): CaseVerdic
 export const advisory = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "advisory", detail, evidence } : { outcome: "advisory", detail };
 
-export const skip = (detail: string): CaseVerdict => ({
-  outcome: "skip",
-  detail,
-});
+export const skip = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
+  evidence ? { outcome: "skip", detail, evidence } : { outcome: "skip", detail };
 
 export const unsupported = (detail: string): CaseVerdict => ({
   outcome: "unsupported",

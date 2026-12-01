@@ -2379,42 +2379,68 @@ describe("ordinary disposable Section 4 operator cases", () => {
     assert.equal(occupied.outcome, "skip", occupied.detail ?? "");
   });
 
-  it("requires witnessed mutable window exits and the exact client tombstone", async () => {
-    const caseId = "RS-7/consent-time-update-outside-window-emits-tombstone";
-    const clientToken = "client-window-fixture";
-    const from = "2026-01-01T00:00:00Z";
-    const envelope = (id: string) => ({ object: "record", id, stream, instance_id: instance });
-    const tombstone = (id: string) => ({ ...envelope(id), deleted: true });
-    for (const [variant, expected] of [
-      ["clean", "pass"],
-      ["deletions-only", "fail"],
-      ["always-outside-tombstone", "fail"],
-      ["wrong-instance", "fail"],
-      ["duplicate-tombstone", "fail"],
-      ["owner-removal-reason", "fail"],
-      ["uncommitted-edit", "skip"],
-      ["incomplete-delta", "skip"],
-      ["no-grant-capture", "skip"],
-    ] as const) {
+  for (const [variant, expected] of [
+    ["clean", "pass"],
+    ["paired-handles", "pass"],
+    ["unbound-client-handle", "skip"],
+    ["deletions-only", "fail"],
+    ["always-outside-tombstone", "fail"],
+    ["wrong-instance", "fail"],
+    ["duplicate-tombstone", "fail"],
+    ["owner-removal-reason", "fail"],
+    ["uncommitted-edit", "skip"],
+    ["owner-tombstone", "skip"],
+    ["client-still-served", "fail"],
+    ["stale-client-detail", "skip"],
+    ["incomplete-delta", "skip"],
+    ["premature-checkpoint", "fail"],
+    ["expired-checkpoint", "skip"],
+    ["malformed-expiry", "fail"],
+    ["rejected-checkpoint", "fail"],
+    ["no-grant-capture", "skip"],
+    ["missing-grant-id", "skip"],
+    ["wrong-grant-id", "skip"],
+  ] as const) {
+    it(`checks a witnessed mutable window exit (${variant})`, async () => {
+      const caseId = "RS-7/consent-time-update-outside-window-emits-tombstone";
+      const clientToken = "client-window-fixture";
+      const clientInstanceId = variant === "paired-handles" ? "client-instance" : instance;
+      const from = "2026-01-01T00:00:00Z";
+      const envelope = (id: string, handle = clientInstanceId) => ({
+        object: "record",
+        id,
+        stream,
+        instance_id: handle,
+      });
+      const tombstone = (id: string) => ({ ...envelope(id), deleted: true });
+      const clientRow = (record: FixtureRecordWrite) => {
+        const { metadata: _metadata, ...data } = record.data;
+        return { ...envelope(String(record.key)), data };
+      };
       const stored = new Map<string, FixtureRecordWrite>();
+      const detailStatuses: number[] = [];
       let resumed = false;
       const fixture: RecordOperatorFixture = {
         stream,
         instanceId: instance,
         ownerToken,
         issueTimeBoundGrant: (request) => {
+          assert.equal(request.accessMode, "continuous");
           assert.deepEqual(request.timeConstraint, { field: "event_at", from });
           return Promise.resolve({
             accessToken: clientToken,
+            clientInstanceId: variant === "unbound-client-handle" ? "unbound-instance" : clientInstanceId,
             grantId: "window-grant",
             streams: request.streams,
             ...(variant !== "no-grant-capture" && {
               rawGrant: {
-                grant_id: "window-grant",
+                ...(variant !== "missing-grant-id" && {
+                  grant_id: variant === "wrong-grant-id" ? "different-grant" : "window-grant",
+                }),
                 streams: [
                   {
                     name: stream,
-                    instance_ids: [instance],
+                    instance_ids: [clientInstanceId],
                     time_constraint: { field: "event_at", type: "date-time", since: from },
                   },
                 ],
@@ -2433,25 +2459,51 @@ describe("ordinary disposable Section 4 operator cases", () => {
           return Promise.resolve("accepted");
         },
       };
-      // biome-ignore lint/performance/noAwaitInLoops: each variant owns its mutable records and wire captures.
       const result = await runWireFixture(
         caseId,
-        (url, bearer) => {
+        (url, bearer, reply) => {
+          const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+          const record = stored.get(id);
           if (bearer === `Bearer ${ownerToken}`) {
-            const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
-            const record = stored.get(id);
-            return record && { ...envelope(id), emitted_at: record.emitted_at, data: record.data };
+            assert.equal(url.searchParams.get("instance_id"), instance);
+            return (
+              record && {
+                ...envelope(id, instance),
+                emitted_at: record.emitted_at,
+                data: record.data,
+                ...(variant === "owner-tombstone" &&
+                  record.data.event_at === "2025-12-30T00:00:00Z" && {
+                    deleted: true,
+                    removal: "deleted",
+                    deleted_at: record.emitted_at,
+                  }),
+              }
+            );
           }
           if (bearer !== `Bearer ${clientToken}`) {
             return;
           }
+          if (url.pathname.endsWith("/records/leaving")) {
+            assert.equal(url.searchParams.get("instance_id"), clientInstanceId);
+            assert.ok(record);
+            if (String(record.data.event_at) >= from) {
+              detailStatuses.push(200);
+              return clientRow(record);
+            }
+            if (variant === "client-still-served" || variant === "stale-client-detail") {
+              const event_at = variant === "client-still-served" ? "2025-12-29T19:00:00-05:00" : "2026-01-02T00:00:00Z";
+              return clientRow({ ...record, data: { ...record.data, event_at } });
+            }
+            detailStatuses.push(404);
+            return reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
           assert.ok(url.pathname.endsWith(`/streams/${stream}/records`));
           const checkpoint = url.searchParams.get("changes_since");
-          const visible = [...stored].filter(([, record]) => String(record.data.event_at) >= from);
+          const visible = [...stored].filter(([, row]) => String(row.data.event_at) >= from);
           if (checkpoint === "beginning") {
             return {
               has_more: false,
-              data: visible.map(([id, record]) => ({ ...envelope(id), data: record.data })),
+              data: visible.map(([, row]) => clientRow(row)),
               next_changes_since: "opening",
             };
           }
@@ -2459,30 +2511,69 @@ describe("ordinary disposable Section 4 operator cases", () => {
           assert.deepEqual(visible, []);
           assert.equal(stored.size, 2);
           resumed = true;
+          if (variant === "expired-checkpoint" || variant === "malformed-expiry") {
+            const code = variant === "expired-checkpoint" ? "cursor_expired" : "not_found";
+            return reply(410, { error: { code, type: "gone_error" } });
+          }
+          if (variant === "rejected-checkpoint") {
+            return reply(400, { error: { code: "invalid_cursor", type: "invalid_request_error" } });
+          }
+          if (variant === "incomplete-delta" || variant === "premature-checkpoint") {
+            return {
+              has_more: true,
+              next_cursor: "more",
+              data: [],
+              ...(variant === "premature-checkpoint" && { next_changes_since: "unearned" }),
+            };
+          }
           const left = tombstone("leaving");
-          const data = {
-            clean: [left],
+          const data: Partial<Record<string, unknown[]>> = {
             "deletions-only": [],
             "always-outside-tombstone": [left, tombstone("outside")],
             "wrong-instance": [{ ...left, instance_id: "other-instance" }],
             "duplicate-tombstone": [left, left],
             "owner-removal-reason": [{ ...left, removal: "left_query" }],
-            "incomplete-delta": [],
           };
-          if (variant === "uncommitted-edit" || variant === "no-grant-capture") {
-            assert.fail("The fixture must establish the grant and both stored edits before resuming.");
-          }
-          return { has_more: variant === "incomplete-delta", data: data[variant], next_changes_since: "later" };
+          return { has_more: false, data: data[variant] ?? [left], next_changes_since: "later" };
         },
         { recordOperatorFixture: (semantics) => Promise.resolve(semantics === "mutable_state" ? fixture : null) }
       );
-      assert.equal(result.outcome, expected, `${variant}: ${result.detail ?? ""}`);
-      assert.equal(resumed, variant !== "uncommitted-edit" && variant !== "no-grant-capture");
-      if (variant === "no-grant-capture") {
+      assert.equal(result.outcome, expected, result.detail ?? "");
+      if (["no-grant-capture", "missing-grant-id", "wrong-grant-id", "unbound-client-handle"].includes(variant)) {
         assert.equal(stored.size, 0);
       }
-    }
-  });
+      if (variant === "clean" || variant === "paired-handles") {
+        assert.deepEqual(detailStatuses, [200, 404]);
+      }
+      if (["owner-tombstone", "client-still-served", "stale-client-detail", "uncommitted-edit"].includes(variant)) {
+        assert.equal(resumed, false);
+      }
+      const expectedStatus: Partial<Record<string, number>> = {
+        "rejected-checkpoint": 400,
+        "expired-checkpoint": 410,
+        "malformed-expiry": 410,
+        "incomplete-delta": 200,
+        "premature-checkpoint": 200,
+      };
+      if (expectedStatus[variant]) {
+        assert.equal(resumed, true);
+        const resumedEvidence = result.evidence?.at(-1);
+        assert.ok(resumedEvidence);
+        const opening = result.evidence?.find(
+          ({ request }) => new URL(request.url).searchParams.get("changes_since") === "beginning"
+        );
+        assert.ok(opening);
+        const sameContext = (url: string) => {
+          const parsed = new URL(url);
+          parsed.searchParams.delete("changes_since");
+          return parsed.href;
+        };
+        assert.equal(sameContext(opening.request.url), sameContext(resumedEvidence.request.url));
+        assert.equal(new URL(resumedEvidence.request.url).searchParams.get("changes_since"), "opening");
+        assert.equal(resumedEvidence.response.status, expectedStatus[variant]);
+      }
+    });
+  }
 
   it("distinguishes the owner warning and the optional and required outcomes", async () => {
     const disclosureCase = "4.3-5/owner-review-explains-envelope-identity-outside-fields";

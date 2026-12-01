@@ -22,13 +22,19 @@ export interface FixtureRecordWrite {
 export interface RecordOperatorFixture {
   /** Independently measured durable record versions and change events, if exposed by the deployment. */
   readonly history?: (id: string) => Promise<{ readonly versions: number; readonly events: number } | null>;
+  /** The owner handle of the instance provisioned for these writes. */
   readonly instanceId: string;
   /**
    * Issue an ordinary client grant confined to this disposable instance. Supply
    * only for a mutable stream that declares event_at as its date-time consent
-   * field. Return the actual captured approval grant as rawGrant.
+   * field. Return the actual captured approval grant as rawGrant and the
+   * client handle independently bound to the same provisioned instance as
+   * instanceId. Obtain that binding from provisioning or operator-side
+   * resolution, independently of the captured grant and the reads under test.
    */
-  readonly issueTimeBoundGrant?: (request: GrantRequest) => Promise<IssuedGrant | null>;
+  readonly issueTimeBoundGrant?: (
+    request: GrantRequest
+  ) => Promise<(IssuedGrant & { readonly clientInstanceId: string }) | null>;
   readonly ownerQuery?: Readonly<Record<string, string>>;
   readonly ownerToken: string;
   /** Remove the old horizon's record history through a controlled fixture operation without changing the token or grant. */

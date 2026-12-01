@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { frozenWindowMatches } from "../harness/grant-readback.ts";
+import { frozenWindowMatches, hasFrozenSingleInstance } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type {
@@ -13,6 +13,7 @@ import type {
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { compareConsentTimes } from "../source/consent-time.ts";
 import { object, rows } from "./record-wire.ts";
 
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
@@ -242,60 +243,83 @@ async function checkTimeWindowExit(context: CaseContext) {
   if (!fixture?.issueTimeBoundGrant) {
     return skip("Requires a fresh mutable producer fixture with an ordinary time-bounded client grant.");
   }
-  const { stream, instanceId, issueTimeBoundGrant } = fixture;
+  const { stream, issueTimeBoundGrant } = fixture;
   const leaving = sample(stream, "leaving");
   const outside = sample(stream, "outside", "2025-12-31T00:00:00Z");
   const timeConstraint = { field: "event_at", from: "2026-01-01T00:00:00Z" };
   const grant = await arrange("issue the fixture's time-bounded client grant", () =>
-    issueTimeBoundGrant({ streams: [{ name: stream, fields: ["id", "label", "event_at"] }], timeConstraint })
+    issueTimeBoundGrant({
+      accessMode: "continuous",
+      streams: [{ name: stream, fields: ["id", "label", "event_at"] }],
+      timeConstraint,
+    })
   );
   const streams = object(grant?.rawGrant)?.streams;
   const scope = Array.isArray(streams) && streams.length === 1 ? object(streams[0]) : undefined;
   if (
-    !grant ||
+    !(grant?.grantId && grant.accessToken && fixture.instanceId && fixture.ownerToken) ||
     grant.accessToken === fixture.ownerToken ||
-    !isDeepStrictEqual(scope?.instance_ids, [instanceId]) ||
-    scope?.resources !== undefined ||
+    !scope ||
+    scope.resources !== undefined ||
+    !hasFrozenSingleInstance(grant, stream, grant.clientInstanceId) ||
     !frozenWindowMatches(grant.rawGrant, grant.grantId, stream, "date-time", timeConstraint)
   ) {
-    return skip("The captured client grant did not bind the fixture instance and its frozen consent-time constraint.");
+    return skip(
+      "The issued grant did not confirm the independent client instance binding and frozen consent-time constraint."
+    );
   }
 
-  const { detail } = ownerReads(context, fixture);
+  const { detail: ownerDetail } = ownerReads(context, fixture);
   const endpoint = context.path(`/streams/${encodeURIComponent(stream)}/records`);
   const sync = (checkpoint: string) =>
     requestCore(context.adapter.baseUrl, endpoint, {
       token: grant.accessToken,
       query: { changes_since: checkpoint, limit: "100" },
     });
+  const clientDetail = () =>
+    requestCore(context.adapter.baseUrl, `${endpoint}/${encodeURIComponent(String(leaving.key))}`, {
+      token: grant.accessToken,
+      query: { instance_id: grant.clientInstanceId },
+    });
   const evidence: Evidence[] = [];
   const witness = async (record: FixtureRecordWrite) => {
     if ((await arrange("write the disposable mutable record", () => fixture.write(record))) !== "accepted") {
       return false;
     }
-    const readback = await arrange("read the written version as the fixture owner", () => detail(String(record.key)));
+    const readback = await arrange("read the written version as the fixture owner", () =>
+      ownerDetail(String(record.key))
+    );
     evidence.push(readback.evidence);
-    return matchesStored(readback, fixture, record);
+    const row = object(readback.json);
+    return (
+      row?.deleted !== true &&
+      row?.removal === undefined &&
+      row?.deleted_at === undefined &&
+      matchesStored(readback, fixture, record)
+    );
   };
   if (!((await witness(leaving)) && (await witness(outside)))) {
-    return skip("The owner did not observe both seeded record versions.");
+    return skip("The owner did not observe both seeded live record versions.", evidence);
   }
   const initial = await arrange("capture the opening client sync", () => sync("beginning"));
   evidence.push(initial.evidence);
   const baseline = terminal(initial);
   if (!baseline) {
-    return skip("The opening client sync did not capture a complete horizon.");
+    return skip("The opening client sync did not capture a complete horizon.", evidence);
   }
-  const identity = { object: "record", id: leaving.key, instance_id: instanceId, stream };
-  const [visible] = baseline.records;
-  if (
-    baseline.records.length !== 1 ||
-    !visible ||
-    !Object.entries(identity).every(([key, value]) => visible[key] === value) ||
-    visible.deleted === true ||
-    !object(visible.data)
-  ) {
+  const identity = { object: "record", id: leaving.key, instance_id: grant.clientInstanceId, stream };
+  const isLiveClientRecord = (row: Record<string, unknown> | undefined) =>
+    row &&
+    Object.entries(identity).every(([key, value]) => row[key] === value) &&
+    row.deleted !== true &&
+    object(row.data);
+  if (baseline.records.length !== 1 || !isLiveClientRecord(baseline.records[0])) {
     return fail("The opening client sync did not contain only the known in-window record.", evidence);
+  }
+  const served = await arrange("read the in-window record as the client", clientDetail);
+  evidence.push(served.evidence);
+  if (served.status !== 200 || !isLiveClientRecord(object(served.json))) {
+    return skip("The normal client detail did not establish the live in-window record.", evidence);
   }
 
   const move = (record: FixtureRecordWrite) => ({
@@ -303,16 +327,70 @@ async function checkTimeWindowExit(context: CaseContext) {
     emitted_at: RETRY_EMISSION,
     data: { ...record.data, event_at: "2025-12-30T00:00:00Z" },
   });
-  if (!((await witness(move(leaving))) && (await witness(move(outside))))) {
-    return skip("The owner did not observe both records still stored at their updated consent times.");
+  const moved = move(leaving);
+  if (!((await witness(moved)) && (await witness(move(outside))))) {
+    return skip("The owner did not observe both updated records still live at their new consent times.", evidence);
   }
-  const resumed = await arrange("capture the resumed client sync", () => sync(baseline.checkpoint));
+  const excluded = await clientDetail();
+  evidence.push(excluded.evidence);
+  const returned = object(excluded.json);
+  // An older client version does not show how the server handles the edited value.
+  if (
+    excluded.status === 200 &&
+    isLiveClientRecord(returned) &&
+    compareConsentTimes(object(returned?.data)?.event_at, moved.data.event_at, "date-time") === 0
+  ) {
+    return fail("The client detail served the edited record at its outside-window consent time.", evidence);
+  }
+  const exclusion = errorBody(excluded);
+  if (
+    excluded.status !== 404 ||
+    exclusion?.code !== "not_found" ||
+    exclusion.type !== "not_found_error" ||
+    returned?.data !== undefined
+  ) {
+    return skip("The client detail did not establish that the edited record left the window.", evidence);
+  }
+
+  const resumed = await sync(baseline.checkpoint);
   evidence.push(resumed.evidence);
-  const delta = terminal(resumed);
-  if (!delta) {
-    return skip("The resumed client sync did not capture a complete horizon.");
+  return checkWindowExitDelta(resumed, { ...identity, deleted: true }, evidence);
+}
+
+function checkWindowExitDelta(
+  response: PdppResponse,
+  tombstone: Record<string, unknown>,
+  evidence: readonly Evidence[]
+) {
+  const refusal = errorBody(response);
+  if (response.status === 400) {
+    return fail("The client sync rejected its own checkpoint under the same grant and query.", evidence);
   }
-  return isDeepStrictEqual(delta.records, [{ ...identity, deleted: true }])
+  if (response.status === 410) {
+    return refusal?.code === "cursor_expired" && refusal.type === "gone_error"
+      ? skip("The client checkpoint expired before the resumed horizon could be observed.", evidence)
+      : fail("The client sync returned 410 without the required cursor_expired error.", evidence);
+  }
+  if (response.status !== 200) {
+    return skip("The resumed client sync did not capture a complete horizon.", evidence);
+  }
+  const delta = terminal(response);
+  if (!delta) {
+    const page = object(response.json);
+    const partial = rows(response.json);
+    if (
+      page?.has_more !== true ||
+      typeof page.next_cursor !== "string" ||
+      !page.next_cursor ||
+      page.next_changes_since !== undefined ||
+      !partial ||
+      (partial.length !== 0 && !isDeepStrictEqual(partial, [tombstone]))
+    ) {
+      return fail("The resumed client sync returned a malformed page or an unexpected record.", evidence);
+    }
+    return skip("The resumed client sync was paginated and the complete horizon was not observed.", evidence);
+  }
+  return isDeepStrictEqual(delta.records, [tombstone])
     ? pass(evidence)
     : fail(
         "The delta must contain exactly the known record's client tombstone and omit the always-outside record.",
