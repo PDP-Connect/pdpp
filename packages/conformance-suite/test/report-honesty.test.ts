@@ -34,14 +34,15 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
+import { profileClaimReceipt } from "../src/report/profile-scope.ts";
 import type { RequirementsReport } from "../src/report/requirements.ts";
 import type { ConformanceReport } from "../src/report/result.ts";
 import { assertCaseScope, buildReport, exitCodeFor } from "../src/report/result.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { evidenceGapNote } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, coveredRequirementIds, runSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -143,12 +144,19 @@ describe("the report cannot present a partial run as complete", () => {
     assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
     assert.equal(exitCodeFor(report), 2);
     assert.equal(exitCodeFor(build({ ...packet, outcome: "fail" })), 1);
+    const executableGap = build({ ...packet, clauseId: "6.12-30" });
+    assert.equal(executableGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(executableGap.evidenceReadiness[0]?.reviewed, 0);
+    assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.12-30"));
+    assert.equal(exitCodeFor(executableGap), 2);
     const markdown = renderMarkdown(report);
     assert.ok(markdown.includes("Executable coverage counts cases only."));
     assert.ok(markdown.includes("&lt;img src=hidden&gt;"));
     assert.ok(!(markdown.includes(contents) || JSON.stringify(report).includes(contents)));
     assert.throws(() => build({ ...packet, target: { ...target, version: "later" } }), REVIEW_SCOPE_MISMATCH);
     assert.throws(() => build({ ...packet, specSha256: "changed" }), REVIEW_SCOPE_MISMATCH);
+    assert.throws(() => build({ ...packet, clauseId: "6.7-5" }), REVIEW_SCOPE_ROLE);
+    assert.throws(() => build({ ...packet, clauseId: "6.8-5" }), REVIEW_SCOPE_ROLE);
     assert.throws(() => build({ ...packet, role: "client" }), REVIEW_SCOPE_ROLE);
     assert.throws(() => build({ ...packet, outcome: "evidenced" }), REVIEW_MISSING_OUTCOME);
 
@@ -167,7 +175,7 @@ describe("the report cannot present a partial run as complete", () => {
     const uncovered = clientCaptureMusts.filter((clause) => clause.caseIds.length === 0);
     assert.ok(uncovered.length > 0);
     for (const clause of uncovered) {
-      assert.ok(clause.gapNote?.trim(), `Uncovered client-capture MUST ${clause.clauseId} has no gap note.`);
+      assert.ok(evidenceGapNote(clause)?.trim(), `Uncovered client-capture MUST ${clause.clauseId} has no gap note.`);
     }
   });
 
@@ -566,4 +574,20 @@ describe("the report records the adopted spec revision", () => {
     assert.ok(markdown.includes("Clause inventory: spec revision v0.1"));
     assert.ok(markdown.includes("Clause coverage at v0.1:"));
   });
+});
+
+it("keeps undeclared, unpinned and revision-bound processing profile claims distinct", () => {
+  const sha256 = "a".repeat(64);
+  const claim = profileClaimReceipt({
+    source: "private fixture inventory",
+    profiles: ["legacy processing fixture", { id: "p", version: "candidate", sha256 }],
+  });
+  assert.equal(profileClaimReceipt().status, "undeclared");
+  assert.deepEqual(profileClaimReceipt({ source: "inventory", profiles: [] }).profiles, []);
+  assert.equal(claim.profiles?.[0]?.status, "unpinned");
+  assert.equal(claim.profiles?.[1]?.documentSha256, sha256);
+  assert.equal(JSON.stringify(claim).includes("private fixture inventory"), false);
+  assert.throws(() =>
+    profileClaimReceipt({ profiles: [{ id: "p", version: "1", sha256: "missing" }], source: "fixture" })
+  );
 });

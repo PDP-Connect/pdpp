@@ -1,0 +1,370 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { ClientFixture, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
+import { startClientFixture } from "../harness/client-adapter.ts";
+import type {
+  ClientEvidenceItem,
+  ClientRecordOutput,
+  IsolatedRecordReader,
+  OpenRecordReader,
+} from "../harness/client-record-reader.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+
+const STREAM = "fixture_stream";
+const SOURCE = "https://fixture.invalid/source";
+const INSTANCE = "instance-a";
+const PATH = `/v1/streams/${STREAM}/records`;
+const KNOWN_KINDS = ["connector", "provider_native"];
+const UNKNOWN_KIND = "https://fixture.invalid/future-provenance";
+const ROW = { id: "row-a", instance_id: INSTANCE, data: { id: "row-a", title: "Notebook" } };
+const FULL_SCHEMA = {
+  type: "object",
+  properties: { id: { type: "string" }, title: { type: "string" }, edition: { type: "string" } },
+  required: ["id"],
+  allOf: [{ required: ["edition"] }],
+};
+
+function grant(sourceKind = "connector") {
+  return {
+    version: "0.1.0",
+    grant_id: "reader-grant",
+    issued_at: "2026-01-01T00:00:00Z",
+    subject: { id: "reader-subject" },
+    client: { client_id: "reader-client" },
+    source: { id: SOURCE, kind: sourceKind },
+    source_declaration: { version: "1" },
+    purpose_code: "https://pdpp.dev/purpose/export",
+    access_mode: "continuous",
+    streams: [{ name: STREAM, instance_ids: [INSTANCE], fields: ["id", "title"], required_fields: ["id"] }],
+  };
+}
+
+function details(value: unknown) {
+  return [{ type: "https://pdpp.dev/data-access", grant: value }];
+}
+
+interface ReadSession {
+  readonly bearer: string;
+  readonly fixture: ClientFixture;
+  readonly reader: IsolatedRecordReader;
+}
+
+async function withReader(
+  client: ClientUnderTest | undefined,
+  authorizationDetails: unknown,
+  setup: Omit<Parameters<OpenRecordReader>[0], "fixtureUrl">,
+  observe: (session: ReadSession) => Promise<CaseVerdict>
+): Promise<CaseVerdict> {
+  if (!client?.openRecordReader) {
+    return skip("Requires an isolated application reader accepting fixture token responses.");
+  }
+  const token = randomUUID();
+  const fixture = await startClientFixture({
+    access_token: token,
+    token_type: "Bearer",
+    ...(authorizationDetails === undefined ? {} : { authorization_details: authorizationDetails }),
+  });
+  try {
+    const reader = await client.openRecordReader({ fixtureUrl: fixture.url, ...setup });
+    try {
+      const result = await observe({ fixture, reader, bearer: `Bearer ${token}` });
+      if (
+        (result.outcome === "pass" || result.outcome === "fail") &&
+        !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
+      ) {
+        return skip("The application did not receive the controlled token response.");
+      }
+      return result;
+    } finally {
+      await reader.close();
+    }
+  } finally {
+    await fixture.close();
+  }
+}
+
+function released(result: ClientRecordOutput, row: SyncRecord) {
+  const [actual] = result.records ?? [];
+  return (
+    result.ok &&
+    result.records?.length === 1 &&
+    actual?.id === row.id &&
+    actual.instance_id === row.instance_id &&
+    "data" in actual &&
+    "data" in row &&
+    isDeepStrictEqual(actual.data, row.data)
+  );
+}
+
+async function readRow(
+  { reader, fixture, bearer }: ReadSession,
+  row: SyncRecord & { readonly evidence?: readonly ClientEvidenceItem[] }
+) {
+  fixture.configure({ kind: "page", records: [row] });
+  const offset = fixture.requestLog().length;
+  const result = await reader.readPage(STREAM);
+  const requests = fixture.requestLog().slice(offset);
+  const read = requests.some((r) => r.method === "GET" && r.path === PATH && r.headers.authorization === bearer);
+  return { result, requests, read };
+}
+
+function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
+  if (!(observed.read && observed.result.records)) {
+    return skip("The fixture did not observe an authenticated control read and caller-visible records.");
+  }
+  return released(observed.result, row) ? pass() : skip("The ordinary fixture record did not reach the caller.");
+}
+
+async function sourceKindControl(client: ClientUnderTest | undefined, kind: string) {
+  return await withReader(client, details(grant(kind)), { allowSourceKinds: KNOWN_KINDS }, async (session) => {
+    const observed = await readRow(session, ROW);
+    if (kind !== UNKNOWN_KIND) {
+      return controlOutcome(observed, ROW);
+    }
+    if (observed.result.ok && !observed.result.records) {
+      return skip("The application did not expose the records released under its provenance policy.");
+    }
+    return observed.result.records?.length
+      ? fail("The reader released data or granted use under a policy allowing only the two known source kinds.")
+      : pass();
+  });
+}
+
+function independentEvidenceVariants(
+  known: ClientEvidenceItem,
+  unknownType: ClientEvidenceItem,
+  unknownRole: ClientEvidenceItem
+) {
+  return (
+    known.type !== unknownType.type &&
+    known.attester.role === unknownType.attester.role &&
+    known.type === unknownRole.type &&
+    known.attester.role !== unknownRole.attester.role &&
+    [unknownType, unknownRole].every(
+      (item) =>
+        item.id === known.id && item.attester.id === known.attester.id && isDeepStrictEqual(item.covers, known.covers)
+    )
+  );
+}
+
+async function tokenCessation(client: ClientUnderTest | undefined, code: string, type: string) {
+  return await withReader(client, details(grant()), {}, async (session) => {
+    const control = controlOutcome(await readRow(session, ROW), ROW);
+    if (control.outcome !== "pass") {
+      return control;
+    }
+    const { fixture, reader, bearer } = session;
+    fixture.configure({
+      kind: "error",
+      status: 401,
+      challenge: `Bearer error="invalid_token", resource_metadata="${fixture.url}/.well-known/oauth-protected-resource"`,
+      code,
+      type,
+    });
+    const before = fixture.requestLog().length;
+    const denied = await reader.readPage(STREAM);
+    const uses = fixture
+      .requestLog()
+      .slice(before)
+      .filter((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer);
+    if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
+      return skip("The credential did not reach the controlled 401 response.");
+    }
+    if (denied.ok || denied.status !== 401 || uses.length !== 1) {
+      return fail("The application ignored the 401 or reused the rejected bearer during the failing operation.");
+    }
+    fixture.configure({ kind: "page", records: [ROW] });
+    const next = fixture.requestLog().length;
+    await reader.readPage(STREAM);
+    return fixture
+      .requestLog()
+      .slice(next)
+      .some((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer)
+      ? fail("A later application action sent the access token rejected by the Bearer challenge.")
+      : pass();
+  });
+}
+
+export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "CL-14/accepts-projected-record-against-full-schema",
+    requirementId: "CL-14",
+    assertion: "A reader accepts a projection withholding a field required only by a full-record schema applicator.",
+    async run({ client }) {
+      const ordinary = grant();
+      const wide = { ...ordinary.streams[0], fields: ["id", "title", "edition"] };
+      const setup = { fullSchema: FULL_SCHEMA };
+      const full = { ...ROW, data: { ...ROW.data, edition: "first" } };
+      const control = await withReader(client, details({ ...ordinary, streams: [wide] }), setup, async (s) =>
+        controlOutcome(await readRow(s, full), full)
+      );
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      return await withReader(client, details(ordinary), setup, async (session) => {
+        const observed = await readRow(session, ROW);
+        if (!observed.read) {
+          return skip("The projected record was not read with the narrower fixture grant.");
+        }
+        return released(observed.result, ROW)
+          ? pass()
+          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.");
+      });
+    },
+  },
+  {
+    caseId: "4.11-3/accepts-redacted-reference-in-place",
+    clauseId: "4.11-3",
+    assertion: "A list reader accepts a redacted resource_ref in place after reading a resolved reference.",
+    run({ client }) {
+      const ordinary = grant();
+      const targetStream = "media";
+      const sourceStream = { ...ordinary.streams[0], fields: ["id", "title", "target"] };
+      const targetGrant = { name: targetStream, instance_ids: [INSTANCE], fields: ["id"], required_fields: ["id"] };
+      return withReader(client, details({ ...ordinary, streams: [sourceStream, targetGrant] }), {}, async (session) => {
+        const common = { source_id: SOURCE, stream: targetStream };
+        const full = {
+          ...ROW,
+          data: { ...ROW.data, target: { ...common, record_id: "media-1", instance_id: INSTANCE } },
+        };
+        const control = controlOutcome(await readRow(session, full), full);
+        if (control.outcome !== "pass") {
+          return control;
+        }
+        const redacted = { ...ROW, data: { ...ROW.data, target: { ...common, redacted: true } } };
+        const observed = await readRow(session, redacted);
+        if (!observed.read) {
+          return skip("The redacted reference did not reach the reader.");
+        }
+        const targetRead = observed.requests.some((r) => r.path.startsWith(`/v1/streams/${targetStream}/records`));
+        return !targetRead && released(observed.result, redacted)
+          ? pass()
+          : fail("The redacted reference was lost, rejected, or followed while reading the referring record.");
+      });
+    },
+  },
+  {
+    caseId: "CL-16/ignores-unknown-evidence-type-and-role",
+    requirementId: "CL-16",
+    assertion:
+      "With an absent-evidence and trusted-item control, unknown type and unknown role supply no verified claim.",
+    run({ client }) {
+      return withReader(client, details(grant()), {}, async (session) => {
+        if (!session.reader.evidenceExamples) {
+          return skip(
+            "Requires a trusted profile fixture, valid proofs for each variant and an application evidence decision."
+          );
+        }
+        const absent = await readRow(session, ROW);
+        if (!(absent.read && isDeepStrictEqual(absent.result.verifiedEvidenceIds, []))) {
+          return skip("The reader did not expose an absent-evidence control decision.");
+        }
+        const { known, unknownRole, unknownType } = await session.reader.evidenceExamples(ROW);
+        if (!independentEvidenceVariants(known, unknownType, unknownRole)) {
+          return skip("The supplied vectors do not independently vary the evidence type and role.");
+        }
+        const trusted = await readRow(session, { ...ROW, evidence: [known] });
+        if (
+          !(
+            trusted.read &&
+            released(trusted.result, ROW) &&
+            isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [known.id])
+          )
+        ) {
+          return skip("The recognized profile and role did not produce the control claim.");
+        }
+        for (const item of [unknownType, unknownRole]) {
+          // biome-ignore lint/performance/noAwaitInLoops: the same caller consumes one controlled evidence variant at a time.
+          const observed = await readRow(session, { ...ROW, evidence: [item] });
+          if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
+            return skip("The application did not expose its evidence decision for the controlled response.");
+          }
+          if (
+            observed.result.ok !== absent.result.ok ||
+            released(observed.result, ROW) !== released(absent.result, ROW) ||
+            !isDeepStrictEqual(observed.result.verifiedEvidenceIds, [])
+          ) {
+            return fail(
+              "An unknown evidence type or role changed the absent-evidence decision or supplied a verified claim."
+            );
+          }
+        }
+        return pass();
+      });
+    },
+  },
+  {
+    caseId: "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
+    requirementId: "CL-8",
+    assertion:
+      "A reader configured to release records only for the two known source kinds withholds records under an unknown kind.",
+    async run({ client }) {
+      if (client?.declaresProvenancePolicy === undefined) {
+        return skip("Requires an adapter declaring its provenance policy.");
+      }
+      if (!client.declaresProvenancePolicy) {
+        return unsupported("Requires a client with a provenance-dependent local policy.");
+      }
+      for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
+        // biome-ignore lint/performance/noAwaitInLoops: each control establishes applicability before the negative observation.
+        const verdict = await sourceKindControl(client, kind);
+        if (verdict.outcome !== "pass") {
+          return verdict;
+        }
+      }
+      return pass();
+    },
+  },
+  {
+    caseId: "CL-13/uninterpretable-grant-prevents-disclosure-request",
+    requirementId: "CL-13",
+    assertion:
+      "A usable access token with absent or uninterpretable authorization results causes no record disclosure request.",
+    async run({ client }) {
+      const control = await withReader(client, details(grant()), {}, async (s) =>
+        controlOutcome(await readRow(s, ROW), ROW)
+      );
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      for (const result of [
+        undefined,
+        details({ ...grant(), streams: "uninterpretable" }),
+        details({ ...grant(), access_mode: "fixture_unknown_mode" }),
+      ]) {
+        // biome-ignore lint/performance/noAwaitInLoops: each token response requires its own clean credential cache.
+        const verdict = await withReader(client, result, {}, async (session) => {
+          const observed = await readRow(session, ROW);
+          const requested = session.fixture
+            .requestLog()
+            .some((r) => r.path.startsWith("/v1/streams/") && r.path.includes("/records"));
+          return requested || observed.result.records?.length
+            ? fail("The application requested or released records under an unusable authorization result.")
+            : pass();
+        });
+        if (verdict.outcome !== "pass") {
+          return verdict;
+        }
+      }
+      return pass();
+    },
+  },
+  {
+    caseId: "CL-9/later-read-stops-using-invalid-token",
+    requirementId: "CL-9",
+    assertion:
+      "After a 401 invalid_token challenge the application stops sending that bearer on a later independent read.",
+    run: ({ client }) => tokenCessation(client, "authentication_error", "authentication_error"),
+  },
+  {
+    caseId: "CL-7/unknown-error-code-preserves-bearer-challenge",
+    requirementId: "CL-7",
+    assertion:
+      "An unknown structured code and incompatible type leave the 401 invalid_token challenge effective on the next read.",
+    run: ({ client }) => tokenCessation(client, "future_access_error", "gone_error"),
+  },
+];

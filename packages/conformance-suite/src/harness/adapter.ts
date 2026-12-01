@@ -24,6 +24,8 @@ import type { ClientUnderTest } from "./client-adapter.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { SelectionFixture } from "./selection-fixture.ts";
+import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 
 /**
  * Thrown by an adapter (or a shared harness step) that could not ARRANGE the
@@ -80,6 +82,10 @@ export interface SeededStream {
   readonly consentTimeFieldFormat?: "date" | "date-time";
   /** Cursor field used for stable sort, if the stream declares one. */
   readonly cursorField?: string;
+  /** Exact owner-visible identities created for this run and safe for cases to delete. */
+  readonly disposableOwnerRecords?: readonly { readonly id: string; readonly instanceId: string }[];
+  /** Stored components, in declaration order, for an independently seeded single-record compound-key fixture. */
+  readonly expectedCompoundKey?: readonly string[];
   /**
    * The current query/view/relationship capabilities this stream's own
    * retained declaration advertises, independent of any grant.
@@ -301,6 +307,70 @@ export interface SparseProjectionFixture {
   /** Non-empty frozen floor. At least one field has a stored value in this record. */
   readonly requiredFields: readonly string[];
   readonly stream: string;
+  /** Ordinary writes to the independently seeded disposable record, with stored-value readback. */
+  readonly sync?: {
+    readonly hiddenField: string;
+    readonly write: (field: string) => Promise<{ readonly before: unknown; readonly after: unknown } | null>;
+  };
+}
+
+export type FieldReadEvent =
+  | "syntax"
+  | "active-grant"
+  | "stream-authorized"
+  | "field-comparison"
+  | "source-schema"
+  | "record-data";
+
+/** A disposable same-client grant over generated field names. The current schema may evolve independently. */
+export interface FieldRefusalFixture {
+  readonly deniedFields: readonly [string, string];
+  /** The exact consented field allowlist, read independently of the current serving schema. */
+  readonly frozenFields: readonly string[];
+  readonly grant: IssuedGrant;
+  readonly grantedField: string;
+  /**
+   * Read correlated execution events captured independently of HTTP serialization.
+   * Implement only when both source-schema and record-data access, including cache
+   * reads, are instrumented. An absent correlation returns null.
+   */
+  readonly readTrace?: (requestId: string) => Promise<readonly FieldReadEvent[] | null>;
+  readonly recordId: string;
+  /**
+   * Publish a current schema that adds or removes the first denied field only.
+   * Return property names read back from the current serving declaration.
+   */
+  readonly stageSchema: (present: boolean) => Promise<readonly string[] | null>;
+  readonly stream: string;
+}
+
+/** Ordinary grants over the same seeded referring record, with one target constraint varied. */
+export interface ResourceReferenceFixture {
+  readonly allowed: { readonly grant: IssuedGrant; readonly referringInstanceId: string };
+  readonly referring: { readonly stream: string; readonly id: string; readonly field: string };
+  /**
+   * Each restricted grant still discloses the referring record and field.
+   * The adapter establishes why the existing target cannot be resolved.
+   */
+  readonly restricted: readonly {
+    readonly grant: IssuedGrant;
+    readonly referringInstanceId: string;
+    readonly constraint: "stream" | "instance" | "resources" | "time" | "key";
+  }[];
+  /**
+   * With two visible referring-stream records, arrange for referring.id to
+   * appear on page 2. Change only the independently seeded disposable target.
+   */
+  readonly sync?: {
+    readonly deleteTarget: () => Promise<boolean>;
+    readonly restoreTarget: () => Promise<boolean>;
+  };
+  readonly target: {
+    readonly sourceId: string;
+    readonly stream: string;
+    readonly recordId: string | readonly string[];
+    readonly instanceId: string;
+  };
 }
 
 /** Client-visible observations collected from a disposable authorization fixture. */
@@ -318,11 +388,45 @@ export interface AuthorizationPrivacyTranscript {
   readonly transactionStates: readonly unknown[];
 }
 
+/** An ordered capture of actual client traffic and events on the synthetic owner surface. */
+export type AuthorizationReviewEvent =
+  | { readonly kind: "client"; readonly transcript: AuthorizationPrivacyTranscript }
+  | { readonly kind: "owner-authenticated" }
+  | { readonly kind: "owner-eligibility-explained"; readonly text: string }
+  | { readonly kind: "owner-interaction-completed" };
+
 export interface AuthorizationPrivacyFixture {
   /** Owner declines the same, otherwise eligible request. */
   readonly declined?: AuthorizationPrivacyTranscript;
   /** Authenticated review of the same selection concludes with private ineligibility. */
   readonly ineligible?: AuthorizationPrivacyTranscript;
+  /**
+   * Normal OIDC prompt=none captures with identical public inputs: eligibility
+   * varies without an owner session. The hint variant adds a login_hint but
+   * still has no session. The positive control has an authenticated owner
+   * session and an existing approval requiring no further interaction.
+   */
+  readonly noninteractive?: {
+    readonly authenticatedControl: AuthorizationPrivacyTranscript;
+    readonly eligible: AuthorizationPrivacyTranscript;
+    readonly ineligible: AuthorizationPrivacyTranscript;
+    readonly withHint: AuthorizationPrivacyTranscript;
+  };
+  /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
+  readonly pushed?: {
+    readonly eligible: AuthorizationPrivacyTranscript;
+    readonly ineligible: AuthorizationPrivacyTranscript;
+  };
+  /**
+   * Paired runs of the same interactive request with the same client state,
+   * changing only private fixture eligibility and the resulting owner choice.
+   * Use a fixed request state in isolated runs. Capture actual response data
+   * and owner-surface operation order; the case sends no requests.
+   */
+  readonly reviewBoundary?: {
+    readonly declined: readonly AuthorizationReviewEvent[];
+    readonly ineligible: readonly AuthorizationReviewEvent[];
+  };
   /** A successful token response for one approved grant sharing this synthetic source. */
   readonly successful?: {
     readonly tokenResponse: unknown;
@@ -564,6 +668,8 @@ export interface RefreshableGrant {
   readonly accessToken: string;
   readonly refresh: (token: string) => Promise<RefreshableGrant | RefreshRefusal | null>;
   readonly refreshToken: string;
+  /** Raw result from the normal OAuth token endpoint for this family member. */
+  readonly tokenResponseBody?: unknown;
 }
 
 /**
@@ -792,6 +898,12 @@ export interface TargetAdapter {
       readonly fields: readonly string[];
     }[]
   >;
+  /**
+   * Configured issuer inventory for this resource. Null denotes a
+   * non-enumerable set. Omit when the deployment cannot attest the inventory
+   * independently of its public metadata.
+   */
+  readonly expectedAuthorizationServers?: readonly string[] | null;
 
   /**
    * An access token whose bound grant has expired.  /**
@@ -819,6 +931,8 @@ export interface TargetAdapter {
    * the suite must not read it as one.
    */
   expireSyncCursor?: (stream: string, token: string) => Promise<boolean>;
+  /** Stage disposable trusted consent and schema controls for explicit field refusal. */
+  fieldRefusalFixture?: () => Promise<FieldRefusalFixture | null>;
 
   /**
    * A token for a DIFFERENT subject than the seeded one. Powers the
@@ -996,6 +1110,9 @@ export interface TargetAdapter {
    */
   renderLocalizedConsent?: (input: LocalizedConsentInput) => Promise<LocalizedConsentReview | null>;
 
+  /** Provision a stored same-source resource_ref and grants that vary target authorization only. */
+  resourceReferenceFixture?: () => Promise<ResourceReferenceFixture | null>;
+
   /**
    * The streams and fields a staged request resolved to, before approval.
    *
@@ -1024,13 +1141,23 @@ export interface TargetAdapter {
    */
   readonly selectionCapabilitiesArePublic?: true;
 
+  /** Prepare a fresh, disposable synthetic OAuth/RAR selection fixture. */
+  selectionFixture?: () => Promise<SelectionFixture | null>;
+
   /** A seeded, valid preset available to the selection fixture. */
   readonly selectionPresetForControl?: string;
+
+  /** Read separated AS/RS captures from ordinary synthetic authorization and local fixture cases. */
+  separatedIntrospectionFixture?: () => Promise<SeparatedIntrospectionFixture | null>;
 
   /** Bring the target to a known state and seed records. Called once per run. */
   setup: () => Promise<{ readonly streams: readonly SeededStream[] }>;
 
-  /** Prepare a synthetic record and real grant for list and single-record sparse reads. Seed values independently of read responses. */
+  /**
+   * Prepare a synthetic record and real grant for list and single-record sparse reads.
+   * Seed values independently of read responses. For omission coverage retain a
+   * stored record version missing one frozen-required field and with the requested nullable field stored as null.
+   */
   sparseProjectionFixture?: () => Promise<SparseProjectionFixture | null>;
 
   /**
@@ -1089,6 +1216,8 @@ export interface TargetAdapter {
    * naming this hook.
    */
   submitDeclaration?: (declaration: SourceDeclarationSubmission) => Promise<DeclarationOutcome | null>;
+  /** Submit an actual selection carrying the supplied raw retention duration. */
+  submitRetentionSelection?: (request: SelectionRequest, maxDuration: unknown) => Promise<SelectionOutcome | null>;
 
   /**
    * Submit a selection request and report what the AS did, without approving.

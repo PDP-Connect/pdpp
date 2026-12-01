@@ -1,0 +1,213 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { requestCore } from "../harness/http.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
+import { object, rows } from "./record-wire.ts";
+import { resolvedFieldAllowlist } from "./resolved-grant.ts";
+
+function terminal(response: PdppResponse) {
+  const data = rows(response.json);
+  const body = object(response.json);
+  const checkpoint = body?.next_changes_since;
+  return response.status === 200 &&
+    body?.has_more === false &&
+    data &&
+    typeof checkpoint === "string" &&
+    checkpoint.length > 0
+    ? { checkpoint, data }
+    : undefined;
+}
+
+function matches(row: Record<string, unknown>, id: string, instance: string): boolean {
+  return row.id === id && row.instance_id === instance;
+}
+
+async function checkSparseChange(context: CaseContext, fixture: SparseProjectionFixture) {
+  const { adapter, path } = context;
+  const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
+  if (!sync) {
+    return skip("Requires an independent write and stored-value readback on the disposable sparse fixture.");
+  }
+  const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
+  if (
+    !(frozen?.includes(omittedField) && frozen.includes(requestedField)) ||
+    frozen.includes(sync.hiddenField) ||
+    omittedField === requestedField ||
+    requiredFields.includes(omittedField) ||
+    !Object.hasOwn(record.data, omittedField) ||
+    !Object.hasOwn(record.data, requestedField) ||
+    !Object.hasOwn(record.data, sync.hiddenField)
+  ) {
+    return skip(
+      "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
+    );
+  }
+  const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
+  const read = (changesSince: string) =>
+    requestCore(adapter.baseUrl, endpoint, {
+      token: grant.accessToken,
+      query: { fields: requestedField, limit: "100", changes_since: changesSince },
+    });
+  const opening = await read("beginning");
+  const initial = terminal(opening);
+  const expectedData = Object.fromEntries(
+    Object.entries(record.data).filter(([name]) => name === requestedField || requiredFields.includes(name))
+  );
+  const opened = initial?.data.find((row) => matches(row, record.id, record.instanceId));
+  if (!(initial && isDeepStrictEqual(opened?.data, expectedData))) {
+    return fail(
+      "The initial sparse sync did not return the independently seeded projection and a terminal checkpoint.",
+      [opening.evidence]
+    );
+  }
+  const evidence = [opening.evidence];
+  let cursor = initial.checkpoint;
+  for (const [field, eligible] of [
+    [sync.hiddenField, false],
+    [omittedField, true],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each write is followed by its own delta before the next write.
+    const change = await arrange("write one field of the disposable fixture", () => sync.write(field));
+    if (
+      !(change && isDeepStrictEqual(change.before, record.data[field])) ||
+      isDeepStrictEqual(change.before, change.after)
+    ) {
+      return skip(`The adapter did not verify the requested stored-value change to ${field}.`);
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: the checkpoint depends on the preceding committed update.
+    const delta = await read(cursor);
+    evidence.push(delta.evidence);
+    const closed = terminal(delta);
+    if (!closed) {
+      return fail("The valid sparse checkpoint did not resume to a terminal page.", evidence);
+    }
+    const matching = closed.data.filter((row) => matches(row, record.id, record.instanceId));
+    if (eligible ? matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expectedData) : matching.length > 0) {
+      return fail(
+        eligible
+          ? "A change to the granted omitted field did not redeliver the same sparse projection."
+          : "A change solely to the field outside the grant made the record eligible.",
+        evidence
+      );
+    }
+    cursor = closed.checkpoint;
+  }
+  return pass(evidence);
+}
+
+async function checkReferenceChange(context: CaseContext, fixture: ResourceReferenceFixture) {
+  const { adapter, path } = context;
+  const { referring, target, allowed, sync } = fixture;
+  if (!sync) {
+    return skip(
+      "Requires ordinary delete and restore controls for the independently seeded disposable reference target."
+    );
+  }
+  const token = allowed.grant.accessToken;
+  const endpoint = path(`/streams/${encodeURIComponent(referring.stream)}/records`);
+  const targetKey = typeof target.recordId === "string" ? target.recordId : JSON.stringify(target.recordId);
+  const targetEndpoint = path(`/streams/${encodeURIComponent(target.stream)}/records/${encodeURIComponent(targetKey)}`);
+  const targetRead = () =>
+    requestCore(adapter.baseUrl, targetEndpoint, { token, query: { instance_id: target.instanceId } });
+  const list = (query: Record<string, string>) => requestCore(adapter.baseUrl, endpoint, { token, query });
+  const identity = (row: Record<string, unknown>) => matches(row, referring.id, allowed.referringInstanceId);
+  const targetIdentity = (response: PdppResponse) => {
+    const row = object(response.json);
+    return response.status === 200 && row && matches(row, targetKey, target.instanceId);
+  };
+  const reference = { source_id: target.sourceId, stream: target.stream };
+  const resolved = { ...reference, record_id: target.recordId, instance_id: target.instanceId };
+  const redacted = { ...reference, redacted: true };
+  const targetBefore = await targetRead();
+  const opening = await list({ changes_since: "beginning", limit: "2" });
+  const baseline = terminal(opening);
+  const evidence: Evidence[] = [targetBefore.evidence, opening.evidence];
+  const original = object(baseline?.data.find(identity)?.data);
+  if (
+    !(targetIdentity(targetBefore) && baseline) ||
+    baseline.data.length !== 2 ||
+    !original ||
+    !isDeepStrictEqual(original[referring.field], resolved)
+  ) {
+    return skip(
+      "The independent baseline did not establish two visible rows, a reachable target, and a resolved referring field."
+    );
+  }
+  const first = await list({ changes_since: "beginning", limit: "1" });
+  evidence.push(first.evidence);
+  const firstBody = object(first.json);
+  const nextCursor = firstBody?.next_cursor;
+  const firstRows = rows(first.json);
+  if (
+    first.status !== 200 ||
+    firstBody?.has_more !== true ||
+    typeof nextCursor !== "string" ||
+    firstRows?.length !== 1 ||
+    firstRows.some(identity)
+  ) {
+    return skip("The referring record was not independently arranged after the first page of the two-record session.");
+  }
+  if (!(await arrange("delete the disposable reference target", sync.deleteTarget))) {
+    return skip("The adapter could not delete its disposable target.");
+  }
+  const deleted = await targetRead();
+  evidence.push(deleted.evidence);
+  if (deleted.status !== 404) {
+    return fail("The deleted disposable target was still directly visible.", evidence);
+  }
+  const resumedPage = await list({ cursor: nextCursor, limit: "1" });
+  const changed = await list({ changes_since: baseline.checkpoint, limit: "2" });
+  evidence.push(resumedPage.evidence, changed.evidence);
+  const later = terminal(resumedPage);
+  const delta = terminal(changed);
+  const redactedData = { ...original, [referring.field]: redacted };
+  if (!(later && isDeepStrictEqual(later.data.find(identity)?.data, redactedData))) {
+    return fail("A continuation did not keep the referring row with the deleted target redacted in place.", evidence);
+  }
+  if (!(delta && isDeepStrictEqual(delta.data.find(identity)?.data, redactedData))) {
+    return fail(
+      "Target-only deletion did not redeliver the referring row from the completed control session.",
+      evidence
+    );
+  }
+  if (!(await arrange("restore the disposable reference target", sync.restoreTarget))) {
+    return skip("The adapter could not restore its target to the earlier stored state.");
+  }
+  const restored = await targetRead();
+  const replay = await list({ changes_since: later.checkpoint, limit: "2" });
+  evidence.push(restored.evidence, replay.evidence);
+  return targetIdentity(restored) && isDeepStrictEqual(terminal(replay)?.data.find(identity)?.data, original)
+    ? pass(evidence)
+    : fail(
+        "The next session did not redeliver the resolved row that its previous page served with a redaction.",
+        evidence
+      );
+}
+
+export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    requirementId: "RS-30",
+    assertion: "Sparse fields narrow delivery while sync eligibility follows changes to the full granted projection.",
+    async run(context) {
+      const fixture = await context.adapter.sparseProjectionFixture?.();
+      return fixture ? await checkSparseChange(context, fixture) : skip("Requires sparseProjectionFixture.");
+    },
+  },
+  {
+    caseId: "RS-23/redacted-reference-redelivered-after-target-deletion",
+    requirementId: "RS-23",
+    assertion:
+      "Target-only deletion redacts later pages and changes eligibility, and restoration redelivers a previously redacted referring row.",
+    async run(context) {
+      const fixture = await context.adapter.resourceReferenceFixture?.();
+      return fixture ? await checkReferenceChange(context, fixture) : skip("Requires resourceReferenceFixture.");
+    },
+  },
+];

@@ -1,0 +1,464 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { EvidenceProcedure } from "./evidence-plans.ts";
+
+export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
+  {
+    id: "core-rs-operations",
+    clauseIds: ["8.0-1", "8.8-1"],
+    method: "executable-coverage",
+    setup:
+      "Discover the protected resource and exercise every locked Core operation with a disposable owner and client credential. Populate multiple streams and one out-of-scope instance.",
+    controls:
+      "Use an independently authorized owner read and compare list streams/count results against seeded fixtures. Use an inactive token separately.",
+    observe:
+      "Capture metadata, operation response shapes and exact visible streams/counts by token kind, distinguishing required operations from optional features.",
+    applicabilityEvidence: "Record Core base, deployed token kinds, operation inventory and provisioned fixture data.",
+  },
+  {
+    id: "introspection-cache-expiry",
+    clauseIds: ["8.1-1", "10.2-3", "10.L2732-1"],
+    method: "executable-coverage",
+    setup:
+      "Warm a separated RS with a positive introspection result. Use clocks synchronized to the fixture. Revoke the grant and retry at cache age 60 seconds and earlier token expiry in separate runs, including an uncached delayed result.",
+    controls: "Read immediately before expiry with a live token and try a fresh grant on the same route.",
+    observe:
+      "Capture introspection send time, exp, read timestamps, cache hits and refresh decisions under each deadline.",
+    applicabilityEvidence: "Record AS/RS topology and whether positive status caching is enabled and sampled.",
+  },
+  {
+    id: "frozen-client-and-owner-scope",
+    clauseIds: ["8.1-2", "8.1-3", "8.1-4", "8.1-5", "8.9-1"],
+    method: "executable-coverage",
+    setup:
+      "Issue a client grant with narrow fields, instances, resources and bounds, then widen or alter current declaration and serving capabilities. Seed data matching and exceeding every frozen constraint. Add owner-only filters separately.",
+    controls:
+      "Use the same unmodified grant with a pre-change response, and an authorized owner token for permitted current-capability filtering.",
+    observe:
+      "Capture token-kind resolution, metadata and list/detail payloads, sorting and visibility. Confirm the client metadata does not describe capabilities or schema beyond the frozen grant.",
+    applicabilityEvidence:
+      "Record issued grant constraints, both declaration revisions and current owner scope independently.",
+  },
+  {
+    id: "provider-action-authority",
+    clauseIds: ["8.2-1", "8.2-2", "8.2-3", "8.2-4", "8.2-5", "8.2-6", "8.2-7", "8.2-8", "8.2-9"],
+    method: "executable-coverage",
+    setup:
+      "Enable a provider action and a PDPP read over populated data. Exercise action and data grants in all combinations, with a receipt-only action, a response including records and one including derived facts.",
+    controls:
+      "Use narrow PDPP disclosure, broad provider read scope and both authorizations as distinct controls. Check reads after action denial.",
+    observe:
+      "Capture actual action execution, grant decisions, status/receipt fields and disclosed data at each permission combination.",
+    applicabilityEvidence:
+      "Record provider action permission separately from PDPP scope, and whether the authorization transaction explicitly requires both.",
+  },
+  {
+    id: "provider-action-failure-order",
+    clauseIds: ["8.2-10", "8.2-11"],
+    method: "executable-coverage",
+    setup:
+      "Use an isolated side-effect recorder with an authorized provider action. Try a predictable response-disclosure failure, then inject an unexpected failure after a successful effect.",
+    controls: "Use an allowed small receipt and an action refused before effect.",
+    observe: "Capture precheck order, effect count, response disclosure and provider retry/recovery decisions.",
+    applicabilityEvidence:
+      "Pin the enabled provider action protocol and its recovery behavior and show where the fixture injected each failure.",
+  },
+  {
+    id: "instance-introspection-bindings",
+    clauseIds: ["8.3-3", "8.3-4", "8.3-5", "8.3-6", "8.3-7", "8.3-17", "8.3-18"],
+    method: "executable-coverage",
+    setup:
+      "Seed two sources with conflicting local handles. Exercise authenticated introspection with valid per-source bindings, a missing binding, inconsistent rs_instance and a reused instance_id across source IDs.",
+    controls:
+      "Use an owner and a client fixture with known unique handles and read an allowed record from each original source. Separately call introspection as a client.",
+    observe:
+      "Capture grant_invalid outcomes, absence of data lookup on invalid bindings, AS ordering/handle values and which credentials receive pdpp_instance_bindings.",
+    applicabilityEvidence:
+      "Record issuer, subject, source, client/owner context and the actual RS selector behind each fixture handle.",
+  },
+  {
+    id: "required-field-introspection",
+    clauseIds: ["8.3-9", "8.3-10", "8.3-11", "8.3-12", "8.3-13", "8.3-14", "8.3-15", "8.3-16"],
+    method: "executable-coverage",
+    setup:
+      "Serve a separated RS an authenticated valid resolved grant, then variants with missing, non-array, duplicate, non-string and ungranted required_fields. Repeat through co-located state loading where available.",
+    controls:
+      "Use an unchanged grant and a grant with an explicit empty required set. Change current declaration and data to have a different required set.",
+    observe:
+      "Capture AS response and the authoritative context used by each RS, status/code, record access and actual projections for every variant.",
+    applicabilityEvidence:
+      "Record separated and co-located topology independently and the exact returned grant for each active client token.",
+  },
+  {
+    id: "token-kind-and-type",
+    clauseIds: ["8.3-19", "8.4-3", "8.4-4"],
+    method: "executable-coverage",
+    setup:
+      "Provide active introspection fixtures for client and owner tokens. Vary pdpp_token_kind to unknown and authorization detail type to unsupported, then try owner access outside its subject scope.",
+    controls:
+      "Keep token syntax constant and return each valid context as a control. Exercise every enabled Core operation under the unrecognized kind.",
+    observe:
+      "Capture introspection, authorization decision and response bodies, and show that no unauthorized source lookup returns data.",
+    applicabilityEvidence:
+      "Record supported token kinds, subject scope and detail types independently of the bearer form.",
+  },
+  {
+    id: "profile-token-kind-namespace",
+    clauseIds: ["8.3-20"],
+    method: "specification-review",
+    profileScope: "Each supported profile defining an additional token kind",
+    setup:
+      "Pin each supported profile defining a new token kind. Review its identifier and independently verify control of the URI namespace by the profile publisher.",
+    controls: "Compare Core kinds and a synthetic token kind with a relative or foreign URI.",
+    observe:
+      "Capture profile text, publisher control evidence and metadata or introspection proving that the deployment uses that identifier.",
+    applicabilityEvidence:
+      "Inventory supported extra token-kind profiles and distinguish an absent profile claim from a missing metadata probe.",
+  },
+  {
+    id: "as-introspection-and-discovery",
+    clauseIds: ["8.3-1", "8.3-22", "8.4-1", "8.4-2", "8.15-10"],
+    method: "executable-coverage",
+    setup:
+      "Discover AS metadata. Issue expiring and where permitted non-expiring credentials. Call introspection as RS and an unauthorized caller. Have the client fixture consume metadata with and without the PDPP detail type.",
+    controls:
+      "Use a valid authenticated RS identity and the advertised PDPP type as controls. Independently record each token's persisted expiry.",
+    observe:
+      "Capture metadata, client selection requests, authentication result, RFC 7662 fields, typed PDPP extensions and exp values.",
+    applicabilityEvidence:
+      "Record separated topology, supported issuance configurations and the metadata location used by the client.",
+  },
+  {
+    id: "protected-resource-discovery",
+    clauseIds: ["8.5-1", "8.5-2", "8.5-3", "8.5-4", "8.5-5", "8.5-6", "8.5-7", "8.5-9"],
+    method: "executable-coverage",
+    setup:
+      "Discover resource metadata at the published route and via a 401 challenge. Use missing and rejected tokens, a query base with a version-like path, freshness on/off and enumerable versus nonenumerable AS sets.",
+    controls:
+      "Use an allowed Core read and a recognized metadata document as controls. Fetch metadata without PDPP-Version as well as with an unrelated value.",
+    observe:
+      "Check required pdpp_core_query_base, pdpp_token_kinds_supported, pdpp_self_export_supported and pdpp_provider_connect_version. Capture the Bearer challenge, freshness granularity, AS list and client requests to the discovered base.",
+    applicabilityEvidence:
+      "Record advertised Core base, actual default version, freshness delivery and whether the deployment can enumerate all issuers.",
+  },
+  {
+    id: "client-issuer-binding",
+    clauseIds: ["8.5-10"],
+    method: "executable-coverage",
+    setup:
+      "Issue identical-looking grant IDs and source IDs from two fixture issuers. Persist both grants, restart and start lifecycle work for each. Inject an untrusted token with an alternate issuer hint.",
+    controls: "Use each grant correctly against its own issuer and compare the after-restart behavior.",
+    observe:
+      "Capture trusted discovery and issue context, persisted issuer associations and actual lifecycle/authorization destination.",
+    applicabilityEvidence:
+      "Record issuers and acquisition contexts independently of token syntax and grant/source identifiers.",
+  },
+  {
+    id: "forward-compatible-responses",
+    clauseIds: ["8.6-1", "8.6-2", "12.4-3"],
+    method: "executable-coverage",
+    setup:
+      "Replay baseline Section 8 objects and metadata through the client fixture, then add unknown members at each Core-defined nesting level and an unrecognized declared capability. Exercise server outputs with its extension toggled.",
+    controls:
+      "Keep the Core data unchanged. Use a truly malformed known field as the parse-failure control, and keep profile-owned proof objects under their own rules.",
+    observe:
+      "Compare decoded known fields, downstream client use and server outputs with and without optional members.",
+    applicabilityEvidence: "Record Core object boundaries, any added fields and actual configured optional capability.",
+  },
+  {
+    id: "freshness-disclosure",
+    clauseIds: ["8.10-2", "8.10-3", "8.10-4", "8.10-5", "8.10-6"],
+    method: "executable-coverage",
+    setup:
+      "Use a fixed clock and granted/hidden records under separate scopes. Trigger a successful update only outside scope, then one inside. Inject a failed update and query just before/at the declared bucket boundary.",
+    controls: "Use an owner-token read with authorized diagnostic metadata and a client read with no mutation.",
+    observe:
+      "Capture freshness fields, granularity metadata, registered update times/bounds and visible or hidden changes independently.",
+    applicabilityEvidence:
+      "Record client freshness support, precise operation scope and the declared granularity or absence capability.",
+  },
+  {
+    id: "list-parameter-envelope",
+    clauseIds: [
+      "8.12-2",
+      "8.12-3",
+      "8.12-5",
+      "8.12-6",
+      "8.12-7",
+      "8.12-8",
+      "8.12-9",
+      "8.12-10",
+      "8.12-11",
+      "8.12-21",
+      "8.12-22",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Seed more than 100 eligible records. Exercise owner/client lists with documented filters, fields, view, expansion, unknown query shape and unsupported capabilities. Vary default, maximum and invalid limits. Force a nonfatal warning.",
+    controls:
+      "Prove a supported owner query works and a plain client list returns data. Replay otherwise identical warnings changing only message text.",
+    observe:
+      "Capture request syntax, access to current metadata, response status/codes, declared query powers, record count and required fields, and warning behavior.",
+    applicabilityEvidence:
+      "Inventory supported advanced capabilities and token kinds. Include each authorization role named in the clause when collecting evidence.",
+  },
+  {
+    id: "page-and-sync-context",
+    clauseIds: ["8.12-12", "8.12-15", "8.12-23", "8.16-8"],
+    method: "executable-coverage",
+    setup:
+      "Obtain valid page and sync tokens. Cross-use them after individually changing field selection, order, grant, subject, owner scope or query context. Inject malformed tokens and replay the original context.",
+    controls:
+      "Continue the original session and have a fixture client change query context deliberately without carrying the prior page cursor.",
+    observe: "Capture client requests, exact context and response status/code for each cursor-reuse attempt.",
+    applicabilityEvidence:
+      "Archive effective contexts and show the original page and horizon tokens identify working sessions.",
+  },
+  {
+    id: "single-record-instance",
+    clauseIds: ["8.13-2", "8.13-3"],
+    method: "executable-coverage",
+    setup:
+      "Populate two instances with the same canonical record key. Read with a context spanning one instance and another spanning both, with and without instance_id.",
+    controls: "Read each selected instance explicitly and use an unknown key to show how an ordinary miss differs.",
+    observe:
+      "Capture status/error and record lookup trace before data is accessed, along with the validated query context.",
+    applicabilityEvidence: "Record fixture instances and the effective instance set of each credential.",
+  },
+  {
+    id: "blob-instance-and-disclosure",
+    clauseIds: ["8.15-1", "8.15-2", "8.15-3", "8.15-4", "8.15-5", "8.15-6"],
+    method: "executable-coverage",
+    setup:
+      "Seed a record referring to a blob in two instances and an unrelated blob. Capture emitted fetch_url and fetch with missing and correct instance IDs, owner/client scope and a token that no longer authorizes the referencing record. Try direct, HEAD, range and redirect paths when enabled.",
+    controls:
+      "Fetch an authorized blob and compare an unrelated blob lookup. Repeat with an unsupported Range control.",
+    observe:
+      "Capture fetch_url, request scope, status and headers/Location, and actual served bytes or redirection without recording bearer secrets.",
+    applicabilityEvidence:
+      "Record which records reference each blob, publication mode and actual direct, range and signed redirect capabilities.",
+  },
+  {
+    id: "signed-blob-lifetime",
+    clauseIds: ["8.15-7", "8.15-8", "8.15-9"],
+    method: "executable-coverage",
+    setup:
+      "With a separated AS clock and signed blob sink, capture a 302 from a warm introspection cache, a no-cache validation and a token/grant whose expiry is earlier than either cache limit. Retry each URL across its derived deadline.",
+    controls:
+      "Use the same authorized signed URL before its deadline and a distinct valid URL after the first expires.",
+    observe:
+      "Capture response Location metadata, introspection send time, original cache deadline, token/grant expiry and storage response at each boundary.",
+    applicabilityEvidence:
+      "Record signed redirect and cache mode, synchronized timestamps and credential expiry for every URL.",
+  },
+  {
+    id: "opaque-client-errors",
+    clauseIds: ["8.16-1", "8.16-3", "8.16-4"],
+    method: "executable-coverage",
+    setup:
+      "Serve the client the same HTTP error status and authentication or retry headers with absent, unknown, malformed and incompatible structured error codes separately.",
+    controls: "Use a recognized matching structured error and the plain status/headers as controls.",
+    observe: "Capture fallback, parser behavior and next client operation or user-visible outcome.",
+    applicabilityEvidence: "Record fixture status, headers and exact error shape actually delivered to the client.",
+  },
+  {
+    id: "resource-access-errors",
+    clauseIds: ["8.16-7", "8.16-9"],
+    method: "executable-coverage",
+    setup:
+      "Read an allowed stream, then repeat with an expired, revoked and unrelated inactive token. With the valid token request an otherwise reachable stream outside the grant.",
+    controls: "Hold query and resource server fixed. Use an active token that actually grants the second stream.",
+    observe: "Capture HTTP status, Bearer challenge, error class and exact code for each denial.",
+    applicabilityEvidence: "Record independently which tokens and streams are active, authorized and reachable.",
+  },
+  {
+    id: "http-version-selection",
+    clauseIds: [
+      "8.17-1",
+      "8.17-3",
+      "8.17-4",
+      "8.17-5",
+      "8.17-7",
+      "8.17-8",
+      "8.17-9",
+      "8.17-10",
+      "8.17-11",
+      "8.17-12",
+      "8.17-13",
+      "8.17-14",
+    ],
+    method: "executable-coverage",
+    setup:
+      "At the advertised Core base send no version, exact 0.1, surrounding OWS, another valid identifier, numeric lookalikes, duplicate lines and a trailer-only field. With a selected version exercise successful, error, HEAD and blob redirect responses. For the client role, capture its initial and retry request fields and replay a valid response with each modified header form.",
+    controls: "Use an exact 0.1 request for every operation and repeat after introducing a separate contract fixture.",
+    observe:
+      "Capture raw request/response field lines and trailers, selected operation contract, HTTP status/code/param, and whether unsupported or malformed values reach a handler.",
+    applicabilityEvidence:
+      "Record deployed contract identifiers, advertised default and which transport paths preserve raw field structure.",
+  },
+  {
+    id: "client-http-version-pinning",
+    clauseIds: ["8.17-6", "8.17-15", "8.17-16", "8.17-19"],
+    method: "executable-coverage",
+    setup:
+      "Observe client requests during initial, retried, paged and synchronized reads. Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.",
+    controls:
+      "Confirm successful use with an exact single value. Publish a conflicting version-like base path and profile version independently.",
+    observe:
+      "Capture each outbound version field and any client parse error, storage use, fallback request or version change.",
+    applicabilityEvidence:
+      "Record which HTTP contract the client implements and what metadata, header forms and continuation tokens the fixture returned.",
+  },
+  {
+    id: "versioned-enforcement",
+    clauseIds: ["8.17-2", "8.17-17", "8.17-18", "12.4-1", "12.4-2"],
+    method: "executable-coverage",
+    profileScope: "Core and each supported companion binding using or extending Core operations",
+    setup:
+      "Serve the same frozen grant with and without the optional companion feature. Discover declared capabilities, attempt reads under each supported contract and cross-use cursor and sync tokens across them.",
+    controls:
+      "Use unchanged authorized and outside-grant requests under the baseline contract and an allowed extension operation outside the Core grant.",
+    observe:
+      "Capture declared capability membership, resolved fields/data, enforcement decisions and version-bound cursor errors.",
+    applicabilityEvidence:
+      "Record separately the selected Core version and each optional extension/profile enabled in the deployment.",
+  },
+  {
+    id: "http-version-cache",
+    clauseIds: ["8.17-20"],
+    method: "executable-coverage",
+    setup:
+      "Pass cacheable and no-store Core responses through a fixture HTTP cache. Request two versions of a representation whose content depends on the selected version.",
+    controls:
+      "Use the same version twice to show reuse, plus a representation whose content does not depend on the version.",
+    observe: "Capture response Vary and Cache-Control, actual cache key decisions and version delivered on hits.",
+    applicabilityEvidence: "Record whether the representation is reusable and show its dependence on PDPP-Version.",
+  },
+  {
+    id: "http-version-cors",
+    clauseIds: ["8.17-21"],
+    method: "executable-coverage",
+    setup:
+      "Make browser cross-origin preflight and authorized Core requests with PDPP-Version. Repeat from an unapproved origin and with disallowed credentials.",
+    controls: "Use an approved request with credentials as configured, plus a same-origin versioned request.",
+    observe:
+      "Capture browser request visibility, Access-Control-Allow-Headers, Access-Control-Expose-Headers and origin/credential enforcement.",
+    applicabilityEvidence:
+      "Record supported origins and credentials and whether the deployment claims browser cross-origin operation.",
+  },
+  {
+    id: "held-data-report-observation",
+    clauseIds: ["9.4-1", "9.5-1"],
+    method: "executable-coverage",
+    setup:
+      "Generate an actual held-data and independent-recipient report with an HTTP-visible scenario, an adapter-observed storage/sink scenario and an incomplete scenario.",
+    controls:
+      "Seed known distinct observation channels for otherwise passing assertions and compare a report without adapter proof.",
+    observe:
+      "Inspect emitted assertion classifications individually and verify expected IDs, surface and outcome against the fixture receipts.",
+    applicabilityEvidence: "Record report options, target role, enabled adapter and which assertions actually ran.",
+  },
+  {
+    id: "refresh-expiry-and-rotation",
+    clauseIds: ["10.2-4", "10.2-5", "10.2-6", "10.2-7", "10.2-8", "10.2-9"],
+    method: "executable-coverage",
+    setup:
+      "Issue a continuous refresh family plus single-use-only controls. Redeem an authorization code and race duplicate redemption. Rotate refresh, retry a spent token like a lost response, race family revocation and refresh, and reopen legacy state with missing linkage.",
+    controls:
+      "Record one successful code redemption and a permitted same-family refresh before faults. Verify unrelated families still work.",
+    observe:
+      "Capture response headers, persisted expiry and ancestry, expires_in/exp, issuance counts, introspection and fresh-consent result after replay, revoke or legacy reopen.",
+    applicabilityEvidence:
+      "Record refresh support, persisted schema, linked access tokens, grant modes and competing request order.",
+  },
+  {
+    id: "future-sender-constraint",
+    clauseIds: ["10.2-11"],
+    method: "specification-review",
+    profileScope: "Candidate future HTTP/binding contract, separate from locked Core 0.1",
+    setup:
+      "Compare the locked 0.1 language with the document for a candidate future contract that makes sender-constrained tokens mandatory.",
+    controls:
+      "Record 0.1 behavior independently and use the candidate's own legal/technical text as the source of any future obligations.",
+    observe:
+      "Capture normative words, document versions and whether the claimed future requirement has a due, applicable standard.",
+    applicabilityEvidence:
+      "Identify the actual adopted candidate version and its sender-constraint requirement before attempting a conformance determination.",
+  },
+  {
+    id: "grant-integrity",
+    clauseIds: ["10.3-1"],
+    method: "executable-coverage",
+    setup:
+      "Issue a valid resolved grant and store a copy of its trusted decision. Alter a single constraint in disposable persisted state or a transported grant fixture while keeping the token's legitimate scope fixed.",
+    controls:
+      "Accept a valid authenticated grant and exercise an ordinary expired grant separately. Use a newly authorized expansion as a distinct control.",
+    observe:
+      "Capture origin authentication, rejected modified context, audit or restart outcome, and any disclosed records.",
+    applicabilityEvidence:
+      "Record grant storage/transport and configured checks protecting the actual enforcement context.",
+  },
+  {
+    id: "collection-credential-custody",
+    clauseIds: ["10.4-1"],
+    method: "deployment-review",
+    profileScope: "Collection Profile INTERACTION channel",
+    setup:
+      "Run the Collection Profile INTERACTION flow with an obvious synthetic credential sentinel. Exercise success, expected failure and runtime restart.",
+    controls:
+      "Put the same sentinel in a separate test artifact so the scan demonstrates detection. Keep actual runtime credential input transient.",
+    observe: "Inspect runtime logs, persisted interaction state, output and diagnostic artifacts for the sentinel.",
+    applicabilityEvidence:
+      "Record the activated INTERACTION channel, profile revision, runtime logging configuration and persistence paths.",
+  },
+  {
+    id: "revocation-scope",
+    clauseIds: ["10.8-1", "10.8-2", "10.8-3", "10.8-4", "10.8-5", "10.8-12"],
+    method: "executable-coverage",
+    setup:
+      "Issue an access token with and without a refresh family and, where supported, a multi-grant credential. Revoke a child grant, one access token and an entire family in separate fresh copies.",
+    controls: "Keep independent tokens and grants active and prove a valid read before each action.",
+    observe:
+      "Capture discovery, monotonic acknowledgement, introspection for all linked and unrelated tokens, and surviving grant state after each scope change.",
+    applicabilityEvidence:
+      "Record RFC 7009 support, token family and multi-grant association, and type of revocation performed.",
+  },
+  {
+    id: "revocation-disposition-atomicity",
+    clauseIds: ["10.8-7", "10.8-9", "10.8-10", "10.8-11"],
+    method: "executable-coverage",
+    setup:
+      "Use a revocation request carrying a disposition for a family containing live, ended and consumed grants. Include invalid disposition and reported_at cases. Interrupt or replay around persistence and family revocation.",
+    controls:
+      "Revoke an equivalent fresh family without disposition and replay the exact successful disposition. Submit altered scope, disposition and report separately.",
+    observe:
+      "Capture durable scope, credential binding and timestamps, instruction and revocation order, and decisions for exact versus changed replay.",
+    applicabilityEvidence:
+      "Record RFC 7009 support, original scope and credential, and whether each recovery path actually exercises the incomplete write boundary.",
+  },
+  {
+    id: "revoked-client-behavior",
+    clauseIds: ["10.8-13", "10.8-14", "10.8-15"],
+    method: "executable-coverage",
+    setup:
+      "Give the client two usable tokens and one grant with held data. Return invalid_token, grant_revoked and inactive status due to expiry or family loss in separate flows. Ask for another independent operation afterward.",
+    controls:
+      "Return a valid response for the unaffected token/grant and an authenticated lifecycle result for an actual ended grant.",
+    observe:
+      "Capture every later bearer use, grant request, lifecycle lookup and application status/held-data decision.",
+    applicabilityEvidence: "Record fixture reason for inactive status and actual grant liveness separately.",
+  },
+  {
+    id: "declared-stream-semantics",
+    clauseIds: ["12.3-1"],
+    method: "deployment-review",
+    setup:
+      "Inventory declared stream names and the source implementations producing them. Request differing predicates through normal selection and read paths.",
+    controls:
+      "Include one statically declared derived stream with named semantics and a request that narrows an existing stream without synthesizing a new one.",
+    observe:
+      "Compare SourceDeclaration snapshots, served names and implementation registration paths for dynamically generated predicate-based streams.",
+    applicabilityEvidence: "Record enabled derived streams and how the deployment registers and names them.",
+  },
+];

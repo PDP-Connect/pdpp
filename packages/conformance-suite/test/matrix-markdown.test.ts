@@ -36,6 +36,15 @@ test("the checked-in matrix markdown matches the matrix data", () => {
   );
 });
 
+test("an unresolved clause links to the procedure and locked spec", () => {
+  const markdown = renderMatrixMarkdown();
+  assert.ok(markdown.includes("[privacy-timing](#privacy-timing)"));
+  assert.ok(markdown.includes("### privacy-timing"));
+  assert.ok(markdown.includes("packages/conformance-suite/spec/spec-core.md#authorization-privacy"));
+  assert.ok(markdown.includes("Measure repeated trials against one unchanged owner state"));
+  assert.ok(!markdown.includes("No case in this suite version exercises this clause."));
+});
+
 test("a requirement result carries the clauses its item summarizes", () => {
   const report = buildReport({
     suite: { name: "test", version: "0" },

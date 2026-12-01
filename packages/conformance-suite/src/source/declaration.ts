@@ -7,6 +7,7 @@ import { SourceDeclarationSchema, validateSourceDeclarationSemantics } from "@pd
 import type { Ajv as AjvClass, Plugin, ValidateFunction } from "ajv";
 import type { FormatsPluginOptions } from "ajv-formats";
 import { parse } from "bcp-47";
+import type { ConsentTimeFormat } from "./consent-time.ts";
 
 const requireCjs = createRequire(import.meta.url);
 const Ajv2020 = requireCjs("ajv/dist/2020.js") as typeof AjvClass;
@@ -129,12 +130,17 @@ export interface Issue {
   code: string;
   path: string;
 }
+interface CheckedStream {
+  consentTime: { field: string; format: ConsentTimeFormat } | undefined;
+  stream: Stream;
+  validate: ValidateFunction;
+}
 export type DeclarationCheck =
   | {
       status: "pass";
       sourceId: string;
       declarationVersion: string;
-      streams: Array<{ stream: Stream; validate: ValidateFunction }>;
+      streams: CheckedStream[];
     }
   | { status: "fail" | "not-tested"; issues: Issue[] };
 
@@ -174,12 +180,6 @@ function streamIssues(member: Stream, index: number, language: string | undefine
       issues.push({ path: `${path}/primary_key`, code: "primary-key-must-be-required-string" });
     }
   }
-  if (member.consent_time_field !== undefined) {
-    const property = properties[member.consent_time_field];
-    if (!isConsentTimeSchema(property)) {
-      issues.push({ path: `${path}/consent_time_field`, code: "invalid-consent-time-field" });
-    }
-  }
   checkDisplay(member.description, language, `${path}/description`, issues);
   checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
   checkDisplay(member.display?.detail, language, `${path}/display/detail`, issues);
@@ -195,16 +195,23 @@ function streamIssues(member: Stream, index: number, language: string | undefine
   }
 }
 
-function isConsentTimeSchema(value: unknown): boolean {
-  if (!isObject(value) || (value.format !== "date" && value.format !== "date-time")) {
-    return false;
+function checkConsentTime({ consent_time_field: field, schema: { properties } }: Stream, path: string) {
+  if (field === undefined) {
+    return { status: "pass", consentTime: undefined } as const;
   }
-  const types: unknown[] = Array.isArray(value.type) ? value.type : [value.type];
-  // A schema can constrain the type through a referenced or composed schema.
-  return (
-    value.type === undefined ||
-    (types.includes("string") && types.every((type) => type === "string" || type === "null"))
-  );
+  const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
+  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field" } } as const;
+  if (!isObject(property) || (property.format !== "date" && property.format !== "date-time")) {
+    return invalid;
+  }
+  if (property.type === undefined) {
+    // A reference or applicator may establish the type. A format annotation alone cannot.
+    return { status: "not-tested", issue: { path, code: "unverified-consent-time-type" } } as const;
+  }
+  const types: unknown[] = Array.isArray(property.type) ? property.type : [property.type];
+  return types.includes("string") && types.every((type) => type === "string" || type === "null")
+    ? ({ status: "pass", consentTime: { field, format: property.format } } as const)
+    : invalid;
 }
 
 // Visit schema-valued keywords. A property called "$ref", or a literal
@@ -321,19 +328,23 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
     };
   }
   const issues = declarationIssues(value);
-  const streams: Array<{ stream: Stream; validate: ValidateFunction }> = [];
+  const streams: CheckedStream[] = [];
   const untested: Issue[] = [];
   if (!base.source.properties.kind.enum.includes(value.source.kind)) {
     untested.push({ path: "/source/kind", code: "unsupported-source-kind" });
   }
   for (const [index, member] of value.streams.entries()) {
+    const time = checkConsentTime(member, `/streams/${index}/consent_time_field`);
     const schema = checkRecordSchema(member.schema, `/streams/${index}/schema`);
-    if (schema.status === "pass") {
-      streams.push({ stream: member, validate: schema.validate });
-    } else if (schema.status === "fail") {
-      issues.push(schema.issue);
-    } else {
-      untested.push(schema.issue);
+    for (const check of [time, schema]) {
+      if (check.status === "fail") {
+        issues.push(check.issue);
+      } else if (check.status === "not-tested") {
+        untested.push(check.issue);
+      }
+    }
+    if (schema.status === "pass" && time.status === "pass") {
+      streams.push({ stream: member, validate: schema.validate, consentTime: time.consentTime });
     }
   }
   if (issues.length) {

@@ -20,6 +20,7 @@ export const LIFECYCLE_PROOFS = [
   ["P7-security-revocation-offers-later-disposition", "security-revocation-hides-reason"],
   ["P8-refresh-replay-preserves-held-data-state", "replay-ends-grant"],
   ["P9-decommission-shows-undelivered-erasure", "decommission-no-warning"],
+  ["P9-decommission-distinguishes-four-disposition-stages", "collapse-decommission-stages"],
   ["O7-unknown-release-permission-has-no-ordinary-fallback", "unknown-release-fallback"],
   ["D1-stale-advance-election-never-establishes-erasure", "restore-adopts-stale-election"],
   ["D5-conveyed-delete-records-owner-choice-time", "convey-stamps-arrival"],
@@ -44,4 +45,8 @@ export const LIFECYCLE_PROOFS = [
   ["P4-revocation-completes-after-durable-request-crash", "discard-retained-request-on-restart"],
   ["C9-retained-until-accepts-only-three-forms", "permit-invalid-retention-end"],
   ["C9-legal-hold-display-and-correction-history", "overwrite-legal-retention-history"],
+  ["D1a-restored-cache-keeps-original-lifetime", "restore-extends-original-cache"],
+  ["D1a-restored-cache-honors-original-read-deadline", "restore-ignores-read-deadline"],
+  ["D1a-late-positive-introspection-cannot-authorize-records", "honor-late-positive-introspection"],
+  ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "honor-late-positive-introspection"],
 ] as const satisfies readonly (readonly [string, LifecycleDefect])[];

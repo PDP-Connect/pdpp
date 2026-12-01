@@ -20,6 +20,7 @@
 // path it would against a remote vendor: no in-process short circuit, no
 // privileged access to internal state.
 
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -342,6 +343,11 @@ export type Defect =
   | "ignore-pdpp-version-header"
   | "omit-implicit-http-version"
   | "accept-quoted-http-version"
+  | "accept-combined-http-version"
+  | "omit-http-version-on-selected-error"
+  | "advertise-version-at-missing-base"
+  | "omit-enumerable-authorization-server-list"
+  | "publish-emission-time-to-client"
   /** Publishes protected resource metadata without the `pdpp_` members (RS-16). */
   | "omit-pdpp-resource-metadata"
   /** Reports `access_mode` outside Section 7's closed set in authorization_details (AS-3). */
@@ -352,6 +358,10 @@ export type Defect =
   | "accept-page-cursor-as-changes-since"
   /** Answers GET /records/{id} for an id that does not exist with 200 (RS-1). */
   | "serve-unknown-record-id"
+  | "allow-fan-in-detail-without-instance"
+  | "emit-outside-window-tombstone"
+  | "accept-sync-checkpoint-under-another-grant"
+  | "accept-sync-checkpoint-under-another-query"
   /** Skips the grant's frozen time_constraint when selecting records (RS-2). */
   | "ignore-time-constraint"
   /** Approves a staged request without checking the review revision (AS-15). */
@@ -409,17 +419,10 @@ export type Defect =
    * syncing.
    */
   | "misclassify-expired-sync-cursor"
-  /**
-   * Encodes a compound primary key without stringifying non-string components
-   * (clause 4.5-1).
-   *
-   * `["session_a",1]` instead of `["session_a","1"]`. The record is otherwise
-   * correct and every other case passes against it, which is the point: this
-   * disagreement is invisible within one implementation and only surfaces when
-   * two meet — or when a grant's `resources[]` entry, built from one form, is
-   * matched against a record keyed the other.
-   */
-  | "unstringified-compound-key"
+  /** Serializes a compound key as valid JSON with noncanonical whitespace. */
+  | "noncanonical-compound-key"
+  /** Percent-decodes the single-record path twice instead of once. */
+  | "decode-record-path-twice"
   /**
    * Accepts a declaration whose selection preset names the same stream twice
    * (clause 6.9-1).
@@ -498,6 +501,8 @@ export type Defect =
 /** The sole purpose code Core Section 9 AS item 14 requires explicit consent for. */
 
 export type Record_ = { readonly id: string } & Record<string, unknown>;
+
+const SEEDED_EMITTED_AT = "2026-04-06T00:00:00Z";
 
 export interface StreamFixture {
   /**
@@ -651,38 +656,23 @@ function recordKey(stream: string, recordId: string): string {
   return `${stream}\n${recordId}`;
 }
 
-/**
- * The `changes_since` token space, deliberately shaped so it can never be
- * confused with a page cursor.
- *
- * Section 8: "`cursor`/`next_cursor` are pagination tokens within a single
- * query execution; `changes_since`/`next_changes_since` are incremental sync
- * tokens across sessions ... they are different token spaces and will produce a
- * protocol error if confused." Page cursors here are `ok:<order>:<offset>`, so
- * the two prefixes are disjoint and each can reject the other's tokens.
- */
-const SYNC_PREFIX = "sync:";
-
-/** Encode a sync horizon as an opaque token. */
-function syncToken(version: number): string {
-  return `${SYNC_PREFIX}${version}`;
+interface SyncCheckpoint {
+  readonly horizon: number;
+  readonly query: string;
+  readonly scope: string;
 }
 
-/**
- * Decode a sync token to its horizon, or null when it is not one of ours.
- *
- * The reserved value beginning opens a fresh session from horizon 0, which is
- * how a client with no prior cursor establishes its baseline.
- */
-function parseSyncToken(raw: string): number | null {
-  if (raw === "beginning") {
-    return 0;
+/** The checkpoint context excludes pagination and the token that opened the session. */
+function syncQueryContext(url: URL): string {
+  const query = new URLSearchParams(url.searchParams);
+  for (const name of ["changes_since", "cursor", "limit"]) {
+    query.delete(name);
   }
-  if (!raw.startsWith(SYNC_PREFIX)) {
-    return null;
+  if (!query.has("order")) {
+    query.set("order", "desc");
   }
-  const version = Number(raw.slice(SYNC_PREFIX.length));
-  return Number.isInteger(version) && version >= 0 ? version : null;
+  query.sort();
+  return JSON.stringify([SUPPORTED_VERSION, url.pathname, query.toString()]);
 }
 
 const RECORDS_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
@@ -704,7 +694,7 @@ export const SEEDED_SUBJECT = "subject_seeded";
  * to be STATED, because a resource server enforces from the introspected grant
  * and cannot infer an instance the AS never named.
  */
-const SEEDED_INSTANCE = "instance_seeded";
+export const SEEDED_INSTANCE = "instance_seeded";
 
 /** Source the seeded streams belong to (Core Section 7 `source`). */
 const SEEDED_SOURCE = { kind: "connector", id: "https://registry.pdpp.dev/connectors/reference" } as const;
@@ -759,6 +749,7 @@ export class ReferenceServer {
    * is the baseline a client syncs from.
    */
   private readonly recordVersions = new Map<string, number>();
+  private readonly recordSnapshots = new Map<string, { version: number; record: Record_ }[]>();
   private versionClock = 0;
 
   /**
@@ -797,11 +788,25 @@ export class ReferenceServer {
    * Empty by default: expiry is a MAY and this server retires nothing on its
    * own.
    */
+  private readonly syncCheckpoints = new Map<string, SyncCheckpoint>();
+
+  private issueSyncCheckpoint(checkpoint: SyncCheckpoint): string {
+    const token = `sync:${randomUUID()}`;
+    this.syncCheckpoints.set(token, checkpoint);
+    return token;
+  }
+
   private readonly expiredSyncTokens = new Set<string>();
 
   private readonly tombstones = new Map<
     string,
-    { readonly stream: string; readonly recordId: string; readonly version: number; readonly deletedAt: string }
+    {
+      readonly stream: string;
+      readonly recordId: string;
+      readonly previous: Record_;
+      readonly version: number;
+      readonly deletedAt: string;
+    }
   >();
 
   constructor(streams: readonly StreamFixture[], defects: ReadonlySet<Defect> = new Set()) {
@@ -828,6 +833,9 @@ export class ReferenceServer {
       for (const record of stream.records) {
         this.versionClock += 1;
         this.recordVersions.set(recordKey(stream.name, record.id), this.versionClock);
+        this.recordSnapshots.set(recordKey(stream.name, record.id), [
+          { version: this.versionClock, record: { ...record } },
+        ]);
         this.changedFields.set(recordKey(stream.name, record.id), new Set(stream.fields));
       }
     }
@@ -851,6 +859,7 @@ export class ReferenceServer {
     this.versionClock += 1;
     const key = recordKey(stream, recordId);
     this.recordVersions.set(key, this.versionClock);
+    this.recordSnapshots.get(key)?.push({ version: this.versionClock, record: { ...record } });
     this.changedFields.set(key, new Set([field]));
     return true;
   }
@@ -865,8 +874,7 @@ export class ReferenceServer {
    * the fake.
    */
   expireSyncCursor(token: string): boolean {
-    const horizon = parseSyncToken(token);
-    if (horizon === null) {
+    if (!this.syncCheckpoints.has(token)) {
       return false;
     }
     this.expiredSyncTokens.add(token);
@@ -885,7 +893,8 @@ export class ReferenceServer {
       return false;
     }
     const index = fixture.records.findIndex((record) => this.canonicalKey(fixture, record) === recordId);
-    if (index < 0) {
+    const previous = fixture.records[index];
+    if (!previous) {
       return false;
     }
     (fixture.records as Record_[]).splice(index, 1);
@@ -893,6 +902,7 @@ export class ReferenceServer {
     this.tombstones.set(recordKey(stream, recordId), {
       stream,
       recordId,
+      previous,
       version: this.versionClock,
       deletedAt: new Date().toISOString(),
     });
@@ -959,6 +969,7 @@ export class ReferenceServer {
       for (const record of records) {
         this.versionClock += 1;
         this.recordVersions.set(recordKey(name, record.id), this.versionClock);
+        this.recordSnapshots.set(recordKey(name, record.id), [{ version: this.versionClock, record: { ...record } }]);
         this.changedFields.set(recordKey(name, record.id), new Set(["id", "label", cursorField]));
       }
     }
@@ -1368,11 +1379,13 @@ export class ReferenceServer {
 
     const send = (status: number, body: unknown, extraHeaders: Record<string, string> = {}, selected = true) => {
       this.counter += 1;
+      const confirmVersion =
+        selected &&
+        !(headers["pdpp-version"] === undefined && this.has("omit-implicit-http-version")) &&
+        !(status === 400 && this.has("omit-http-version-on-selected-error"));
       res.writeHead(status, {
         "content-type": "application/json",
-        ...(selected && !(headers["pdpp-version"] === undefined && this.has("omit-implicit-http-version"))
-          ? { "pdpp-version": SUPPORTED_VERSION }
-          : {}),
+        ...(confirmVersion ? { "pdpp-version": SUPPORTED_VERSION } : {}),
         "request-id": `req_${this.counter}`,
         ...extraHeaders,
       });
@@ -1483,10 +1496,12 @@ export class ReferenceServer {
     // --- PDPP-Version negotiation (RS-11) ---
     const requestedVersion = headers["pdpp-version"];
     const acceptsQuotedVersion = this.has("accept-quoted-http-version") && requestedVersion === '"0.1"';
+    const acceptsCombinedVersion = this.has("accept-combined-http-version") && requestedVersion === "0.1, 0.1";
     if (
       requestedVersion !== undefined &&
       requestedVersion !== SUPPORTED_VERSION &&
       !acceptsQuotedVersion &&
+      !acceptsCombinedVersion &&
       !this.has("ignore-pdpp-version-header")
     ) {
       const valid = typeof requestedVersion === "string" && HTTP_TOKEN.test(requestedVersion);
@@ -1615,8 +1630,32 @@ export class ReferenceServer {
 
     // --- GET /v1/streams/{stream}/records/{id} (RS-1) ---
     if (singleMatch) {
-      const recordId = decodeURIComponent(singleMatch.groups?.record ?? "");
-      const record = fixture.records.find((entry) => this.canonicalKey(fixture, entry) === recordId);
+      const selectedInstance = parsed.searchParams.get("instance_id");
+      const grantedInstances = grantedStream?.instanceIds;
+      if (
+        fixture.multiInstance &&
+        (grantedInstances?.length ?? 0) > 1 &&
+        selectedInstance === null &&
+        !this.has("allow-fan-in-detail-without-instance")
+      ) {
+        error(
+          400,
+          "invalid_request",
+          "invalid_request_error",
+          "instance_id is required when the grant covers multiple instances."
+        );
+        return;
+      }
+      const decodedId = decodeURIComponent(singleMatch.groups?.record ?? "");
+      const recordId = this.has("decode-record-path-twice") ? decodeURIComponent(decodedId) : decodedId;
+      const record = fixture.records.find((entry) => {
+        const instance = String(entry._instance ?? SEEDED_INSTANCE);
+        return (
+          this.canonicalKey(fixture, entry) === recordId &&
+          (selectedInstance === null || selectedInstance === instance) &&
+          (!fixture.multiInstance || grantedInstances === undefined || grantedInstances.includes(instance))
+        );
+      });
       if (!record) {
         if (this.has("serve-unknown-record-id")) {
           send(200, { object: "record", id: recordId, stream: fixture.name, data: {} });
@@ -1634,6 +1673,9 @@ export class ReferenceServer {
         id: recordId,
         instance_id: record._instance ?? SEEDED_INSTANCE,
         stream: fixture.name,
+        ...(principal.kind === "owner" || this.has("publish-emission-time-to-client")
+          ? { emitted_at: SEEDED_EMITTED_AT }
+          : {}),
         data: Object.fromEntries(Object.entries(record).filter(([key]) => projection.includes(key))),
       });
       return;
@@ -1705,9 +1747,19 @@ export class ReferenceServer {
       // A changes_since token this server did not mint is malformed, not a
       // reason to fall back to a full read — falling back would silently return
       // the whole stream to a client that asked for a delta.
-      let syncHorizon = syncCursor === null ? null : parseSyncToken(syncCursor);
-      if (syncCursor !== null && syncHorizon === null) {
-        error(400, "invalid_cursor", "invalid_request_error", "changes_since token is malformed or unrecognized.");
+      const scope = JSON.stringify(grant ? ["client", grant.grantId] : ["owner", subjectId]);
+      const queryContext = syncQueryContext(parsed);
+      const checkpoint = syncCursor === null ? undefined : this.syncCheckpoints.get(syncCursor);
+      const scopeMatches = checkpoint?.scope === scope || this.has("accept-sync-checkpoint-under-another-grant");
+      const queryMatches = checkpoint?.query === queryContext || this.has("accept-sync-checkpoint-under-another-query");
+      let syncHorizon = syncCursor === "beginning" ? 0 : (checkpoint?.horizon ?? null);
+      if (syncCursor !== null && syncCursor !== "beginning" && !(checkpoint && scopeMatches && queryMatches)) {
+        error(
+          400,
+          "invalid_cursor",
+          "invalid_request_error",
+          "changes_since token is malformed or belongs to another query context."
+        );
         return;
       }
       // Clause 4.3-2: a cursor past this server's retention horizon is 410
@@ -1885,6 +1937,9 @@ export class ReferenceServer {
         id: this.canonicalKey(fixture, record),
         instance_id: record._instance ?? SEEDED_INSTANCE,
         stream: fixture.name,
+        ...(principal.kind === "owner" || this.has("publish-emission-time-to-client")
+          ? { emitted_at: SEEDED_EMITTED_AT }
+          : {}),
         data: Object.fromEntries(Object.entries(record).filter(([key]) => dataFields.includes(key))),
       });
 
@@ -1927,17 +1982,28 @@ export class ReferenceServer {
         syncHorizon === null || this.has("omit-tombstones")
           ? []
           : [...this.tombstones.values()]
-              .filter(
-                (tombstone) =>
-                  tombstone.stream === fixture.name &&
-                  tombstone.version > syncHorizon &&
-                  tombstone.version <= sessionHorizon
-              )
+              .filter((tombstone) => {
+                if (
+                  tombstone.stream !== fixture.name ||
+                  tombstone.version <= syncHorizon ||
+                  tombstone.version > sessionHorizon
+                ) {
+                  return false;
+                }
+                const atStart = this.recordSnapshots
+                  .get(recordKey(fixture.name, tombstone.recordId))
+                  ?.findLast((entry) => entry.version <= syncHorizon)?.record;
+                return (
+                  atStart &&
+                  inGrantInstances(atStart) &&
+                  (this.has("emit-outside-window-tombstone") || withinWindow(atStart))
+                );
+              })
               .map((tombstone) => {
                 const envelope = {
                   object: "record",
                   id: tombstone.recordId,
-                  instance_id: SEEDED_INSTANCE,
+                  instance_id: tombstone.previous._instance ?? SEEDED_INSTANCE,
                   stream: tombstone.stream,
                   deleted: true,
                   ...(principal.kind === "owner"
@@ -2004,7 +2070,7 @@ export class ReferenceServer {
         ...(isSync &&
         (!hasMore || this.has("publish-sync-token-before-terminal-page")) &&
         !this.has("omit-next-changes-since")
-          ? { next_changes_since: syncToken(sessionHorizon) }
+          ? { next_changes_since: this.issueSyncCheckpoint({ horizon: sessionHorizon, scope, query: queryContext }) }
           : {}),
         ...(clamped && !this.has("silent-limit-clamp")
           ? { meta: { warnings: [{ code: "limit_clamped", message: "limit clamped to 100" }] } }
@@ -2197,8 +2263,8 @@ export class ReferenceServer {
     return {
       resource: this.baseUrl,
       resource_name: "PDPP conformance reference target",
-      authorization_servers: [this.baseUrl],
-      pdpp_core_query_base: "/v1",
+      ...(this.has("omit-enumerable-authorization-server-list") ? {} : { authorization_servers: [this.baseUrl] }),
+      pdpp_core_query_base: this.has("advertise-version-at-missing-base") ? "/future-contract" : "/v1",
       pdpp_token_kinds_supported: ["owner", "client"],
       pdpp_self_export_supported: true,
       pdpp_provider_connect_version: SUPPORTED_VERSION,
@@ -2268,11 +2334,8 @@ export class ReferenceServer {
    * The canonical string identity of a record (Core Section 4 "Compound key
    * encoding").
    *
-   * A single-field key is the value itself; a compound key is "the minified
-   * JSON array of key values", with every component serialized as a string.
-   * The stringification is the half that matters: without it an integer
-   * component encodes as `1` rather than `"1"`, and two implementations
-   * disagree about the identity of the same record.
+   * A single-field key is the value itself. A compound key serializes its
+   * ordered string components as a canonical JSON array.
    *
    * Falls back to the record's own `id` when the stream declares a key the
    * record does not carry, so a malformed fixture surfaces as itself rather
@@ -2286,9 +2349,7 @@ export class ReferenceServer {
     if (components.some((value) => value === undefined)) {
       return record.id;
     }
-    return this.has("unstringified-compound-key")
-      ? JSON.stringify(components)
-      : JSON.stringify(components.map((value) => String(value)));
+    return JSON.stringify(components, null, this.has("noncanonical-compound-key") ? 2 : 0);
   }
 
   /** Resolve a Bearer credential to its principal, as introspection would. */

@@ -27,7 +27,17 @@ import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import type { BlobFixture, GrantRequest, IssuedGrant, StagedApproval, TargetAdapter } from "../src/harness/adapter.ts";
+import type {
+  BlobFixture,
+  FieldReadEvent,
+  FieldRefusalFixture,
+  GrantRequest,
+  IssuedGrant,
+  ResourceReferenceFixture,
+  SparseProjectionFixture,
+  StagedApproval,
+  TargetAdapter,
+} from "../src/harness/adapter.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -37,9 +47,13 @@ import { CLIENT_IDENTITY_CASES } from "../src/tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "../src/tests/declaration-validity.ts";
+import { FIELD_REFUSAL_CASES } from "../src/tests/field-refusal.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
-import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
+import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
+import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
+import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
+import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
@@ -58,9 +72,14 @@ class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
 
 const CASES: readonly ConformanceCase[] = [
   ...RESOURCE_SERVER_CASES,
+  ...FIELD_REFUSAL_CASES,
+  ...RECORD_SYNC_CASES,
   ...AUTHORIZATION_SERVER_CASES,
   ...GRANT_LIFECYCLE_CASES,
   ...QUERY_SURFACE_CASES,
+  ...SYNC_VISIBILITY_CASES,
+  ...RECORD_WIRE_CASES,
+  ...RESOURCE_METADATA_CASES,
   ...MULTI_INSTANCE_CASES,
   ...SELECTION_VALIDATION_CASES,
   ...VIEW_CASES,
@@ -618,6 +637,9 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     | "records-mixed-valid-and-numeric-mime"
     | "records-numeric-mime"
     | "records-null-mime"
+    | "blob-instance-required"
+    | "blob-instance-missing-from-ref"
+    | "blob-instance-optional"
     | "records-blob-ref-without-mime";
 
   /** Set when a manual-redirect run's client follows the 302 instead of stopping at it. */
@@ -629,6 +651,9 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         redirectTargetHit = true;
         res.writeHead(200, { "content-type": MIME_TYPE }).end(UPLOAD_BYTES);
         return;
+      }
+      if (req.headers["pdpp-version"] === "0.1") {
+        res.setHeader("PDPP-Version", "0.1");
       }
       const hasBearer = BEARER_TOKEN_PATTERN.test(req.headers.authorization ?? "");
       const servePositiveBytes = () =>
@@ -646,6 +671,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           blob_ref: {
             blob_id: BLOB_ID,
             size_bytes: UPLOAD_BYTES.length,
+            fetch_url: `/v1/blobs/${BLOB_ID}${mode === "blob-instance-missing-from-ref" ? "" : `?instance_id=${BLOB_INSTANCE_ID}`}`,
             ...(mime === undefined ? {} : { mime_type: mime }),
           },
         });
@@ -735,6 +761,16 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         res.end(body);
         return;
       }
+      if (req.url === `/v1/blobs/${BLOB_ID}`) {
+        if (mode === "blob-instance-optional") {
+          servePositiveBytes();
+          return;
+        }
+        res
+          .writeHead(400, { "content-type": "application/json" })
+          .end(JSON.stringify({ error: { code: "invalid_request" } }));
+        return;
+      }
       res.writeHead(404).end();
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -800,6 +836,16 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
   it("passes when the fetched bytes match the stored upload exactly", async () => {
     const result = await runBlobCase("correct");
     assert.equal(result.outcome, "pass");
+  });
+
+  it("requires the blob instance both in the served reference and on the fetch endpoint", async () => {
+    const caseId = "RS-23/blob-fetch-url-selects-and-requires-instance";
+    const good = await runBlobCase("blob-instance-required", false, caseId);
+    const missingFromReference = await runBlobCase("blob-instance-missing-from-ref", false, caseId);
+    const optionalEndpointParam = await runBlobCase("blob-instance-optional", false, caseId);
+    assert.equal(good.outcome, "pass", good.detail ?? "");
+    assert.equal(missingFromReference.outcome, "fail", missingFromReference.detail ?? "");
+    assert.equal(optionalEndpointParam.outcome, "fail", optionalEndpointParam.detail ?? "");
   });
 
   it("fails when the server returns different bytes than were stored", async () => {
@@ -1049,4 +1095,421 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   } finally {
     await adapter.teardown();
   }
+});
+
+/**
+ * Drive the regular case through disposable HTTP responses. The synthetic
+ * wire routes support one small operation per case and expose no backend state.
+ */
+async function runWireFixture(
+  caseId: string,
+  responseFor: (
+    url: URL,
+    token: string | undefined,
+    reply: (status: number, body: unknown, headers?: Record<string, string>) => void
+  ) => unknown,
+  hooks: Pick<
+    TargetAdapter,
+    "expectedAuthorizationServers" | "fieldRefusalFixture" | "resourceReferenceFixture" | "sparseProjectionFixture"
+  > = {}
+) {
+  const inner = new ReferenceTargetAdapter();
+  const { streams } = await inner.setup();
+  const server = createServer((incoming, response) => {
+    const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
+    if (incoming.headers["pdpp-version"] === "0.1") {
+      response.setHeader("PDPP-Version", "0.1");
+    }
+    const reply = (status: number, body: unknown, headers?: Record<string, string>) => {
+      response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
+    };
+    const body = responseFor(url, incoming.headers.authorization, reply);
+    if (!response.headersSent) {
+      reply(body === undefined ? 404 : 200, body);
+    }
+  });
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter = Object.create(inner, {
+      baseUrl: { value: `http://127.0.0.1:${address.port}` },
+      expectedAuthorizationServers: { value: hooks.expectedAuthorizationServers },
+      fieldRefusalFixture: { value: hooks.fieldRefusalFixture, configurable: true },
+      resourceReferenceFixture: { value: hooks.resourceReferenceFixture, configurable: true },
+      sparseProjectionFixture: { value: hooks.sparseProjectionFixture, configurable: true },
+    }) as TargetAdapter;
+    return await runCase(caseById(caseId), makeContext(adapter, streams));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await inner.teardown();
+  }
+}
+
+describe("Core record evidence, references and freshness wire controls", () => {
+  const stream = "conversations";
+  const instance = "test-instance";
+  const row = { object: "record", id: "conv_1", instance_id: instance, stream, data: { id: "conv_1", title: "Trip" } };
+
+  it("rejects each structural evidence defect while accepting a linked claim and skipping omission", async () => {
+    const claim = {
+      id: "anchor",
+      type: "https://fixture.invalid/evidence",
+      attester: { role: "source", id: "dummy source" },
+      covers: ["/title"],
+      proof: { digest: "synthetic-shape-only" },
+    };
+    const linked = { ...claim, id: "follow-on", refs: ["anchor", "https://fixture.invalid/evidence-id"] };
+    for (const [items, expected] of [
+      [[claim, linked], "pass"],
+      [[{ ...claim, id: "https://fixture.invalid/absolute-id" }], "fail"],
+      [[{ ...claim, verified: true }], "fail"],
+      [[{ ...claim, covers: ["/withheld"] }], "fail"],
+      [[linked], "fail"],
+      [undefined, "skip"],
+    ] as const) {
+      const record = { ...row, evidence: items };
+      // biome-ignore lint/performance/noAwaitInLoops: each independent fixture server closes before switching its observed response.
+      const result = await runWireFixture("RS-28/served-evidence-stays-inside-record-envelope", (url) =>
+        url.pathname.endsWith("/records") ? { object: "list", data: [record] } : record
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("requires a resolved link for an authorized target and exact in-place redaction for a restricted grant", async () => {
+    const grant = (token: string): IssuedGrant => ({ accessToken: token, grantId: token, streams: [] });
+    const target = {
+      sourceId: "https://fixture.invalid/sources/a",
+      stream: "target",
+      recordId: ["item", "01"],
+      instanceId: instance,
+    };
+    const fixture: NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["resourceReferenceFixture"]>>>> = {
+      referring: { stream, id: row.id, field: "link" },
+      target,
+      allowed: { grant: grant("allow"), referringInstanceId: instance },
+      restricted: [{ grant: grant("restricted"), referringInstanceId: "restricted-instance", constraint: "time" }],
+    };
+    const base = { source_id: target.sourceId, stream: target.stream };
+    const resolved = { ...base, record_id: target.recordId, instance_id: instance };
+    for (const [hidden, expected] of [
+      [{ ...base, redacted: true }, "pass"],
+      [{ ...base, redacted: true, record_id: target.recordId }, "fail"],
+      [undefined, "fail"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before starting the next case.
+      const result = await runWireFixture(
+        "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+        (url, token) => {
+          if (url.pathname.startsWith("/v1/streams/target/")) {
+            return { id: JSON.stringify(target.recordId), instance_id: instance };
+          }
+          return {
+            ...row,
+            instance_id: url.searchParams.get("instance_id"),
+            data: { ...row.data, link: token === "Bearer allow" ? resolved : hidden },
+          };
+        },
+        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("distinguishes an unavailable frozen-required value and a stored null over both read paths", async () => {
+    const record = { id: row.id, instanceId: instance, data: { id: row.id, title: null, note: "not requested" } };
+    const grant = { accessToken: "fixture-token", grantId: "fixture-grant", streams: [] };
+    const sparseProjectionFixture = () =>
+      Promise.resolve({
+        stream,
+        record,
+        grant,
+        requestedField: "title",
+        omittedField: "note",
+        requiredFields: ["id", "new_label"],
+      });
+    for (const [data, expected] of [
+      [{ id: row.id, title: null }, "pass"],
+      [{ id: row.id, title: null, new_label: null }, "fail"],
+      [{ id: row.id }, "fail"],
+    ] as const) {
+      const returned = { ...row, data };
+      // biome-ignore lint/performance/noAwaitInLoops: close the fixture before changing its independent response mode.
+      const result = await runWireFixture(
+        "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+        (url) => (url.pathname.endsWith("/records") ? { object: "list", data: [returned] } : returned),
+        { sparseProjectionFixture }
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("omits issuer metadata when the issuer inventory cannot be enumerated", async () => {
+    const resource = "https://fixture.invalid/resource";
+    const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";
+    const topology = { expectedAuthorizationServers: null };
+    const omitted = await runWireFixture(caseId, () => ({ resource }), topology);
+    const partial = await runWireFixture(
+      caseId,
+      () => ({
+        resource,
+        authorization_servers: ["https://fixture.invalid/one-of-many"],
+      }),
+      topology
+    );
+    assert.equal(omitted.outcome, "pass", omitted.detail ?? "");
+    assert.equal(partial.outcome, "fail", partial.detail ?? "");
+  });
+
+  it("checks the declared granularity, UTC alignment, closed interval and absence of last_failure_at", async () => {
+    const hour = 3_600_000;
+    const currentInterval = Math.floor(Date.now() / hour) * hour;
+    const previous = new Date(currentInterval - hour).toISOString();
+    const sample = { instance_id: instance, last_success_at: previous };
+    for (const [granularity, entry, expected] of [
+      [3600, sample, "pass"],
+      [undefined, sample, "fail"],
+      [1800, sample, "fail"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "fail"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval + hour).toISOString() }, "fail"],
+      [3600, { ...sample, last_failure_at: null }, "fail"],
+    ] as const) {
+      const freshness = [entry];
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before changing the observed metadata.
+      const result = await runWireFixture("RS-25/client-freshness-uses-closed-intervals", (url) => {
+        if (url.pathname.startsWith("/.well-known/")) {
+          return { pdpp_freshness_granularity_seconds: granularity };
+        }
+        if (url.pathname.endsWith("/records")) {
+          return { object: "list", data: [row], freshness };
+        }
+        return url.pathname.endsWith("/streams")
+          ? { object: "list", data: [{ name: stream, freshness }] }
+          : { object: "stream_metadata", name: stream, freshness };
+      });
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+});
+
+describe("staged field refusal and sync visibility", () => {
+  const stream = "proof_items";
+  const instance = "proof-instance";
+  const recordId = "proof-row";
+  const grant: IssuedGrant = { accessToken: "test-client", grantId: "fixture-grant", streams: [] };
+  const fixtureRow = (data: Record<string, unknown>) => ({
+    object: "record",
+    stream,
+    instance_id: instance,
+    id: recordId,
+    data,
+  });
+  const terminalPage = (token: string, data: readonly unknown[]) => ({
+    object: "list",
+    has_more: false,
+    next_changes_since: token,
+    data,
+  });
+
+  type FieldFault =
+    | "none"
+    | "serves-mixed"
+    | "names-granted"
+    | "depends-on-schema"
+    | "reads-schema"
+    | "reads-record"
+    | "compares-first"
+    | "no-trace";
+  async function fieldCase(caseId: string, fault: FieldFault) {
+    const allowed = "pdpp_fixture_allowed";
+    const denied = ["pdpp_fixture_first", "pdpp_fixture_second"] as const;
+    const stagedSchema = new Set([allowed]);
+    const trace = new Map<string, FieldReadEvent[]>();
+    let requestNumber = 0;
+    const fixture: FieldRefusalFixture = {
+      stream,
+      recordId,
+      grant,
+      grantedField: allowed,
+      deniedFields: denied,
+      frozenFields: [allowed],
+      stageSchema: (present) => {
+        if (present) {
+          stagedSchema.add(denied[0]);
+        } else {
+          stagedSchema.delete(denied[0]);
+        }
+        return Promise.resolve([...stagedSchema]);
+      },
+      ...(fault !== "no-trace" && { readTrace: (id: string) => Promise.resolve(trace.get(id) ?? null) }),
+    };
+    return await runWireFixture(
+      caseId,
+      (url, bearer, reply) => {
+        assert.equal(bearer, "Bearer test-client");
+        const requestId = `proof-${++requestNumber}`;
+        const steps: FieldReadEvent[] = ["syntax", "active-grant", "stream-authorized"];
+        trace.set(requestId, steps);
+        const fields = url.searchParams.get("fields")?.split(",") ?? [];
+        const isDeniedRead = fields.length > 1;
+        if (isDeniedRead && fault === "reads-schema") {
+          steps.push("source-schema");
+        }
+        if (fault === "compares-first") {
+          steps.unshift("field-comparison");
+        } else {
+          steps.push("field-comparison");
+        }
+        if (!isDeniedRead || fault === "serves-mixed") {
+          steps.push("record-data");
+          reply(200, { object: "list", data: [fixtureRow({ [allowed]: "visible" })] }, { "request-id": requestId });
+          return;
+        }
+        if (fault === "reads-record") {
+          steps.push("record-data");
+        }
+        const names = fault === "names-granted" ? [...denied, allowed] : denied;
+        const message = `Fields are outside the grant: ${names.join(", ")}.`;
+        const suffix = fault === "depends-on-schema" && stagedSchema.has(denied[0]) ? " The declaration knows it." : "";
+        reply(
+          403,
+          { error: { code: "field_not_granted", param: "fields", message: message + suffix, request_id: requestId } },
+          { "request-id": requestId }
+        );
+      },
+      { fieldRefusalFixture: () => Promise.resolve(fixture) }
+    );
+  }
+
+  it("refuses mixed fields and detects schema-sensitive wire responses and independently traced lookups", async () => {
+    const mixed = "RS-31/mixed-fieldset-refuses-the-whole-read";
+    const equivalent = "RS-32/staged-current-schema-does-not-affect-denial";
+    const traced = "RS-32/field-denial-precedes-source-schema-and-record-reads";
+    for (const [caseId, fault, expected] of [
+      [mixed, "none", "pass"],
+      [mixed, "serves-mixed", "fail"],
+      [mixed, "names-granted", "fail"],
+      [equivalent, "none", "pass"],
+      [equivalent, "depends-on-schema", "fail"],
+      [traced, "none", "pass"],
+      [traced, "reads-schema", "fail"],
+      [traced, "reads-record", "fail"],
+      [traced, "compares-first", "fail"],
+      [traced, "no-trace", "skip"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each planned fault owns an isolated loopback fixture.
+      const result = await fieldCase(caseId, fault);
+      assert.equal(result.outcome, expected, `${fault}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("uses the frozen grant to decide sparse sync eligibility and preserves the sparse payload", async () => {
+    for (const mode of ["clean", "hidden-emitted", "sparse-controls-eligibility", "projection-widened"] as const) {
+      const stored = { id: recordId, title: "shown", note: "granted", secret: "outside fixture grant" };
+      const data = { id: stored.id, title: stored.title };
+      const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+      const fixture: SparseProjectionFixture = {
+        stream,
+        grant: scopedGrant,
+        record: { id: recordId, instanceId: instance, data: { ...stored } },
+        requestedField: "title",
+        requiredFields: ["id"],
+        omittedField: "note",
+        sync: {
+          hiddenField: "secret",
+          write: (field) => {
+            const name = field === "secret" ? field : "note";
+            const before = stored[name];
+            const after = `${before} updated`;
+            stored[name] = after;
+            return Promise.resolve({ before, after });
+          },
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each defect operates on its own seeded record.
+      const result = await runWireFixture(
+        "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+        (url) => {
+          assert.equal(url.searchParams.get("fields"), "title");
+          const cursor = url.searchParams.get("changes_since");
+          if (cursor === "beginning") {
+            return terminalPage("baseline", [fixtureRow(data)]);
+          }
+          if (cursor === "baseline") {
+            assert.notEqual(stored.secret, fixture.record.data.secret);
+            return terminalPage("after-hidden", mode === "hidden-emitted" ? [fixtureRow(data)] : []);
+          }
+          assert.notEqual(stored.note, fixture.record.data.note);
+          const changed = mode === "projection-widened" ? { ...data, note: stored.note } : data;
+          return terminalPage("after-omitted", mode === "sparse-controls-eligibility" ? [] : [fixtureRow(changed)]);
+        },
+        { sparseProjectionFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, mode === "clean" ? "pass" : "fail", `${mode}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("redacts a deleted target on a later page and remembers the redaction across a same-value restore", async () => {
+    for (const mode of ["clean", "stale-reference", "ignored-target-only-change", "forgot-redaction"] as const) {
+      const target = {
+        sourceId: "https://fixture.invalid/source",
+        stream: "targets",
+        instanceId: instance,
+        recordId: "target-a",
+      };
+      const source = { source_id: target.sourceId, stream: target.stream };
+      const resolved = { ...source, record_id: target.recordId, instance_id: target.instanceId };
+      const redacted = { ...source, redacted: true };
+      const initial = fixtureRow({ id: recordId, ref: resolved });
+      const hidden = fixtureRow({ id: recordId, ref: redacted });
+      const first = { ...fixtureRow({ id: "first" }), id: "first" };
+      let exists = true;
+      let redactedOnLaterPage = false;
+      const fixture: ResourceReferenceFixture = {
+        referring: { stream, id: recordId, field: "ref" },
+        target,
+        restricted: [],
+        allowed: { grant, referringInstanceId: instance },
+        sync: {
+          deleteTarget: () => {
+            exists = false;
+            return Promise.resolve(true);
+          },
+          restoreTarget: () => {
+            exists = true;
+            return Promise.resolve(true);
+          },
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each defect operates on a fresh disposable stream.
+      const result = await runWireFixture(
+        "RS-23/redacted-reference-redelivered-after-target-deletion",
+        (url) => {
+          if (url.pathname.endsWith("/target-a")) {
+            return exists ? { id: target.recordId, instance_id: instance } : undefined;
+          }
+          if (url.searchParams.get("cursor") === "second") {
+            assert.equal(exists, false);
+            redactedOnLaterPage = mode !== "stale-reference";
+            return terminalPage("paginated-baseline", [redactedOnLaterPage ? hidden : initial]);
+          }
+          switch (url.searchParams.get("changes_since")) {
+            case "beginning":
+              return url.searchParams.get("limit") === "1"
+                ? { object: "list", has_more: true, next_cursor: "second", data: [first] }
+                : terminalPage("control-baseline", [first, initial]);
+            case "control-baseline":
+              assert.equal(exists, false);
+              return terminalPage("after-delete", mode === "ignored-target-only-change" ? [] : [hidden]);
+            default:
+              assert.equal(exists, true);
+              return terminalPage("after-restore", redactedOnLaterPage && mode !== "forgot-redaction" ? [initial] : []);
+          }
+        },
+        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, mode === "clean" ? "pass" : "fail", `${mode}: ${result.detail ?? ""}`);
+    }
+  });
 });

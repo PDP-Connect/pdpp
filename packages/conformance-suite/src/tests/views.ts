@@ -31,7 +31,7 @@
 // on absence of evidence.
 
 import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
-import { request } from "../harness/http.ts";
+import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -203,7 +203,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       }
 
       const recordsPath = path(`/streams/${encodeURIComponent(declared.stream)}/records`);
-      const before = await request(adapter.baseUrl, recordsPath, { token: issued.accessToken });
+      const before = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
       const widened = await adapter.widenView(declared.stream, declared.view, widenWith);
       if (!widened) {
         return skip(`This target could not widen view '${declared.view}', so the obligation has nothing to act on.`);
@@ -213,7 +213,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
         );
       }
-      const after = await request(adapter.baseUrl, recordsPath, { token: issued.accessToken });
+      const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
       const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
       const leaked = recordsExposing(after.json, widenWith);

@@ -13,7 +13,7 @@
 
 import type { RefreshableGrant, RefreshRefusal } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -241,7 +241,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // refusal could be an unrelated failure of the token, the stream or the
       // server rather than revocation of the family.
       const recordsPath = path(`/streams/${encodeURIComponent(seeded.name)}/records`);
-      const beforeReplay = await request(adapter.baseUrl, recordsPath, { token: second.accessToken });
+      const beforeReplay = await requestCore(adapter.baseUrl, recordsPath, { token: second.accessToken });
       if (beforeReplay.status !== 200) {
         return skip(
           `The successor access token could not read the stream before the replay (${beforeReplay.status}), so a refusal afterwards would not isolate family revocation.`

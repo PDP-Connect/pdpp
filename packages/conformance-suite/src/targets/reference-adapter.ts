@@ -35,7 +35,7 @@ import type {
 import type { PdppResponse } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
-import { ReferenceServer } from "./reference-server.ts";
+import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
 
 /**
  * Two streams with overlapping shape: the negative oracles need a second stream
@@ -106,26 +106,20 @@ export const DEFAULT_FIXTURES: readonly StreamFixture[] = [
       },
     ],
   },
-  // A stream with a COMPOUND primary key, one component of which is not a
-  // string (clause 4.5-1).
-  //
-  // Both properties are load-bearing and neither alone suffices. A single-field
-  // key has no array encoding to get wrong; an all-string compound key hides
-  // the stringification half, because the values are already strings and a
-  // server that skipped the conversion would produce the same output. The
-  // `sequence` component is a number, so `["session_a","1"]` (correct) and
-  // `["session_a",1]` (not) are visibly different.
+  // This key includes case, a literal percent escape, a slash and a
+  // decomposed Unicode character, so a lossy normalization changes identity.
   {
     name: "session_events",
     fields: ["session_id", "sequence", "kind"],
-    fieldTypes: { session_id: "string", sequence: "integer", kind: "string" },
+    fieldTypes: { session_id: "string", sequence: "string", kind: "string" },
+    requiredFields: ["session_id", "sequence"],
     primaryKey: ["session_id", "sequence"],
     semantics: "append_only",
     records: [
       {
-        id: '["session_a","1"]',
-        session_id: "session_a",
-        sequence: 1,
+        id: '["Session%2F/e\u0301","01"]',
+        session_id: "Session%2F/e\u0301",
+        sequence: "01",
         kind: "opened",
       },
     ],
@@ -265,6 +259,15 @@ const JSON_SCHEMA_TYPES: ReadonlySet<string> = new Set([
   "object",
   "string",
 ]);
+
+function expectedCompoundKey(fixture: StreamFixture): readonly string[] | undefined {
+  const [record] = fixture.records;
+  if (!(record && fixture.records.length === 1 && fixture.primaryKey.length > 1)) {
+    return;
+  }
+  const components = fixture.primaryKey.map((field) => record[field]);
+  return components.every((value) => typeof value === "string") ? components : undefined;
+}
 
 /**
  * The top-level property names an embedded stream schema declares.
@@ -412,6 +415,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return this.server.baseUrl;
   }
 
+  get expectedAuthorizationServers(): readonly string[] {
+    return [this.baseUrl];
+  }
+
   /**
    * Co-located AS and RS, so the authorization server is the same origin.
    *
@@ -425,32 +432,40 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   async setup(): Promise<{ readonly streams: readonly SeededStream[] }> {
     await this.server.start();
-    const streams: SeededStream[] = this.fixtures.map((f) => ({
-      name: f.name,
-      fields: [...f.fields],
-      primaryKey: [...f.primaryKey],
-      ...(f.cursorField && { cursorField: f.cursorField }),
-      semantics: f.semantics,
-      recordCount: f.records.length,
-      ...(f.consentTimeField
-        ? { consentTimeField: f.consentTimeField, consentTimeFieldFormat: "date-time" as const }
-        : {}),
-      // The declared capabilities RS-14 checks an owner-token metadata read
-      // against, derived from this fixture directly rather than from anything
-      // the metadata endpoint under test returns.
-      expectedOwnerMetadata: {
-        query: { range_filters: { [f.cursorField ?? "id"]: ["gte"] } },
-        views: [{ id: "basic", label: "Basic", fields: [...f.fields] }],
-        relationships: (f.relationships ?? []).map((r) => ({
-          id: r.id,
-          target_stream: r.targetStream,
-          type: r.type,
+    const streams: SeededStream[] = this.fixtures.map((f) => {
+      const compoundKey = expectedCompoundKey(f);
+      return {
+        ...(compoundKey && { expectedCompoundKey: compoundKey }),
+        disposableOwnerRecords: f.records.map((record) => ({
+          id: record.id,
+          instanceId: String(record._instance ?? SEEDED_INSTANCE),
         })),
-        schemaFieldTypes: { ...(f.fieldTypes ?? Object.fromEntries(f.fields.map((field) => [field, "string"]))) },
-        ...(f.fieldItemTypes ? { schemaFieldItemTypes: { ...f.fieldItemTypes } } : {}),
-        ...(f.requiredFields ? { schemaRequired: [...f.requiredFields] } : {}),
-      },
-    }));
+        name: f.name,
+        fields: [...f.fields],
+        primaryKey: [...f.primaryKey],
+        ...(f.cursorField && { cursorField: f.cursorField }),
+        semantics: f.semantics,
+        recordCount: f.records.length,
+        ...(f.consentTimeField
+          ? { consentTimeField: f.consentTimeField, consentTimeFieldFormat: "date-time" as const }
+          : {}),
+        // The declared capabilities RS-14 checks an owner-token metadata read
+        // against, derived from this fixture directly rather than from anything
+        // the metadata endpoint under test returns.
+        expectedOwnerMetadata: {
+          query: { range_filters: { [f.cursorField ?? "id"]: ["gte"] } },
+          views: [{ id: "basic", label: "Basic", fields: [...f.fields] }],
+          relationships: (f.relationships ?? []).map((r) => ({
+            id: r.id,
+            target_stream: r.targetStream,
+            type: r.type,
+          })),
+          schemaFieldTypes: { ...(f.fieldTypes ?? Object.fromEntries(f.fields.map((field) => [field, "string"]))) },
+          ...(f.fieldItemTypes ? { schemaFieldItemTypes: { ...f.fieldItemTypes } } : {}),
+          ...(f.requiredFields ? { schemaRequired: [...f.requiredFields] } : {}),
+        },
+      };
+    });
     return { streams };
   }
 

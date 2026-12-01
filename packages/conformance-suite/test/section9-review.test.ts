@@ -1,0 +1,260 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import { test } from "node:test";
+import { assessGovernanceReview } from "../src/report/governance-review.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import { caseRole } from "../src/report/requirements.ts";
+import type { CaseResult } from "../src/report/result.ts";
+import { buildReport, exitCodeFor } from "../src/report/result.ts";
+import { ReviewEvidenceError } from "../src/report/review-evidence.ts";
+import type { ProcessingSupportEvidence } from "../src/report/section9-scenarios.ts";
+import { SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
+import { shareableReport } from "../src/report/shareable.ts";
+import type { Role } from "../src/requirements/catalog.ts";
+import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { ALL_CASES, SUITE } from "../src/suite.ts";
+
+const client = "client";
+const as = "authorization-server";
+const c4 = "C4.received-report-clock";
+const c7 = "C7.each-supported-profile";
+const privateText = "synthetic-private";
+const artifact = {
+  path: `${privateText}.txt`,
+  description: privateText,
+  sha256: createHash("sha256").update(privateText).digest("hex"),
+};
+
+function fixture(t: TestContext, roles: readonly Role[]) {
+  const directory = mkdtempSync(join(tmpdir(), "pdpp-procedure-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, artifact.path), privateText);
+  const target = { id: privateText, version: "revision", baseUrl: "https://example.invalid", roles };
+  const packet = {
+    target,
+    specSha256: SPEC_SOURCE.sha256,
+    reviewedOn: "2026-11-30",
+    reviewedBy: privateText,
+    claim: privateText,
+    evidenceFiles: [artifact],
+    outcome: "pass",
+  };
+  const build = (
+    packets: readonly unknown[],
+    cases: readonly CaseResult[] = [],
+    processing?: ProcessingSupportEvidence
+  ) =>
+    buildReport({
+      suite: SUITE,
+      target,
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+      cases,
+      registeredCases: ALL_CASES,
+      ...(processing && { processingSupport: processing }),
+      reviewEvidence: { directory, packets },
+    });
+  return { packet, build };
+}
+
+function assertion(report: ReturnType<typeof buildReport>, id: string) {
+  const row = report.section9Scenarios.flatMap((scenario) => scenario.assertions).find((item) => item.id === id);
+  assert.ok(row, id);
+  return row;
+}
+
+test("a procedure finding binds one role, retains only public receipts, and cannot override a failed case", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const finding = { ...packet, procedureId: c4, role: as };
+  const observed: CaseResult = {
+    requirementId: "CL-26",
+    caseId: "CL-26/C4-synthetic",
+    outcome: "fail",
+    assertion: "Synthetic clock check",
+  };
+  const report = build([finding], [observed]);
+  assert.deepEqual(assertion(report, c4).evidenceByRole, [
+    { role: as, outcome: "reviewed" },
+    { role: client, outcome: "pending" },
+  ]);
+  assert.equal(assertion(report, c4).verdict, "UNVERIFIED");
+  assert.equal(assertion(report, observed.caseId).verdict, "FAIL");
+  assert.deepEqual(
+    report.governanceReview.byRole.map(({ status }) => status),
+    ["incomplete", "failed"]
+  );
+  assert.equal(report.governanceReview.status, "failed");
+  assert.equal(exitCodeFor(report), 1);
+  const sameRole = build([{ ...finding, role: client }], [observed]);
+  assert.equal(sameRole.governanceReview.status, "failed");
+  assert.equal(assertion(sameRole, observed.caseId).verdict, "FAIL");
+  assert.deepEqual(report.evidenceReadiness, build([], [observed]).evidenceReadiness);
+  const shared = shareableReport(report);
+  assert.deepEqual(shared.reviewEvidence, [
+    { procedureId: c4, role: as, outcome: "pass", specSha256: SPEC_SOURCE.sha256, artifactSha256: [artifact.sha256] },
+  ]);
+  assert.ok(JSON.stringify(report).includes(privateText));
+  assert.ok(!JSON.stringify(shared).includes(privateText));
+  const markdown = renderMarkdown(shared);
+  assert.ok(!markdown.includes(privateText));
+  assert.ok(markdown.includes("authorization-server: reviewed, client: pending"));
+  assert.ok(markdown.includes("Overall: **failed**"));
+  const failure = build([{ ...finding, outcome: "fail" }]);
+  assert.equal(assertion(failure, c4).verdict, "UNVERIFIED");
+  assert.equal(failure.governanceReview.status, "failed");
+  assert.equal(exitCodeFor(failure), 1);
+});
+
+test("only a conditional static procedure and its bound role can receive a justified N/A", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const waived = { ...packet, procedureId: c7, role: as, outcome: "not-applicable" };
+  const pending = { ...waived, role: client, outcome: "pending", evidenceFiles: [] };
+  const row = assertion(build([waived, pending]), c7);
+  assert.equal(row.verdict, "UNVERIFIED");
+  assert.deepEqual(row.evidenceByRole, [
+    { role: as, outcome: "not-applicable" },
+    { role: client, outcome: "pending" },
+  ]);
+  const conflicting = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
+  assert.equal(assertion(conflicting, c7).evidenceByRole[0]?.outcome, "pending");
+  const absent = build([{ ...waived, outcome: "pass" }], [], { profiles: [], source: "deployment inventory" });
+  assert.equal(assertion(absent, c7).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(absent, c7).evidenceByRole[0]?.outcome, "pending");
+  for (const invalid of [
+    { procedureId: "C7" },
+    { procedureId: "CL-26/C4-synthetic" },
+    { procedureId: "C7.unknown" },
+    { clauseId: "6.3-1" },
+    { procedureId: "P3.owner-disposition-terms", outcome: "pass", role: client },
+    { role: "resource-server" },
+    { procedureId: c4 },
+    { evidenceFiles: [] },
+    { claim: " " },
+    { target: { ...packet.target, version: "other" } },
+    { specSha256: "other" },
+    { evidenceFiles: [{ ...artifact, sha256: "0".repeat(64) }] },
+  ]) {
+    assert.throws(() => build([{ ...waived, ...invalid }]), ReviewEvidenceError);
+  }
+  assert.throws(() => build([waived, waived]), ReviewEvidenceError);
+});
+
+test("a case that declares unsupported with a reason still needs evidence of inapplicability", (t) => {
+  const { build } = fixture(t, [client]);
+  const result: CaseResult = {
+    caseId: "CL-26/C4-synthetic",
+    requirementId: "CL-26",
+    outcome: "unsupported",
+    assertion: "Synthetic clock check",
+    detail: "Adapter disabled this hook",
+  };
+  const row = assertion(build([], [result]), result.caseId);
+  assert.equal(row.verdict, "UNVERIFIED");
+  assert.deepEqual(row.evidenceByRole, [{ role: client, outcome: "pending" }]);
+});
+
+test("review of a procedure cannot supply a missing deployment observation or another role's case", (t) => {
+  const { packet, build } = fixture(t, [as, client, "resource-server"]);
+  const registered = ALL_CASES.find((entry) => entry.caseId.endsWith("/C4-first-receipt-survives-redelivery"));
+  assert.ok(registered);
+  const report = build(
+    [{ ...packet, role: client, procedureId: c4 }],
+    [{ ...registered, outcome: "pass", observation: { kind: "protocol-visible" } }]
+  );
+  assert.equal(assertion(report, registered.caseId).verdict, "UNVERIFIED");
+  assert.deepEqual(assertion(report, registered.caseId).evidenceByRole, [{ role: client, outcome: "pending" }]);
+  assert.deepEqual(assertion(report, "P2").evidenceByRole, [{ role: "resource-server", outcome: "pending" }]);
+});
+
+test("review can complete the synthetic scenario dossier while uncovered executable clauses still block governance readiness", (t) => {
+  const { packet, build } = fixture(t, [client]);
+  const clauseReviews = CLAUSE_MATRIX.filter((clause) => clause.level === "must" && clause.role.includes(client)).map(
+    ({ clauseId }) => ({ ...packet, role: client, clauseId })
+  );
+  const procedures = SECTION_9_SCENARIOS.flatMap((scenario) =>
+    scenario.procedures
+      .filter(([, , , roles = scenario.roles]) => roles.includes(client))
+      .map(([suffix]) => ({ ...packet, role: client, procedureId: `${scenario.id}.${suffix}` }))
+  );
+  const cases: CaseResult[] = ALL_CASES.filter((entry) => caseRole(entry.caseId) === client).map((entry) => ({
+    ...entry,
+    outcome: "pass",
+    observation: {
+      kind: entry.observation?.kind ?? "protocol-visible",
+      deployment: {
+        adapterId: "synthetic",
+        operationSurfaces: ["operation"],
+        storageSurfaces: ["store"],
+        failureDomains: ["store"],
+      },
+    },
+  }));
+  // Supply synthetic observations for numbered MUSTs whose suite cases have yet to be implemented.
+  for (const requirement of REQUIREMENTS.filter(
+    (entry) => entry.role === client && entry.level === "must" && !entry.retired
+  )) {
+    if (!cases.some((entry) => entry.requirementId === requirement.id)) {
+      cases.push({
+        caseId: `${requirement.id}/synthetic`,
+        requirementId: requirement.id,
+        assertion: "Synthetic",
+        outcome: "pass",
+      });
+    }
+  }
+  const all = [...clauseReviews, ...procedures];
+  const complete = build(all, cases);
+  assert.equal(complete.governanceReview.byRole[0]?.pendingAssertions, 0);
+  assert.equal(complete.governanceReview.byRole[0]?.failedAssertions, 0);
+  assert.equal(complete.governanceReview.byRole[0]?.missingRegisteredCases, 0);
+  assert.deepEqual(complete.governanceReview.byRole[0]?.pendingNumberedMusts, []);
+  assert.ok(complete.evidenceReadiness.some(({ pending }) => pending > 0));
+  assert.equal(complete.governanceReview.status, "incomplete");
+  assert.equal(complete.summary.allApplicableMustsTestedAndPassed, false);
+  assert.equal(exitCodeFor(complete), 2);
+  assert.equal(
+    build([...clauseReviews, ...procedures.filter((entry) => entry.procedureId !== c4)], cases).governanceReview
+      .byRole[0]?.pendingAssertions,
+    1
+  );
+  assert.equal(build(procedures, cases).governanceReview.status, "incomplete");
+  // Model a future suite that also supplies the currently missing executable clause evidence.
+  const resolvedClauses = complete.evidenceReadiness.map((row) => ({
+    ...row,
+    tested: row.tested + row.pending,
+    pending: 0,
+  }));
+  const observed = new Map(cases.map((row) => [row.caseId, row] as const));
+  const ready = assessGovernanceReview(
+    resolvedClauses,
+    complete.requirements,
+    complete.section9Scenarios,
+    ALL_CASES,
+    observed
+  );
+  assert.equal(ready.status, "ready-for-review");
+  assert.equal(ready.byRole[0]?.status, "ready-for-review");
+  assert.equal(
+    assessGovernanceReview(resolvedClauses, complete.requirements, complete.section9Scenarios, undefined, observed)
+      .status,
+    "incomplete"
+  );
+  const [first] = cases;
+  assert.ok(first);
+  observed.delete(first.caseId);
+  assert.equal(
+    assessGovernanceReview(resolvedClauses, complete.requirements, complete.section9Scenarios, ALL_CASES, observed)
+      .status,
+    "incomplete"
+  );
+  const partial = build(all, cases.slice(1));
+  assert.equal(partial.governanceReview.byRole[0]?.missingRegisteredCases, 1);
+  assert.equal(partial.governanceReview.status, "incomplete");
+});

@@ -1,0 +1,198 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
+import { introspectByAnyRoute, normalizeGrant } from "./authorization-server.ts";
+import { unverified } from "./held-data.ts";
+import { capabilityAbsent, lifecycleCase, object } from "./lifecycle-case.ts";
+
+const DATA_ACCESS = "https://pdpp.dev/data-access";
+const RECOVERY = "https://pdpp.dev/grant-lifecycle";
+
+function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefined {
+  const details = object(body).authorization_details;
+  if (!(Array.isArray(details) && details.length)) {
+    return undefined;
+  }
+  const entries = details.map(object);
+  if (entries.some((entry) => entry.type !== DATA_ACCESS || grantSchemaViolations(entry.grant).length)) {
+    return undefined;
+  }
+  return entries.map((entry) => normalizeGrant(object(entry.grant)));
+}
+
+function sameGrants(
+  expected: readonly Record<string, unknown>[],
+  actual: readonly Record<string, unknown>[] | undefined
+): boolean {
+  return Boolean(
+    actual &&
+      expected.length === actual.length &&
+      expected.every((grant) => actual.some((row) => isDeepStrictEqual(grant, row)))
+  );
+}
+
+const refresh: ConformanceCase = {
+  caseId: "AS-32/refresh-result-preserves-immutable-grant",
+  requirementId: "AS-32",
+  assertion:
+    "A successful refresh result and authenticated introspection return the complete grant originally issued to the client.",
+  observation: { kind: "protocol-visible" },
+  async run({ adapter, streams }) {
+    const [stream] = streams;
+    if (!(stream && adapter.issueRefreshableGrant)) {
+      return unverified("No observable normal refresh family setup.");
+    }
+    const original = await adapter.issueRefreshableGrant({
+      streams: [{ name: stream.name, fields: stream.fields }],
+    });
+    if (original?.tokenResponseBody === undefined) {
+      return unverified("No initial OAuth token response from the same refresh family.");
+    }
+    const expected = grantsFrom(original.tokenResponseBody);
+    if (expected?.length !== 1) {
+      return unverified("No complete immutable grant in the initial token result for this refresh case.");
+    }
+    const refreshed = await original.refresh(original.refreshToken);
+    if (!refreshed || "refused" in refreshed || refreshed.tokenResponseBody === undefined) {
+      return unverified("No successful, observed refresh token result.");
+    }
+    const delivered = grantsFrom(refreshed.tokenResponseBody);
+    if (!sameGrants(expected, delivered)) {
+      return fail("The refreshed access token omitted or changed its original immutable grant.");
+    }
+    const observed = await introspectByAnyRoute(adapter, refreshed.accessToken);
+    if (observed?.status !== 200) {
+      return unverified("No authenticated introspection of the refreshed access token.");
+    }
+    return sameGrants(expected, grantsFrom(observed.json))
+      ? pass()
+      : fail("Authenticated introspection disagreed with the immutable grant returned during refresh.");
+  },
+};
+
+function separatePackageScopes(grants: readonly Record<string, unknown>[]): boolean {
+  const [first, second] = grants;
+  if (!(first && second) || first.grant_id === second.grant_id) {
+    return false;
+  }
+  const [left] = first.streams as readonly Record<string, unknown>[];
+  const [right] = second.streams as readonly Record<string, unknown>[];
+  return Boolean(
+    left &&
+      right &&
+      ["fields", "instance_ids", "resources"].every(
+        (key) => left[key] !== undefined && right[key] !== undefined && !isDeepStrictEqual(left[key], right[key])
+      )
+  );
+}
+
+async function checkPackageRefresh(
+  fixture: LifecycleFixture,
+  bundle: LifecyclePackageFixture,
+  expected: readonly Record<string, unknown>[]
+): Promise<CaseVerdict> {
+  if (!(bundle.refreshToken && fixture.exchangeRefresh && fixture.introspect)) {
+    return unverified("No observable package refresh and corresponding RS introspection.");
+  }
+  const refreshed = await fixture.exchangeRefresh(bundle.refreshToken);
+  if (!refreshed.accessToken || refreshed.tokenResponseBody === undefined || refreshed.status !== 200) {
+    return unverified("No successful observed package refresh result.");
+  }
+  if (
+    object(refreshed.tokenResponseBody).access_token !== refreshed.accessToken ||
+    !sameGrants(expected, grantsFrom(refreshed.tokenResponseBody))
+  ) {
+    return fail("Package refresh omitted, merged, duplicated or changed a covered grant.");
+  }
+  const reported = await fixture.introspect(refreshed.accessToken);
+  if (reported === undefined || reported === null) {
+    return unverified("The adapter could not observe authenticated package-token introspection.");
+  }
+  return sameGrants(expected, grantsFrom(reported))
+    ? pass()
+    : fail("The refreshed package and authenticated introspection returned different grant facts.");
+}
+
+const packageDelivery = (renew: boolean) =>
+  lifecycleCase(
+    "AS-32",
+    renew
+      ? "package-refresh-preserves-distinct-immutable-grants"
+      : "package-token-result-contains-distinct-immutable-grants",
+    "A supported multi-grant token carries each complete grant with its own approved fields, instance handles and resources.",
+    "protocol-visible",
+    async (fixture, _query, deployment) => {
+      const absent = capabilityAbsent(deployment, "packages");
+      if (absent) {
+        return absent;
+      }
+      const bundle = await fixture.issuePackage?.();
+      if (!bundle || bundle.tokenResponseBody === undefined) {
+        return unverified("No raw token result from a supported package exchange.");
+      }
+      const originals = bundle.children.map((child) => child.issuedGrant);
+      if (originals.some((grant) => grantSchemaViolations(grant).length)) {
+        return unverified("No independently observed immutable artifact for each covered grant.");
+      }
+      const expected = originals.map((grant) => normalizeGrant(object(grant)));
+      if (!separatePackageScopes(expected)) {
+        return unverified("The granted fixture scopes do not distinguish fields, instance handles, and resource IDs.");
+      }
+      if (
+        object(bundle.tokenResponseBody).access_token !== bundle.accessToken ||
+        !sameGrants(expected, grantsFrom(bundle.tokenResponseBody))
+      ) {
+        return fail("Initial package delivery omitted, merged, duplicated or changed a covered grant.");
+      }
+      return renew ? checkPackageRefresh(fixture, bundle, expected) : pass();
+    }
+  );
+
+const recoveryResult = lifecycleCase(
+  "AS-47",
+  "recovery-token-result-contains-only-the-approved-recovery-detail",
+  "Lifecycle recovery returns exactly the approved recovery detail and no data grant or refresh token.",
+  "protocol-visible",
+  async (fixture) => {
+    if (!fixture.recover) {
+      return unverified("No ordinary owner-approved recovery operation and raw token response.");
+    }
+    const first = await fixture.issue({ client: "recovery-client" });
+    const second = await fixture.issue({ client: "recovery-client" });
+    const excluded = await fixture.issue({ client: "recovery-client" });
+    if (!(first && second && excluded) || new Set([first.grantId, second.grantId, excluded.grantId]).size !== 3) {
+      return unverified("No distinct approved and excluded grants for the actual requesting client.");
+    }
+    const scope = [first.grantId, second.grantId].sort();
+    const result = await fixture.recover(first.clientId, scope);
+    if (result.status !== 200) {
+      return fail("The AS refused recovery for the owner-approved grants.");
+    }
+    const body = object(result.body);
+    const details = body.authorization_details;
+    if (!Array.isArray(details) || details.length !== 1) {
+      return fail("Recovery did not return exactly one authorization detail.");
+    }
+    const [firstDetail] = details;
+    const detail = object(firstDetail);
+    if (
+      typeof body.access_token !== "string" ||
+      body.access_token.length === 0 ||
+      detail.type !== RECOVERY ||
+      !Array.isArray(detail.grant_ids) ||
+      !isDeepStrictEqual([...detail.grant_ids].sort(), scope) ||
+      Object.keys(detail).length !== 2 ||
+      ["grant", "grants", "refresh_token", "held_data", "assessed_at"].some((key) => body[key] !== undefined)
+    ) {
+      return fail("Recovery returned extra or incorrect authority or presented a lifecycle assessment.");
+    }
+    return pass();
+  }
+);
+
+export const GRANT_DELIVERY_CASES = [refresh, packageDelivery(false), packageDelivery(true), recoveryResult] as const;

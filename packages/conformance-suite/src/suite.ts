@@ -10,25 +10,36 @@ import type { ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "./tests/consent-artifact.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "./tests/declaration-validity.ts";
+import { FIELD_REFUSAL_CASES } from "./tests/field-refusal.ts";
+import { GRANT_DELIVERY_CASES } from "./tests/grant-delivery.ts";
 import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
 import { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 import { HELD_DATA_CASES } from "./tests/held-data.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "./tests/held-data-reconciliation.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "./tests/independent-recipient.ts";
+import { LIFECYCLE_CACHE_CASES } from "./tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "./tests/lifecycle-issuance.ts";
-import { LIFECYCLE_REVOCATION_CASES } from "./tests/lifecycle-revocation.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "./tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "./tests/lifecycle-revocation.ts";
 import { MULTI_INSTANCE_CASES } from "./tests/multi-instance.ts";
-import { QUERY_SURFACE_CASES } from "./tests/query-surface.ts";
+import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surface.ts";
+import { RECORD_SYNC_CASES } from "./tests/record-sync.ts";
+import { RECORD_WIRE_CASES } from "./tests/record-wire.ts";
+import { RESOURCE_METADATA_CASES } from "./tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "./tests/resource-server.ts";
+import { RETENTION_FORMAT_CASES } from "./tests/retention-format.ts";
+import { SELECTION_REQUEST_SHAPE_CASES } from "./tests/selection-request-shape.ts";
+import { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 import { SELECTION_VALIDATION_CASES } from "./tests/selection-validation.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.ts";
 import { VIEW_CASES } from "./tests/views.ts";
 
 /**
@@ -41,14 +52,25 @@ export const SUITE = { name: "pdpp-conformance-suite", version: "0.2.0" } as con
 /** Every case the suite knows, in a stable order. */
 export const ALL_CASES: readonly ConformanceCase[] = [
   ...RESOURCE_SERVER_CASES,
+  ...RECORD_WIRE_CASES,
+  ...RECORD_SYNC_CASES,
+  ...FIELD_REFUSAL_CASES,
+  ...RESOURCE_METADATA_CASES,
   ...AUTHORIZATION_SERVER_CASES,
+  ...AUTHORIZATION_REVIEW_PRIVACY_CASES,
   ...GRANT_LIFECYCLE_CASES,
   ...LIFECYCLE_DURABILITY_CASES,
+  ...LIFECYCLE_CACHE_CASES,
   ...LIFECYCLE_ISSUANCE_CASES,
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
   ...GRANT_INTEGRITY_CASES,
+  ...GRANT_DELIVERY_CASES,
+  ...RETENTION_FORMAT_CASES,
   ...SELECTION_VALIDATION_CASES,
+  ...SEPARATED_INTROSPECTION_CASES,
+  ...SELECTION_REQUEST_SHAPE_CASES,
+  ...SELECTION_RESOLUTION_CASES,
   ...VIEW_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
@@ -56,6 +78,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...DECLARATION_VALIDITY_CASES,
   ...QUERY_SURFACE_CASES,
   ...MULTI_INSTANCE_CASES,
+  ...SYNC_VISIBILITY_CASES,
   ...CLIENT_CASES,
   ...HELD_DATA_CASES,
   ...HELD_DATA_RECONCILIATION_CASES,
@@ -104,11 +127,7 @@ export async function runSuite(
       },
       ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
       ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
-      plannedSection9Assertions: ALL_CASES.flatMap((testCase) =>
-        testCase.observation && roles.includes(assertCaseScope(testCase))
-          ? [{ caseId: testCase.caseId, kind: testCase.observation.kind }]
-          : []
-      ),
+      registeredCases: ALL_CASES,
       run: {
         startedAt,
         finishedAt: fixedTime ?? new Date().toISOString(),

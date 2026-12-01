@@ -146,6 +146,9 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
   const record = { id: "item-a", instanceId: "instance-a", data: { name: "Notebook", tags: null, count: 3 } };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fixture.invalid");
+    if (req.headers["pdpp-version"] === "0.1") {
+      res.setHeader("PDPP-Version", "0.1");
+    }
     const data = { tags: null, ...(omitRequired && url.pathname.endsWith("item-a") ? {} : { name: "Notebook" }) };
     const response = { object: "record", id: record.id, instance_id: record.instanceId, stream: "items", data };
     if (url.searchParams.get("fields") !== "tags") {

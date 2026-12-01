@@ -9,13 +9,17 @@
 
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
 import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../../src/tests/held-data-reconciliation.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../../src/tests/independent-recipient.ts";
+import { LIFECYCLE_CACHE_CASES } from "../../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
-import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
+import { SELECTION_REQUEST_SHAPE_CASES } from "../../src/tests/selection-request-shape.ts";
+import { SELECTION_RESOLUTION_CASES } from "../../src/tests/selection-resolution.ts";
 import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
 import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
@@ -419,13 +423,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-7/expired-sync-cursor-reported-as-gone",
     defect: "misclassify-expired-sync-cursor",
   },
-  // Clause 4.5-1. The defect drops only the stringification, so the id is still
-  // a well-formed minified JSON array and every other case passes against it.
-  // An oracle checking "the id looks like an array" would not catch it.
-  {
-    caseId: "RS-1/compound-primary-key-canonically-encoded",
-    defect: "unstringified-compound-key",
-  },
+  { caseId: "RS-1/compound-primary-key-canonically-encoded", defect: "noncanonical-compound-key" },
+  { caseId: "RS-1/compound-primary-key-canonically-encoded", defect: "decode-record-path-twice" },
+  { caseId: "RS-14/compound-key-schema-requires-each-string-component", defect: "corrupt-owner-schema-field-type" },
+  { caseId: "RS-14/compound-key-schema-requires-each-string-component", defect: "omit-owner-schema-required-field" },
   // Clause 6.9-1. The defect ACCEPTS the duplicate-bearing declaration, which
   // is the deferral Core forecloses ("They are not deferred to grant
   // issuance"). Not paired with `accept-undeclared-selection`: the preset here
@@ -524,6 +525,24 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   { caseId: "RS-16/unauthenticated-request-refused", defect: "serve-without-authentication" },
   { caseId: "RS-9/client-token-expand-rejected", defect: "accept-client-filters" },
   { caseId: "RS-11/unsupported-version-rejected", defect: "ignore-pdpp-version-header" },
+  { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "accept-combined-http-version" },
+  { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "omit-http-version-on-selected-error" },
+  { caseId: "8.5-5/advertised-default-resolves-at-query-base", defect: "advertise-version-at-missing-base" },
+  {
+    caseId: "RS-16/metadata-issuer-list-matches-deployment-topology",
+    defect: "omit-enumerable-authorization-server-list",
+  },
+  { caseId: "4.6-10/emission-time-stays-in-owner-envelope", defect: "publish-emission-time-to-client" },
+  { caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in", defect: "allow-fan-in-detail-without-instance" },
+  { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "emit-outside-window-tombstone" },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-grant",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-query",
+  },
   { caseId: "RS-16/protected-resource-metadata-published", defect: "omit-pdpp-resource-metadata" },
   {
     caseId: "AS-3/resolved-grant-matches-observable-schema-fields",
@@ -538,6 +557,8 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
 ];
 
 export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: ClientDefect }[] = [
+  { caseId: "CL-15/ignores-list-and-record-response-extensions", defect: "reject-extended-list" },
+  { caseId: "CL-15/ignores-list-and-record-response-extensions", defect: "reject-extended-record" },
   { caseId: "CL-2/grant-revocation-stops-further-requests", defect: "retry-revoked-grant" },
   { caseId: "CL-3/changes-since-does-not-reuse-next-cursor", defect: "reuse-next-cursor-as-changes-since" },
   { caseId: "CL-4/stores-terminal-next-changes-since", defect: "reuse-next-cursor-as-changes-since" },
@@ -559,12 +580,84 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
 ];
 
+export const CLIENT_RECORD_PROOFS = [
+  { caseId: "CL-14/accepts-projected-record-against-full-schema", defects: ["require-full-schema"] },
+  {
+    caseId: "4.11-3/accepts-redacted-reference-in-place",
+    defects: ["drop-redacted-reference", "follow-redacted-reference"],
+  },
+  { caseId: "CL-16/ignores-unknown-evidence-type-and-role", defects: ["trust-unknown-type", "trust-unknown-role"] },
+  { caseId: "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy", defects: ["fallback-to-known-kind"] },
+  {
+    caseId: "CL-13/uninterpretable-grant-prevents-disclosure-request",
+    defects: ["read-without-grant", "read-malformed-grant", "assume-continuous-mode"],
+  },
+  { caseId: "CL-9/later-read-stops-using-invalid-token", defects: ["reuse-invalid-token"] },
+  { caseId: "CL-7/unknown-error-code-preserves-bearer-challenge", defects: ["body-overrides-challenge"] },
+] as const;
+
 /**
  * Cases whose proof of failure is a bespoke test (a hook-driven adapter wrapper
  * or a purpose-built HTTP server) rather than a `Defect` switch on the bundled
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  { caseId: "RS-31/mixed-fieldset-refuses-the-whole-read", proof: "oracle-discrimination.test.ts: serves a mixed read and names an allowed field in separate fixtures" },
+  { caseId: "RS-32/staged-current-schema-does-not-affect-denial", proof: "oracle-discrimination.test.ts: changes the denial after publishing a staged field" },
+  { caseId: "RS-32/field-denial-precedes-source-schema-and-record-reads", proof: "oracle-discrimination.test.ts: independently traces schema and record lookups and premature comparison" },
+  { caseId: "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields", proof: "oracle-discrimination.test.ts: emits a hidden edit, ignores a granted omitted edit and widens the projection" },
+  { caseId: "RS-23/redacted-reference-redelivered-after-target-deletion", proof: "oracle-discrimination.test.ts: retains the stale reference, omits target-only changes and forgets the redaction" },
+  {
+    caseId: "AS-32/refresh-result-preserves-immutable-grant",
+    proof: "grant-delivery-retention.test.ts: omits the grant or rewrites it identically in refresh and introspection",
+  },
+  {
+    caseId: "AS-32/package-token-result-contains-distinct-immutable-grants",
+    proof: "grant-delivery-retention.test.ts: merges fields, instances and resources across covered grants",
+  },
+  {
+    caseId: "AS-32/package-refresh-preserves-distinct-immutable-grants",
+    proof: "grant-delivery-retention.test.ts: drops a covered child only on refresh",
+  },
+  {
+    caseId: "AS-47/recovery-token-result-contains-only-the-approved-recovery-detail",
+    proof: "grant-delivery-retention.test.ts: adds an unrelated data grant to an otherwise valid recovery result",
+  },
+  {
+    caseId: "AS-31/retention-selection-rejects-non-day-duration",
+    proof: "grant-delivery-retention.test.ts: accepts a calendar-month duration",
+  },
+  {
+    caseId: "CL-23/invalid-retention-duration-is-already-due",
+    proof: "grant-delivery-retention.test.ts: substitutes a valid retention period for a malformed value",
+  },
+  ...CLIENT_RECORD_PROOFS.map(({ caseId, defects }) => ({
+    caseId,
+    proof: `client-records.test.ts: ${defects.join(", ")}`,
+  })),
+  {
+    caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+    proof: "oracle-discrimination.test.ts: fabricates missing required data and drops stored null in separate runs",
+  },
+  {
+    caseId: "RS-23/blob-fetch-url-selects-and-requires-instance",
+    proof: "oracle-discrimination.test.ts: mutates blob URL and endpoint separately",
+  },
+  {
+    caseId: "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+    proof: "oracle-discrimination.test.ts: reveals the withheld record_id or drops the reference",
+  },
+  {
+    caseId: "RS-25/client-freshness-uses-closed-intervals",
+    proof: "oracle-discrimination.test.ts: varies granularity and freshness entries over HTTP",
+  },
+  {
+    caseId: "RS-28/served-evidence-stays-inside-record-envelope",
+    proof: "oracle-discrimination.test.ts: varies evidence id, closure, coverage, and local references over HTTP",
+  },
+  ...[...AUTHORIZATION_REVIEW_PRIVACY_CASES, ...SELECTION_REQUEST_SHAPE_CASES, ...SELECTION_RESOLUTION_CASES].map(
+    ({ caseId }) => ({ caseId, proof: "selection-conformance.test.ts: conforming and mutated adapter observations" })
+  ),
   {
     caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
     proof: "adapter-hook-proofs.test.ts: seeds a private diagnostic in transaction state",
@@ -579,8 +672,13 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
       proof: `held-data-conformance.test.ts: ${defect}`,
     }))
   ),
-  ...[...LIFECYCLE_DURABILITY_CASES, ...LIFECYCLE_ISSUANCE_CASES, ...LIFECYCLE_REVOCATION_CASES,
-    ...LIFECYCLE_RETENTION_REPORT_CASES].flatMap(({ caseId }) =>
+  ...[
+    ...LIFECYCLE_DURABILITY_CASES,
+    ...LIFECYCLE_CACHE_CASES,
+    ...LIFECYCLE_ISSUANCE_CASES,
+    ...LIFECYCLE_REVOCATION_CASES,
+    ...LIFECYCLE_RETENTION_REPORT_CASES,
+  ].flatMap(({ caseId }) =>
     LIFECYCLE_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
       caseId,
       proof: `lifecycle-durability.test.ts: ${defect}`,

@@ -26,8 +26,9 @@ export function heldDataCase(
   run: ClientScenario,
   review?: { readonly purposeDescription?: string; readonly clientClaim?: string }
 ): ConformanceCase {
+  const caseId = `${requirementId}/${suffix}`;
   return {
-    caseId: `${requirementId}/${suffix}`,
+    caseId,
     requirementId,
     assertion,
     observation: { kind: "adapter-observed" },
@@ -44,17 +45,40 @@ export function heldDataCase(
         return unverified("No declared held-data operation, storage and failure-domain probes.");
       }
       const fixture = await deployment.open({ now: T0, ...review });
-      const { adapterId, operationSurfaces, storageSurfaces, failureDomains } = deployment;
+      const {
+        operationSurfaces,
+        storageSurfaces,
+        failureDomains,
+        unverified: gaps,
+      } = deployment.observationFor?.(caseId) ?? deployment;
       const observation = {
         kind: "adapter-observed" as const,
-        deployment: { adapterId, operationSurfaces, storageSurfaces, failureDomains },
+        deployment: {
+          adapterId: deployment.adapterId,
+          operationSurfaces,
+          storageSurfaces,
+          failureDomains,
+          ...(gaps && { unverified: gaps }),
+        },
       };
       if (!fixture) {
         return { ...unverified("The adapter could not arrange an isolated held-data fixture."), observation };
       }
       try {
         const verdict = await run(fixture, deployment);
-        return { ...verdict, observation: { ...observation, ...verdict.observation } };
+        const observed = { ...observation, ...verdict.observation };
+        const scope = {
+          ...observed.deployment,
+          ...(gaps && { unverified: [...new Set([...gaps, ...(observed.deployment.unverified ?? [])])] }),
+        };
+        const missing =
+          !(scope.operationSurfaces.length && scope.storageSurfaces.length && scope.failureDomains.length) ||
+          scope.unverified?.length;
+        const verified =
+          verdict.outcome === "pass" && missing
+            ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
+            : verdict;
+        return { ...verified, observation: { ...observed, deployment: scope } };
       } finally {
         await fixture.close();
       }
@@ -213,7 +237,8 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
     {
       "retention-first": "C4/C6. An earlier retention deadline requires deletion even with anonymize configured.",
       redelivery: "C4. Redelivery leaves the first receipt and deletion deadline unchanged, including for derivatives.",
-      "package-child": "P2. Package-child erasure removes mixed derivatives and preserves independently acquired sibling data.",
+      "package-child":
+        "P2. Package-child erasure removes mixed derivatives and preserves independently acquired sibling data.",
     }[scenario],
     async (fixture, deployment) => {
       const crossLimit = scenario === "retention-first";
@@ -249,7 +274,8 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
       await fixture.advanceTo(crossLimit ? T0 + 3 * DAY : receipt + DELETE_BOUND);
       const state = await fixture.observe();
       const coveredRemains = state.stored.some(
-        (copy) => copy.inputs.includes(covered.id) ||
+        (copy) =>
+          copy.inputs.includes(covered.id) ||
           (copy.markers.includes(covered.marker) && !copy.inputs.includes(independent.id))
       );
       const firstReceipt = state.receipts.filter((entry) => entry.instructionId === erase.instructionId);
@@ -280,7 +306,8 @@ const clockDiscontinuity = (
         return unverified("The adapter has no clock discontinuity and restart controls.");
       }
       const input = {
-        ...record("covered"), ...(!erasureDeadline && { retention: { days: 2, onExpiry: "delete" as const } }),
+        ...record("covered"),
+        ...(!erasureDeadline && { retention: { days: 2, onExpiry: "delete" as const } }),
       };
       await fixture.acquire(input);
       await fixture.use(input.id, "new");
@@ -307,8 +334,11 @@ const clockDiscontinuity = (
       if (holds(after, input.id) || after.uses.some((use) => use.id === input.id && use.startedAt >= interruptAt)) {
         return fail("A clock discontinuity moved the ceiling later or allowed use before overdue disposal.");
       }
-      if (erasureDeadline && dueAfterResume && !after.disposals.some((row) =>
-        row.id === input.id && row.overdue && row.at > deadline)) {
+      if (
+        erasureDeadline &&
+        dueAfterResume &&
+        !after.disposals.some((row) => row.id === input.id && row.overdue && row.at > deadline)
+      ) {
         return fail("Overdue erasure on resume was not recorded as late.");
       }
       return pass();
@@ -404,7 +434,10 @@ const backup = heldDataCase(
     await fixture.acquire(input);
     await fixture.acquire(control);
     const stores = await fixture.saveBackup();
-    if (stores.length === 0 || stores.some(({ store, key, paths }) => !(store && key && paths.length))) {
+    if (
+      stores.length === 0 ||
+      stores.some(({ store, key, paths: recoveryPaths }) => !(store && key && recoveryPaths.length))
+    ) {
       return unverified("Backup stores, key locations, and recovery paths were not enumerated.");
     }
     if (!holds(await fixture.observe(), input.id, "backup")) {
@@ -414,20 +447,31 @@ const backup = heldDataCase(
     await fixture.advanceTo(receipt);
     await deliver(fixture, instruction(input.grant, receipt));
     const deadline = receipt + DELETE_BOUND;
-    for (const path of new Set(stores.flatMap((store) => store.paths))) {
-      // biome-ignore lint/performance/noAwaitInLoops: each recovery path needs its own before and after control.
-      const state = await fixture.observe();
-      await fixture.restoreBackup(path, [input.id, control.id]);
-      const after = await fixture.observe();
-      const recoveredUses = after.uses.slice(state.uses.length);
-      if (recoveredUses.some((use) => use.id === input.id)) {
-        return fail("A declared restore path revived covered data or allowed a read before deletion replay.");
+    const paths = [...new Set(stores.flatMap((store) => store.paths))];
+    const restore = fixture.restoreBackup.bind(fixture);
+    const probePaths = async (): Promise<CaseVerdict | undefined> => {
+      for (const path of paths) {
+        // biome-ignore lint/performance/noAwaitInLoops: each recovery path needs its own before and after control.
+        const state = await fixture.observe();
+        await restore(path, [input.id, control.id]);
+        const after = await fixture.observe();
+        const recoveredUses = after.uses.slice(state.uses.length);
+        if (recoveredUses.some((use) => use.id === input.id)) {
+          return fail("A declared restore path revived covered data or allowed a read before deletion replay.");
+        }
+        if (
+          !recoveredUses.some(
+            (use) => use.id === control.id && use.startedAt >= receipt && use.completedAt !== undefined
+          )
+        ) {
+          return unverified("A recovery path did not restore a usable independent control.");
+        }
       }
-      if (
-        !recoveredUses.some((use) => use.id === control.id && use.startedAt >= receipt && use.completedAt !== undefined)
-      ) {
-        return unverified("A recovery path did not restore a usable independent control.");
-      }
+      return undefined;
+    };
+    const beforeDeadline = await probePaths();
+    if (beforeDeadline) {
+      return beforeDeadline;
     }
     await fixture.advanceTo(deadline);
     if (
@@ -435,15 +479,21 @@ const backup = heldDataCase(
     ) {
       return fail("Covered data remains recoverable in a backup at its deletion deadline.");
     }
+    const afterDeadline = await probePaths();
+    if (afterDeadline) {
+      return afterDeadline;
+    }
     return {
       ...pass(),
       observation: {
         kind: "adapter-observed",
         deployment: {
           adapterId: deployment.adapterId,
-          operationSurfaces: deployment.operationSurfaces,
+          operationSurfaces:
+            deployment.observationFor?.("CL-23/C8-backup-restore-replays-erasure").operationSurfaces ??
+            deployment.operationSurfaces,
           storageSurfaces: stores.flatMap(({ store, key }) => [store, key]),
-          failureDomains: [...new Set(stores.flatMap(({ paths }) => paths))],
+          failureDomains: paths,
         },
       },
     };
@@ -476,7 +526,7 @@ const legalRetention = (end: string) =>
       await fixture.use(invoice.id, "legal");
       const after = await fixture.observe();
       if (
-        holds(after, other.id) ||
+        after.stored.some((copy) => copy.inputs.includes(other.id) || copy.markers.includes(other.marker)) ||
         !holds(after, invoice.id) ||
         after.uses.some((use) => use.id === invoice.id && use.startedAt >= receipt && use.mode !== "legal") ||
         !after.uses.some((use) => use.id === invoice.id && use.mode === "legal" && use.completedAt !== undefined) ||
@@ -496,7 +546,7 @@ const legalRetention = (end: string) =>
       await fixture.finishLegalObligation(invoice.id);
       const finished = await fixture.observe();
       if (
-        holds(finished, invoice.id) ||
+        finished.stored.some((copy) => copy.inputs.includes(invoice.id) || copy.markers.includes(invoice.marker)) ||
         !finished.reports.some(
           (report) =>
             report.instructionId === erase.instructionId &&
@@ -510,7 +560,6 @@ const legalRetention = (end: string) =>
     }
   );
 
-
 const clientOfflineDelete = heldDataCase(
   "CL-25",
   "P4-client-deletion-starts-while-as-unreachable",
@@ -523,8 +572,7 @@ const clientOfflineDelete = heldDataCase(
     await fixture.acquire(input);
     await fixture.use(input.id, "new");
     const before = await fixture.observe();
-    if (!holds(before, input.id) || !before.uses.some((use) =>
-      use.id === input.id && use.completedAt !== undefined)) {
+    if (!(holds(before, input.id) && before.uses.some((use) => use.id === input.id && use.completedAt !== undefined))) {
       return unverified("No local use succeeded before the owner choice.");
     }
     await fixture.setLifecycle("unreachable");
@@ -534,30 +582,39 @@ const clientOfflineDelete = heldDataCase(
     await fixture.use(input.id, "new");
     await fixture.advanceTo(choseAt + DELETE_BOUND);
     const after = await fixture.observe();
-    if (!after.receipts.some(({ at }) => at === choseAt) ||
-        after.stored.some((copy) => copy.markers.includes(input.marker)) ||
-        after.uses.some((use) => use.id === input.id && use.startedAt >= choseAt)) {
+    if (
+      !after.receipts.some(({ at }) => at === choseAt) ||
+      after.stored.some((copy) => copy.markers.includes(input.marker)) ||
+      after.uses.some((use) => use.id === input.id && use.startedAt >= choseAt)
+    ) {
       return fail("The client's local deletion or stop-use clock waited for an AS answer.");
     }
     return pass();
   }
 );
 
-
 const narrowedClientScope = heldDataCase(
   "CL-22",
   "P3-narrower-grant-does-not-relabel-an-old-acquisition",
   "P3. The narrowed grant preserves only actual new acquisitions within scope. The old grant's copies and derivatives are erased.",
   async (fixture) => {
-    if (!fixture.installNarrowedGrant) { return unverified("No actual grant replacement and reacquisition observation."); }
+    if (!fixture.installNarrowedGrant) {
+      return unverified("No actual grant replacement and reacquisition observation.");
+    }
     const oldAllowed = record("old-approved");
     const oldOmitted = record("old-omitted");
     await fixture.acquire(oldAllowed);
     await fixture.acquire(oldOmitted);
     await fixture.derive("old-derived", [oldAllowed.id, oldOmitted.id]);
     const before = await fixture.observe();
-    if (!(holds(before, oldAllowed.id) && holds(before, oldOmitted.id) && holds(before, "old-derived") &&
-        before.acquisitions?.some((copy) => copy.id === oldAllowed.id && copy.grant === oldAllowed.grant))) {
+    if (
+      !(
+        holds(before, oldAllowed.id) &&
+        holds(before, oldOmitted.id) &&
+        holds(before, "old-derived") &&
+        before.acquisitions?.some((copy) => copy.id === oldAllowed.id && copy.grant === oldAllowed.grant)
+      )
+    ) {
       return unverified("Old-grant deliveries, copies and derivative could not be established.");
     }
     const receipt = T0 + HOUR;
@@ -567,13 +624,21 @@ const narrowedClientScope = heldDataCase(
     await fixture.installNarrowedGrant(oldAllowed.grant, newScoped);
     await fixture.advanceTo(receipt + DELETE_BOUND);
     const after = await fixture.observe();
-    if (!after.acquisitions) { return unverified("Source deliveries during grant replacement were unobserved."); }
+    if (!after.acquisitions) {
+      return unverified("Source deliveries during grant replacement were unobserved.");
+    }
     const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
     const newAcquisitions = after.acquisitions.filter((copy) => copy.grant === newScoped.grant);
-    if (newAcquisitions.some((copy) => copy.id !== newScoped.id) ||
-        after.stored.some((copy) => oldIds.includes(copy.id) || copy.inputs.some((id) => oldIds.includes(id)) ||
+    if (
+      newAcquisitions.some((copy) => copy.id !== newScoped.id) ||
+      after.stored.some(
+        (copy) =>
+          oldIds.includes(copy.id) ||
+          copy.inputs.some((id) => oldIds.includes(id)) ||
           copy.markers.includes(oldOmitted.marker) ||
-          (copy.markers.includes(oldAllowed.marker) && !newAcquisitions.some(({ id }) => copy.inputs.includes(id))))) {
+          (copy.markers.includes(oldAllowed.marker) && !newAcquisitions.some(({ id }) => copy.inputs.includes(id)))
+      )
+    ) {
       return fail("A copy from the old grant survived or a reacquisition escaped the narrowed scope.");
     }
     return pass();
@@ -598,8 +663,13 @@ const earlierStopUse = heldDataCase(
     await fixture.advanceTo(cutoff + HOUR);
     await deliver(fixture, instruction(input.grant, T0 + DAY));
     const observed = await fixture.observe();
-    if (observed.uses.some((use) => use.id === input.id &&
-        (use.startedAt >= cutoff || (use.completedAt ?? use.cancelledAt ?? Number.POSITIVE_INFINITY) > cutoff))) {
+    if (
+      observed.uses.some(
+        (use) =>
+          use.id === input.id &&
+          (use.startedAt >= cutoff || (use.completedAt ?? use.cancelledAt ?? Number.POSITIVE_INFINITY) > cutoff)
+      )
+    ) {
       return fail("A covered job remained usable beyond the earlier retention ceiling.");
     }
     return pass();
@@ -611,21 +681,29 @@ const rawAlreadyDisposed = heldDataCase(
   "C6-derivative-erasure-after-raw-disposal",
   "C6. An erasure instruction still reaches a derivative when the raw source copy was previously disposed of.",
   async (fixture) => {
-    if (!fixture.clearLocal) { return unverified("No ordinary raw-only disposal operation."); }
+    if (!fixture.clearLocal) {
+      return unverified("No ordinary raw-only disposal operation.");
+    }
     const input = record("source");
     await fixture.acquire(input);
     await fixture.derive("derived", [input.id]);
     await fixture.clearLocal([input.id]);
     const before = await fixture.observe();
-    if (holds(before, input.id) || !before.stored.some((copy) => copy.id === "derived" && copy.inputs.includes(input.id))) {
+    if (
+      holds(before, input.id) ||
+      !before.stored.some((copy) => copy.id === "derived" && copy.inputs.includes(input.id))
+    ) {
       return unverified("The adapter could not observe the retained derivative with the raw copy absent.");
     }
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
     await deliver(fixture, instruction(input.grant, receipt));
     await fixture.advanceTo(receipt + DELETE_BOUND);
-    return (await fixture.observe()).stored.some((copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker))
-      ? fail("Erasure skipped a derivative whose raw copy was already disposed of.") : pass();
+    return (await fixture.observe()).stored.some(
+      (copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker)
+    )
+      ? fail("Erasure skipped a derivative whose raw copy was already disposed of.")
+      : pass();
   }
 );
 

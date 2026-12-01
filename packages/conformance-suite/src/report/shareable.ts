@@ -3,12 +3,12 @@
 
 import { createHash } from "node:crypto";
 import type { CaseResult, ConformanceReport } from "./result.ts";
-import type { ReviewEvidence } from "./review-evidence.ts";
-import { SECTION_9_SCENARIOS } from "./section9-scenarios.ts";
+import type { ReviewEvidence, ReviewScope } from "./review-evidence.ts";
+import { section9ProcedureById } from "./section9-scenarios.ts";
 
-interface ReviewReceipt extends Pick<ReviewEvidence, "clauseId" | "role" | "outcome" | "specSha256"> {
+type ReviewReceipt = ReviewScope & Pick<ReviewEvidence, "role" | "outcome" | "specSha256"> & {
   readonly artifactSha256: readonly string[];
-}
+};
 
 interface ShareableReport extends Omit<ConformanceReport, "reviewEvidence"> {
   readonly disclosure: "shareable";
@@ -35,11 +35,6 @@ function shareableCase(result: CaseResult): CaseResult {
   };
 }
 
-const PROCEDURES = new Map<string, string>(
-  SECTION_9_SCENARIOS.flatMap((scenario) =>
-    scenario.procedures.map(([suffix, , steps]) => [`${scenario.id}.${suffix}`, steps] as const))
-);
-
 /**
  * CLI publication boundary. Keep suite-authored statements, bounded HTTP
  * statuses, verdicts, and digests. Only private diagnostics carry text
@@ -50,6 +45,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     disclosure: "shareable",
     reportVersion: report.reportVersion,
     suite: report.suite,
+    processingProfileClaim: report.processingProfileClaim,
     spec: report.spec,
     specVersion: report.specVersion,
     clauseCoverage: report.clauseCoverage,
@@ -68,14 +64,15 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     clauseCases: report.clauseCases.map(shareableCase),
     section9Scenarios: report.section9Scenarios.map(({ id, title, assertions }) => ({
       id, title,
-      assertions: assertions.map(({ id: assertionId, kind, verdict }) => {
-        const detail = PROCEDURES.get(assertionId);
-        return { id: assertionId, kind, verdict, ...(detail ? { detail } : {}) };
+      assertions: assertions.map(({ id: assertionId, kind, verdict, evidenceByRole }) => {
+        const procedure = section9ProcedureById(assertionId);
+        return { id: assertionId, kind, verdict, evidenceByRole, ...(procedure ? { detail: procedure.steps } : {}), ...(procedure?.condition ? { applicableWhen: procedure.condition } : {}) };
       }),
     })),
-    reviewEvidence: report.reviewEvidence.map(({ clauseId, role, specSha256, outcome, evidenceFiles }) => ({
-      clauseId, role, specSha256, outcome, artifactSha256: evidenceFiles.map(({ sha256 }) => sha256),
+    reviewEvidence: report.reviewEvidence.map(({ clauseId, procedureId, role, specSha256, outcome, evidenceFiles }) => ({
+      ...(clauseId !== undefined ? { clauseId } : { procedureId }), role, specSha256, outcome, artifactSha256: evidenceFiles.map(({ sha256 }) => sha256),
     })),
+    governanceReview: report.governanceReview,
     evidenceReadiness: report.evidenceReadiness,
     summary: report.summary,
   };

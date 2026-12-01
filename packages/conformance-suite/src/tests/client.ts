@@ -11,6 +11,8 @@ import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harn
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 
+import { CLIENT_RECORD_CASES } from "./client-records.ts";
+
 const STREAM = "fixture_stream";
 const CHANGES_SINCE = "changes-since-fixture-token";
 const NEXT_CURSOR = "opaque-page-cursor-fixture-token";
@@ -281,6 +283,36 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     },
   },
   {
+    caseId: "CL-15/ignores-list-and-record-response-extensions",
+    requirementId: "CL-15",
+    assertion: "Unknown members on a response list and record do not disrupt sync or change its stored data.",
+    async run({ client }) {
+      if (!client?.storedCopy) {
+        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+      }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
+      const initial = await client.syncOnce(STREAM);
+      if (!(initial.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
+        return fail("The client did not establish the baseline from the ordinary record response.");
+      }
+      const next = { ...INITIAL_RECORD, data: { title: "Updated" } };
+      const extended = { ...next, future_record_hint: { deleted: true, title: "Ignored" } };
+      client.fixture.configure({
+        kind: "page",
+        extraMembers: { future_page_hint: { has_more: true, next_cursor: "ignored" } },
+        records: [extended],
+        nextChangesSince: "after-extended-page",
+      });
+      const before = client.fixture.requestLog().length;
+      const updated = await client.syncAgain(STREAM);
+      return updated.ok &&
+        requestAfter(client, before)[0]?.query.changes_since === CHANGES_SINCE &&
+        sameCopy(await client.storedCopy(STREAM), [next])
+        ? pass()
+        : fail("A list or record extension disrupted the delta or changed the meaning of its Core members.");
+    },
+  },
+  {
     caseId: "CL-32/pins-http-version-on-record-read",
     requirementId: "CL-32",
     assertion: "An ordinary Core list-records request carries the client's selected 0.1 HTTP contract.",
@@ -512,4 +544,5 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           );
     },
   },
+  ...CLIENT_RECORD_CASES,
 ];

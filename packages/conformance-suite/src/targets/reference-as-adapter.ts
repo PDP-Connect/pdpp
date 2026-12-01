@@ -28,6 +28,7 @@ import type {
   GrantRequest,
   IssuedGrant,
   MultiInstanceFixture,
+  RefreshableGrant,
   SeededStream,
   SelectionOutcome,
   SelectionRequest,
@@ -38,6 +39,7 @@ import type {
   TargetCapabilities,
 } from "../harness/adapter.ts";
 import { describeRefusedStep, PreconditionFailed } from "../harness/adapter.ts";
+import { requestCore } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 export interface ReferenceAsConfig {
@@ -348,7 +350,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * approving it. The AS classifies refusals itself; this method only carries
    * the request and reads back the status and OAuth error code.
    */
-  async submitSelection(request: SelectionRequest): Promise<SelectionOutcome | null> {
+  submitSelection(request: SelectionRequest): Promise<SelectionOutcome | null> {
+    return this.sendSelection(request);
+  }
+
+  submitRetentionSelection(request: SelectionRequest, maxDuration: unknown): Promise<SelectionOutcome | null> {
+    return this.sendSelection(request, { max_duration: maxDuration, on_expiry: "delete" });
+  }
+
+  private async sendSelection(
+    request: SelectionRequest,
+    retention?: Readonly<Record<string, unknown>>
+  ): Promise<SelectionOutcome> {
     if (!this.clientId) {
       throw new PreconditionFailed("submitSelection called before setup() registered a client");
     }
@@ -361,6 +374,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         ? {}
         : { processing_permissions: [...request.processingPermissions] }),
       access_mode: "continuous",
+      ...(retention === undefined ? {} : { retention }),
       ...(request.selectionPreset === undefined ? {} : { selection_preset: request.selectionPreset }),
       ...(request.streams === undefined
         ? {}
@@ -397,6 +411,52 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const body = parseJson(text);
     const errorCode = errorCodeOf(body);
     return { status: response.status, body: text, ...(errorCode === undefined ? {} : { errorCode }) };
+  }
+
+  private refreshableResult(clientId: string, body: Record<string, unknown> | null): RefreshableGrant | null {
+    const accessToken = body?.access_token;
+    const refreshToken = body?.refresh_token;
+    if (typeof accessToken !== "string" || typeof refreshToken !== "string") {
+      return null;
+    }
+    return {
+      accessToken,
+      refreshToken,
+      tokenResponseBody: body,
+      refresh: async (token) => {
+        const response = await postForm(`${this.config.asUrl}/oauth/token`, {
+          client_id: clientId,
+          grant_type: "refresh_token",
+          refresh_token: token,
+        });
+        const raw = parseJson(await response.text());
+        if (!response.ok) {
+          const errorCode = errorCodeOf(raw);
+          return { refused: true, status: response.status, ...(errorCode && { errorCode }) };
+        }
+        // Keep the raw response for AS-32. When no replacement is returned,
+        // preserve the presented token so AS-20 can detect a rotation failure.
+        const next = this.refreshableResult(clientId, {
+          ...raw,
+          refresh_token: raw?.refresh_token ?? token,
+        });
+        return next && { ...next, tokenResponseBody: raw };
+      },
+    };
+  }
+
+  async issueRefreshableGrant(request: GrantRequest): Promise<RefreshableGrant | null> {
+    const { clientId } = this;
+    if (!(this.capabilities.refreshTokens && clientId)) {
+      return null;
+    }
+    const staged = await this.stageApproval(request);
+    const issued = staged ? await staged.approve(staged.reviewRevision) : null;
+    const body = issued?.tokenResponseBody;
+    return this.refreshableResult(
+      clientId,
+      body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+    );
   }
 
   /**
@@ -749,16 +809,16 @@ export class ReferenceAsAdapter implements TargetAdapter {
   async writeRecordField(stream: string, recordId: string, field: string, value: unknown): Promise<boolean> {
     try {
       const token = await this.arrangementToken();
-      const current = await stepJson<{ data?: Record<string, unknown> }>(`read of ${stream}/${recordId}`, () =>
-        fetch(
-          `${this.config.rsUrl}/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}?${this.connectorQuery()}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        )
+      const current = await requestCore(
+        this.config.rsUrl,
+        `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}?${this.connectorQuery()}`,
+        { token }
       );
-      if (!current.data) {
+      const data = (current.json as { data?: Record<string, unknown> } | undefined)?.data;
+      if (current.status !== 200 || !data) {
         return false;
       }
-      await this.ingestRecord(stream, recordId, { ...current.data, [field]: value });
+      await this.ingestRecord(stream, recordId, { ...data, [field]: value });
       return true;
     } catch (error) {
       if (error instanceof PreconditionFailed) {

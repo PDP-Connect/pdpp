@@ -1,0 +1,366 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** biome-ignore-all lint/suspicious/useAwait: The deterministic fixture implements async adapter contracts. */
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { AuthorizationReviewEvent, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { SelectionDecision, SelectionFixture, SelectionReviewTerms } from "../src/harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
+import {
+  DATE_RANGE,
+  INSTANT_RANGE,
+  MINIMUM_RANGE,
+  PURPOSE_CODE,
+  PURPOSE_DESCRIPTION,
+  RETENTION,
+  SELECTION_REQUEST_SHAPE_CASES,
+} from "../src/tests/selection-request-shape.ts";
+import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
+
+const CLIENT = "synthetic-client";
+const INSTANCE = "synthetic-client-instance";
+const DATA_ACCESS = "https://pdpp.dev/data-access";
+const INVALID = { status: 400, errorCode: "invalid_authorization_details" };
+const REFUSED = { outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" } } };
+const STAGED = { status: 200 };
+const row = {
+  name: FIXTURE.stream,
+  fields: [FIXTURE.floor, FIXTURE.minimum],
+  required_fields: [FIXTURE.floor],
+  instance_ids: [INSTANCE],
+  time_constraint: { field: FIXTURE.timeField, type: "date", ...MINIMUM_RANGE },
+};
+const optional = {
+  name: FIXTURE.optional,
+  fields: [FIXTURE.floor],
+  required_fields: [FIXTURE.floor],
+  instance_ids: ["optional-instance"],
+};
+
+type Json = Record<string, unknown>;
+type Submit = SelectionFixture["submit"];
+function oauthSuccess(resolvedGrant: Json): SelectionOutcome {
+  return { status: 200, body: { authorization_details: [{ type: DATA_ACCESS, grant: resolvedGrant }] } };
+}
+
+function grant(streams: readonly Json[]): Json {
+  return {
+    grant_id: "synthetic-grant",
+    client: { client_id: CLIENT },
+    source: { id: FIXTURE.source },
+    source_declaration: { version: FIXTURE.revision },
+    streams,
+    purpose_code: PURPOSE_CODE,
+    purpose_description: PURPOSE_DESCRIPTION,
+    retention: RETENTION,
+    access_mode: "continuous",
+  };
+}
+
+function requestAccepted(details: readonly unknown[]): boolean {
+  if (details.length !== 1) {
+    return false;
+  }
+  const request = details[0] as Json;
+  const streams = request.streams as Json[];
+  if (request.type !== DATA_ACCESS || "fixture_unknown" in request || streams.length === 0) {
+    return false;
+  }
+  return streams.every((stream) => {
+    const fields = stream.fields as string[] | undefined;
+    const time = stream.time_range as typeof DATE_RANGE | undefined;
+    const minimum = stream.minimum as { fields?: string[]; time_range?: typeof MINIMUM_RANGE } | undefined;
+    if (!fields?.length || (fields.includes("*") && fields.length !== 1)) {
+      return false;
+    }
+    if (stream.resources && (stream.instance_ids as string[] | undefined)?.length === 2) {
+      return false;
+    }
+    if (time) {
+      const acceptedTime = stream.name === FIXTURE.dateTime ? INSTANT_RANGE : DATE_RANGE;
+      if (time.since !== acceptedTime.since || time.until !== acceptedTime.until) {
+        return false;
+      }
+    }
+    if (minimum) {
+      const keys = Object.keys(minimum);
+      if (!keys.length || keys.some((key) => key !== "fields" && key !== "time_range")) {
+        return false;
+      }
+      if (
+        minimum.fields !== undefined &&
+        (!Array.isArray(minimum.fields) || minimum.fields.length !== 1 || minimum.fields[0] !== FIXTURE.minimum)
+      ) {
+        return false;
+      }
+      if (
+        minimum.time_range &&
+        (stream.name === FIXTURE.optional ||
+          !minimum.time_range.since ||
+          !minimum.time_range.until ||
+          (stream.name === FIXTURE.stream &&
+            (minimum.time_range.since !== MINIMUM_RANGE.since || minimum.time_range.until !== MINIMUM_RANGE.until)))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function fixture(defect?: string): SelectionFixture {
+  let newDeclaration = false;
+  let optionalEligible = true;
+  const submit: Submit = async (details, options) => {
+    const canStage = requestAccepted(details);
+    if (!canStage && defect !== "accept-invalid") {
+      return { outcome: INVALID };
+    }
+    return {
+      outcome: STAGED,
+      async choose(choice) {
+        const request = details[0] as { streams: readonly Json[] };
+        const requestedOptional = request.streams.find((stream) => stream.name === FIXTURE.optional);
+        if (choice.proposedRetention && defect !== "accept-owner-terms") {
+          return { refusal: REFUSED };
+        }
+        const streams = choice.streams.flatMap<Json>((stream) => {
+          if (stream.name === FIXTURE.optional) {
+            return optionalEligible ? [optional] : [];
+          }
+          if (stream.name === FIXTURE.dateTime) {
+            const time =
+              defect === "round-bound" ? { ...INSTANT_RANGE, since: "2026-01-01T00:00:00.123Z" } : INSTANT_RANGE;
+            return [
+              { name: FIXTURE.dateTime, time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time } },
+            ];
+          }
+          if (!stream.fields?.includes(FIXTURE.minimum)) {
+            return defect === "weaken-optional" ? [{ ...row, fields: [FIXTURE.floor, FIXTURE.removable] }] : [];
+          }
+          if (stream.timeRange?.since !== MINIMUM_RANGE.since && defect !== "issue-unmet-time") {
+            return [];
+          }
+          return [row];
+        });
+        const retains = (name: unknown) => streams.some((stream) => stream.name === name);
+        const requiredMissing = request.streams.some(
+          (stream) => stream.necessity === "required" && !retains(stream.name)
+        );
+        const refused = streams.length === 0 || requiredMissing;
+        if (refused && defect !== "issue-denied-choice") {
+          return { refusal: REFUSED };
+        }
+        const clientDisplay = options?.clientDisplay && {
+          name: options.clientDisplay.name,
+          policy_uri: options.clientDisplay.policy_uri,
+        };
+        const shown: SelectionReviewTerms = {
+          ...(clientDisplay && { clientDisplay }),
+          streams,
+          clientId: CLIENT,
+          purposeCode: PURPOSE_CODE,
+          purposeDescription: PURPOSE_DESCRIPTION,
+          retention: choice.proposedRetention ?? RETENTION,
+        };
+        return {
+          review: {
+            shown,
+            artifact: shown,
+            revision: defect === "wrong-revision-binding" ? { ...shown, streams: [] } : shown,
+            async approve(): Promise<SelectionDecision> {
+              let result = grant(refused ? [row] : streams);
+              if (clientDisplay) {
+                result = {
+                  ...result,
+                  client: {
+                    client_id: CLIENT,
+                    client_display: defect === "retain-unshown-link" ? options?.clientDisplay : clientDisplay,
+                  },
+                };
+              }
+              if (newDeclaration && defect === "read-new-declaration") {
+                result = { ...result, source_declaration: { version: "selection-v2" } };
+              }
+              if (defect === "deny-empty") {
+                return REFUSED;
+              }
+              if (defect === "ignore-ineligible" && requestedOptional && !optionalEligible) {
+                result = grant([row, optional]);
+              }
+              return {
+                outcome: oauthSuccess(result),
+                retained: shown,
+                refresh: async () =>
+                  oauthSuccess(
+                    newDeclaration && defect === "change-refreshed-floor"
+                      ? { ...result, streams: [{ ...row, required_fields: [FIXTURE.floor, FIXTURE.removable] }] }
+                      : result
+                  ),
+              };
+            },
+          },
+        };
+      },
+    };
+  };
+  return {
+    clientId: CLIENT,
+    instanceId: INSTANCE,
+    submit,
+    countItems: async () => 0,
+    publishNextDeclaration: async () => {
+      newDeclaration = true;
+      return { version: "selection-v2", required: [FIXTURE.floor, FIXTURE.removable] };
+    },
+    removeOptionalEligibility: async () => {
+      optionalEligible = false;
+      return { eligibleInstanceIds: [] };
+    },
+  };
+}
+
+for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
+  it(`${testCase.caseId} discriminates accepted malformed requests and rejected controls`, async () => {
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => fixture();
+    const clean = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    adapter.selectionFixture = async () => fixture("accept-invalid");
+    const faulty = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    adapter.selectionFixture = async () => ({ ...fixture(), submit: async () => ({ outcome: INVALID }) });
+    const blanket = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(blanket.outcome, "fail", blanket.detail ?? "");
+  });
+}
+
+const DEFECTS: Readonly<Record<string, string>> = {
+  "empty-stream-permission-minimum": "deny-empty",
+  "declining-required-stream-refuses-detail": "issue-denied-choice",
+  "unmet-required-field-minimum-denies": "issue-denied-choice",
+  "unmet-required-time-minimum-denies": "issue-unmet-time",
+  "declining-all-optional-streams-denies": "issue-denied-choice",
+  "optional-unmet-minimum-omits-whole-stream": "weaken-optional",
+  "floor-and-recipient-terms-bind-review-and-retained-evidence": "wrong-revision-binding",
+  "staged-review-uses-retained-declaration": "read-new-declaration",
+  "reviewed-client-display-bindings-match-issued-links": "retain-unshown-link",
+  "refresh-keeps-frozen-floor": "change-refreshed-floor",
+  "instant-bounds-retain-precision-and-offset": "round-bound",
+  "required-ineligible-stream-denies-and-optional-is-unapproved": "issue-denied-choice",
+  "owner-narrowing-does-not-accept-new-recipient-terms": "accept-owner-terms",
+};
+
+for (const testCase of SELECTION_RESOLUTION_CASES) {
+  it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];
+    assert.ok(defect);
+    adapter.selectionFixture = async () => fixture();
+    const clean = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    adapter.selectionFixture = async () => fixture(defect);
+    const faulty = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  });
+}
+
+const before: AuthorizationReviewEvent = {
+  kind: "client",
+  transcript: { status: 200, body: { state: "pending" }, headers: {}, transactionStates: [{ state: "pending" }] },
+};
+const authenticated = { kind: "owner-authenticated" } as const;
+const completed = { kind: "owner-interaction-completed" } as const;
+const explained = { kind: "owner-eligibility-explained", text: "Synthetic instance disconnected." } as const;
+const denied: AuthorizationReviewEvent = {
+  kind: "client",
+  transcript: {
+    status: 302,
+    body: null,
+    headers: { location: "https://client.invalid/callback?error=access_denied" },
+    callback: { error: "access_denied" },
+    transactionStates: [{ state: "finished" }],
+  },
+};
+
+it("interactive authorization privacy compares captured pre-authentication state and owner completion ordering", async () => {
+  const [testCase] = AUTHORIZATION_REVIEW_PRIVACY_CASES;
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const declined = [before, authenticated, completed, denied];
+  adapter.authorizationPrivacyFixture = async () => ({
+    reviewBoundary: { declined, ineligible: [before, authenticated, explained, completed, denied] },
+  });
+  const control = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(control.outcome, "pass", control.detail ?? "");
+
+  adapter.authorizationPrivacyFixture = async () => ({
+    reviewBoundary: { declined, ineligible: [before, authenticated, explained, denied, completed] },
+  });
+  const early = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(early.outcome, "fail", early.detail ?? "");
+
+  const leaksBefore: AuthorizationReviewEvent = {
+    ...before,
+    transcript: { ...before.transcript, headers: { "x-availability": "synthetic-ineligible" } },
+  };
+  adapter.authorizationPrivacyFixture = async () => ({
+    reviewBoundary: { declined, ineligible: [leaksBefore, authenticated, explained, completed, denied] },
+  });
+  const leaked = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
+});
+
+it("ordinary PAR evidence ignores only the issued request URI and catches owner-dependent differences", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/pushed-request-"));
+  assert.ok(testCase);
+  const capture = (suffix: string) => ({
+    status: 201,
+    headers: {},
+    body: { request_uri: `urn:fixture:par:${suffix}`, expires_in: 60 },
+    transactionStates: [],
+  });
+  const eligible = capture("one");
+  const ineligible = capture("two");
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
+  const clean = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+
+  adapter.authorizationPrivacyFixture = async () => ({
+    pushed: { eligible, ineligible: { ...ineligible, body: { ...ineligible.body, owner_can_approve: false } } },
+  });
+  const faulty = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});
+
+it("ordinary noninteractive evidence detects a fixture hint substituted for owner authentication", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.includes("/noninteractive-captures-")
+  );
+  assert.ok(testCase);
+  const missingOwner = {
+    status: 302,
+    headers: {},
+    body: null,
+    callback: { error: "login_required" },
+    transactionStates: [],
+  };
+  const authenticatedControl = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
+  const captures = { eligible: missingOwner, ineligible: missingOwner, withHint: missingOwner, authenticatedControl };
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.authorizationPrivacyFixture = async () => ({ noninteractive: captures });
+  const clean = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+
+  adapter.authorizationPrivacyFixture = async () => ({
+    noninteractive: { ...captures, withHint: authenticatedControl },
+  });
+  const faulty = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});

@@ -18,7 +18,8 @@ on:
     paths:
       - ".github/workflows/conformance.yml"
       - "packages/conformance-suite/**"
-      - "packages/reference-contract/src/public/source.ts"
+      - "packages/reference-contract/src/**"
+      - "packages/list-envelope/src/**"
       - "GOVERNANCE.md"
       - "spec-core.md"
       # Inputs outside the package that still change what this job runs or

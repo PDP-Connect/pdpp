@@ -3,7 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createServer } from "node:http";
-import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture, LifecycleOwnerView, RevocationOptions } from "../../src/harness/lifecycle-deployment.ts";
+import type {
+  LifecycleDeployment,
+  LifecycleFixture,
+  LifecycleGrantFixture,
+  LifecycleOwnerView,
+  RevocationOptions,
+} from "../../src/harness/lifecycle-deployment.ts";
 
 export type LifecycleDefect =
   | "preselect-disposition"
@@ -37,13 +43,20 @@ export type LifecycleDefect =
   | "confidential-superseded-ignores-delete"
   | "discard-retained-request-on-restart"
   | "permit-invalid-retention-end"
-  | "overwrite-legal-retention-history";
+  | "overwrite-legal-retention-history"
+  | "restore-extends-original-cache"
+  | "restore-ignores-read-deadline"
+  | "honor-late-positive-introspection"
+  | "collapse-decommission-stages";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
 const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
+const RESTORE_CASE = /\/D1a?-/u;
+const LIFECYCLE_OPS = ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"];
+const LIFECYCLE_STORES = ["main grant history", "independent acknowledgement position"];
 type RetentionHistory = NonNullable<LifecycleOwnerView["grants"][number]["retainedHistory"]>;
 
 type Grant = LifecycleGrantFixture & {
@@ -54,16 +67,38 @@ type Grant = LifecycleGrantFixture & {
   familyAccess?: string[];
   familyRevoked?: boolean;
   currentRefresh?: string;
-  erasure?: { accepted: number; effective: number; sent?: boolean; receipt?: number; completed?: boolean;
-    retained?: RetentionHistory };
+  erasure?: {
+    accepted: number;
+    effective: number;
+    sent?: boolean;
+    receipt?: number;
+    completed?: boolean;
+    retained?: RetentionHistory;
+  };
 };
 
 export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
-    operationSurfaces: ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"],
-    storageSurfaces: ["main grant history", "independent acknowledgement position"],
+    operationSurfaces: LIFECYCLE_OPS,
+    storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
+    observationFor(caseId) {
+      let domain = "None exercised";
+      if (RESTORE_CASE.test(caseId)) {
+        domain = "main grant-history snapshot excluding acknowledgement position";
+      }
+      if (caseId.includes("/D4-")) {
+        domain = "main grant history loss with independent recovery copy";
+      }
+      if (caseId.includes("/P1a-partial-")) {
+        domain = "one child terminal write before acknowledgement";
+      }
+      if (caseId.includes("/P4-revocation-completes")) {
+        domain = "interruption after retaining the authenticated revocation request";
+      }
+      return { operationSurfaces: LIFECYCLE_OPS, storageSurfaces: LIFECYCLE_STORES, failureDomains: [domain] };
+    },
     async open(started) {
       let now = started;
       let nextId = 0;
@@ -86,6 +121,13 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
       let pauseRevocation = false;
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
+      const positiveCache = new Map<string, { requestedAt: number; lifetimeMs: number; readDeadline: number }>();
+      let buffered:
+        | {
+            computed: PromiseWithResolvers<{ requestedAt: number; active: true } | null>;
+            released: PromiseWithResolvers<void>;
+          }
+        | undefined;
       const current = () =>
         !authoritativeHistory &&
         (defect === "restore-revives" || defect === "restore-adopts-stale-election" || sequence >= acknowledged);
@@ -133,29 +175,43 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
       };
 
       function recordLegalEnd(grant: Grant, fields: URLSearchParams): boolean {
-        if (!grant.erasure) { return false; }
+        if (!grant.erasure) {
+          return false;
+        }
         const reported = fields.get("reported_at") ?? "";
         const reportedAt = Date.parse(reported);
         const retainedUntil = fields.get("retained_until") ?? "";
-        const allowed = retainedUntil === "unknown" || EVENT_END.test(retainedUntil) ||
+        const allowed =
+          retainedUntil === "unknown" ||
+          EVENT_END.test(retainedUntil) ||
           (DATE_TIME.test(retainedUntil) && Date.parse(retainedUntil) >= reportedAt);
-        if (!(DATE_TIME.test(reported) && reportedAt <= now && (allowed || defect === "permit-invalid-retention-end"))) {
+        if (
+          !(DATE_TIME.test(reported) && reportedAt <= now && (allowed || defect === "permit-invalid-retention-end"))
+        ) {
           return false;
         }
         const basis = fields.get("retention_basis");
         const scope = fields.get("retention_scope");
-        const history = defect === "overwrite-legal-retention-history" ? [] : (grant.erasure.retained ?? []);
-        grant.erasure.retained = [...history, { reportedAt, retainedUntil, ...(basis && { basis }), ...(scope && { scope }) }];
+        const previous = defect === "overwrite-legal-retention-history" ? [] : (grant.erasure.retained ?? []);
+        grant.erasure.retained = [
+          ...previous,
+          { reportedAt, retainedUntil, ...(basis && { basis }), ...(scope && { scope }) },
+        ];
         return true;
       }
 
       function disconnect(token: string) {
         const ids = packages.get(token);
-        if (!ids || (!authorizedDisconnects.has(token) &&
-          !ids.some((id) => {
-            const grant = history.get(id);
-            return grant && readState(grant) === "active";
-          }))) {
+        if (
+          !(
+            ids &&
+            (authorizedDisconnects.has(token) ||
+              ids.some((id) => {
+                const grant = history.get(id);
+                return grant && readState(grant) === "active";
+              }))
+          )
+        ) {
           return { status: 401, body: { error: "invalid_token" } };
         }
         authorizedDisconnects.add(token);
@@ -167,7 +223,7 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           const grant = history.get(grantId);
           if (grant && !(defect === "package-delete-skips-ended-child" && grant.ended !== undefined)) {
             if (defect === "package-retry-resets-clocks" && grant.erasure) {
-              delete grant.erasure;
+              grant.erasure = { accepted: now, effective: now };
             }
             erase(grant, "now");
           }
@@ -229,7 +285,10 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           answer(401, { error: "invalid_client" });
           return;
         }
-        if (!grant || (dataGrant?.grantId !== id && !packages.get(token)?.includes(id) && !recoveryScope?.includes(id))) {
+        if (
+          !grant ||
+          (dataGrant?.grantId !== id && !packages.get(token)?.includes(id) && !recoveryScope?.includes(id))
+        ) {
           const metadata =
             defect === "distinguish-foreign-grant" && grant && grant.clientId !== dataGrant?.clientId
               ? { foreign: true }
@@ -321,7 +380,8 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
             grantId: `grant-${n}`,
             clientId: options.client ?? "fixture-client",
             ...(options.clientAuthentication === "confidential" && {
-              lifecycleAuthentication: () => Promise.resolve({ fields: { client_id: options.client ?? "fixture-client" } }),
+              lifecycleAuthentication: () =>
+                Promise.resolve({ fields: { client_id: options.client ?? "fixture-client" } }),
             }),
             accessToken: `access-${n}`,
             accessMode: options.accessMode ?? "continuous",
@@ -340,7 +400,9 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         async issuePackage() {
           const issued = await operations.issue({});
           const sibling = await operations.issue({});
-          if (!(issued && sibling)) { return null; }
+          if (!(issued && sibling)) {
+            return null;
+          }
           const accessToken = `package-${issued.grantId}`;
           const first = { ...issued, accessToken, accessMode: "continuous" as const };
           const second = { ...sibling, accessToken, accessMode: "continuous" as const };
@@ -373,24 +435,37 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
                     };
               const incorrectlyShowsDate = defect === "date-before-receipt" && erasure && erasure.receipt === undefined;
               const stage = erasure?.sent ? { stage: "sent" as const } : {};
-              const retained = erasure?.retained?.at(-1);
+              const retainedHistory = erasure?.retained ?? [];
+              const retained = retainedHistory.at(-1);
               const decommission = action === "decommission";
-              const decommissionStage = erasure ? ("recorded" as const) : ("offered" as const);
+              let decommissionStage: LifecycleOwnerView["grants"][number]["stage"] = erasure ? "recorded" : "offered";
+              if (defect !== "collapse-decommission-stages") {
+                if (erasure?.sent) {
+                  decommissionStage = "sent";
+                }
+                if (erasure?.receipt !== undefined) {
+                  decommissionStage = "receipt-reported";
+                }
+              }
               return [
                 {
                   grantId,
                   choices: ["keep", "delete"],
                   ...(defect === "preselect-disposition" ? { selected: "keep" } : {}),
                   ...(erasure?.completed ? { stage: "completed" as const } : stage),
-                  ...(retained && !erasure?.completed && { stage: "retained" as const,
-                    retainedUntil: retained.retainedUntil, retainedHistory: erasure?.retained }),
+                  ...(retained &&
+                    !erasure?.completed && {
+                      stage: "retained" as const,
+                      retainedUntil: retained.retainedUntil,
+                      retainedHistory,
+                    }),
                   ...receipt,
                   ...(incorrectlyShowsDate ? { deletionDate: erasure.accepted + 30 * DAY } : {}),
                   ...(grant.securityReason && defect !== "security-revocation-hides-reason"
                     ? { reason: grant.securityReason }
                     : {}),
                   ...(decommission ? { stage: decommissionStage } : {}),
-                  ...(decommission && erasure && defect !== "decommission-no-warning"
+                  ...(decommission && erasure && erasure.receipt === undefined && defect !== "decommission-no-warning"
                     ? {
                         deliveryWarning:
                           "The undelivered instruction cannot reach the client when this server stops answering.",
@@ -401,6 +476,7 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
             }),
           };
         },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One owner command applies all normalized disposition effects against the same fixture store.
         async ownerEnd(ids, disposition) {
           if (ids.some((id) => !disposition[id])) {
             return { acknowledged: false, status: 400 };
@@ -413,13 +489,18 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
             const grant = history.get(id);
             if (grant) {
               grant.ended ??= now;
-              if (disposition[id] === "delete" && defect !== "one-disposition-overrides-other" || defect === "withdrawal-erases") {
+              if (
+                (disposition[id] === "delete" && defect !== "one-disposition-overrides-other") ||
+                defect === "withdrawal-erases"
+              ) {
                 erase(grant, "now");
               }
               if (defect === "withdraw-child-revokes-sibling") {
                 for (const sibling of packages.get(grant.accessToken) ?? []) {
                   const row = history.get(sibling);
-                  if (row) { row.ended = now; }
+                  if (row) {
+                    row.ended = now;
+                  }
                 }
               }
             }
@@ -437,7 +518,9 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         },
         async ownerNarrow(id, fields, disposition) {
           const old = history.get(id);
-          if (!old) { return null; }
+          if (!old) {
+            return null;
+          }
           if (defect === "narrow-in-place") {
             const updated = { ...old, fields };
             history.set(id, updated);
@@ -452,21 +535,66 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         async readPackageChild(accessToken, grantId) {
           const grant = history.get(grantId);
           return grant && packages.get(accessToken)?.includes(grantId) && current() && readState(grant) === "active"
-            ? 200 : 403;
+            ? 200
+            : 403;
         },
         async readAsRecipient(accessToken, clientId) {
           const grant = grantWithToken(accessToken);
-          if (!grant || !active(accessToken)) {
+          if (!(grant && active(accessToken))) {
             return { status: 403 };
           }
-          const claimed = defect === "transfer-token-binds-to-claimed-recipient"
-            ? [...history.values()].find((row) => row.clientId === clientId)
-            : undefined;
+          const claimed =
+            defect === "transfer-token-binds-to-claimed-recipient"
+              ? [...history.values()].find((row) => row.clientId === clientId)
+              : undefined;
           const enforced = claimed ?? grant;
           return { status: 200, clientId: enforced.clientId, grantId: enforced.grantId, recordIds: ["fixture-record"] };
         },
         async introspect(token) {
           return { active: active(token) };
+        },
+        introspectionProbe: {
+          async cached(token) {
+            return positiveCache.get(token) ?? null;
+          },
+          async holdNextPositive() {
+            const computed = Promise.withResolvers<{ requestedAt: number; active: true } | null>();
+            const released = Promise.withResolvers<void>();
+            buffered = { computed, released };
+            return {
+              computed: computed.promise,
+              release: () => {
+                released.resolve();
+                return Promise.resolve();
+              },
+            };
+          },
+          async read(token, surface) {
+            const hit = positiveCache.get(token);
+            const serve = { status: surface === "signed-blob" ? 302 : 200, authorized: true };
+            const refuse = { status: 403, authorized: false };
+            if (hit && now < hit.requestedAt + hit.lifetimeMs && now < hit.readDeadline) {
+              return serve;
+            }
+            const grant = grantWithToken(token);
+            const allowed = active(token) && grant;
+            const requestedAt = now;
+            if (buffered) {
+              const { computed, released } = buffered;
+              buffered = undefined;
+              computed.resolve(allowed ? { requestedAt, active: true } : null);
+              await released.promise;
+            }
+            if (!(allowed && (now - requestedAt <= 60_000 || defect === "honor-late-positive-introspection"))) {
+              return refuse;
+            }
+            positiveCache.set(token, {
+              requestedAt,
+              lifetimeMs: 60_000,
+              readDeadline: Math.min(grant.expiresAt, grant.tokenExpiresAt),
+            });
+            return serve;
+          },
         },
         async disableToken(token) {
           disabled.add(token);
@@ -483,14 +611,25 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           const grant = grantWithToken(token);
           if (grant) {
             const retained = retainedRevocations.get(token);
-            const matched = retained && restarted && retained.disposition === options?.disposition &&
-              retained.reportedAt === options.reportedAt && retained.clientAuthentication === options.clientAuthentication;
-            const confidential = options?.clientAuthentication === "confidential" && grant.lifecycleAuthentication &&
+            const matched =
+              retained &&
+              restarted &&
+              options &&
+              retained.disposition === options.disposition &&
+              retained.reportedAt === options.reportedAt &&
+              retained.clientAuthentication === options.clientAuthentication;
+            const confidential =
+              options?.clientAuthentication === "confidential" &&
+              grant.lifecycleAuthentication &&
               defect !== "confidential-superseded-ignores-delete";
-            const publicCurrent = hint === "refresh_token" && !grant.familyRevoked &&
+            const publicCurrent =
+              hint === "refresh_token" &&
+              !grant.familyRevoked &&
               (token === grant.currentRefresh || defect === "superseded-public-registers-delete");
-            const validDisposition = options?.disposition === "delete" &&
-              (matched || confidential || publicCurrent) && defect !== "ignore-authenticated-family-delete";
+            const validDisposition =
+              options?.disposition === "delete" &&
+              (matched || confidential || publicCurrent) &&
+              defect !== "ignore-authenticated-family-delete";
             if (pauseRevocation && options && validDisposition) {
               pauseRevocation = false;
               retainedRevocations.set(token, options);
@@ -568,6 +707,14 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           history = snapshot;
           sequence = snapshotSequence;
           redeemed = snapshotRedemptions;
+          for (const cache of positiveCache.values()) {
+            if (defect === "restore-extends-original-cache") {
+              cache.requestedAt = now;
+            }
+            if (defect === "restore-ignores-read-deadline") {
+              cache.readDeadline = now + DAY;
+            }
+          }
         },
         async loseHistory() {
           authoritativeHistory = history;

@@ -80,12 +80,26 @@ export function parseSourceTarget(value: unknown): SourceTarget {
   };
 }
 
+type ContractIssue = "missing-pdpp-version" | "invalid-pdpp-version" | "mismatched-pdpp-version";
 type ReadResult =
   | { kind: "unavailable"; code: "body-limit" | "transport-error" }
-  | { kind: "http"; status: number; body?: Uint8Array };
+  | { kind: "http"; status: number; body?: Uint8Array; contractIssue?: ContractIssue };
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
+const CORE_HTTP_CONTRACT = "0.1";
+const httpToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+
+function checkContract(version: string | null): ContractIssue | undefined {
+  if (version === null) {
+    return "missing-pdpp-version";
+  }
+  // Fetch combines duplicate field lines with a comma, which cannot occur in one HTTP token.
+  if (!httpToken.test(version)) {
+    return "invalid-pdpp-version";
+  }
+  return version === CORE_HTTP_CONTRACT ? undefined : "mismatched-pdpp-version";
+}
 
 /** Fetch only the supplied URL. Response contents never become request addresses. */
 export async function readTarget(
@@ -105,9 +119,16 @@ export async function readTarget(
           : {
               Accept: "application/json",
               Authorization: `Bearer ${options.ownerToken}`,
-              "PDPP-Version": "0.1",
+              "PDPP-Version": CORE_HTTP_CONTRACT,
             },
     });
+    if (options.ownerToken !== undefined && response.status === 200) {
+      const contractIssue = checkContract(response.headers.get("pdpp-version"));
+      if (contractIssue) {
+        await response.body?.cancel().catch(() => undefined);
+        return { kind: "http", status: response.status, contractIssue };
+      }
+    }
     if (!(options.readBody && response.status === 200 && response.body)) {
       await response.body?.cancel();
       return { kind: "http", status: response.status };

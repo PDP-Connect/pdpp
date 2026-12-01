@@ -31,8 +31,10 @@ const PROBE_UNAVAILABLE_DETAIL = /appliesWhen.*capability probe unavailable/u;
 
 const STREAM: SeededStream = {
   cursorField: "updated_at",
+  consentTimeField: "updated_at",
+  consentTimeFieldFormat: "date-time",
   name: "repositories",
-  fields: ["id", "name"],
+  fields: ["id", "name", "updated_at"],
   primaryKey: ["id"],
   semantics: "mutable_state",
   recordCount: 1,
@@ -86,7 +88,8 @@ function startStub(): Promise<{ server: Server; url: string }> {
         });
       }
       if (url.pathname.startsWith("/v1/streams/")) {
-        return json(res, 200, { object: "list", data: [{ id: "r1" }], has_more: false });
+        res.setHeader("PDPP-Version", "0.1");
+        return json(res, 200, { object: "list", data: [{ id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } }], has_more: false });
       }
       return json(res, 404, { error: "not_found" });
     });

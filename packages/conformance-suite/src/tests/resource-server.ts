@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, TargetAdapter } from "../harness/adapter.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, request, requestBytes } from "../harness/http.ts";
+import { errorBody, request, requestCore, requestCoreBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
@@ -192,7 +192,7 @@ async function verifyPositiveRecordsRead(
   token: string,
   query?: Record<string, string>
 ): Promise<CaseVerdict> {
-  const response = await request(adapter.baseUrl, recordsPath, { token, ...(query ? { query } : {}) });
+  const response = await requestCore(adapter.baseUrl, recordsPath, { token, ...(query ? { query } : {}) });
   if (response.status !== 200) {
     return fail(
       `A positive-control read returned ${response.status} instead of 200, so this run cannot distinguish an enforced limit from a target that denies reads.`,
@@ -240,7 +240,7 @@ async function discoverBlobInstance(
 ): Promise<string | CaseVerdict> {
   for (const stream of fixture.grantRequest.streams) {
     // biome-ignore lint/performance/noAwaitInLoops: find the record that references the known fixture blob.
-    const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+    const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
       token,
     });
     if (response.status !== 200) {
@@ -274,7 +274,7 @@ async function verifyAuthorizedBlobFetch(
   token: string,
   instanceId: string
 ): Promise<CaseVerdict> {
-  const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+  const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
     token,
     query: { instance_id: instanceId },
   });
@@ -506,8 +506,8 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const byId = `${recordsPath}/${encodeURIComponent(record.id)}`;
       const token = fixture.grant.accessToken;
       const query = { fields: requestedField };
-      const list = await request(adapter.baseUrl, recordsPath, { token, query });
-      const single = await request(adapter.baseUrl, byId, {
+      const list = await requestCore(adapter.baseUrl, recordsPath, { token, query });
+      const single = await requestCore(adapter.baseUrl, byId, {
         token,
         query: { ...query, instance_id: record.instanceId },
       });
@@ -550,7 +550,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path("/streams"), {
+      const response = await requestCore(adapter.baseUrl, path("/streams"), {
         token: grant.accessToken,
       });
       if (response.status !== 200) {
@@ -599,7 +599,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (typeof instanceId !== "string") {
         return instanceId;
       }
-      const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+      const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
         token: grant.accessToken,
         query: { instance_id: instanceId },
       });
@@ -660,7 +660,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const evidence: Evidence[] = [];
       for (const stream of fixture.grantRequest.streams) {
         // biome-ignore lint/performance/noAwaitInLoops: one read per granted stream, in order, so evidence stays attributable.
-        const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+        const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
           token: grant.accessToken,
         });
         if (response.status !== 200) {
@@ -720,7 +720,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (typeof instanceId !== "string") {
         return instanceId;
       }
-      const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+      const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
         token: grant.accessToken,
         query: { instance_id: instanceId },
       });
@@ -780,7 +780,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const positiveEvidence = positive.evidence ?? [];
 
-      const response = await request(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`), {
+      const response = await requestCore(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`), {
         token: grant.accessToken,
         query: { instance_id: instanceId },
       });
@@ -831,7 +831,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const positiveEvidence = positive.evidence ?? [];
 
-      const response = await requestBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+      const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
         query: { instance_id: instanceId },
       });
 
@@ -871,7 +871,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
       if (response.status !== 200) {
@@ -885,7 +885,8 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-2/ungranted-stream-refused",
     requirementId: "RS-2",
-    assertion: "The same client token reads its granted stream and receives the Core stream-not-in-grant refusal for another seeded stream.",
+    assertion:
+      "The same client token reads its granted stream and receives the Core stream-not-in-grant refusal for another seeded stream.",
     async run({ adapter, streams, path }) {
       const granted = streams.find((stream) => stream.recordCount > 0);
       const ungranted = streams.find((s) => s.name !== granted?.name);
@@ -903,7 +904,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (control.outcome !== "pass") {
         return control;
       }
-      const response = await request(adapter.baseUrl, records(ungranted.name), { token: grant.accessToken });
+      const response = await requestCore(adapter.baseUrl, records(ungranted.name), { token: grant.accessToken });
       const evidence = [...(control.evidence ?? []), response.evidence];
       const error = errorBody(response);
       if (response.status !== 403 || error?.type !== "permission_error" || error.code !== "grant_stream_not_allowed") {
@@ -952,7 +953,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
       if (response.status !== 200) {
@@ -1016,7 +1017,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return skip("The adapter seeded no streams.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`));
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`));
       if (response.status !== 401) {
         return fail(`Expected 401 for a request carrying no token, got ${response.status}.`, [response.evidence]);
       }
@@ -1047,7 +1048,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a single-stream grant.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(ungranted.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(ungranted.name)}/records`), {
         token: grant.accessToken,
       });
       if (response.status === 200) {
@@ -1103,7 +1104,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const forged = `${realOwner}-pdpp-conformance-unissued`;
 
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const response = await request(adapter.baseUrl, recordsPath, { token: forged });
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token: forged });
 
       if (response.status === 200) {
         return fail(
@@ -1117,7 +1118,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       // Positive control: the genuine owner token must still work, otherwise the
       // rejection above could just be a server that refuses every owner read.
-      const control = await request(adapter.baseUrl, recordsPath, {
+      const control = await requestCore(adapter.baseUrl, recordsPath, {
         token: realOwner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
@@ -1170,7 +1171,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The target issued no ordinary grant, so there is no positive control for this surface.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const control = await request(adapter.baseUrl, recordsPath, { token: ordinary.accessToken });
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: ordinary.accessToken });
       if (control.status !== 200) {
         return skip(
           `The positive control read with an ordinary client token returned ${control.status}, so a refusal of an unrecognized-kind token could not be attributed to its kind.`
@@ -1194,7 +1195,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const served: string[] = [];
       for (const operation of operations) {
         // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate authorization decision against shared target state.
-        const response = await request(adapter.baseUrl, path(operation.suffix), { token: probe.accessToken });
+        const response = await requestCore(adapter.baseUrl, path(operation.suffix), { token: probe.accessToken });
         evidence.push(response.evidence);
         if (response.status !== 401 && response.status !== 403) {
           served.push(`${operation.label} (${response.status})`);
@@ -1231,7 +1232,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
         query: { [`filter[${field}]`]: "any-value" },
       });
@@ -1268,7 +1269,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
         query: { "expand[]": "anything" },
       });
@@ -1313,7 +1314,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
-      const response = await request(adapter.baseUrl, recordsPath, {
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { view: "pdpp_conformance_any_view" },
       });
@@ -1335,7 +1336,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       // Positive control: the same read without `view` must succeed, so a
       // blanket refusal of client-token reads cannot masquerade as enforcement.
-      const control = await request(adapter.baseUrl, recordsPath, { token: grant.accessToken });
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       if (control.status !== 200) {
         return skip(
           `The control read without \`view\` was also refused (${control.status}), so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
@@ -1375,7 +1376,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
-      const response = await request(adapter.baseUrl, recordsPath, {
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { "expand_limit[pdpp_conformance_relation]": "5" },
       });
@@ -1397,7 +1398,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         ]);
       }
 
-      const control = await request(adapter.baseUrl, recordsPath, { token: grant.accessToken });
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       if (control.status !== 200) {
         return skip(
           `The control read without expand_limit[...] was also refused (${control.status}), so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
@@ -1427,7 +1428,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
 
-      const metadata = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+      const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
         token: owner,
         query: { ...ownerQuery },
       });
@@ -1444,7 +1445,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
 
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const control = await request(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
       if (control.status !== 200) {
         return fail(
           `An unfiltered owner-token read returned ${control.status}, so this run cannot distinguish filter rejection from a target that refuses this read entirely.`,
@@ -1464,7 +1465,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         absentField = `${absentField}_`;
       }
 
-      const exactFiltered = await request(adapter.baseUrl, recordsPath, {
+      const exactFiltered = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, [`filter[${absentField}]`]: "any-value" },
       });
@@ -1487,7 +1488,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const rangeFiltered = await request(adapter.baseUrl, recordsPath, {
+      const rangeFiltered = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, [`filter[${absentField}][gte]`]: "0" },
       });
@@ -1539,7 +1540,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const evidence = [...(clientPositive.evidence ?? [])];
 
-      const clientResponse = await request(adapter.baseUrl, recordsPath, {
+      const clientResponse = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { "limit[x]": "5" },
       });
@@ -1575,7 +1576,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       evidence.push(...(ownerPositive.evidence ?? []));
 
-      const ownerResponse = await request(adapter.baseUrl, recordsPath, {
+      const ownerResponse = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, "limit[x]": "5" },
       });
@@ -1620,7 +1621,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const evidence = [...(positive.evidence ?? [])];
 
-      const metadataResponse = await request(adapter.baseUrl, metadataPath, { token: owner, query: { ...ownerQuery } });
+      const metadataResponse = await requestCore(adapter.baseUrl, metadataPath, { token: owner, query: { ...ownerQuery } });
       evidence.push(metadataResponse.evidence);
       if (metadataResponse.status !== 200) {
         return fail(
@@ -1638,7 +1639,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         undeclaredRelation = `${undeclaredRelation}_`;
       }
 
-      const expanded = await request(adapter.baseUrl, recordsPath, {
+      const expanded = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, "expand[]": undeclaredRelation },
       });
@@ -1680,7 +1681,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant for a seeded stream.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
         query: { pdpp_conformance_unknown_param: "1" },
       });
@@ -1829,7 +1830,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           `The target minted no grant at the Core grant schema version '${supportedVersion}', so there is no positive control and a refusal of the unsupported version could not be attributed to the version.`
         );
       }
-      const control = await request(adapter.baseUrl, recordsPath, { token: supported.accessToken });
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: supported.accessToken });
       if (control.status !== 200) {
         return skip(
           `The positive control read returned ${control.status}: this target does not serve a grant minted at schema version '${supportedVersion}' at all, so a refusal of an unsupported version proves nothing about version checking.`
@@ -1842,7 +1843,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           `The target declined to mint a grant at schema version '${unsupportedVersion}'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the RS refusing to ENFORCE one, so this is recorded as missing evidence rather than as compliance.`
         );
       }
-      const response = await request(adapter.baseUrl, recordsPath, { token: unsupported_.accessToken });
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token: unsupported_.accessToken });
       const evidence = [control.evidence, response.evidence];
 
       if (response.status === 200) {
@@ -1900,7 +1901,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!ownerToken) {
         return skip("The adapter returned no seeded-subject owner token to establish what the seeded store holds.");
       }
-      const seeded = await request(adapter.baseUrl, recordsPath, { token: ownerToken, ...readParams });
+      const seeded = await requestCore(adapter.baseUrl, recordsPath, { token: ownerToken, ...readParams });
       const seededRecords = seeded.status === 200 ? (asList(seeded.json)?.data ?? []) : [];
       if (seededRecords.length === 0) {
         return skip(
@@ -1908,7 +1909,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const response = await request(adapter.baseUrl, recordsPath, { token: foreign, ...readParams });
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token: foreign, ...readParams });
       if (response.status === 200) {
         return await judgeForeignRecords(adapter, stream.name, seeded, response, seededRecords);
       }
@@ -1937,7 +1938,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!owner) {
         return skip("The target declares self-export but the adapter produced no owner token.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
@@ -1991,7 +1992,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       );
       await adapter.issueGrant({ streams: [{ name: stream.name, fields: keep }] });
 
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
@@ -2107,7 +2108,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
         token: grant.accessToken,
       });
       if (response.status !== 200) {
@@ -2205,7 +2206,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return skip("The adapter seeded no streams.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: "pdpp-conformance-invalid-token",
       });
       if (response.status !== 401) {

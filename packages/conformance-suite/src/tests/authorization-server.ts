@@ -173,7 +173,7 @@ function dataAccessGrant(details: unknown): Record<string, unknown> | undefined 
   return detail.grant;
 }
 
-function normalizeGrant(grant: Record<string, unknown>): Record<string, unknown> {
+export function normalizeGrant(grant: Record<string, unknown>): Record<string, unknown> {
   // Section 7 defines these fields as sets. The grant has already passed the
   // schema checks, so the casts here only express that preceding validation.
   const compare = (left: string, right: string) => {

@@ -16,8 +16,9 @@ import { HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
 const UNVERIFIED = /^UNVERIFIED/u;
-const SCENARIO_ROWS = /^\| ((?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
+const SCENARIO_ROWS = /^\| (?<label>(?:[PCD]\d+[a-z]?)\.|O\d+[a-z]? \|)/gmu;
 const SCENARIO_LABEL = /^[PCDO]\d+[a-z]?/u;
+const PROCESSING_EVIDENCE = /Fixture AS metadata/u;
 
 const target: TargetAdapter = {
   baseUrl: "https://fixture.invalid",
@@ -93,12 +94,33 @@ describe("held data and independent-recipient deployment probes", () => {
     assert.equal(result.outcome, "skip");
     assert.match(result.detail ?? "", UNVERIFIED);
   });
+
+  it("a passing backup probe remains unverified when another recovery path is declared unobserved", async () => {
+    const witness = HELD_DATA_CASES.find(({ caseId }) => caseId.endsWith("/C8-backup-restore-replays-erasure"));
+    assert.ok(witness);
+    const deployment = createHeldDataDeployment();
+    const incomplete: TargetAdapter["heldDataDeployment"] = {
+      ...deployment,
+      observationFor: () => ({
+        operationSurfaces: deployment.operationSurfaces,
+        storageSurfaces: deployment.storageSurfaces,
+        failureDomains: deployment.failureDomains,
+        unverified: ["separately encrypted backup recovery"],
+      }),
+    };
+    const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: incomplete }, []));
+    assert.equal(result.outcome, "skip");
+    assert.match(result.detail ?? "", UNVERIFIED);
+    assert.deepEqual(result.observation?.deployment?.unverified, ["separately encrypted backup recovery"]);
+  });
 });
 
 it("reports every case label from the locked Core Section 9 tables", async () => {
   const source = await readFile(new URL("../../../spec-core.md", import.meta.url), "utf8");
   const section = source.slice(source.indexOf("### Held-data conformance cases"));
-  const labels = [...section.matchAll(SCENARIO_ROWS)].flatMap((match) => match[1]?.match(SCENARIO_LABEL) ?? []);
+  const labels = [...section.matchAll(SCENARIO_ROWS)].flatMap(
+    (match) => match.groups?.label?.match(SCENARIO_LABEL) ?? []
+  );
   assert.equal(labels.length, 36);
   assert.deepEqual(
     SECTION_9_SCENARIOS.map(({ id }) => id),
@@ -122,5 +144,5 @@ it("explicitly reports omitted tests, missing deployment evidence, and evidenced
   assert.ok(omitted.assertions.every(({ verdict }) => verdict === "UNVERIFIED"));
   const unsupported = report.section9Scenarios.find(({ id }) => id === "O9a");
   assert.equal(unsupported?.assertions[0]?.verdict, "NOT APPLICABLE");
-  assert.match(unsupported.assertions[0].detail ?? "", /Fixture AS metadata/u);
+  assert.match(unsupported.assertions[0].detail ?? "", PROCESSING_EVIDENCE);
 });

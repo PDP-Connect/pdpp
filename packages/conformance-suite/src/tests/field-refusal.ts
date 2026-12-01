@@ -1,0 +1,184 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { FieldRefusalFixture } from "../harness/adapter.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { object, rows } from "./record-wire.ts";
+
+const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
+const MESSAGE_WORD = /[\p{L}\p{N}_-]+/gu;
+const CORRELATION_HEADERS = new Set(["date", "request-id"]);
+
+function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixture is FieldRefusalFixture {
+  if (!fixture) {
+    return false;
+  }
+  const { grantedField, deniedFields, frozenFields } = fixture;
+  const names = [grantedField, ...deniedFields];
+  return (
+    new Set(names).size === names.length &&
+    names.every((name) => FIXTURE_FIELD.test(name)) &&
+    frozenFields.includes(grantedField) &&
+    deniedFields.every((name) => !frozenFields.includes(name))
+  );
+}
+
+function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): string | undefined {
+  const error = errorBody(response);
+  if (response.status !== 403 || error?.code !== "field_not_granted" || error.param !== "fields") {
+    return "Expected HTTP 403 field_not_granted identifying the fields parameter.";
+  }
+  const body = object(response.json);
+  if (!body || Object.hasOwn(body, "data") || body.object === "list" || body.object === "record") {
+    return "The whole read must be refused without a record or list payload.";
+  }
+  const names = new Set((error.message?.match(MESSAGE_WORD) ?? []).filter((name) => FIXTURE_FIELD.test(name)));
+  if (names.size !== fixture.deniedFields.length || !fixture.deniedFields.every((name) => names.has(name))) {
+    return "The error message did not name exactly the ungranted fixture fields.";
+  }
+  return undefined;
+}
+
+function compareDenials(response: PdppResponse): string {
+  const body = object(response.json) ?? {};
+  const { request_id: _responseId, error, ...otherBody } = body;
+  const { request_id: _errorId, ...otherError } = object(error) ?? {};
+  return JSON.stringify([
+    response.status,
+    [...response.headers.entries()].filter(([name]) => !CORRELATION_HEADERS.has(name)),
+    { ...otherBody, error: otherError },
+  ]);
+}
+
+async function prepare({ adapter, path }: CaseContext) {
+  const fixture = await adapter.fieldRefusalFixture?.();
+  if (!isFixtureReady(fixture)) {
+    return {
+      verdict: skip(
+        "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
+      ),
+    };
+  }
+  const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+  const read = (fields: string) =>
+    requestCore(adapter.baseUrl, endpoint, {
+      token: fixture.grant.accessToken,
+      query: { fields, limit: "100" },
+      redirect: "manual",
+    });
+  const control = await read(fixture.grantedField);
+  if (
+    control.status !== 200 ||
+    !rows(control.json)?.some(
+      (row) => row.id === fixture.recordId && Object.hasOwn(object(row.data) ?? {}, fixture.grantedField)
+    )
+  ) {
+    return {
+      verdict: fail("The same client's granted-only sparse read did not return the seeded record and field.", [
+        control.evidence,
+      ]),
+    };
+  }
+  return { fixture, control, deny: () => read([fixture.grantedField, ...fixture.deniedFields].join(",")) };
+}
+
+export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-31/mixed-fieldset-refuses-the-whole-read",
+    requirementId: "RS-31",
+    assertion: "Mixed granted and ungranted fixture fields produce a whole-read 403 naming only the ungranted fields.",
+    async run(context) {
+      const prepared = await prepare(context);
+      if ("verdict" in prepared) {
+        return prepared.verdict as CaseVerdict;
+      }
+      const response = await prepared.deny();
+      const fault = denialFault(response, prepared.fixture);
+      const evidence = [prepared.control.evidence, response.evidence];
+      return fault ? fail(fault, evidence) : pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-32/staged-current-schema-does-not-affect-denial",
+    requirementId: "RS-32",
+    assertion:
+      "The same Core request and grant produce the same field denial before and after changing only a denied field's declaration.",
+    async run(context) {
+      const prepared = await prepare(context);
+      if ("verdict" in prepared) {
+        return prepared.verdict as CaseVerdict;
+      }
+      const { fixture, control, deny } = prepared;
+      const [changed] = fixture.deniedFields;
+      const absent = await arrange("publish schema without the denied fixture field", () => fixture.stageSchema(false));
+      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
+        return skip("The staged declaration did not establish both fixture fields as absent.");
+      }
+      const first = await deny();
+      const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
+      const expected = [...absent, changed].sort();
+      if (!present || JSON.stringify([...present].sort()) !== JSON.stringify(expected)) {
+        return skip(
+          "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
+        );
+      }
+      const second = await deny();
+      const evidence = [control.evidence, first.evidence, second.evidence];
+      const fault = denialFault(first, fixture) ?? denialFault(second, fixture);
+      if (fault) {
+        return fail(fault, evidence);
+      }
+      return compareDenials(first) === compareDenials(second)
+        ? pass(evidence)
+        : fail("The denial status, headers or body changed when only the current schema changed.", evidence);
+    },
+  },
+  {
+    caseId: "RS-32/field-denial-precedes-source-schema-and-record-reads",
+    requirementId: "RS-32",
+    assertion:
+      "A correlated refusal trace checks syntax, grant and stream before fields, with no schema or record lookup.",
+    observation: { kind: "adapter-observed" },
+    async run(context) {
+      const prepared = await prepare(context);
+      if ("verdict" in prepared) {
+        return prepared.verdict as CaseVerdict;
+      }
+      const { fixture, control, deny } = prepared;
+      const { readTrace } = fixture;
+      if (!readTrace) {
+        return skip("Requires independently instrumented schema and record-data boundaries on the fixture deployment.");
+      }
+      const response = await deny();
+      const evidence = [control.evidence, response.evidence];
+      const fault = denialFault(response, fixture);
+      if (fault) {
+        return fail(fault, evidence);
+      }
+      const controlId = control.headers.get("request-id");
+      const denialId = response.headers.get("request-id");
+      if (!(controlId && denialId) || controlId === denialId) {
+        return skip("The two requests did not produce distinct trace correlations.");
+      }
+      const positiveTrace = await readTrace(controlId);
+      const denialTrace = await readTrace(denialId);
+      if (!(positiveTrace?.includes("record-data") && denialTrace)) {
+        return skip("Independent traces did not establish the control record lookup and a correlated refusal.");
+      }
+      if (denialTrace.some((step) => step === "source-schema" || step === "record-data")) {
+        return fail(`The field denial performed a forbidden lookup: ${denialTrace.join(", ")}.`, evidence);
+      }
+      const compare = denialTrace.indexOf("field-comparison");
+      const prerequisites = ["syntax", "active-grant", "stream-authorized"] as const;
+      return prerequisites.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
+        ? pass(evidence)
+        : fail(
+            `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,
+            evidence
+          );
+    },
+  },
+];

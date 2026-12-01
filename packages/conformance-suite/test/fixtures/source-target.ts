@@ -83,6 +83,7 @@ export function page(data: unknown[], cursor?: string) {
 
 interface SourceFixtureOptions {
   declaration?: unknown;
+  recordVersion?: (url: URL) => string | string[] | null;
   serve?: (request: IncomingMessage, response: ServerResponse, url: URL) => boolean;
 }
 
@@ -100,6 +101,12 @@ export async function sourceFixture(t: TestContext, options: SourceFixtureOption
       authorization: request.headers.authorization,
       version: request.headers["pdpp-version"],
     });
+    if (url.pathname.startsWith("/core/streams/")) {
+      const version = options.recordVersion ? options.recordVersion(url) : "0.1";
+      if (version !== null) {
+        response.setHeader("PDPP-Version", version);
+      }
+    }
     if (options.serve?.(request, response, url)) {
       return;
     }

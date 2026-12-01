@@ -13,16 +13,17 @@ const EVENT = "event: synthetic tax audit closes";
 const END_DATE = iso(T0 + 90 * DAY);
 
 interface RetentionFixture {
+  readonly fields: Readonly<Record<string, string>> & { readonly instruction_id: string };
   readonly grant: LifecycleGrantFixture;
-  readonly fields: Readonly<Record<string, string>>;
   readonly token: string;
 }
 
 async function arrangeRetention(
-  fixture: LifecycleFixture, query: LifecycleClient
+  fixture: LifecycleFixture,
+  query: LifecycleClient
 ): Promise<RetentionFixture | undefined> {
   const grant = await fixture.issue({});
-  if (!grant || !fixture.recover || !(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+  if (!(grant && fixture.recover && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
     return undefined;
   }
   await fixture.advanceTo(T0 + HOUR);
@@ -37,7 +38,9 @@ async function arrangeRetention(
     return undefined;
   }
   return {
-    grant, token, fields: { report: "retained", instruction_id: instructionId, retention_basis: BASIS, retention_scope: SCOPE },
+    grant,
+    token,
+    fields: { report: "retained", instruction_id: instructionId, retention_basis: BASIS, retention_scope: SCOPE },
   };
 }
 
@@ -48,20 +51,38 @@ const retainedUntilValidation = lifecycleCase(
   "protocol-visible",
   async (fixture, query) => {
     const staged = await arrangeRetention(fixture, query);
-    if (!staged) { return unverified("No erasure instruction and current recovery credential."); }
+    if (!staged) {
+      return unverified("No erasure instruction and current recovery credential.");
+    }
     const { grant, fields, token } = staged;
     const reportedAt = T0 + 2 * HOUR;
     await fixture.advanceTo(reportedAt);
     for (const retainedUntil of ["planned", "event: ", iso(T0 + HOUR)]) {
       // biome-ignore lint/performance/noAwaitInLoops: each invalid submission targets the same grant.
-      const refused = await query(grant, { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil }, token);
+      const refused = await query(
+        grant,
+        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+        token
+      );
       if (refused.status !== 400 || object(refused.json).error !== "invalid_request") {
         return fail("An invalid retained_until did not receive HTTP 400 invalid_request.");
       }
     }
+    const future = await query(
+      grant,
+      { ...fields, reported_at: iso(reportedAt + HOUR), retained_until: END_DATE },
+      token
+    );
+    if (future.status !== 400 || object(future.json).error !== "invalid_request") {
+      return fail("A retained report cannot name a future reported_at.");
+    }
     for (const retainedUntil of [EVENT, END_DATE, "unknown"]) {
       // biome-ignore lint/performance/noAwaitInLoops: corrections are submitted in order to the same instruction.
-      const accepted = await query(grant, { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil }, token);
+      const accepted = await query(
+        grant,
+        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+        token
+      );
       if (!matches(entry(accepted, grant), "revoked", "erase", T0)) {
         return fail("A valid legal-retention end was refused or lost the effective instruction.");
       }
@@ -76,37 +97,62 @@ const retainedDisplay = lifecycleCase(
   "C9. Owner display distinguishes legal retention from deletion, preserves the chronological correction history, and reports completion separately.",
   "adapter-observed",
   async (fixture, query) => {
-    if (!fixture.ownerReview) { return unverified("No owner lifecycle stages and retained reports probe."); }
+    if (!fixture.ownerReview) {
+      return unverified("No owner lifecycle stages and retained reports probe.");
+    }
     const staged = await arrangeRetention(fixture, query);
-    if (!staged) { return unverified("No erasure instruction and current recovery credential."); }
+    if (!staged) {
+      return unverified("No erasure instruction and current recovery credential.");
+    }
     const { grant, fields, token } = staged;
     const legalEnds = [EVENT, END_DATE, "unknown"];
     for (const [index, retainedUntil] of legalEnds.entries()) {
       // biome-ignore-start lint/performance/noAwaitInLoops: the progression through correction stages is the behavior under test.
       const reportedAt = T0 + (index + 2) * HOUR;
       await fixture.advanceTo(reportedAt);
-      const accepted = await query(grant, { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil }, token);
+      const accepted = await query(
+        grant,
+        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+        token
+      );
       if (!matches(entry(accepted, grant), "revoked", "erase", T0)) {
         return fail("A legal retention report was not accepted.");
       }
-      const displayed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      const displayed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
       if (displayed?.stage !== "retained" || displayed.retainedUntil !== retainedUntil) {
         return fail("Owner display conflated legal retention with completion or changed the reported end.");
       }
-      if (!displayed.retainedHistory) { return unverified("No adapter observation of persisted correction history."); }
+      if (!displayed.retainedHistory) {
+        return unverified("No adapter observation of persisted correction history.");
+      }
       const expectedHistory = legalEnds.slice(0, index + 1);
-      if (displayed.retainedHistory.length !== expectedHistory.length ||
-          !displayed.retainedHistory.every((event, position) => event.retainedUntil === expectedHistory[position] &&
-            event.reportedAt === T0 + (position + 2) * HOUR && event.basis === BASIS && event.scope === SCOPE)) {
+      if (
+        displayed.retainedHistory.length !== expectedHistory.length ||
+        !displayed.retainedHistory.every(
+          (event, position) =>
+            event.retainedUntil === expectedHistory[position] &&
+            event.reportedAt === T0 + (position + 2) * HOUR &&
+            event.basis === BASIS &&
+            event.scope === SCOPE
+        )
+      ) {
         return fail("A retained correction removed or changed an earlier report.");
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: observe each stage before the next correction.
     }
-    const completion = await query(grant, { report: "completed", instruction_id: fields.instruction_id ?? "",
-      reported_at: iso(T0 + 4 * HOUR) }, token);
-    const completed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+    const completion = await query(
+      grant,
+      { report: "completed", instruction_id: fields.instruction_id, reported_at: iso(T0 + 4 * HOUR) },
+      token
+    );
+    const completed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+      (row) => row.grantId === grant.grantId
+    );
     return matches(entry(completion, grant), "revoked", "erase", T0) && completed?.stage === "completed"
-      ? pass() : fail("Completion after legal retention was not independently recorded and shown.");
+      ? pass()
+      : fail("Completion after legal retention was not independently recorded and shown.");
   }
 );
 

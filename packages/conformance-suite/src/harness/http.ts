@@ -12,6 +12,10 @@
 
 import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
+import { PreconditionFailed } from "./adapter.ts";
+
+export const CORE_HTTP_VERSION = "0.1";
+export const PDPP_VERSION_HEADER = "PDPP-Version";
 
 /** Headers whose values are replaced before capture. */
 const REDACTED_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
@@ -58,12 +62,14 @@ export interface RequestOptions {
   readonly headers?: Record<string, string>;
   readonly method?: string;
   readonly query?: Record<string, string | undefined>;
+  readonly redirect?: "manual";
   /** Bearer token. Sent as `Authorization: Bearer <token>`, redacted in evidence. */
   readonly token?: string;
 }
 
 /**
- * Perform one request against the target and capture it as evidence.
+ * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
+ * Ordinary Core RS operations use requestCore() so their evidence is scoped.
  *
  * `path` is appended to the target base URL. Query values are encoded here so a
  * case can pass a raw parameter name like `filter[status]` without escaping it
@@ -87,6 +93,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   const response = await fetch(url, {
     method,
     headers,
+    ...(options.redirect && { redirect: options.redirect }),
     ...(options.body !== undefined && { body: options.body }),
   });
   const text = await response.text();
@@ -166,6 +173,55 @@ export async function requestBytes(
       },
     },
   };
+}
+
+/** A different or unconfirmed contract cannot supply evidence for another Core behavior. */
+export class CoreContractUnavailable extends PreconditionFailed {
+  readonly evidence: Evidence;
+
+  constructor(response: Pick<PdppResponse, "status" | "headers" | "evidence">) {
+    const selected = response.headers.get(PDPP_VERSION_HEADER);
+    super(`Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version-negotiation cases assess the contract separately.`);
+    this.name = "CoreContractUnavailable";
+    this.evidence = response.evidence;
+  }
+}
+
+function requireCoreContract(response: Pick<PdppResponse, "status" | "headers" | "evidence">): void {
+  const selected = response.headers.get(PDPP_VERSION_HEADER);
+  // Authentication can refuse a request before the target selects a contract.
+  if (selected === null && response.status === 401) {
+    return;
+  }
+  // Headers.get combines repeated lines with commas. Only the exact token is valid.
+  if (selected !== CORE_HTTP_VERSION) {
+    throw new CoreContractUnavailable(response);
+  }
+}
+
+function coreRequestOptions(options: RequestOptions): RequestOptions {
+  const headers = Object.fromEntries(
+    Object.entries(options.headers ?? {}).filter(([name]) => name.toLowerCase() !== "pdpp-version")
+  );
+  return { ...options, headers: { ...headers, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION }, redirect: "manual" };
+}
+
+/** Send a locked Core RS operation. Discovery, OAuth and version probes use raw request(). */
+export async function requestCore(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  const response = await request(baseUrl, path, coreRequestOptions(options));
+  requireCoreContract(response);
+  return response;
+}
+
+/** Send a locked Core RS binary read. A signed-URL destination is a separate endpoint. */
+export async function requestCoreBytes(
+  baseUrl: string,
+  path: string,
+  options: RequestOptions = {}
+): Promise<PdppBytesResponse> {
+  const response = await requestBytes(baseUrl, path, coreRequestOptions(options));
+  requireCoreContract(response);
+  return response;
 }
 
 /**

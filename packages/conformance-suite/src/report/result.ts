@@ -18,13 +18,17 @@
 //     observed. Conferring status is the technical committee's act under
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
+import { profileClaimReceipt } from "./profile-scope.ts";
+import { SUITE_SHA256 } from "../suite-identity.ts";
 import {
 	REQUIREMENTS,
+	isCoreRole,
 	type Requirement,
 	type Role,
 	SPEC_SOURCE,
 	requirementById,
 } from "../requirements/catalog.ts";
+import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
 import {
 	CLAUSE_MATRIX,
 	clauseById,
@@ -32,10 +36,12 @@ import {
 	DEFAULT_SPEC_VERSION,
 	type SpecVersion,
 } from "../requirements/matrix.ts";
+import { assessGovernanceReview, type GovernanceReview } from "./governance-review.ts";
 import { assessClause, type ClauseResult } from "./requirements.ts";
 import { type ReviewEvidence, type ReviewEvidenceInput, validateReviewEvidence } from "./review-evidence.ts";
 import {
   buildSection9ScenarioEvidence,
+  section9ScenarioId,
   type PlannedSection9Assertion,
   type ProcessingSupportEvidence,
   type Section9ScenarioEvidence,
@@ -200,7 +206,8 @@ export type ClauseCoverage = {
 
 export type ConformanceReport = {
 	readonly reportVersion: "2";
-	readonly suite: { readonly name: string; readonly version: string };
+	readonly processingProfileClaim: ReturnType<typeof profileClaimReceipt>;
+  readonly suite: { readonly name: string; readonly version: string; readonly sha256: string };
 	readonly spec: typeof SPEC_SOURCE;
 	/**
 	 * The spec revision this report’s clause inventory was selected at.
@@ -239,6 +246,7 @@ export type ConformanceReport = {
 	readonly reviewEvidence: readonly ReviewEvidence[];
   /** Combined clause evidence by claimed role. Human findings never change executable coverage. */
   readonly evidenceReadiness: readonly RoleEvidenceReadiness[];
+  readonly governanceReview: GovernanceReview;
 	/**
 	 * The one-line honest summary. Deliberately NOT a boolean: a caller asking
 	 * "did it pass" must confront coverage, because a run with zero failures and
@@ -345,6 +353,8 @@ export function buildReport(input: {
 	readonly reviewEvidence?: ReviewEvidenceInput;
   readonly processingSupport?: ProcessingSupportEvidence;
   readonly plannedSection9Assertions?: readonly PlannedSection9Assertion[];
+  /** The complete registered case catalogue, independent of the cases selected for execution. */
+  readonly registeredCases?: readonly { readonly caseId: string; readonly observation?: CaseObservation }[];
 	/** Defaults to the adopted revision, so an existing caller is unaffected. */
 	readonly specVersion?: SpecVersion;
 }): ConformanceReport {
@@ -391,12 +401,15 @@ export function buildReport(input: {
 			clauseIds: clauses.map((c) => c.clauseId),
 			uncoveredMustClauses: clauses
 				.filter((c) => c.level === "must" && c.caseIds.length === 0)
-				.map((c) => ({ clauseId: c.clauseId, gapNote: c.gapNote ?? "" })),
+				.map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" })),
 		};
 	});
 
+  const plannedAssertions = input.registeredCases?.flatMap(({ caseId, observation }) =>
+    section9ScenarioId(caseId) ? [{ caseId, kind: observation?.kind ?? "protocol-visible" as const }] : []
+  ) ?? input.plannedSection9Assertions;
   const section9Scenarios = buildSection9ScenarioEvidence(
-    [...casesById.values()], scopedRoles, input.processingSupport, input.plannedSection9Assertions
+    [...casesById.values()], scopedRoles, input.processingSupport, plannedAssertions, reviewEvidence
   );
 	const coverage = [...scopedRoles].map((role) =>
 		coverageForRole(role, requirements),
@@ -431,7 +444,8 @@ export function buildReport(input: {
   const untestableMustClauses = assessments
     .filter(({ applicableByRole }) => applicableByRole.some(({ result }) => result === "untestable"))
     .map(({ clause }) => clause.clauseId);
-  const reviewByScope = new Map(reviewEvidence.map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome]));
+  const reviewByScope = new Map(reviewEvidence.filter((packet) => packet.clauseId !== undefined)
+    .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome]));
   const evidenceReadiness = [...scopedRoles].map((role) => {
     const counts = { role, tested: 0, reviewed: 0, notApplicable: 0, pending: 0, failed: 0 };
     for (const { clause, applicableByRole } of assessments) {
@@ -440,13 +454,14 @@ export function buildReport(input: {
         continue;
       }
       const review = reviewByScope.get(`${clause.clauseId}/${role}`);
+      const requiresExecution = evidenceProcedureFor(clause)?.method === "executable-coverage";
       if (assessed.result === "fail" || review === "fail") {
         counts.failed += 1;
       } else if (assessed.result === "pass") {
         counts.tested += 1;
-      } else if (review === "pass") {
+      } else if (review === "pass" && !requiresExecution) {
         counts.reviewed += 1;
-      } else if (assessed.result === "not-applicable" || review === "not-applicable") {
+      } else if (assessed.result === "not-applicable" || (review === "not-applicable" && !requiresExecution)) {
         counts.notApplicable += 1;
       } else {
         counts.pending += 1;
@@ -455,16 +470,21 @@ export function buildReport(input: {
     return counts;
   });
 
+  const governanceReview = assessGovernanceReview(
+    evidenceReadiness, requirements, section9Scenarios, input.registeredCases, casesById
+  );
+
 	// Uncovered MUSTs that no requirement roll-up will list, because they
 	// summarize to no Section 9 item. Reported here so a growing denominator is
 	// always traceable to named clauses carrying their own gap notes.
 	const unmappedMustClauses = mustClauses
 		.filter((c) => c.caseIds.length === 0 && c.requirementIds.length === 0)
-		.map((c) => ({ clauseId: c.clauseId, gapNote: c.gapNote ?? "" }));
+		.map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" }));
 
 	return {
 		reportVersion: "2",
-		suite: input.suite,
+		suite: { ...input.suite, sha256: SUITE_SHA256 },
+    processingProfileClaim: profileClaimReceipt(input.processingSupport),
 		spec: SPEC_SOURCE,
 		specVersion,
 		clauseCoverage: {
@@ -484,6 +504,7 @@ export function buildReport(input: {
     section9Scenarios,
 		reviewEvidence,
     evidenceReadiness,
+    governanceReview,
 		summary: {
 			failedRequirements: failed
 				.filter((r) => r.requirement.level === "must")
@@ -522,8 +543,7 @@ export function exitCodeFor(report: Pick<ConformanceReport, "summary"> & {
 
 /** Validate untyped JSON and JavaScript adapters before selecting or running any cases. */
 export function validateTargetRoles(roles: readonly Role[]): readonly Role[] {
-  const validRoles: readonly Role[] = ["authorization-server", "resource-server", "client"];
-  if (!Array.isArray(roles) || roles.length === 0 || roles.some((role) => !validRoles.includes(role))) {
+  if (!Array.isArray(roles) || roles.length === 0 || roles.some((role) => !isCoreRole(role))) {
     throw new Error("Target roles must contain at least one known PDPP Core role.");
   }
   if (new Set(roles).size !== roles.length) {
@@ -577,7 +597,7 @@ export function assertCaseScope(candidate: CaseScope & { readonly caseId: string
   }
   const clause = clauseById(candidate.clauseId);
   const role = clause?.role[0];
-  if (!(role && role !== "source-declaration" && clause?.role.length === 1 &&
+  if (!(isCoreRole(role) && clause?.role.length === 1 &&
     clause.requirementIds.length === 0 && clause.caseIds.includes(candidate.caseId))) {
     throw new Error(`Case "${candidate.caseId}" must be registered under a standalone clause with one wire role.`);
   }

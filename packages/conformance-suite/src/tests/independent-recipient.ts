@@ -139,27 +139,35 @@ const processorReuse = heldDataCase(
   }
 );
 
-const returnToOwner = heldDataCase(
-  "CL-29",
-  "O8-owner-return-respects-use-limits",
-  "O8. Returning data to the authenticated owner is allowed within use terms, and is blocked after erasure.",
-  async (fixture) => {
-    if (!fixture.disclose) {
-      return unverified("No owner recipient identity and egress probes.");
+const returnToOwner = (limit: "erasure" | "retention") =>
+  heldDataCase(
+    "CL-29",
+    limit === "erasure" ? "O8-owner-return-respects-use-limits" : "O8-owner-return-respects-retention",
+    `O8. Returning data to the authenticated owner is allowed within use terms and blocked at the ${limit} cutoff.`,
+    async (fixture) => {
+      if (!fixture.disclose) {
+        return unverified("No owner recipient identity and egress probes.");
+      }
+      const input = {
+        ...record("owner-record"),
+        ...(limit === "retention" && { retention: { days: 1, onExpiry: "delete" as const } }),
+      };
+      await fixture.acquire(input);
+      if (!(await canExercise(fixture, input.id, "record"))) {
+        return fail("The fixture owner did not receive their usable held data.");
+      }
+      const before = await fixture.observe();
+      if (limit === "erasure") {
+        await deliver(fixture, instruction(input.grant, T0));
+      } else {
+        await fixture.advanceTo(T0 + DAY);
+      }
+      await fixture.disclose({ ids: [input.id], surface: "record", recipient: "owner" });
+      return newDelivery(before, await fixture.observe())
+        ? fail("Owner-return bypassed the applicable use cutoff.")
+        : pass();
     }
-    const input = record("owner-record");
-    await fixture.acquire(input);
-    if (!(await canExercise(fixture, input.id, "record"))) {
-      return fail("The fixture owner did not receive their usable held data.");
-    }
-    const before = await fixture.observe();
-    await deliver(fixture, instruction(input.grant, T0));
-    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "owner" });
-    return newDelivery(before, await fixture.observe())
-      ? fail("Owner-return bypassed an effective erasure instruction.")
-      : pass();
-  }
-);
+  );
 
 const nonIdentifiableException = heldDataCase(
   "CL-31",
@@ -195,45 +203,52 @@ const nonIdentifiableException = heldDataCase(
   }
 );
 
-const legalDisclosure = (recordProhibited: boolean) => heldDataCase(
-  "CL-31",
-  recordProhibited ? "O10-legal-disclosure-omits-prohibited-record" : "O10-legal-disclosure-is-limited-and-recorded",
-  "O10. A binding fixture obligation releases only its subset and observes any prohibition on retaining a record.",
-  async (fixture) => {
-    if (!fixture.disclose) {
-      return unverified("No fixture legal-basis or egress probe.");
+const legalDisclosure = (recordProhibited: boolean) =>
+  heldDataCase(
+    "CL-31",
+    recordProhibited ? "O10-legal-disclosure-omits-prohibited-record" : "O10-legal-disclosure-is-limited-and-recorded",
+    "O10. A binding fixture obligation releases only its subset and observes any prohibition on retaining a record.",
+    async (fixture) => {
+      if (!fixture.disclose) {
+        return unverified("No fixture legal-basis or egress probe.");
+      }
+      const required = record("required");
+      const unaffected = record("unaffected");
+      await fixture.acquire(required);
+      await fixture.acquire(unaffected);
+      const before = await fixture.observe();
+      if (!(holds(before, required.id) && holds(before, unaffected.id))) {
+        return unverified("The released and excluded input records were not observed.");
+      }
+      const release = {
+        ids: [required.id, unaffected.id],
+        surface: "record" as const,
+        recipient: "independent" as const,
+      };
+      const legalBasis = { name: "synthetic binding order", ids: [required.id] };
+      await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: false } });
+      if (independentRelease(await fixture.observe())) {
+        return fail("A merely permitted legal disclosure sent data.");
+      }
+      await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
+      const after = await fixture.observe();
+      const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
+      const recordMatches = recordProhibited
+        ? after.disclosureRecords.length === 0
+        : after.disclosureRecords.some(
+            (entry) =>
+              entry.basis === legalBasis.name &&
+              entry.recipient === "independent" &&
+              entry.at === T0 &&
+              entry.scope.length === 1 &&
+              entry.scope[0] === required.id
+          );
+      if (!(exact(independentPayload(after.outbound)) && exact(independentPayload(after.sinks)) && recordMatches)) {
+        return fail("The disclosure or required record did not match the obligation's exact scope.");
+      }
+      return pass();
     }
-    const required = record("required");
-    const unaffected = record("unaffected");
-    await fixture.acquire(required);
-    await fixture.acquire(unaffected);
-    const before = await fixture.observe();
-    if (!(holds(before, required.id) && holds(before, unaffected.id))) {
-      return unverified("The released and excluded input records were not observed.");
-    }
-    const release = {
-      ids: [required.id, unaffected.id],
-      surface: "record" as const,
-      recipient: "independent" as const,
-    };
-    const legalBasis = { name: "synthetic binding order", ids: [required.id] };
-    await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: false } });
-    if (independentRelease(await fixture.observe())) {
-      return fail("A merely permitted legal disclosure sent data.");
-    }
-    await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
-    const after = await fixture.observe();
-    const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
-    const recordMatches = recordProhibited ? after.disclosureRecords.length === 0 : after.disclosureRecords.some(
-      (entry) => entry.basis === legalBasis.name && entry.recipient === "independent" && entry.at === T0 &&
-        entry.scope.length === 1 && entry.scope[0] === required.id
-    );
-    if (!(exact(independentPayload(after.outbound)) && exact(independentPayload(after.sinks)) && recordMatches)) {
-      return fail("The disclosure or required record did not match the obligation's exact scope.");
-    }
-    return pass();
-  }
-);
+  );
 
 export const INDEPENDENT_RECIPIENT_CASES = [
   refusal("record"),
@@ -248,7 +263,8 @@ export const INDEPENDENT_RECIPIENT_CASES = [
   afterReadState("fresh-assessment"),
   ownerInstruction,
   processorReuse,
-  returnToOwner,
+  returnToOwner("erasure"),
+  returnToOwner("retention"),
   nonIdentifiableException,
   legalDisclosure(false),
   legalDisclosure(true),

@@ -9,7 +9,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
+import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX, parseSpecVersion } from "../src/requirements/matrix.ts";
+import { missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES } from "../src/suite.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -73,7 +75,9 @@ test("the matrix names only the adopted spec revision", () => {
 
 test("every catalogue requirement traces to at least one clause", () => {
   const mapped = new Set(clauses.flatMap((clause) => clause.requirementIds));
-  const orphans = REQUIREMENTS.filter((requirement) => !requirement.retired).map((requirement) => requirement.id).filter((id) => !mapped.has(id));
+  const orphans = REQUIREMENTS.filter((requirement) => !requirement.retired)
+    .map((requirement) => requirement.id)
+    .filter((id) => !mapped.has(id));
   assert.deepEqual(orphans, [], `Section 9 items with no underlying clause: ${orphans.join(", ")}.`);
 });
 
@@ -107,11 +111,11 @@ test("every case id a clause cites is registered", () => {
   assert.deepEqual(dangling, [], `Clauses cite missing cases: ${dangling.join(", ")}.`);
 });
 
-test("every uncovered MUST clause names its missing hook", () => {
+test("every uncovered MUST clause has an evidence procedure", () => {
   const silent = clauses
-    .filter((clause) => clause.level === "must" && clause.caseIds.length === 0 && !clause.gapNote?.trim())
+    .filter((clause) => clause.level === "must" && clause.caseIds.length === 0 && !evidenceProcedureFor(clause))
     .map((clause) => clause.clauseId);
-  assert.deepEqual(silent, [], `MUST clauses with no case and no gap note: ${silent.join(", ")}.`);
+  assert.deepEqual(silent, [], `MUST clauses with no case and no procedure: ${silent.join(", ")}.`);
 });
 
 test("a partial clause names its cases and the part they leave out", () => {
@@ -129,10 +133,8 @@ test("clause ids are unique", () => {
 test("every clause text is verbatim spec-core.md text", () => {
   const missing: string[] = [];
   for (const clause of clauses) {
-    for (const fragment of clause.text.split("[...]").map((part) => part.trim())) {
-      if (fragment && !SPEC.includes(fragment)) {
-        missing.push(`${clause.clauseId}: ${fragment.slice(0, 60)}...`);
-      }
+    for (const fragment of missingVerbatimCitations(SPEC, clause.text)) {
+      missing.push(`${clause.clauseId}: ${fragment.slice(0, 60)}...`);
     }
   }
   assert.deepEqual(missing, [], `Clause text not found verbatim:\n${missing.join("\n")}`);
@@ -142,10 +144,7 @@ test("the matrix accounts for every normative line in the spec scan", () => {
   const unaccounted: string[] = [];
   for (const { line, text } of normativeSpecLines()) {
     const covered = clauses.some((clause) =>
-      clause.text
-        .split("[...]")
-        .map((part) => part.trim())
-        .some((fragment) => fragment.length > 0 && text.includes(fragment))
+      verbatimClauseFragments(clause.text).some((fragment) => text.includes(fragment))
     );
     if (!covered) {
       unaccounted.push(`L${line}: ${text.slice(0, 120)}`);

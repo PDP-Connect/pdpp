@@ -6,7 +6,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequirementsReport } from "../src/report/requirements.ts";
-import type { CaseResult, ConformanceReport } from "../src/report/result.ts";
+import type { CaseResult } from "../src/report/result.ts";
+import type { shareableReport } from "../src/report/shareable.ts";
+import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 
 const [runDir, expectedPath, option] = process.argv.slice(2);
 if (!(runDir && expectedPath) || (option && option !== "--update")) {
@@ -14,12 +17,21 @@ if (!(runDir && expectedPath) || (option && option !== "--update")) {
 }
 
 const requirements: RequirementsReport = JSON.parse(readFileSync(join(runDir, "requirements.json"), "utf8"));
-const report: ConformanceReport = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8"));
+const report: ReturnType<typeof shareableReport> = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8"));
 const { header } = requirements;
+const safeIdentity = /^sha256:[a-f0-9]{64}$/u;
 if (
+  report.disclosure !== "shareable" ||
+  header.disclosure !== "shareable" ||
+  ![header.targetId, header.targetVersion, header.targetBaseUrl].every((value) => safeIdentity.test(value)) ||
+  report.suite.sha256 !== SUITE_SHA256 ||
+  report.spec.sha256 !== SPEC_SOURCE.sha256 ||
+  report.run.startedAt !== header.runAt ||
+  report.target.baseUrl !== header.targetBaseUrl ||
   report.target.id !== header.targetId ||
   report.target.version !== header.targetVersion ||
   report.suite.version !== header.suiteVersion ||
+  report.suite.sha256 !== header.suiteSha256 ||
   report.spec.sha256 !== header.specSha256 ||
   !header.targetRoles.length ||
   JSON.stringify(report.target.roles) !== JSON.stringify(header.targetRoles)
@@ -43,21 +55,29 @@ const actual = {
     roles: header.targetRoles.toSorted().join(","),
     specSha256: header.specSha256,
     suiteVersion: header.suiteVersion,
+    suiteSha256: header.suiteSha256,
     reportVersion: header.reportVersion,
   },
   cases: results([...report.requirements.flatMap((row) => row.cases), ...report.clauseCases].map(byCase)),
   must: results(requirements.must.map((row) => [row.clauseId, row.result])),
   should: results(requirements.should.map((row) => [row.clauseId, row.result])),
-  byRole: results(clauses.flatMap((row) => row.applicableByRole.map((r) => [r.role + "/" + row.clauseId, r.result] as const))),
+  scenarios: results(
+    report.section9Scenarios.flatMap((scenario) =>
+      scenario.assertions.map((assertion) => [assertion.id, assertion.verdict] as const)
+    )
+  ),
+  byRole: results(
+    clauses.flatMap((row) => row.applicableByRole.map((r) => [`${r.role}/${row.clauseId}`, r.result] as const))
+  ),
 };
 if (!(Object.keys(actual.cases).length && Object.keys(actual.must).length && Object.keys(actual.byRole).length)) {
   throw new Error("The reference run produced empty case, MUST or role results.");
 }
-const json = JSON.stringify(actual, null, 2) + "\n";
+const json = `${JSON.stringify(actual, null, 2)}\n`;
 if (option === "--update") {
   writeFileSync(expectedPath, json);
 } else {
-  const expected: typeof actual = JSON.parse(readFileSync(expectedPath, "utf8"));
+  const expected: Partial<typeof actual> = JSON.parse(readFileSync(expectedPath, "utf8"));
   let differences = 0;
   for (const key of Object.keys(actual) as (keyof typeof actual)[]) {
     const want: Record<string, string> = expected[key] ?? {};
@@ -65,7 +85,7 @@ if (option === "--update") {
     for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
       if (want[id] !== got[id]) {
         console.error(`${key} ${id}: expected ${want[id] ?? "(absent)"}, got ${got[id] ?? "(absent)"}`);
-        differences++;
+        differences += 1;
       }
     }
   }

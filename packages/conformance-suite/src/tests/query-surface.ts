@@ -15,10 +15,11 @@
 // through `TargetCapabilities` or through what its stream metadata declares. A
 // requirement is never reported against a target that does not claim the feature.
 
-import { errorBody, request } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 interface ListBody {
@@ -72,7 +73,7 @@ async function drainSyncSession(options: {
     }
     followed.add(cursor);
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
-    const next = await request(adapter.baseUrl, recordsPath, {
+    const next = await requestCore(adapter.baseUrl, recordsPath, {
       token,
       // Core Section 8: pass `changes_since` on the first request only, then
       // follow `next_cursor` alone; the cursor carries the session.
@@ -199,7 +200,7 @@ async function armTombstone(
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
   // 1. Open a sync session and take the resume token from its terminal page.
-  const opened = await request(adapter.baseUrl, recordsPath, {
+  const opened = await requestCore(adapter.baseUrl, recordsPath, {
     token: owner,
     query: { ...syncQuery, changes_since: "beginning" },
   });
@@ -227,7 +228,7 @@ async function armTombstone(
   }
 
   // 2. Delete it.
-  const deleted = await request(
+  const deleted = await requestCore(
     adapter.baseUrl,
     path(`/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(victim.id)}`),
     { token: owner, method: "DELETE", query: { ...ownerQuery, instance_id: victim.instance_id } }
@@ -266,7 +267,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
         token: got.grant.accessToken,
         query: { limit: "500" },
       });
@@ -309,7 +310,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
         token: got.grant.accessToken,
         // Not a token this server could have minted, and not valid base64url
         // of any cursor shape.
@@ -406,7 +407,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
 
-      const opened = await request(adapter.baseUrl, recordsPath, {
+      const opened = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { changes_since: "beginning" },
       });
@@ -439,7 +440,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!wroteHidden) {
         return skip(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
       }
-      const afterHidden = await request(adapter.baseUrl, recordsPath, {
+      const afterHidden = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { changes_since: resumeToken },
       });
@@ -465,7 +466,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!wroteVisible) {
         return skip(`The target could not write field '${inProjection}', so there is no positive control.`);
       }
-      const afterVisible = await request(adapter.baseUrl, recordsPath, {
+      const afterVisible = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { changes_since: resumeToken },
       });
@@ -524,7 +525,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
 
       // Page 1 of a sync session, deliberately short so the session paginates.
-      const page1 = await request(adapter.baseUrl, recordsPath, {
+      const page1 = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { changes_since: "beginning", limit: "1" },
       });
@@ -596,7 +597,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // The other half: the write must be delivered by the NEXT session. A
       // server that simply lost it would satisfy the assertion above while
       // leaving the client's copy permanently stale.
-      const nextSession = await request(adapter.baseUrl, recordsPath, {
+      const nextSession = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
         query: { changes_since: terminalToken },
       });
@@ -616,30 +617,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   },
 
   // ------------------------------------------------------------------ 4.5-1 ---
-  // Compound primary-key encoding. Core Section 4: "The canonical string form
-  // of a compound key is the minified JSON array of key values (e.g.,
-  // `["user_123","2026-04-01"]`). Each primary-key component MUST be serialized
-  // as a string in the canonical encoding. Non-string primary-key field values
-  // (e.g., integers, dates) MUST be converted to their string representation
-  // before encoding."
-  //
-  // The stringification half is the one servers get wrong, and it is invisible
-  // until two implementations meet: a server emitting `["session_a",1]` and one
-  // emitting `["session_a","1"]` disagree about the identity of the same
-  // record. Since this id is what `resources[]` entries and URL path parameters
-  // are built from, the disagreement propagates into authorization — a grant
-  // naming one form does not match a record keyed the other.
-  //
-  // The expected form is DERIVED from the record's own field values against the
-  // stream's declared `primary_key`, never compared against an id the suite
-  // wrote down: the latter would test the fixture's bookkeeping rather than the
-  // target's encoder.
+  // The locked spec requires string-valued primary keys. An independent
+  // seeded witness also catches normalization applied to both data and id.
   {
     caseId: "RS-1/compound-primary-key-canonically-encoded",
     requirementId: "RS-1",
     appliesWhen: (_adapter, streams) => streams.length === 0 || streams.some((s) => s.primaryKey.length > 1),
     assertion:
-      "A record whose stream declares a compound primary key is identified by the RFC 8785 serialization of its primary-key components as an array of strings.",
+      "A compound primary key is served as a canonical JSON array of original string components and matched after one URL-path decode.",
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.primaryKey.length > 1);
       if (!stream) {
@@ -651,7 +636,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip(`The target issued no grant over '${stream.name}'.`);
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
       if (response.status !== 200) {
@@ -663,31 +648,34 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return skip(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
       }
 
-      // Derived from what the record actually carries, so this checks the
-      // target's encoder rather than the suite's expectation of it.
       const components = stream.primaryKey.map((field) => record.data?.[field]);
-      if (components.some((value) => value === undefined)) {
-        return skip(
-          `The returned record does not carry every declared primary-key field (${stream.primaryKey.join(", ")}), so its canonical key cannot be derived from it.`
-        );
+      if (!components.every((value) => typeof value === "string" && value.length > 0)) {
+        return fail("The served compound record lacked a nonempty string in a declared primary-key field.", [
+          response.evidence,
+        ]);
       }
-      const expected = JSON.stringify(components.map((value) => String(value)));
-      if (record.id === expected) {
-        return pass([response.evidence]);
-      }
-      // Distinguish the two failure shapes, because they have different causes
-      // and a reader fixing one needs to know which.
-      const unstringified = JSON.stringify(components);
-      if (record.id === unstringified) {
+      const expected = JSON.stringify(stream.expectedCompoundKey ?? components);
+      if (JSON.stringify(components) !== expected || record.id !== expected) {
         return fail(
-          `Record id ${JSON.stringify(record.id)} encodes its compound key without stringifying every component; Core requires ${expected}. "Non-string primary-key field values (e.g., integers, dates) MUST be converted to their string representation before encoding." Two servers disagreeing on this disagree about the identity of the same record, and since \`resources[]\` entries and URL path parameters are built from this string the disagreement reaches authorization: a grant naming one form does not match a record keyed the other.`,
+          "The compound record id or key data differed from the canonical serialization of the original key components.",
           [response.evidence]
         );
       }
-      return fail(
-        `Record id ${JSON.stringify(record.id)} is not the canonical encoding of its declared compound primary key (${stream.primaryKey.join(", ")}); Core requires the minified JSON array ${expected}.`,
-        [response.evidence]
+      if (typeof record.instance_id !== "string") {
+        return fail("The compound record lacked instance_id for single-record lookup.", [response.evidence]);
+      }
+      const single = await requestCore(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(expected)}`),
+        { token: grant.accessToken, query: { instance_id: record.instance_id } }
       );
+      const body = object(single.json);
+      return single.status === 200 && body?.id === expected && body.instance_id === record.instance_id
+        ? pass([response.evidence, single.evidence])
+        : fail("The percent-encoded compound key did not select the same record in single-record readback.", [
+            response.evidence,
+            single.evidence,
+          ]);
     },
   },
 
@@ -739,7 +727,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           "This case needs writeRecordField and a non-primary-key field, so it can open a sync session at a position no other case shares. Without that, expiring its cursor would retire the identical token a later case obtains, and this case would corrupt the run rather than test it."
         );
       }
-      const opening = await request(adapter.baseUrl, recordsPath, {
+      const opening = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
@@ -757,7 +745,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return skip(`The target could not write field '${writable}', so this case cannot isolate its own cursor.`);
       }
 
-      const opened = await request(adapter.baseUrl, recordsPath, {
+      const opened = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
@@ -778,7 +766,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // The positive control FIRST, while the token is still live. Without it,
       // a target that refused every changes_since request would satisfy the
       // negative below while implementing no resumption at all.
-      const live = await request(adapter.baseUrl, recordsPath, {
+      const live = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { changes_since: resumeToken },
       });
@@ -794,7 +782,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           "This deployment does not expire sync cursors. Core makes expiry a MAY, so declining to retire historical version data is conforming and there is no obligation to observe."
         );
       }
-      const response = await request(adapter.baseUrl, recordsPath, {
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { changes_since: resumeToken },
       });
@@ -850,7 +838,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const token = got.grant.accessToken;
-      const response = await request(adapter.baseUrl, recordsPath, { token, query: { changes_since: "beginning" } });
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token, query: { changes_since: "beginning" } });
       const evidence = [response.evidence];
       if (response.status !== 200) {
         return fail(
@@ -891,7 +879,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
         token: got.grant.accessToken,
         query: { changes_since: "beginning", limit: "1" },
       });
@@ -941,7 +929,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // Page once under an EXPLICIT order, so the direction the cursor was
       // produced under is a fact of the request rather than a server default
       // this case would be assuming.
-      const first = await request(adapter.baseUrl, recordsPath, {
+      const first = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { limit: "1", order: "desc" },
       });
@@ -959,7 +947,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // it must still page. Without this, a server that rejects every cursor —
       // or every request carrying `order` — satisfies the assertion below while
       // being unable to paginate at all.
-      const sameOrder = await request(adapter.baseUrl, recordsPath, {
+      const sameOrder = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { limit: "1", order: "desc", cursor },
       });
@@ -970,7 +958,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const flipped = await request(adapter.baseUrl, recordsPath, {
+      const flipped = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { limit: "1", order: "asc", cursor },
       });
@@ -1016,7 +1004,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
       // Obtain a real page cursor, if the stream is long enough to produce one.
-      const first = await request(adapter.baseUrl, recordsPath, {
+      const first = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
@@ -1027,7 +1015,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const response = await request(adapter.baseUrl, recordsPath, {
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
         token: got.grant.accessToken,
         query: { changes_since: pageCursor },
       });
@@ -1057,7 +1045,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const base = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
-      const list = await request(adapter.baseUrl, base, {
+      const list = await requestCore(adapter.baseUrl, base, {
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
@@ -1070,7 +1058,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return fail("The listed record has no instance_id to identify it for a single-record read.", [list.evidence]);
       }
       const query = { instance_id: record.instance_id };
-      const single = await request(adapter.baseUrl, `${base}/${encodeURIComponent(record.id)}`, {
+      const single = await requestCore(adapter.baseUrl, `${base}/${encodeURIComponent(record.id)}`, {
         token: got.grant.accessToken,
         query,
       });
@@ -1099,7 +1087,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         got.stream.primaryKey.length > 1
           ? JSON.stringify(got.stream.primaryKey.map((_, index) => `missing-${index}`))
           : "pdpp-conformance-no-such-record";
-      const missing = await request(adapter.baseUrl, `${base}/${encodeURIComponent(missingId)}`, {
+      const missing = await requestCore(adapter.baseUrl, `${base}/${encodeURIComponent(missingId)}`, {
         token: got.grant.accessToken,
         query,
       });
@@ -1134,7 +1122,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return skip("No comparable unrestricted grant could be arranged.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const before = await request(adapter.baseUrl, recordsPath, { token: control.accessToken });
+      const before = await requestCore(adapter.baseUrl, recordsPath, { token: control.accessToken });
       const visible = asList(before.json)?.data ?? [];
       if (
         before.status !== 200 ||
@@ -1150,7 +1138,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a grant with the requested frozen time constraint.");
       }
-      const response = await request(adapter.baseUrl, recordsPath, { token: grant.accessToken });
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       const evidence = [before.evidence, response.evidence];
       if (response.status !== 200) {
         return fail(`A time-constrained grant did not permit reading its stream: got ${response.status}.`, evidence);
@@ -1198,7 +1186,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const { deleted, owner, syncQuery, recordsPath, resumeToken, victimId } = armed;
       const victim = { id: victimId };
       // 3. Resume from the cursor that predates the deletion.
-      const resumed = await request(adapter.baseUrl, recordsPath, {
+      const resumed = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...syncQuery, changes_since: resumeToken },
       });
@@ -1244,7 +1232,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return armed;
       }
       const { deleted, owner, syncQuery, recordsPath, resumeToken, stream, victimId, victimInstanceId } = armed;
-      const resumed = await request(adapter.baseUrl, recordsPath, {
+      const resumed = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...syncQuery, changes_since: resumeToken },
       });
@@ -1306,8 +1294,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const narrow = stream.fields.find((field) => !required.includes(field));
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const baseline = await request(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
-      const sparse = await request(adapter.baseUrl, recordsPath, {
+      const baseline = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
+      const sparse = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, fields: narrow },
       });
@@ -1362,7 +1350,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const accepted: string[] = [];
       for (const limit of ["abc", "-1", "1.5", "1junk"]) {
         // biome-ignore lint/performance/noAwaitInLoops: four probes, kept sequential so evidence stays ordered.
-        const response = await request(adapter.baseUrl, recordsPath, {
+        const response = await requestCore(adapter.baseUrl, recordsPath, {
           token: got.grant.accessToken,
           query: { limit },
         });
@@ -1378,6 +1366,205 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       return pass(evidence);
+    },
+  },
+];
+
+function recordsStraddlingWindow(records: readonly Record<string, unknown>[], field: string) {
+  const timed = records
+    .flatMap((row) => {
+      const value = object(row.data)?.[field];
+      if (typeof row.id !== "string" || typeof row.instance_id !== "string" || typeof value !== "string") {
+        return [];
+      }
+      const time = Date.parse(value);
+      return Number.isFinite(time) ? [{ id: row.id, instance: row.instance_id, time }] : [];
+    })
+    .sort((left, right) => left.time - right.time);
+  const [outside] = timed;
+  if (!outside) {
+    return;
+  }
+  const inside = timed.find(
+    (row) => row.instance === outside.instance && row.time > outside.time && row.id !== outside.id
+  );
+  return inside ? { outside, inside } : undefined;
+}
+
+function judgeWindowTombstones(
+  delta: Awaited<ReturnType<typeof requestCore>>,
+  expected: { readonly id: string },
+  outsideId: string,
+  evidence: Evidence[]
+): CaseVerdict {
+  evidence.push(delta.evidence);
+  const changed = rows(delta.json);
+  if (delta.status !== 200 || !changed || object(delta.json)?.has_more !== false) {
+    return fail("Resuming from the valid checkpoint did not return a terminal changes list.", evidence);
+  }
+  if (changed.some((row) => row.id === outsideId)) {
+    return fail("The deletion of a never-visible record appeared in the client delta.", evidence);
+  }
+  return changed.filter((row) => row.id === expected.id).length === 1 &&
+    changed.some(
+      (row) =>
+        Object.keys(row).length === Object.keys(expected).length &&
+        Object.entries(expected).every(([key, value]) => row[key] === value)
+    )
+    ? pass(evidence)
+    : fail("The previously visible record did not appear exactly once in the closed client tombstone shape.", evidence);
+}
+
+/** Run destructive fixture cases after the read-only and pagination controls. */
+export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    requirementId: "RS-21",
+    assertion:
+      "A valid sync checkpoint resumes under its original grant and fields, and fails with invalid_cursor under another grant or fieldset.",
+    async run({ adapter, streams, path }) {
+      const stream = streams.find(
+        (entry) => entry.recordCount > 0 && entry.recordCount <= 100 && entry.fields.length > 1
+      );
+      if (!stream) {
+        return skip("Requires a disposable stream with up to 100 records and two selectable fields.");
+      }
+      const requestShape = { streams: [{ name: stream.name, fields: stream.fields }] };
+      const original = await adapter.issueGrant(requestShape);
+      const other = await adapter.issueGrant(requestShape);
+      if (!(original && other) || original.grantId === other.grantId) {
+        return skip("Requires two independently issued grants over the same fixture stream and fields.");
+      }
+      const [firstField, secondField] = stream.fields;
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const read = (token: string, fields: string | undefined, changesSince: string) =>
+        requestCore(adapter.baseUrl, endpoint, { token, query: { fields, changes_since: changesSince, limit: "100" } });
+      const opened = await read(original.accessToken, firstField, "beginning");
+      const checkpoint = object(opened.json)?.next_changes_since;
+      const evidence = [opened.evidence];
+      if (
+        opened.status !== 200 ||
+        !rows(opened.json)?.length ||
+        typeof checkpoint !== "string" ||
+        object(opened.json)?.has_more !== false
+      ) {
+        return skip("The first client sync did not populate its copy and return a terminal checkpoint.");
+      }
+      const unchanged = await read(original.accessToken, firstField, checkpoint);
+      const otherGrantBaseline = await read(other.accessToken, firstField, "beginning");
+      const otherFieldsBaseline = await read(original.accessToken, secondField, "beginning");
+      evidence.push(unchanged.evidence, otherGrantBaseline.evidence, otherFieldsBaseline.evidence);
+      if (
+        [unchanged, otherGrantBaseline, otherFieldsBaseline].some(
+          (control) => control.status !== 200 || !rows(control.json)
+        )
+      ) {
+        return fail(
+          "The original checkpoint or one of the independent changed-context beginning controls could not read the fixture stream.",
+          evidence
+        );
+      }
+      const changedGrant = await read(other.accessToken, firstField, checkpoint);
+      const changedFields = await read(original.accessToken, secondField, checkpoint);
+      evidence.push(changedGrant.evidence, changedFields.evidence);
+      if (changedGrant.status !== 400 || errorBody(changedGrant)?.code !== "invalid_cursor") {
+        return fail(
+          "Sharing the exact checkpoint with a different valid grant did not return 400 invalid_cursor.",
+          evidence
+        );
+      }
+      return changedFields.status === 400 && errorBody(changedFields)?.code === "invalid_cursor"
+        ? pass(evidence)
+        : fail(
+            "Using a different valid fields parameter under the original grant did not return 400 invalid_cursor.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-20/time-window-tombstones-only-for-visible-records",
+    requirementId: "RS-20",
+    assertion:
+      "Deleting one record inside a client's time window and one outside it yields only the visible record's exact client tombstone.",
+    async run({ adapter, streams, path }) {
+      const stream = streams.find(
+        (entry) =>
+          entry.consentTimeField && entry.consentTimeFieldFormat && (entry.disposableOwnerRecords?.length ?? 0) >= 2
+      );
+      const field = stream?.consentTimeField;
+      const owner = await adapter.ownerToken();
+      const disposable = stream?.disposableOwnerRecords;
+      if (!(stream && field && owner && disposable)) {
+        return skip(
+          "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
+        );
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const ownerQuery = adapter.ownerReadParams ?? {};
+      const inventory = await requestCore(adapter.baseUrl, endpoint, {
+        token: owner,
+        query: { ...ownerQuery, limit: "100" },
+      });
+      if (inventory.status !== 200 || object(inventory.json)?.has_more !== false) {
+        return skip("The owner control could not read the complete disposable stream on one page.");
+      }
+      const seededRows = rows(inventory.json)?.filter((row) =>
+        disposable.some((record) => row.id === record.id && row.instance_id === record.instanceId)
+      );
+      const pair = recordsStraddlingWindow(seededRows ?? [], field);
+      if (!pair) {
+        return skip("Requires two records in one instance with different valid consent-time values.");
+      }
+      const { outside, inside } = pair;
+      const start = new Date(inside.time).toISOString();
+      const grant = await adapter.issueGrant({
+        streams: [{ name: stream.name, fields: stream.fields }],
+        timeConstraint: { field, from: stream.consentTimeFieldFormat === "date" ? start.slice(0, 10) : start },
+      });
+      if (!grant) {
+        return skip("The adapter could not issue a disposable grant starting between the two seeded record times.");
+      }
+      const read = (changesSince: string) =>
+        requestCore(adapter.baseUrl, endpoint, {
+          token: grant.accessToken,
+          query: { changes_since: changesSince, limit: "100" },
+        });
+      const opened = await read("beginning");
+      const evidence = [inventory.evidence, opened.evidence];
+      const baseline = object(opened.json);
+      const checkpoint = baseline?.next_changes_since;
+      if (opened.status !== 200 || baseline?.has_more !== false || typeof checkpoint !== "string") {
+        return skip("The opening client session did not produce a terminal checkpoint.");
+      }
+      const initial = rows(opened.json) ?? [];
+      const visible = initial.find((row) => row.id === inside.id && row.deleted !== true);
+      if (!visible || typeof visible.instance_id !== "string") {
+        return skip("The time-bounded grant did not expose the in-window control record.");
+      }
+      if (initial.some((row) => row.id === outside.id)) {
+        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
+      }
+      for (const row of [outside, inside]) {
+        // biome-ignore lint/performance/noAwaitInLoops: both owner deletions must finish before resuming the client session.
+        const erased = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(row.id)}`, {
+          method: "DELETE",
+          token: owner,
+          query: { ...ownerQuery, instance_id: row.instance },
+        });
+        evidence.push(erased.evidence);
+        if (erased.status !== 204 && erased.status !== 200) {
+          return skip(`The owner API did not remove disposable record ${row.id}.`);
+        }
+      }
+      const expected = {
+        deleted: true,
+        id: inside.id,
+        instance_id: visible.instance_id,
+        object: "record",
+        stream: stream.name,
+      };
+      const delta = await read(checkpoint);
+      return judgeWindowTombstones(delta, expected, outside.id, evidence);
     },
   },
 ];

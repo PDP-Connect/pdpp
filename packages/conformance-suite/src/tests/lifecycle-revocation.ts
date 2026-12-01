@@ -7,7 +7,9 @@ import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import { entry, lifecycleCase, matches } from "./lifecycle-case.ts";
 
 async function receiptMatches(
-  fixture: LifecycleFixture, grant: LifecycleGrantFixture, expected?: number
+  fixture: LifecycleFixture,
+  grant: LifecycleGrantFixture,
+  expected?: number
 ): Promise<boolean> {
   const shown = await fixture.ownerReview?.("erasure", [grant.grantId]);
   const row = shown?.grants.find(({ grantId }) => grantId === grant.grantId);
@@ -15,56 +17,74 @@ async function receiptMatches(
   return row !== undefined && row.receipt === expected && row.deletionDate === deadline;
 }
 
-const revokeCurrent = (reportReceipt: boolean) => lifecycleCase(
-  "AS-25",
-  reportReceipt ? "P4-current-family-token-records-owner-delete" : "P4-family-delete-without-owner-receipt-date",
-  "P4. Current family revocation records an effective erasure and preserves an earlier owner receipt only when supplied.",
-  "adapter-observed",
-  async (fixture, query) => {
-    if (!(fixture.revokeToken && fixture.ownerReview)) { return unverified("No RFC 7009 revocation or owner receipt display."); }
-    const grant = await fixture.issue({ refresh: true });
-    if (!grant?.refreshToken || !matches(entry(await query(grant), grant), "active", "permitted")) {
-      return unverified("No active refresh family with a valid lifecycle token.");
+const revokeCurrent = (reportReceipt: boolean) =>
+  lifecycleCase(
+    "AS-25",
+    reportReceipt ? "P4-current-family-token-records-owner-delete" : "P4-family-delete-without-owner-receipt-date",
+    "P4. Current family revocation records an effective erasure and preserves an earlier owner receipt only when supplied.",
+    "adapter-observed",
+    async (fixture, query) => {
+      if (!(fixture.revokeToken && fixture.ownerReview)) {
+        return unverified("No RFC 7009 revocation or owner receipt display.");
+      }
+      const grant = await fixture.issue({ refresh: true });
+      if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+        return unverified("No active refresh family with a valid lifecycle token.");
+      }
+      const choseAt = T0 + HOUR;
+      const conveyedAt = T0 + DAY;
+      await fixture.advanceTo(conveyedAt);
+      const status = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
+        disposition: "delete",
+        ...(reportReceipt && { reportedAt: choseAt }),
+      });
+      if (
+        status !== 200 ||
+        !matches(entry(await query(grant), grant), "revoked", "erase", conveyedAt) ||
+        !(await receiptMatches(fixture, grant, reportReceipt ? choseAt : undefined))
+      ) {
+        return fail("Current family revocation did not record erasure, or its display used the wrong receipt clock.");
+      }
+      return pass();
     }
-    const choseAt = T0 + HOUR;
-    const conveyedAt = T0 + DAY;
-    await fixture.advanceTo(conveyedAt);
-    const status = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
-      disposition: "delete", ...(reportReceipt && { reportedAt: choseAt }),
-    });
-    if (status !== 200 || !matches(entry(await query(grant), grant), "revoked", "erase", conveyedAt) ||
-        !(await receiptMatches(fixture, grant, reportReceipt ? choseAt : undefined))) {
-      return fail("Current family revocation did not record erasure, or its display used the wrong receipt clock.");
-    }
-    return pass();
-  }
-);
+  );
 
-const revokeSuperseded = (clientAuthentication: "public" | "confidential") => lifecycleCase(
-  "AS-25",
-  `P4-superseded-refresh-${clientAuthentication}-authentication`,
-  "P4. A superseded refresh token ends its family, but only current client authentication records the new disposition.",
-  "protocol-visible",
-  async (fixture, query) => {
-    if (!(fixture.revokeToken && fixture.exchangeRefresh)) { return unverified("No ordinary refresh and revocation endpoints."); }
-    const grant = await fixture.issue({ refresh: true, clientAuthentication });
-    if (!grant?.refreshToken || (clientAuthentication === "confidential" && !grant.lifecycleAuthentication)) {
-      return unverified("No refresh family and ordinary lifecycle authentication for this client mode.");
+const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
+  lifecycleCase(
+    "AS-25",
+    `P4-superseded-refresh-${clientAuthentication}-authentication`,
+    "P4. A superseded refresh token ends its family, but only current client authentication records the new disposition.",
+    "protocol-visible",
+    async (fixture, query) => {
+      if (!(fixture.revokeToken && fixture.exchangeRefresh)) {
+        return unverified("No ordinary refresh and revocation endpoints.");
+      }
+      const grant = await fixture.issue({ refresh: true, clientAuthentication });
+      if (!grant?.refreshToken || (clientAuthentication === "confidential" && !grant.lifecycleAuthentication)) {
+        return unverified("No refresh family and ordinary lifecycle authentication for this client mode.");
+      }
+      const rotated = await fixture.exchangeRefresh(grant.refreshToken);
+      if (rotated.status !== 200 || !rotated.refreshToken || rotated.refreshToken === grant.refreshToken) {
+        return unverified("No superseded but authentic old refresh token.");
+      }
+      const endedAt = T0 + 2 * HOUR;
+      await fixture.advanceTo(endedAt);
+      const response = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
+        disposition: "delete",
+        clientAuthentication,
+      });
+      const after = entry(await query(grant), grant);
+      if (
+        response !== 200 ||
+        !matches(after, "revoked", clientAuthentication === "public" ? "permitted" : "erase", endedAt)
+      ) {
+        return fail(
+          "The AS did not distinguish a historical public token from current confidential client authentication."
+        );
+      }
+      return pass();
     }
-    const rotated = await fixture.exchangeRefresh(grant.refreshToken);
-    if (rotated.status !== 200 || !rotated.refreshToken || rotated.refreshToken === grant.refreshToken) {
-      return unverified("No superseded but authentic old refresh token.");
-    }
-    const endedAt = T0 + 2 * HOUR;
-    await fixture.advanceTo(endedAt);
-    const response = await fixture.revokeToken(grant.refreshToken, "refresh_token", { disposition: "delete", clientAuthentication });
-    const after = entry(await query(grant), grant);
-    if (response !== 200 || !matches(after, "revoked", clientAuthentication === "public" ? "permitted" : "erase", endedAt)) {
-      return fail("The AS did not distinguish a historical public token from current confidential client authentication.");
-    }
-    return pass();
-  }
-);
+  );
 
 const crashAndRetry = lifecycleCase(
   "AS-44",
@@ -72,12 +92,18 @@ const crashAndRetry = lifecycleCase(
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
   "adapter-observed",
   async (fixture, query) => {
-    if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash &&
-          fixture.ownerReview)) {
+    if (
+      !(
+        fixture.revokeToken &&
+        fixture.crashAfterRetainingRevocation &&
+        fixture.restartAfterRevocationCrash &&
+        fixture.ownerReview
+      )
+    ) {
       return unverified("No controlled process interruption after durable retention and restart.");
     }
     const grant = await fixture.issue({ refresh: true });
-    if (!grant?.refreshToken || !matches(entry(await query(grant), grant), "active", "permitted")) {
+    if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
       return unverified("No live family for the retry fixture.");
     }
     const choseAt = T0 + HOUR;
@@ -91,8 +117,13 @@ const crashAndRetry = lifecycleCase(
     await fixture.restartAfterRevocationCrash();
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const entryAfter = entry(await query(grant), grant);
-    if (retry !== 200 || entryAfter.read_state !== "revoked" || entryAfter.held_data !== "erase" ||
-        !objectInstruction(entryAfter) || !(await receiptMatches(fixture, grant, choseAt))) {
+    if (
+      retry !== 200 ||
+      entryAfter.read_state !== "revoked" ||
+      entryAfter.held_data !== "erase" ||
+      !objectInstruction(entryAfter) ||
+      !(await receiptMatches(fixture, grant, choseAt))
+    ) {
       return fail("Restart lost the authenticated request or retry reset its original receipt clock.");
     }
     return pass();

@@ -52,7 +52,7 @@ function renderHeader(report: ReportView): string {
 	const lines = [
 		`# Conformance report: ${markdownText(report.target.id)}`,
 		"",
-		`Suite: ${report.suite.name} v${report.suite.version}`,
+		`Suite: ${report.suite.name} v${report.suite.version} (SHA-256 ${report.suite.sha256})`,
 		`Spec: ${report.spec.document} ${report.spec.version}, Section ${report.spec.section} (${report.spec.path})`,
     `Spec SHA-256: ${report.spec.sha256}`,
 		`Clause inventory: spec revision v${report.specVersion} (the adopted draft)`,
@@ -343,7 +343,7 @@ function renderReviewEvidence(report: ReportView): string {
     "",
     "These packets record human findings for the specified role and deployment. Executable coverage counts cases only.",
     "",
-    "| Clause | Role | Finding | Claim | Artifact SHA-256 | Reviewed by | Date |",
+    "| Clause or procedure | Role | Finding | Claim | Artifact SHA-256 | Reviewed by | Date |",
     "| --- | --- | --- | --- | --- | --- | --- |",
   ];
   if (report.reviewEvidence.length === 0) {
@@ -352,10 +352,10 @@ function renderReviewEvidence(report: ReportView): string {
   for (const packet of report.reviewEvidence) {
     if ("artifactSha256" in packet) {
       const hashes = packet.artifactSha256.map((hash) => `\`${hash}\``).join(", ");
-      lines.push(`| \`${packet.clauseId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`);
+      lines.push(`| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`);
     } else {
       const files = packet.evidenceFiles.map((file) => `\`${file.path}\` \`${file.sha256}\` (${markdownText(file.description)})`);
-      lines.push(`| \`${packet.clauseId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`);
+      lines.push(`| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`);
     }
   }
   lines.push(
@@ -367,6 +367,13 @@ function renderReviewEvidence(report: ReportView): string {
   );
   for (const counts of report.evidenceReadiness) {
     lines.push(`| ${counts.role} | ${counts.tested} | ${counts.reviewed} | ${counts.notApplicable} | ${counts.pending} | ${counts.failed} |`);
+  }
+  lines.push("", "### Governance review readiness", "",
+    `Overall: **${report.governanceReview.status}**. Status decisions follow GOVERNANCE.md Section 5.`, "",
+    "| Role | Readiness | Missing registered cases | Pending numbered MUSTs | Pending scenario assertions | Failed scenario assertions |",
+    "| --- | --- | --- | --- | --- | --- |");
+  for (const row of report.governanceReview.byRole) {
+    lines.push(`| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`);
   }
   return lines.join("\n");
 }
@@ -381,8 +388,8 @@ function renderReviewEvidence(report: ReportView): string {
  */
 function renderSection9Scenarios(report: ReportView): string {
   const lines = ["## Held-data and independent-recipient scenarios", "",
-    "| Core case | Assertion | Observation | Verdict | Evidence or procedure |",
-    "| --- | --- | --- | --- | --- |",
+    "| Core case | Assertion | Observation | Executable verdict | Evidence by role | Evidence or procedure |",
+    "| --- | --- | --- | --- | --- | --- |",
   ];
   for (const { id, title, assertions } of report.section9Scenarios) {
     for (const assertion of assertions) {
@@ -394,8 +401,9 @@ function renderSection9Scenarios(report: ReportView): string {
         "failure domains " + deployment.failureDomains.join(", "),
         ...(deployment.unverified?.map((gap) => "unverified " + gap) ?? []),
       ] : [];
-      const detail = [assertion.detail, ...evidence].filter(Boolean).join(". ");
-      lines.push(`| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${markdownText(detail)} |`);
+      const findings = assertion.evidenceByRole.map(({ role, outcome }) => role + ": " + outcome).join(", ");
+      const detail = [assertion.detail, assertion.applicableWhen && "Applies when: " + assertion.applicableWhen, ...evidence].filter(Boolean).join(". ");
+      lines.push(`| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${findings} | ${markdownText(detail)} |`);
     }
   }
   return lines.join("\n");

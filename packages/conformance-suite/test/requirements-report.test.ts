@@ -12,10 +12,12 @@ import { buildRequirementsReport, readSpecText, rollUpClauseResult } from "../sr
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { EVIDENCE_PROCEDURES, validateEvidenceProcedures } from "../src/requirements/evidence-plans.ts";
 import type { Observable } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
 const MISSING_CITATION = /not found in the spec/u;
@@ -50,7 +52,6 @@ test("roll-up: a partial clause never reaches pass, but can still fail", () => {
     rollUpClauseResult({
       caseOutcomes: ["unsupported"],
       observable: "black-box-http",
-      conditional: true,
       partial: true,
     }).result,
     "skip"
@@ -71,11 +72,6 @@ test("roll-up: no case is not-tested and carries its gap note", () => {
 });
 
 test("roll-up exempts a fully covered conditional clause when its condition is absent", () => {
-  const supportedOnlyWhenApplicable = { observable: "black-box-http", conditional: true } as const;
-  assert.equal(
-    rollUpClauseResult({ ...supportedOnlyWhenApplicable, caseOutcomes: ["unsupported"] }).result,
-    "not-applicable"
-  );
   assert.equal(roll(["unsupported"]).result, "skip");
   assert.equal(roll(["not-run"]).result, "not-tested");
 });
@@ -251,6 +247,18 @@ test("section citations disambiguate repeated text and reject quotations from an
   );
 });
 
+test("an elided clause cannot quote a fragment from another section", () => {
+  const first = "Clients MUST keep the value.";
+  const second = "Servers MUST return a checkpoint.";
+  const [seed] = CLAUSE_MATRIX;
+  assert.ok(seed);
+  const clause = { ...seed, clauseId: "3.0-test", text: `${first} [...] ${second}`, level: "must" as const };
+  const report = reportWith(() => "pass");
+  const spec = `## 3. First\n${first}\n## 4. Second\n${second}`;
+  assert.throws(() => buildRequirementsReport(report, spec, [clause]), MISSING_CITATION);
+  assert.equal(buildRequirementsReport(report, `## 3. First\n${first}\n\n${second}`, [clause]).must[0]?.specLine, 2);
+});
+
 test("the header names the spec file, its SHA-256, the suite version, the target and the run time", () => {
   const out = buildRequirementsReport(
     reportWith(() => "pass"),
@@ -259,6 +267,8 @@ test("the header names the spec file, its SHA-256, the suite version, the target
   assert.equal(out.header.specFile, SPEC_SOURCE.path);
   assert.equal(out.header.specSha256, createHash("sha256").update(SPEC).digest("hex"));
   assert.equal(out.header.suiteVersion, SUITE.version);
+  assert.equal(out.header.suiteSha256, SUITE_SHA256);
+  assert.equal(SUITE_SHA256.length, 64);
   assert.equal(out.header.targetId, "synthetic");
   assert.equal(out.header.runAt, run.startedAt);
 });
@@ -302,8 +312,103 @@ test("a passing AS case cannot satisfy a different claimed role on the same clau
     SPEC
   );
   const roleResults = allPass.must.find((entry) => entry.clauseId === "5.8-4")?.applicableByRole;
-  assert.equal(roleResults?.find(({ role }) => role === "authorization-server")?.result, "pass");
-  assert.equal(roleResults?.find(({ role }) => role === "client")?.result, "not-tested");
+  const as = roleResults?.find(({ role }) => role === "authorization-server");
+  const client = roleResults?.find(({ role }) => role === "client");
+  assert.equal(as?.result, "pass");
+  assert.equal(as?.evidenceProcedureId, undefined);
+  assert.equal(client?.result, "not-tested");
+  assert.equal(client?.evidenceProcedureId, "views-and-declaration-evolution");
+});
+
+// A missing binding or empty input would otherwise leave an unresolved clause
+// without usable instructions in both the JSON and the generated matrix.
+test("evidence procedures cover the locked MUST inventory and reject seeded omissions", () => {
+  validateEvidenceProcedures(CLAUSE_MATRIX);
+
+  const seed = EVIDENCE_PROCEDURES.find(({ id }) => id === "lifecycle-sender-proof");
+  assert.ok(seed);
+  const replace = (procedure: typeof seed) => EVIDENCE_PROCEDURES.map((entry) => (entry === seed ? procedure : entry));
+  assert.throws(
+    () => validateEvidenceProcedures(CLAUSE_MATRIX, replace({ ...seed, clauseIds: seed.clauseIds.slice(1) })),
+    { message: "Missing evidence procedures for MUST clauses: 7.21-8." }
+  );
+  for (const field of ["setup", "controls", "observe", "applicabilityEvidence"] as const) {
+    assert.throws(() => validateEvidenceProcedures(CLAUSE_MATRIX, replace({ ...seed, [field]: " " })), {
+      message: `Evidence procedure lifecycle-sender-proof is missing ${field}.`,
+    });
+  }
+});
+
+test("unresolved role results reference a concrete procedure and the locked clause as the oracle", () => {
+  const report = buildReport({ suite: SUITE, target: { ...target, roles: ["authorization-server"] }, run, cases: [] });
+  const out = buildRequirementsReport(report, SPEC);
+  const clause = out.must.find(({ clauseId }) => clauseId === "6.8-3");
+  assert.ok(clause);
+  assert.equal(clause.specAnchor, "#processing-permissions");
+  assert.ok(clause.text.includes("MUST NOT advertise or grant"));
+  const [finding] = clause.applicableByRole;
+  assert.equal(finding?.role, "authorization-server");
+  const procedure = out.evidenceProcedures.find(({ id }) => id === finding?.evidenceProcedureId);
+  assert.ok(procedure);
+  assert.equal(procedure.method, "specification-review");
+  assert.ok(procedure.profileScope?.includes("registered processing-permission profile"));
+  assert.ok(procedure.observe.includes("profile verdict by role"));
+  assert.ok(procedure.applicabilityEvidence.includes("supported issuance configuration"));
+  assert.ok(out.evidenceDecisions.incomplete.includes("missing or inconclusive"));
+});
+
+test("Core role verdicts follow the locked antecedents and exclude external actors", () => {
+  const report = buildReport({
+    suite: SUITE,
+    target: { ...target, roles: ["authorization-server", "resource-server", "client"] },
+    run,
+    cases: [],
+  });
+  const out = buildRequirementsReport(report, SPEC);
+  const byId = new Map(out.must.map((entry) => [entry.clauseId, entry]));
+  const rolesFor = (id: string) => byId.get(id)?.applicableByRole.map(({ role }) => role);
+  assert.deepEqual(rolesFor("6.1-8"), ["authorization-server"]);
+  assert.deepEqual(rolesFor("7.22-8"), ["authorization-server"]);
+  for (const id of [
+    "6.6-1",
+    "7.3-7",
+    "7.14-5",
+    "7.14-6",
+    "7.16-2",
+    "7.18-14",
+    "7.18-16",
+    "7.18-17",
+    "7.18-18",
+    "7.18-21",
+  ]) {
+    assert.deepEqual(rolesFor(id), ["client"], id);
+  }
+  assert.deepEqual(rolesFor("5.6-9"), ["authorization-server"]);
+  for (const id of ["7.10-1", "8.15-4", "8.17-7", "8.17-21"]) {
+    assert.deepEqual(rolesFor(id), ["resource-server"], id);
+  }
+  for (const [id, actor] of [
+    ["4.6-3", "source-declaration"],
+    ["6.7-5", "profile-publisher"],
+    ["6.8-5", "registry-maintainer"],
+    ["8.3-20", "profile-publisher"],
+    ["9.4-1", "conformance-report-publisher"],
+    ["10.2-11", "specification-publisher"],
+    ["10.4-1", "collection-runtime"],
+  ]) {
+    assert.ok(id);
+    const clause = byId.get(id);
+    assert.equal(clause?.result, "not-applicable", id);
+    assert.deepEqual(clause.applicableByRole, [], id);
+    assert.deepEqual(clause.externalActorEvidence?.actors, [actor], id);
+    assert.ok(
+      out.evidenceProcedures.some(
+        ({ id: procedureId }) => procedureId === clause.externalActorEvidence?.evidenceProcedureId
+      ),
+      id
+    );
+    assert.ok(!report.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === id), id);
+  }
 });
 
 test("a failed clause omitted by Section 9 is visible in the headline and exits 1", () => {

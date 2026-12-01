@@ -8,6 +8,7 @@
 
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { OpenRecordReader } from "./client-record-reader.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 
 const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
@@ -36,6 +37,8 @@ export type SyncRecord = { readonly id: string; readonly instance_id: string } &
 );
 
 export interface ClientFixturePage {
+  /** Harmless response extension at the list envelope level. */
+  readonly extraMembers?: Readonly<Record<string, unknown>>;
   readonly hasMore?: boolean;
   readonly kind: "page";
   readonly nextChangesSince?: string;
@@ -85,6 +88,8 @@ export interface ClientUnderTest {
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
   readonly heldDataDeployment?: HeldDataDeployment;
+  /** Fresh client identity/cache and application output for isolated grant and record reads. */
+  readonly openRecordReader?: OpenRecordReader;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /** Read back the client's actual synchronized copy for this fixture grant and query. */
   storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
@@ -104,6 +109,8 @@ type ClientDefect =
   | "retain-old-baseline"
   | "ignore-tombstone-instance"
   | "override-status-with-error-code"
+  | "reject-extended-list"
+  | "reject-extended-record"
   | "parse-unknown-identifier"
   | "reuse-next-cursor-as-changes-since"
   | "retry-expired-cursor"
@@ -271,13 +278,14 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
  * that this package constructs needs. An external client process may need the fixture URL before it starts, so the fixture
  * can also be started as a separate step.
  */
-export async function startClientFixture(): Promise<ClientFixture> {
-  return await startFixture();
+export async function startClientFixture(tokenResponse?: Readonly<Record<string, unknown>>): Promise<ClientFixture> {
+  return await startFixture(tokenResponse);
 }
 
-async function startFixture(): Promise<ClientFixture> {
+async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): Promise<ClientFixture> {
   const requests: ClientRequest[] = [];
   let respondedWithExpiry = false;
+  let tokenIssued = false;
   let configuredResponse: ClientFixtureResponse = {
     kind: "page",
     nextChangesSince: "changes-since-fixture-token",
@@ -315,6 +323,18 @@ async function startFixture(): Promise<ClientFixture> {
       query: queryValues(url),
     });
 
+    if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("Pragma", "no-cache");
+      if (tokenIssued) {
+        writeJson(response, 400, { error: "invalid_grant" });
+        return;
+      }
+      tokenIssued = true;
+      writeJson(response, 200, tokenResponse);
+      return;
+    }
+
     if (request.method === "POST" && url.pathname === "/authorize") {
       writeJson(response, 200, {
         access_token: "client-fixture-access-token",
@@ -328,13 +348,17 @@ async function startFixture(): Promise<ClientFixture> {
       return;
     }
 
+    response.setHeader("Request-Id", `fixture-read-${requests.length}`);
     if (configuredResponse.kind === "error") {
+      response.setHeader("PDPP-Version", "0.1");
       if (configuredResponse.challenge !== undefined) {
         response.setHeader("WWW-Authenticate", configuredResponse.challenge);
       }
       writeJson(response, configuredResponse.status, {
         error: {
           code: configuredResponse.code,
+          message: "The fixture rejected the read.",
+          request_id: `fixture-read-${requests.length}`,
           ...(configuredResponse.type === undefined ? {} : { type: configuredResponse.type }),
         },
       });
@@ -358,6 +382,8 @@ async function startFixture(): Promise<ClientFixture> {
       );
     }
     writeJson(response, 200, {
+      url: url.pathname,
+      ...page.extraMembers,
       data: (page.records ?? []).map((record) => ({ object: "record", stream: url.pathname.split("/")[3], ...record })),
       has_more: page.hasMore ?? false,
       next_changes_since: page.nextChangesSince,
@@ -430,10 +456,21 @@ export async function createPdppClientUnderTest(
     }
   }
 
-  async function sync(stream: string, changesSince?: string): Promise<ClientActionResult> {
+  function rejectsResponseExtension(body: { readonly data: readonly SyncRecord[] }): boolean {
+    return (
+      (defectSet.has("reject-extended-list") && Object.hasOwn(body, "future_page_hint")) ||
+      (defectSet.has("reject-extended-record") && body.data.some((row) => Object.hasOwn(row, "future_record_hint")))
+    );
+  }
+
+  function recordsAtStart(stream: string, changesSince?: string): Map<string, SyncRecord> {
     const previous = syncStates.get(stream);
     const reset = changesSince === "beginning" && !defectSet.has("retain-old-baseline");
-    const records = new Map(reset ? undefined : previous?.records);
+    return new Map(reset ? undefined : previous?.records);
+  }
+
+  async function sync(stream: string, changesSince?: string): Promise<ClientActionResult> {
+    const records = recordsAtStart(stream, changesSince);
     const query = changesSince === undefined ? {} : { changes_since: changesSince };
     let response = await getPage(stream, query);
     let nextCursor: string | undefined;
@@ -443,6 +480,9 @@ export async function createPdppClientUnderTest(
         readonly data: readonly SyncRecord[];
         readonly has_more: boolean;
       };
+      if (rejectsResponseExtension(body)) {
+        return { errorCode: "protocol_error", ok: false, status: response.status };
+      }
       applySyncRecords(records, body.data);
       const cursor = responseBodyField(body, "next_cursor");
       nextCursor = cursor ?? nextCursor;

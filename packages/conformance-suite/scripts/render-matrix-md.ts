@@ -14,11 +14,18 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readSpecText } from "../src/report/requirements.ts";
-import { REQUIREMENTS } from "../src/requirements/catalog.ts";
-import type { ClauseEntry } from "../src/requirements/matrix.ts";
+import { caseRole, readSpecText } from "../src/report/requirements.ts";
+import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import {
+  EVIDENCE_DECISIONS,
+  EVIDENCE_PROCEDURES,
+  evidenceGapNote,
+  evidenceProcedureFor,
+  validateEvidenceProcedures,
+} from "../src/requirements/evidence-plans.ts";
+import type { ClauseEntry, ClauseRole } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX, clausesForRequirement, clausesWithoutRequirement } from "../src/requirements/matrix.ts";
-import { clauseFragments, makeSpecLocator } from "../src/requirements/spec-scan.ts";
+import { makeSpecLocator } from "../src/requirements/spec-scan.ts";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(PACKAGE_ROOT, "..", "..");
@@ -39,7 +46,7 @@ const locateInSpec = makeSpecLocator(readSpecText());
 
 /** The spec-core.md line a clause starts on; throws when the matrix and the spec have drifted. */
 function specLineOf(clause: ClauseEntry): number {
-  const line = locateInSpec(clauseFragments(clause.text)[0] ?? clause.text, clause.clauseId.split(".")[0]);
+  const line = locateInSpec(clause.text, clause.clauseId.split(".")[0]);
   if (line === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in spec-core.md.`);
   }
@@ -48,16 +55,81 @@ function specLineOf(clause: ClauseEntry): number {
 
 function clauseRow(clause: ClauseEntry): string {
   const cases = clause.caseIds.length > 0 ? clause.caseIds.map((id) => `\`${id}\``).join("<br>") : "—";
-  const gap = clause.gapNote ? cell(clause.gapNote) : "—";
-  return `| \`${clause.clauseId}\` | ${specLineOf(clause)} | ${clause.level.toUpperCase()} | ${clause.observable} | ${cases} | ${gap} |`;
+  const gap = evidenceGapNote(clause);
+  const procedure = evidenceProcedureFor(clause);
+  const evidence = procedure && unresolvedRoles(clause).length > 0 ? `[${procedure.id}](#${procedure.id})` : "—";
+  return `| \`${clause.clauseId}\` | ${specLineOf(clause)} | ${clause.level.toUpperCase()} | ${clause.observable} | ${cases} | ${gap ? cell(gap) : "—"} | ${evidence} |`;
 }
 
 function clauseTable(clauses: readonly ClauseEntry[]): readonly string[] {
   return [
-    "| Clause | Spec line | Level | Observable | Cases | Gap |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
     ...clauses.map(clauseRow),
   ];
+}
+
+function unresolvedRoles(clause: ClauseEntry): readonly ClauseRole[] {
+  return clause.role.filter(
+    (role) =>
+      clause.partial || clause.observable === "review-only" || !clause.caseIds.some((id) => caseRole(id) === role)
+  );
+}
+
+function renderEvidenceProcedures(clauses: readonly ClauseEntry[]): readonly string[] {
+  const byProcedure = new Map<string, ClauseEntry[]>();
+  for (const clause of clauses) {
+    const procedure = evidenceProcedureFor(clause);
+    if (procedure && unresolvedRoles(clause).length > 0) {
+      const assigned = byProcedure.get(procedure.id) ?? [];
+      assigned.push(clause);
+      byProcedure.set(procedure.id, assigned);
+    }
+  }
+  const lines = [
+    "## Evidence procedures",
+    "",
+    "Run the procedure for each listed clause and claimed role against a disposable deployment with",
+    "synthetic data. Bind the capture to the deployed revision, locked Core digest and any named companion",
+    "profile revision. The linked clause is the expected behavior. Record the result per clause and actor.",
+    "Source declarations, profile and registry publications, conformance reports and collection runtimes have",
+    "their own evidence scopes. Core deployment verdicts are scoped to the AS, RS and client roles.",
+    "An executable coverage procedure identifies a missing assertion or fixture. A review finding has its",
+    "own evidence record and leaves the automated result unchanged.",
+    "",
+    `- **Pass.** ${EVIDENCE_DECISIONS.pass}`,
+    `- **Fail.** ${EVIDENCE_DECISIONS.fail}`,
+    `- **Incomplete.** ${EVIDENCE_DECISIONS.incomplete}`,
+    `- **Not applicable.** ${EVIDENCE_DECISIONS.notApplicable}`,
+    "",
+  ];
+  for (const procedure of EVIDENCE_PROCEDURES) {
+    const assigned = byProcedure.get(procedure.id);
+    if (!assigned) {
+      continue;
+    }
+    const clauseLinks = assigned.map((entry) => {
+      const condition = entry.applicability === "always" ? "" : ` (${entry.applicability})`;
+      return `[\`${entry.clauseId}\` (line ${specLineOf(entry)})](../../${SPEC_SOURCE.path}${entry.specAnchor}) — ${unresolvedRoles(entry).join(", ")}${condition}`;
+    });
+    lines.push(
+      `### ${procedure.id}`,
+      "",
+      `**Method.** ${procedure.method}. **Profile scope.** ${procedure.profileScope ?? "Core 0.1"}.`,
+      "",
+      `**Setup.** ${procedure.setup}`,
+      "",
+      `**Controls.** ${procedure.controls}`,
+      "",
+      `**Observe.** ${procedure.observe}`,
+      "",
+      `**Applicability evidence.** ${procedure.applicabilityEvidence}`,
+      "",
+      ...clauseLinks.map((link) => `- ${link}`),
+      ""
+    );
+  }
+  return lines;
 }
 
 function countsByKey<T extends string>(
@@ -183,12 +255,13 @@ function renderRevisionNote(): readonly string[] {
 
 export function renderMatrixMarkdown(): string {
   const clauses = CLAUSE_MATRIX;
+  validateEvidenceProcedures(clauses);
   const sections = [
     [
       "# PDPP Core normative matrix (v0.1)",
       "",
       "GENERATED FILE — do not edit by hand. Source:",
-      "`packages/conformance-suite/src/requirements/matrix.ts`. Regenerate with",
+      "`packages/conformance-suite/src/requirements/matrix.ts` and its evidence procedure inventory. Regenerate with",
       "`pnpm --filter @pdpp/conformance-suite matrix:md`;",
       "`test/matrix-markdown.test.ts` fails when this file and the data disagree.",
       "",
@@ -218,6 +291,7 @@ export function renderMatrixMarkdown(): string {
     renderTotals(clauses).join("\n"),
     renderRequirementSections().join("\n"),
     renderUnmapped().join("\n"),
+    renderEvidenceProcedures(clauses).join("\n"),
   ];
   return `${sections.join("\n\n").trimEnd()}\n`;
 }

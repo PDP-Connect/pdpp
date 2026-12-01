@@ -21,3 +21,11 @@ export const SPEC_SENTENCE_EXCLUSIONS: readonly SpecSentenceExclusion[] = [
     reason: "Section 2 BCP 14 definition sentence: it defines the keywords and imposes no requirement of its own.",
   },
 ];
+
+/** Recommendations quoted for context, future work, or an index cross-reference. */
+export const SPEC_RECOMMENDATION_EXCLUSIONS = [
+  "CIMD is how deployed MCP clients present themselves:",
+  "If interoperable audit or transparency events are standardized in the future,",
+  "Self-export via owner token (SHOULD-level Core RS conformance, see Section 9 item 13)",
+  "Deferred; owner self-export is SHOULD (Section 9).",
+] as const;

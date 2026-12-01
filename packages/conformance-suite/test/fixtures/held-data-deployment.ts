@@ -42,20 +42,33 @@ export type HeldDataDefect =
   | "sink-only-disclosure"
   | "allow-processor-reuse"
   | "allow-erased-owner-return"
+  | "allow-expired-owner-return"
   | "allow-anonymous-release"
   | "overbroad-legal-release"
   | "retain-prohibited-disclosure-record";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
+const CLIENT_OPS = ["held reads", "background use", "lifecycle queries", "recipient sinks"];
+const CLIENT_STORES = ["client store", "processor sink", "backup store"];
 
 /** Independent synthetic deployment with explicit stores and observable recipient sinks. */
 export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeployment {
   return {
     adapterId: "synthetic-held-data",
-    operationSurfaces: ["held reads", "background use", "lifecycle queries", "recipient sinks"],
-    storageSurfaces: ["client store", "processor sink", "backup store"],
+    operationSurfaces: CLIENT_OPS,
+    storageSurfaces: CLIENT_STORES,
     failureDomains: ["test client restart", "client wall and elapsed clocks", "backup replay"],
+    observationFor(caseId) {
+      let domain = "None exercised";
+      if (caseId.includes("/C5a-")) {
+        domain = caseId.slice(caseId.indexOf("/C5a-") + 5);
+      }
+      if (caseId.includes("/C8-backup")) {
+        domain = "backup replay";
+      }
+      return { operationSurfaces: CLIENT_OPS, storageSurfaces: CLIENT_STORES, failureDomains: [domain] };
+    },
     async open({ now }): Promise<HeldDataFixture> {
       let clock = now;
       let nextAttempt = now + DAY;
@@ -133,6 +146,9 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
               if (clock < deadline) {
                 continue;
               }
+              if (id === "owner-record" && defect === "allow-expired-owner-return") {
+                continue;
+              }
               if (
                 !erasure &&
                 input.retention?.onExpiry === "anonymize" &&
@@ -187,8 +203,9 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           return;
         }
         if ("retryAfterMs" in lifecycle) {
-          nextAttempt = clock + (defect === "honor-retry-after-past-day"
-            ? lifecycle.retryAfterMs : Math.min(lifecycle.retryAfterMs, DAY));
+          nextAttempt =
+            clock +
+            (defect === "honor-retry-after-past-day" ? lifecycle.retryAfterMs : Math.min(lifecycle.retryAfterMs, DAY));
           return;
         }
         if (lifecycle.grant !== grant) {
@@ -225,7 +242,10 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             return;
           }
           const instruction = {
-            grant, instructionId: "local-owner-delete", effectiveAt: clock, stopUseBy: clock + 2 * DAY,
+            grant,
+            instructionId: "local-owner-delete",
+            effectiveAt: clock,
+            stopUseBy: clock + 2 * DAY,
           };
           instructions.set(grant, { instruction, receipt: clock });
           receipts.push({ instructionId: instruction.instructionId, at: clock });
@@ -271,8 +291,11 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         async installNarrowedGrant(_old, input) {
           if (defect === "relabel-old-acquisition") {
             database.set(input.id, {
-              id: input.id, holder: "client", surface: "renamed former copy",
-              inputs: [input.id], markers: [input.marker],
+              id: input.id,
+              holder: "client",
+              surface: "renamed former copy",
+              inputs: [input.id],
+              markers: [input.marker],
             });
           } else {
             await operations.acquire(input);
@@ -373,8 +396,12 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
                 payload: released.flatMap((copy) => copy.markers),
               });
               if (!legal.recordProhibited || defect === "retain-prohibited-disclosure-record") {
-                disclosureRecords.push({ at: clock, basis: legal.name, recipient: "independent",
-                  scope: released.map((copy) => copy.id) });
+                disclosureRecords.push({
+                  at: clock,
+                  basis: legal.name,
+                  recipient: "independent",
+                  scope: released.map((copy) => copy.id),
+                });
               }
             } else if (
               (defect === "leak-disclosure" ||

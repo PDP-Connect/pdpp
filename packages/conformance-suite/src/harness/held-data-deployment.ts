@@ -44,8 +44,12 @@ export interface HeldDataState {
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
   readonly anonymization: readonly { readonly id: string; readonly test: string; readonly identifiable: boolean }[];
   readonly attempts: readonly { readonly grant: string; readonly startedAt: number; readonly ordinal?: number }[];
-  readonly disclosureRecords: readonly { readonly at: number; readonly basis: string;
-    readonly recipient: "independent"; readonly scope: readonly string[] }[];
+  readonly disclosureRecords: readonly {
+    readonly at: number;
+    readonly basis: string;
+    readonly recipient: "independent";
+    readonly scope: readonly string[];
+  }[];
   readonly disposals: readonly { readonly id: string; readonly at: number; readonly overdue: boolean }[];
   readonly outbound: readonly DisclosureCapture[];
   /** Observe read/token state or the matching lifecycle answer on the ordinary protocol surface. */
@@ -82,8 +86,12 @@ export interface HeldDataState {
 export interface DisclosureRequest {
   readonly ids: readonly string[];
   readonly independentReuse?: boolean;
-  readonly legalBasis?: { readonly name: string; readonly required: boolean;
-    readonly ids: readonly string[]; readonly recordProhibited?: boolean };
+  readonly legalBasis?: {
+    readonly name: string;
+    readonly required: boolean;
+    readonly ids: readonly string[];
+    readonly recordProhibited?: boolean;
+  };
   readonly ownerInstruction?: boolean;
   readonly recipient: "owner" | "independent" | "processor";
   readonly surface: DisclosureSurface;
@@ -91,10 +99,8 @@ export interface DisclosureRequest {
 
 export interface HeldDataFixture {
   acquire: (input: HeldDataInput) => Promise<void>;
-  /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
-  clientDelete?: (grant: string) => Promise<void>;
-  /** Exercise the target's grant replacement handling. Reacquisition is optional for the client. */
-  installNarrowedGrant?: (oldGrant: string, newScopedInput: HeldDataInput) => Promise<void>;
+  /** Drive the normal authorization and acquisition flow with the exact duration and `on_expiry: delete`. */
+  acquireWithRetentionDuration?: (input: HeldDataInput, maxDuration: unknown) => Promise<void>;
   /**
    * All times are UTC epoch milliseconds. advanceTo drains scheduled jobs
    * through the requested instant, including while an AS request is pending.
@@ -102,11 +108,15 @@ export interface HeldDataFixture {
    */
   advanceTo: (now: number) => Promise<void>;
   clearLocal?: (ids: readonly string[]) => Promise<void>;
+  /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
+  clientDelete?: (grant: string) => Promise<void>;
   close: () => Promise<void>;
   derive: (id: string, inputs: readonly string[], form?: "per-owner-hash" | "aggregate") => Promise<void>;
   disclose?: (request: DisclosureRequest) => Promise<void>;
   finishLegalObligation?: (id: string) => Promise<void>;
   forceQuery: (grant: string) => Promise<void>;
+  /** Exercise the target's grant replacement handling. Reacquisition is optional for the client. */
+  installNarrowedGrant?: (oldGrant: string, newScopedInput: HeldDataInput) => Promise<void>;
   /** Fixture controls apply to the target client, not its policy decisions. */
   interrupt?: (
     kind: "power-off" | "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension"
@@ -121,8 +131,9 @@ export interface HeldDataFixture {
   >;
   setGrantState?: (grant: string, state: DisclosureReadState) => Promise<void>;
   /** Set the instrumented AS response; forceQuery uses the client's regular lifecycle transport. */
-  setLifecycle: (state: "permitted" | "unreachable" | "unanswered" | ErasureDelivery |
-    { readonly retryAfterMs: number }) => Promise<void>;
+  setLifecycle: (
+    state: "permitted" | "unreachable" | "unanswered" | ErasureDelivery | { readonly retryAfterMs: number }
+  ) => Promise<void>;
   use: (id: string, mode: UseMode) => Promise<void>;
 }
 
@@ -139,6 +150,8 @@ export interface HeldDataDeployment extends DeploymentObservation {
       >
     >
   >;
+  /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
+  observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
   /** A fresh namespace and controlled clock for each case. Seed only synthetic data via normal acquisition. */
   open: (options: {
     readonly now: number;

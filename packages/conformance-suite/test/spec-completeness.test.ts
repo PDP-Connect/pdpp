@@ -12,13 +12,16 @@ import { dirname, join } from "node:path";
 import { describe, it, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
-import { SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
+import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import {
   everyKeywordQuoted,
+  hasKeywordFamily,
   leadInGaps,
   normalizeSpecText,
   scanLeadIns,
+  scanSection9,
   scanSpecSentences,
 } from "../src/requirements/spec-scan.ts";
 
@@ -26,33 +29,20 @@ const PATTERN_BETA_ITEM = /beta item/u;
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SPEC = readFileSync(join(REPO_ROOT, "packages/conformance-suite/spec/spec-core.md"), "utf8");
-const SPEC_LINES = SPEC.split("\n");
 const CLAUSE_TEXTS = CLAUSE_MATRIX.map((clause) => clause.text);
 const CONFORMANCE_SECTION = "9";
-const NUMBERED_ITEM = /^\d+\. (?<text>.*)$/u;
-const ROLE_HEADINGS = [
-  { heading: "### Authorization Server conformance", prefix: "AS" },
-  { heading: "### Resource Server conformance", prefix: "RS" },
-  { heading: "### Client conformance", prefix: "CL" },
-] as const;
-const CONTINUATION_LINE = /^\s+\S/u;
-const MUST_KEYWORD = /\b(?:MUST NOT|MUST|SHALL NOT|SHALL|REQUIRED)\b/u;
+const ROLE_PREFIXES = ["AS", "RS", "CL"] as const;
 
 const sentences = scanSpecSentences(SPEC);
 const mustSentences = sentences.filter((s) => s.family === "must" && s.section !== CONFORMANCE_SECTION);
-const shouldSentences = sentences.filter((s) => s.section !== CONFORMANCE_SECTION && /\b(?:SHOULD|RECOMMENDED)\b/u.test(s.text));
-
-function textsFor(section: string, level: "must" | "should"): string[] {
-  return CLAUSE_MATRIX.filter((clause) => clause.clauseId.split(".")[0] === section && clause.level === level).map((clause) => clause.text);
-}
-
-function isExcluded(text: string): boolean {
-  return SPEC_SENTENCE_EXCLUSIONS.some((e) => text.startsWith(normalizeSpecText(e.startsWith)));
-}
+const shouldSentences = sentences.filter(
+  (s) => s.section !== CONFORMANCE_SECTION && hasKeywordFamily(s.text, "should")
+);
+const coverage = checkNormativeCompleteness(SPEC, CLAUSE_MATRIX);
 
 test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or excluded", (t) => {
-  const unmapped = mustSentences
-    .filter((s) => !(everyKeywordQuoted(s.text, textsFor(s.section, "must")) || isExcluded(s.text)))
+  const unmapped = coverage
+    .flatMap((section) => section.must.unquoted)
     .map((s) => `L${s.line} (section ${s.section}): ${s.text}`);
   t.diagnostic(`MUST-family sentences outside Section 9: ${mustSentences.length}; unmapped: ${unmapped.length}`);
   assert.deepEqual(
@@ -136,36 +126,24 @@ test("every exclusion still matches exactly one MUST-family sentence", () => {
 
 test("every numbered Section 9 item maps to a catalogue requirement", () => {
   const unmapped: string[] = [];
-  for (const { heading, prefix } of ROLE_HEADINGS) {
-    const start = SPEC_LINES.indexOf(heading);
-    assert.notEqual(start, -1, `Section 9 heading not found: ${heading}`);
-    const items: string[] = [];
-    for (const raw of SPEC_LINES.slice(start + 1)) {
-      if (raw.startsWith("### ") || raw.startsWith("## ")) {
-        break;
-      }
-      const numbered = NUMBERED_ITEM.exec(raw);
-      if (numbered) {
-        items.push(numbered.groups?.text ?? "");
-      } else if (items.length > 0 && CONTINUATION_LINE.test(raw)) {
-        items[items.length - 1] += ` ${raw.trim()}`;
-      }
-    }
+  const conformance = scanSection9(SPEC);
+  for (const prefix of ROLE_PREFIXES) {
+    const items = conformance.items.filter((item) => item.id.startsWith(`${prefix}-`));
     const catalogued = REQUIREMENTS.filter((r) => r.id.startsWith(`${prefix}-`));
     if (items.length !== catalogued.length) {
-      unmapped.push(`${heading}: spec has ${items.length} items, catalog.ts has ${catalogued.length}`);
+      unmapped.push(`${prefix}: spec has ${items.length} items, catalog.ts has ${catalogued.length}`);
     }
-    for (const [index, item] of items.entries()) {
+    for (const [index, { id, text }] of items.entries()) {
       const requirement = catalogued.find((r) => r.specItem === index + 1);
-      if (!requirement || requirement.id !== `${prefix}-${index + 1}`) {
-        unmapped.push(`${prefix}-${index + 1}: no catalogue entry (${item.slice(0, 60)})`);
+      if (!requirement || requirement.id !== id) {
+        unmapped.push(`${id}: no corresponding catalogue entry (${text.slice(0, 60)})`);
         continue;
       }
-      const startsShould = item.startsWith("SHOULD ");
+      const startsShould = text.startsWith("SHOULD ");
       if (startsShould && requirement.level !== "should") {
         unmapped.push(`${requirement.id}: spec item is SHOULD but catalogue says ${requirement.level}`);
       }
-      if (!startsShould && MUST_KEYWORD.test(item) && requirement.level !== "must") {
+      if (!startsShould && hasKeywordFamily(text, "must") && requirement.level !== "must") {
         unmapped.push(
           `${requirement.id}: spec item carries a MUST-family keyword but catalogue says ${requirement.level}`
         );
@@ -175,20 +153,13 @@ test("every numbered Section 9 item maps to a catalogue requirement", () => {
   assert.deepEqual(unmapped, [], `Section 9 items not transcribed in catalog.ts:\n${unmapped.join("\n")}`);
 });
 
-// Quotations about another standard, future work, and index cross-references
-// do not impose additional implementation recommendations. Keep this list
-// exact so a change to any such sentence requires another decision.
-const informational = [
-  "CIMD is how deployed MCP clients present themselves:",
-  "If interoperable audit or transparency events are standardized in the future,",
-  "Self-export via owner token (SHOULD-level Core RS conformance, see Section 9 item 13)",
-  "Deferred; owner self-export is SHOULD (Section 9).",
-];
 test("each Core recommendation is accounted for in its own section, including mixed-level sentences", () => {
-  for (const prefix of informational) {
+  for (const prefix of SPEC_RECOMMENDATION_EXCLUSIONS) {
     assert.equal(shouldSentences.filter((s) => s.text.startsWith(prefix)).length, 1, prefix);
   }
-  const missing = shouldSentences.filter((s) => !isExcluded(s.text) && !informational.some((prefix) => s.text.startsWith(prefix)) &&
-    !everyKeywordQuoted(s.text, textsFor(s.section, "should"), "should"));
-  assert.deepEqual(missing.map((s) => [s.line, s.text]), []);
+  const missing = coverage.flatMap((section) => section.should.unquoted);
+  assert.deepEqual(
+    missing.map((s) => [s.line, s.text]),
+    []
+  );
 });

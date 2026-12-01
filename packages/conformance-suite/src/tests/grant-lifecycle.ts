@@ -21,7 +21,7 @@
 // interval and hoping.
 
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, request } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 
@@ -69,7 +69,7 @@ export async function pollResourceServerRefusal(
     // Polling is the point: the case measures how long revocation takes to
     // become visible, which requires sequential reads of a changing state.
     // biome-ignore lint/performance/noAwaitInLoops: sequential polling measures revocation visibility latency.
-    const after = await request(baseUrl, recordsPath, { token });
+    const after = await requestCore(baseUrl, recordsPath, { token });
     last = after;
     if (after.status !== 200) {
       return { refused: after };
@@ -119,7 +119,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
 
       // Before: establish that this exact token reads the stream. Without this
       // control a later 401 would not isolate revocation as its cause.
-      const before = await request(adapter.baseUrl, recordsPath, {
+      const before = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
       });
       if (before.status !== 200) {
@@ -166,7 +166,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       if (!token) {
         return skip("The adapter returned no expired-grant token.");
       }
-      const response = await request(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token,
       });
       const violation = inactiveTokenViolation(response, "grant_expired");

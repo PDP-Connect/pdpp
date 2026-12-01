@@ -3,6 +3,9 @@
 
 import { validateListEnvelope } from "@pdpp/list-envelope";
 import suitePackage from "../../package.json" with { type: "json" };
+import { SPEC_SOURCE } from "../requirements/catalog.ts";
+import { SUITE_SHA256 } from "../suite-identity.ts";
+import { isConsentTimeValue } from "./consent-time.ts";
 import type { DeclarationCheck, Issue } from "./declaration.ts";
 import { checkDeclaration, isObject } from "./declaration.ts";
 import type { SourceTarget } from "./target.ts";
@@ -31,8 +34,10 @@ interface SourceReport {
   governance: "review-and-registration-external";
   protocol_version: "0.1.0";
   records: Check & { streams: StreamCheck[] };
+  spec_sha256: string;
   status: Status;
   suite: "source";
+  suite_sha256: string;
   suite_version: string;
   target_sha256: string;
 }
@@ -50,7 +55,7 @@ function outcome(checks: readonly Check[]): Status {
   return checks.every(({ status }) => status === "pass") ? "pass" : "not-tested";
 }
 
-function checkRecord(value: unknown, { stream, validate }: CheckedStream): Check {
+function checkRecord(value: unknown, { stream, validate, consentTime }: CheckedStream): Check {
   if (
     !isObject(value) ||
     value.object !== "record" ||
@@ -68,6 +73,12 @@ function checkRecord(value: unknown, { stream, validate }: CheckedStream): Check
     return { status: "not-tested", code: "owner-record-scope-unconfirmed" };
   }
   const { data } = value;
+  if (consentTime && Object.hasOwn(data, consentTime.field)) {
+    const time = data[consentTime.field];
+    if (time !== null && !isConsentTimeValue(time, consentTime.format)) {
+      return { status: "fail", code: "invalid-record-consent-time" };
+    }
+  }
   const key = stream.primary_key.map((field) => (Object.hasOwn(data, field) ? data[field] : undefined));
   if (
     key.some((part) => typeof part !== "string" || part.length === 0) ||
@@ -104,6 +115,9 @@ async function readRecordPage(url: URL, ownerToken: string) {
   }
   if (read.status !== 200) {
     return { status: "not-tested", code: "owner-read-unavailable", http_status: read.status } as const;
+  }
+  if (read.contractIssue) {
+    return { status: "fail", code: read.contractIssue } as const;
   }
   const body = parseJson(read.body);
   const list = isObject(body) ? validateListEnvelope<unknown>(body) : undefined;
@@ -246,6 +260,8 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
   return {
     suite: "source",
     suite_version: suitePackage.version,
+    suite_sha256: SUITE_SHA256,
+    spec_sha256: SPEC_SOURCE.sha256,
     protocol_version: "0.1.0",
     status: outcome([declaration, endpoint_inventory, records]),
     deployment_revision: target.deploymentRevision,

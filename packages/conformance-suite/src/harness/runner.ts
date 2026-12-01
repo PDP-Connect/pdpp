@@ -20,6 +20,7 @@ import { assertCaseScope } from "../report/result.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import { CoreContractUnavailable } from "./http.ts";
 
 /** Strips one trailing slash so a declared base and a suffix do not double up. */
 const TRAILING_SLASH = /\/$/u;
@@ -62,7 +63,7 @@ export type CaseVerdict = { readonly observation?: CaseObservation } & (
       readonly detail: string;
       readonly evidence?: readonly Evidence[];
     }
-  | { readonly outcome: "skip"; readonly detail: string }
+  | { readonly outcome: "skip"; readonly detail: string; readonly evidence?: readonly Evidence[] }
   | { readonly outcome: "unsupported"; readonly detail: string }
 );
 
@@ -74,8 +75,7 @@ export type ConformanceCase = CaseScope & {
    *
    * `streams` is the second argument, not a merged capability flag, because a
    * requirement's real applicability can depend on what data the target
-   * actually seeded (e.g. RS-7/RS-8 apply whenever a `mutable_state` stream is
-   * present) rather than on a target's self-reported feature boolean, which a
+   * actually seeded (e.g. an update-in-place test needs a `mutable_state` stream) rather than on a target's self-reported feature boolean, which a
    * target can under-declare while still serving the data that triggers the
    * MUST.
    */
@@ -132,6 +132,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "blobFixture",
   "declaredViews",
   "expireSyncCursor",
+  "fieldRefusalFixture",
   "expiredGrantToken",
   "foreignSubjectOwnerToken",
   "foreignSubjectRecordIds",
@@ -140,6 +141,9 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "issueRefreshableGrant",
   "ownerToken",
   "revokeGrant",
+  "resourceReferenceFixture",
+  "selectionFixture",
+  "separatedIntrospectionFixture",
   "stageApproval",
   "sparseProjectionFixture",
   "tokenWithIntrospectedKind",
@@ -185,6 +189,21 @@ export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
   });
 }
 
+function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): boolean {
+  try {
+    const applies = conformanceCase.appliesWhen ? conformanceCase.appliesWhen(context.adapter, context.streams) : true;
+    if (typeof applies !== "boolean") {
+      throw new Error("The applicability check did not return a boolean.");
+    }
+    return applies;
+  } catch (error) {
+    throw new PreconditionFailed(
+      `appliesWhen failed while arranging the case: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    );
+  }
+}
+
 /**
  * Run one case and normalise it to a CaseResult.
  *
@@ -207,19 +226,7 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 
   let verdict: CaseVerdict;
   try {
-    let applies: boolean;
-    try {
-      applies = conformanceCase.appliesWhen ? conformanceCase.appliesWhen(context.adapter, context.streams) : true;
-      if (typeof applies !== "boolean") {
-        throw new Error("The applicability check did not return a boolean.");
-      }
-    } catch (error) {
-      throw new PreconditionFailed(
-        `appliesWhen failed while arranging the case: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
-      );
-    }
-    if (!applies) {
+    if (!caseApplies(conformanceCase, context)) {
       return {
         ...base,
         outcome: "unsupported",
@@ -232,7 +239,9 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   } catch (error) {
     // A step that could not arrange the case's precondition is missing evidence,
     // not a verdict on the target.
-    if (error instanceof PreconditionFailed) {
+    if (error instanceof CoreContractUnavailable) {
+      verdict = { outcome: "skip", detail: error.message, evidence: [error.evidence] };
+    } else if (error instanceof PreconditionFailed) {
       verdict = skip(`Precondition not arranged: ${error.message}`);
     } else {
       // Any other thrown error is a failed case, never a skipped one: the suite

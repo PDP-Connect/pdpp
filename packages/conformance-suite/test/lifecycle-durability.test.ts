@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
-import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
@@ -41,8 +42,13 @@ const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
 // Retiring a token, restoring acknowledged history, and returning a lifecycle
 // result are distinct boundaries. The fixture returns actual protocol replies
 // over loopback while each defect changes one target behavior.
-for (const scenario of [...LIFECYCLE_DURABILITY_CASES, ...LIFECYCLE_ISSUANCE_CASES, ...LIFECYCLE_REVOCATION_CASES,
-  ...LIFECYCLE_RETENTION_REPORT_CASES]) {
+for (const scenario of [
+  ...LIFECYCLE_DURABILITY_CASES,
+  ...LIFECYCLE_CACHE_CASES,
+  ...LIFECYCLE_ISSUANCE_CASES,
+  ...LIFECYCLE_REVOCATION_CASES,
+  ...LIFECYCLE_RETENTION_REPORT_CASES,
+]) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");

@@ -6,6 +6,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Role } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
+import { section9ProcedureById } from "./section9-scenarios.ts";
 
 export interface ReviewEvidenceFile {
   readonly path: string;
@@ -19,9 +20,12 @@ interface ReviewedTarget {
   readonly version: string;
 }
 
-/** A human finding for one clause, role, deployed target revision, and spec snapshot. */
-export interface ReviewEvidence {
-  readonly clauseId: string;
+export type ReviewScope =
+  | { readonly clauseId: string; readonly procedureId?: never }
+  | { readonly procedureId: string; readonly clauseId?: never };
+
+/** A human finding for one scope, role, deployed target revision, and spec snapshot. */
+export type ReviewEvidence = ReviewScope & {
   readonly role: Role;
   readonly target: ReviewedTarget;
   readonly specSha256: string;
@@ -30,7 +34,7 @@ export interface ReviewEvidence {
   readonly reviewedBy: string;
   readonly reviewedOn: string;
   readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
-}
+};
 
 export interface ReviewEvidenceInput {
   readonly directory: string;
@@ -94,6 +98,26 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
   return { path, description, sha256 };
 }
 
+function reviewScope(packet: Record<string, unknown>): {
+  scope: ReviewScope; roles: readonly string[]; conditional: boolean;
+} {
+  if (("clauseId" in packet) === ("procedureId" in packet)) {
+    throw new ReviewEvidenceError("Review evidence requires exactly one clauseId or procedureId.");
+  }
+  if ("procedureId" in packet) {
+    const procedureId = text(packet.procedureId, "Review procedure ID");
+    const procedure = section9ProcedureById(procedureId);
+    if (!procedure) { throw new ReviewEvidenceError("Review evidence must name a known static Section 9 procedure."); }
+    return { scope: { procedureId }, roles: procedure.roles, conditional: Boolean(procedure.condition) };
+  }
+  const clauseId = text(packet.clauseId, "Review clause ID");
+  const clause = clauseById(clauseId);
+  if (!clause || clause.level !== "must") {
+    throw new ReviewEvidenceError("Review evidence must name a known MUST clause.");
+  }
+  return { scope: { clauseId }, roles: clause.role, conditional: clause.applicability !== "always" };
+}
+
 /** Verify scope and artifact contents before including the packet metadata in either report. */
 export function validateReviewEvidence(
   input: ReviewEvidenceInput,
@@ -108,16 +132,13 @@ export function validateReviewEvidence(
   const seen = new Set<string>();
   return input.packets.map((value) => {
     const packet = object(value, "Review evidence packet");
-    const clauseId = text(packet.clauseId, "Review clause ID");
-    const clause = clauseById(clauseId);
-    if (!clause || clause.level !== "must") {
-      throw new ReviewEvidenceError("Review evidence must name a known MUST clause.");
-    }
-    const role = target.roles.find((claimed) => claimed === packet.role && clause.role.includes(claimed));
+    const { scope, roles, conditional } = reviewScope(packet);
+    const id = scope.clauseId ?? scope.procedureId;
+    const role = target.roles.find((claimed) => claimed === packet.role && roles.includes(claimed));
     if (!role) {
-      throw new ReviewEvidenceError(`Review evidence clause "${clauseId}" must name a claimed role the clause binds.`);
+      throw new ReviewEvidenceError(`Review evidence "${id}" must name a claimed role the finding binds.`);
     }
-    const key = `${clauseId}/${role}`;
+    const key = `${id}/${role}`;
     if (seen.has(key)) {
       throw new ReviewEvidenceError(`Review evidence contains duplicate scope "${key}".`);
     }
@@ -137,7 +158,7 @@ export function validateReviewEvidence(
     if (!(outcome === "pass" || outcome === "fail" || outcome === "pending" || outcome === "not-applicable")) {
       throw new ReviewEvidenceError(`Review evidence "${key}" requires an explicit outcome.`);
     }
-    if (outcome === "not-applicable" && clause.applicability === "always") {
+    if (outcome === "not-applicable" && !conditional) {
       throw new ReviewEvidenceError(`Review evidence "${key}" cannot waive an unconditional MUST.`);
     }
     const reviewedOn = text(packet.reviewedOn, "Review date");
@@ -150,7 +171,7 @@ export function validateReviewEvidence(
     }
 
     return {
-      clauseId,
+      ...scope,
       role,
       target: { id: target.id, version: target.version, baseUrl: target.baseUrl },
       specSha256,

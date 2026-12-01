@@ -10,6 +10,7 @@
 export type {
   GrantRequest,
   IssuedGrant,
+  ResourceReferenceFixture,
   SeededStream,
   TargetAdapter,
   TargetCapabilities,
@@ -23,8 +24,15 @@ export type {
   ClientUnderTest,
 } from "./harness/client-adapter.ts";
 export type {
-  DisclosureRequest,
+  ClientEvidenceItem,
+  ClientRecordOutput,
+  IsolatedRecordReader,
+  OpenRecordReader,
+} from "./harness/client-record-reader.ts";
+export type {
   DisclosureCapture,
+  DisclosureReadState,
+  DisclosureRequest,
   DisclosureSurface,
   ErasureDelivery,
   HeldDataDeployment,
@@ -38,7 +46,10 @@ export type {
   LifecycleDisposition,
   LifecycleFixture,
   LifecycleGrantFixture,
+  LifecycleIntrospectionProbe,
   LifecycleOwnerView,
+  LifecyclePackageFixture,
+  RevocationOptions,
 } from "./harness/lifecycle-deployment.ts";
 export type {
   CaseContext,
@@ -46,6 +57,10 @@ export type {
   ConformanceCase,
 } from "./harness/runner.ts";
 export { fail, pass, skip, unsupported } from "./harness/runner.ts";
+export type { SelectionFixture } from "./harness/selection-fixture.ts";
+export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
+export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
+export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type {
   ClauseCaseEntry,

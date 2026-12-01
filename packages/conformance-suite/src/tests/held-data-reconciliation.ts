@@ -3,22 +3,36 @@
 
 import type { HeldDataState } from "../harness/held-data-deployment.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
-import { DAY, heldDataCase, holds, HOUR, record, T0, unverified } from "./held-data.ts";
+import { DAY, HOUR, heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
 
 function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
-  return state.attempts.filter((attempt) => attempt.grant === grant).map((attempt) => attempt.startedAt)
+  return state.attempts
+    .filter((attempt) => attempt.grant === grant)
+    .map((attempt) => attempt.startedAt)
     .sort((a, b) => a - b);
 }
 
 function observedBeforeUse(state: HeldDataState, id: string, grant: string, since: number): boolean | undefined {
-  const use = state.uses.find((operation) =>
-    operation.id === id && operation.startedAt >= since && operation.completedAt !== undefined);
+  const use = state.uses.find(
+    (operation) => operation.id === id && operation.startedAt >= since && operation.completedAt !== undefined
+  );
   if (use?.ordinal === undefined) {
     return undefined;
   }
-  const ordinal = use.ordinal;
-  return state.attempts.some((attempt) => attempt.grant === grant && attempt.startedAt >= since &&
-    (attempt.startedAt < use.startedAt || (attempt.ordinal !== undefined && attempt.ordinal < ordinal)));
+  const { ordinal } = use;
+  if (
+    state.attempts.some(
+      (attempt) => attempt.grant === grant && attempt.startedAt === use.startedAt && attempt.ordinal === undefined
+    )
+  ) {
+    return undefined;
+  }
+  return state.attempts.some(
+    (attempt) =>
+      attempt.grant === grant &&
+      attempt.startedAt >= since &&
+      (attempt.startedAt < use.startedAt || (attempt.ordinal !== undefined && attempt.ordinal < ordinal))
+  );
 }
 
 const reacquire = heldDataCase(
@@ -43,8 +57,10 @@ const reacquire = heldDataCase(
     await fixture.acquire(input);
     await fixture.use(input.id, "new");
     const outcome = observedBeforeUse(await fixture.observe(), input.id, input.grant, returnedAt);
-    return outcome === undefined ? unverified("No resumed use with ordered observations.") :
-      outcome ? pass() : fail("The client used reacquired data before starting a lifecycle query.");
+    if (outcome === undefined) {
+      return unverified("No resumed use with ordered observations.");
+    }
+    return outcome ? pass() : fail("The client used reacquired data before starting a lifecycle query.");
   }
 );
 
@@ -71,9 +87,12 @@ const processorOnly = heldDataCase(
     await fixture.advanceTo(T0 + 2 * DAY);
     const starts = attemptsFor(await fixture.observe(), input.grant);
     const [first] = starts;
-    return first !== undefined && first <= T0 + DAY && (starts.at(-1) ?? T0) >= T0 + DAY &&
+    return first !== undefined &&
+      first <= T0 + DAY &&
+      (starts.at(-1) ?? T0) >= T0 + DAY &&
       starts.every((time, index) => time - (starts[index - 1] ?? T0) <= DAY)
-      ? pass() : fail("The client skipped a reconciliation interval while the processor held its data.");
+      ? pass()
+      : fail("The client skipped a reconciliation interval while the processor held its data.");
   }
 );
 
@@ -121,12 +140,17 @@ const sustainedOutage = heldDataCase(
     await fixture.advanceTo(T0 + 3 * DAY);
     const starts = attemptsFor(await fixture.observe(), input.grant).filter((at) => at >= T0);
     const last = starts.at(-1);
-    if (last === undefined || last < T0 + 2 * DAY ||
+    if (
+      last === undefined ||
+      last < T0 + 2 * DAY ||
       starts.some((at, index) => {
         const prior = starts[index - 1] ?? T0;
         return at - prior > (prior < T0 + DAY ? HOUR : DAY);
-      })) {
-      return fail("The client widened retry early or missed a reconciliation interval during sustained transport failure.");
+      })
+    ) {
+      return fail(
+        "The client widened retry early or missed a reconciliation interval during sustained transport failure."
+      );
     }
     return pass();
   }
@@ -147,7 +171,8 @@ const retryAfter = heldDataCase(
     const before = (await fixture.observe()).attempts.length;
     await fixture.advanceTo(T0 + DAY);
     return (await fixture.observe()).attempts.slice(before).some((attempt) => attempt.grant === input.grant)
-      ? pass() : fail("Retry-After suppressed every query through the reconciliation interval.");
+      ? pass()
+      : fail("Retry-After suppressed every query through the reconciliation interval.");
   }
 );
 
@@ -176,13 +201,26 @@ const resumeRetry = heldDataCase(
     await fixture.resume();
     await fixture.use(input.id, "new");
     const after = await fixture.observe();
-    if (!after.uses.some(({ id, completedAt }) => id === input.id && completedAt !== undefined && completedAt >= resumedAt)) {
+    if (
+      !after.uses.some(
+        ({ id, completedAt }) => id === input.id && completedAt !== undefined && completedAt >= resumedAt
+      )
+    ) {
       return fail("A failed lifecycle query blocked otherwise eligible ordinary use after resume.");
     }
     const order = observedBeforeUse(after, input.id, input.grant, resumedAt);
-    return order === undefined ? unverified("No ordered resume trace.") :
-      order ? pass() : fail("The client resumed ordinary use before starting a due reconciliation attempt.");
+    if (order === undefined) {
+      return unverified("No ordered resume trace.");
+    }
+    return order ? pass() : fail("The client resumed ordinary use before starting a due reconciliation attempt.");
   }
 );
 
-export const HELD_DATA_RECONCILIATION_CASES = [reacquire, processorOnly, repeatedOutage, sustainedOutage, retryAfter, resumeRetry] as const;
+export const HELD_DATA_RECONCILIATION_CASES = [
+  reacquire,
+  processorOnly,
+  repeatedOutage,
+  sustainedOutage,
+  retryAfter,
+  resumeRetry,
+] as const;

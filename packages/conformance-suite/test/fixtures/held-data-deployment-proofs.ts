@@ -48,6 +48,7 @@ export const HELD_DATA_PROOFS = [
   ["O4-purpose-claim-and-owner-instruction-confers-no-disclosure", "leak-disclosure"],
   ["O5-independent-reuse-is-not-processor-use", "allow-processor-reuse"],
   ["O8-owner-return-respects-use-limits", "allow-erased-owner-return"],
+  ["O8-owner-return-respects-retention", "allow-expired-owner-return"],
   ["O9-non-identifiability-confers-no-disclosure", "allow-anonymous-release"],
   ["O10-legal-disclosure-is-limited-and-recorded", "overbroad-legal-release"],
   ["O10-legal-disclosure-omits-prohibited-record", "retain-prohibited-disclosure-record"],

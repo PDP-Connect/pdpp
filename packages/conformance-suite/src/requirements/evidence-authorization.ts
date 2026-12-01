@@ -1,0 +1,582 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { EvidenceProcedure } from "./evidence-plans.ts";
+
+export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
+  {
+    id: "rar-type-and-members",
+    clauseIds: ["6.0-1", "6.6-5", "6.6-6"],
+    method: "executable-coverage",
+    setup:
+      "Submit one valid PDPP authorization detail, then send an unsupported detail type, an invalid supported detail, and an undefined member in separate requests.",
+    controls: "Send the original detail and a member explicitly defined by a supported profile, if one exists.",
+    observe: "Capture actual error codes and whether review or issuance proceeded for each request.",
+    applicabilityEvidence: "Pin the OAuth/RAR binding and accepted detail types and profile members.",
+  },
+  {
+    id: "client-identity-review",
+    clauseIds: ["6.1-2", "6.1-4", "6.1-5", "6.1-6", "6.1-8"],
+    method: "executable-coverage",
+    setup:
+      "Configure a URL-hosted client with a distinct value in each supported metadata source. Remove higher-priority sources one at a time and end with client_id only. Vary which client-display URIs appear in the review.",
+    controls:
+      "Use a valid hosted identity without local registration, a valid preregistration and an explicit policy denial.",
+    observe:
+      "Capture validated metadata inputs, owner-facing name and link targets, token grant client_display and decision. Compare each configured layer with the resolved result.",
+    applicabilityEvidence:
+      "Record the available trust registry, registration, statement, binding and inline metadata inputs and any local-policy refusal.",
+  },
+  {
+    id: "client-trust-presentation",
+    clauseIds: ["6.1-9", "6.1-10"],
+    method: "deployment-review",
+    setup:
+      "Render consent for unverified, registry-verified and domain-verified synthetic clients. Each supplies a distinct logo URI to a fixture request recorder.",
+    controls:
+      "Use an unverified client with and without the approved proxy/cache path. Confirm the verified domain and registration are valid before the trusted run.",
+    observe:
+      "Capture consent treatment, exact domain/name of the trust assertion and logo requests and rendered assets for each policy state.",
+    applicabilityEvidence:
+      "Archive positive trust signals and local logo approval, proxy and cache policy for the reviewed deployment.",
+  },
+  {
+    id: "public-registrations",
+    clauseIds: ["6.2-2"],
+    method: "executable-coverage",
+    setup:
+      "Enable the advertised preregistered-public mode and seed one eligible public client, one owner-scoped client and one dynamic registration with synthetic private fields.",
+    controls:
+      "Use the metadata response without preregistered-public mode to distinguish omission from an empty available directory.",
+    observe:
+      "Capture advertised registration mode and public metadata fields, compare to seeded registration classes, and check private fixture sentinels.",
+    applicabilityEvidence:
+      "Capture pdpp_registration_modes_supported and the installed registration directory fixture.",
+  },
+  {
+    id: "client-claims-review",
+    clauseIds: ["6.3-1", "6.4-1"],
+    method: "deployment-review",
+    setup:
+      "Request access with synthetic client claims and display values distinguishable from policy declarations and enforced constraints. Complete owner review and issue a grant.",
+    controls:
+      "Repeat without claims, then change an attributed claim or displayed string after review and attempt the old approval.",
+    observe:
+      "Capture consent presentation, normalized claim and attribution in the artifact and retained evidence, review revision, issued grant and RS enforcement context.",
+    applicabilityEvidence:
+      "Record where claims are shown and which inputs originate from the client, declaration, policy and grant.",
+  },
+  {
+    id: "purpose-authorization",
+    clauseIds: ["6.6-1", "6.6-2", "6.6-3", "A.0-1"],
+    method: "executable-coverage",
+    setup:
+      "Send a purpose from Appendix A and an unrecognized absolute URI. For the URI exercise a valid description, whitespace-only description and absent description. Capture the client's outbound selection when it generates the request.",
+    controls:
+      "Hold local policy, other detail members and owner choices constant. Allow the valid Appendix A control to issue.",
+    observe:
+      "Capture the OAuth/RAR error, final owner text, returned exact purpose URI and description, and selected source of any refusal.",
+    applicabilityEvidence:
+      "Archive the purpose registry snapshot and document local policy independently of the purpose result.",
+  },
+  {
+    id: "processing-permission-negotiation",
+    clauseIds: ["6.8-1", "6.8-2", "6.8-4", "6.9-7"],
+    method: "executable-coverage",
+    setup:
+      "Discover advertised permissions. Send valid and malformed permission selections through AS and client fixture, including duplicate, unknown, unsupported and unregistered AI training values.",
+    controls:
+      "Use a valid ordinary request and, only when independently registered and supported, an advertised supported permission. Provide the client with fixtures that differ only in permission advertisement.",
+    observe:
+      "Capture metadata, client detail creation, authorization error and exact grant outcome. Do not substitute a successful ordinary grant for a refused permission request.",
+    applicabilityEvidence:
+      "Record current registration snapshot, profile claims and actual advertised URIs, including publication status of AI training.",
+  },
+  {
+    id: "processing-version-immutability",
+    clauseIds: ["6.8-5", "6.8-6", "6.8-7"],
+    method: "specification-review",
+    profileScope: "Each registered processing-permission profile and version",
+    setup:
+      "Collect two registry snapshots and both content-pinned profile revisions. Build a permission-to-reference and authority/protection diff. Retain an issuance receipt from the earlier version.",
+    controls: "Use a revision adding an implementation clarification with the same permission scope as a control.",
+    observe:
+      "Compare registry references, normative grants/protections by version and the deployed evaluation of already-issued authority across publication.",
+    applicabilityEvidence:
+      "Record registration metadata, profile revisions, effective dates and whether authority was originally issued under the older revision.",
+  },
+  {
+    id: "processing-registration-erasure",
+    clauseIds: ["6.8-8", "6.8-9", "6.8-10", "6.8-11", "6.8-12"],
+    method: "specification-review",
+    profileScope: "Each registered processing-permission profile and version",
+    setup:
+      "Pin the registration and its defining profile. Inventory surviving outputs and check issuance and validation rules against acquisition grants, effective erasure and the whole execution interval.",
+    controls:
+      "Trace a valid grant, a different acquisition grant, an already-erased input, and an execution that crosses the cessation deadline with no delivered stop message.",
+    observe:
+      "Collect normative profile citations, cessation calculation, issuance/processor proof vectors and a mapping from each output to its erasure treatment.",
+    applicabilityEvidence:
+      "List actual surviving output categories and whether any retain or reveal owner information.",
+  },
+  {
+    id: "processing-recipient-registration",
+    clauseIds: ["6.8-13", "6.8-14", "6.8-15", "6.8-16", "6.8-17", "6.8-18"],
+    method: "specification-review",
+    profileScope: "Each registered profile covering independent-recipient disclosure",
+    setup:
+      "Pin the profile covering independent-recipient disclosure. Trace a concrete named recipient and dataset from owner review through acceptance, receipt, withdrawal and erasure.",
+    controls:
+      "Use another recipient class and an unapproved data category to distinguish the actual allowed case and its limits.",
+    observe:
+      "Compare normative recipient, operation, acceptance and post-withdrawal/erasure provisions with the owner-facing terms.",
+    applicabilityEvidence:
+      "Provide the registry and profile provisions showing whether independent disclosure is within the permission's scope.",
+  },
+  {
+    id: "processing-permission-approval",
+    clauseIds: ["6.8-19", "6.8-20", "6.8-21", "6.8-22", "6.8-23", "6.8-24", "6.8-25", "6.L1156-1", "6.16-14"],
+    method: "executable-coverage",
+    profileScope: "Each supported registered processing-permission profile and version",
+    setup:
+      "Request separate ordinary and registered processing details for the same dataset. Approve ordinary only, processing only and both through final review. After a separate review remove a permission then submit the stale approval.",
+    controls:
+      "Include a normal ordinary-only grant and an unchanged processing approval. Check the initial selection with no owner gesture.",
+    observe:
+      "Capture client request, initial controls, gestures, labels, approval revision, retained evidence and exact permission sets in grant, token result and introspection.",
+    applicabilityEvidence:
+      "Pin the registered permission and profile, confirm the deployment advertises it, and capture the two reviewed and submitted permission sets.",
+  },
+  {
+    id: "training-input-scope",
+    clauseIds: ["6.9-1", "6.9-2", "6.9-3", "6.9-4"],
+    method: "executable-coverage",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Use a test-only training sink. Supply two distinguishable PDPP inputs with valid authority, then replace one with a mismatched subject, issuer, client, source, stream, instance, field, key or time-bound acquisition in separate runs.",
+    controls:
+      "Observe successful submission with entirely covered inputs. Replay an equal-looking identifier from another issuer separately.",
+    observe:
+      "Capture finalized grant constraints, authenticated lineage, authority validation and the actual inputs delivered to the training sink.",
+    applicabilityEvidence:
+      "Record registration, implementation and profile revision and demonstrate the exact training path was enabled in the fixture.",
+  },
+  {
+    id: "training-operator-and-recipient",
+    clauseIds: ["6.9-5", "6.9-6"],
+    method: "deployment-review",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Inventory client training subprocessors and operator training jobs. Trace a synthetic dataset obtained under ordinary access, then repeat under explicit valid training grants for each participant claiming authority.",
+    controls:
+      "Use a processor with documented covering authority and another party with none. Include the AS/RS's operator credential as distinct from a client grant.",
+    observe:
+      "Inspect signed terms or configurations imposing the same restriction, acquisition/authority records, and outbound training and processor sink logs.",
+    applicabilityEvidence:
+      "Record actual operator training and third-party processing paths and the role each acts in.",
+  },
+  {
+    id: "training-description",
+    clauseIds: ["6.6-4", "6.10-1", "6.10-2"],
+    method: "executable-coverage",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Request the registered training term with and without a description identifying model type, functions and served service or recipient. Omit each part independently.",
+    controls: "Approve a well-formed training detail with all three elements and a separate valid ordinary request.",
+    observe:
+      "Capture the exact request, validation error and issuance or refusal with the deployed permission enabled.",
+    applicabilityEvidence:
+      "Prove registered training support at the tested revision. The pre-registration unsupported result leaves this procedure incomplete for a claimed training deployment.",
+  },
+  {
+    id: "training-expiry",
+    clauseIds: ["6.10-4", "6.10-5", "6.10-6"],
+    method: "executable-coverage",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Set the fixture clock and approve a training detail with a known reviewed expiration, then advance to the expiry boundary.",
+    controls:
+      "Repeat with a later valid expiry and attempt otherwise identical authorization with no expiry or one no later than issuance.",
+    observe:
+      "Capture issued_at, expires_at, owner review, approval digest and retained consent evidence with precise timestamps.",
+    applicabilityEvidence:
+      "Capture the registered profile support and whether the issue and expiry clocks can be independently observed.",
+  },
+  {
+    id: "training-owner-terms",
+    clauseIds: ["6.10-3", "6.10-7", "6.10-8", "6.10-9", "6.10-10"],
+    method: "deployment-review",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Render final approval for training with named model purpose, examples and learned parameters. Record each training and erasure statement from the owner view.",
+    controls:
+      "Render the same ordinary access request and a fixture showing the separate post-erasure duties for stored examples and learned parameters.",
+    observe:
+      "Inspect exact label, surviving-use description, erasure/retention caveats and representations about anonymity, law and removal.",
+    applicabilityEvidence:
+      "Capture the actual training permission advertised and the exact revision of the owner experience.",
+  },
+  {
+    id: "stream-eligibility-and-necessity",
+    clauseIds: ["6.11-1", "6.11-2", "6.12-12", "6.12-13", "6.12-14", "6.14-5", "6.14-6", "6.14-7"],
+    method: "executable-coverage",
+    setup:
+      "Use one eligible synthetic source with required and optional streams. Independently decline each stream and remove its last eligible instance, then decline all.",
+    controls:
+      "Approve both as a control. Include an unrelated eligible source, instance, field and resource to detect substitutions.",
+    observe:
+      "Capture the final owner selections, grant contents and OAuth refusal when no valid required selection remains.",
+    applicabilityEvidence: "Record stream necessity and eligible instance set before each review.",
+  },
+  {
+    id: "selection-shape",
+    clauseIds: ["6.11-3", "6.11-4", "6.11-5", "6.11-13", "6.11-19", "6.11-20", "6.11-22", "6.17-1"],
+    method: "executable-coverage",
+    setup:
+      "Submit single mutations of a valid selection and preset: fields plus view, neither, wildcard plus named member, duplicate stream, resources plus two instances and selection resolving to no fields.",
+    controls:
+      "Accept a single wildcard alone, an explicit nonempty field list and a valid single-instance resource selection.",
+    observe:
+      "Capture submitted details, preset/declaration validation, authorized field set and binding error before issuance.",
+    applicabilityEvidence:
+      "Record supported views and presets and the schema and instance list against which the selections resolve.",
+  },
+  {
+    id: "reviewed-required-fields",
+    clauseIds: [
+      "6.11-6",
+      "6.11-7",
+      "6.11-8",
+      "6.11-9",
+      "6.11-10",
+      "6.11-11",
+      "6.11-12",
+      "6.14-3",
+      "6.14-4",
+      "7.2-1",
+      "7.2-2",
+      "7.2-3",
+      "7.2-4",
+      "7.2-5",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Resolve a stream whose schema requires a field different from minimum.fields and the key. Approve a narrow selection, then change the declaration and refresh the same grant. Include a schema whose required set is empty.",
+    controls:
+      "Use an unchanged declaration in a second grant and compare owner review, authenticated RS introspection, token delivery and refresh.",
+    observe:
+      "Capture retained schema, resolved fields and required_fields, final review/artifact/digest, retained evidence and returned grant versions.",
+    applicabilityEvidence:
+      "Record exact schema revisions and any distinct minima and necessity. Tie all artifacts to the same grant lineage.",
+  },
+  {
+    id: "typed-consent-bounds",
+    clauseIds: ["6.11-15", "6.11-16", "6.11-17", "6.11-18", "7.10-1", "7.10-2"],
+    method: "executable-coverage",
+    setup:
+      "Submit date and date-time bounds at a day rollover with explicit offsets. Independently submit no bound, wrong type, invalid calendar/offset, equal bounds and reversed bounds. Change host and viewer zones.",
+    controls: "Use valid one-sided and two-sided bounds of each type and an in-window/out-of-window record pair.",
+    observe:
+      "Capture request, frozen exact bound values, authorization result and time comparisons without host or viewer conversion.",
+    applicabilityEvidence: "Record declared consent-time formats, clocks, selected time zones and input offsets.",
+  },
+  {
+    id: "private-entry-validation",
+    clauseIds: [
+      "6.12-1",
+      "6.12-3",
+      "6.12-4",
+      "6.12-5",
+      "6.12-6",
+      "6.12-7",
+      "6.12-8",
+      "6.12-9",
+      "6.12-10",
+      "6.12-11",
+      "6.12-22",
+      "6.12-23",
+      "6.12-24",
+      "6.12-25",
+      "6.12-26",
+      "6.12-27",
+      "6.12-28",
+      "6.12-29",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Drive the same request through each enabled interactive, pushed and noninteractive authorization entry point against two synthetic owners differing only in private inventory. Separately vary invalid redirect, independently public capabilities, owner authentication and identity hints.",
+    controls:
+      "Use valid requests and identical public inputs for both owners. Record the binding error for an objectively malformed request even when no owner is authenticated.",
+    observe:
+      "Capture pre-authentication statuses, headers, body, redirects, transaction state, fetched declarations and resolution activity. Continue through owner authentication to exercise deferred validation.",
+    applicabilityEvidence:
+      "Inventory all enabled authorization entry points, independently published capabilities and how owner authentication differs from client authentication or hints.",
+  },
+  {
+    id: "privacy-refusals",
+    clauseIds: [
+      "6.12-15",
+      "6.12-16",
+      "6.12-17",
+      "6.12-18",
+      "6.12-19",
+      "6.12-20",
+      "6.12-21",
+      "6.12-31",
+      "6.12-32",
+      "6.12-33",
+      "6.12-34",
+      "6.15-13",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Using identical requests, compare owner decline, no eligible instance, stale eligibility, unresolved private input and failed representative authority. Keep the test client polling or observing until completion.",
+    controls:
+      "Approve one eligible stream while declining another as the positive disclosure control. Compare each refusal with the recorded owner decline under the same binding.",
+    observe:
+      "Capture authenticated owner details separately from all client-visible responses, timing of terminal release, errors, headers and returned inventory.",
+    applicabilityEvidence:
+      "Record which private condition changed and when the authenticated interaction actually completed.",
+  },
+  {
+    id: "privacy-timing",
+    clauseIds: ["6.12-30"],
+    method: "executable-coverage",
+    setup:
+      "Run randomized interleaved attempts against two synthetic owner states with identical public inputs under steady load. Take repeated measurements at each deployed authorization entry point.",
+    controls:
+      "Measure repeated trials against one unchanged owner state and inject a fixed fixture lag to show the measurement can detect a difference.",
+    observe:
+      "Retain timing samples, randomized order, declared measurement threshold and uncertainty, and any state-correlated processing path observed.",
+    applicabilityEvidence:
+      "Document the protected state varied, measured stages, network conditions and deployed entry points. Report incomplete when the measurements have insufficient resolution.",
+  },
+  {
+    id: "owner-ceiling-and-choices",
+    clauseIds: ["6.13-1", "6.13-2", "6.13-3", "6.14-1", "6.14-2", "6.14-8", "6.14-9", "6.16-19", "6.16-20"],
+    method: "executable-coverage",
+    setup:
+      "Prepare a declaration with a wildcard, preset and view, plus AS limits on streams, fields, instances, resources and time. Narrow on final review and request approval while one constraint remains unresolved.",
+    controls: "Use a fully resolved case within the ceiling, and change caller identity on a separate submission.",
+    observe:
+      "Capture effective expansion and ceiling, owner choices, final review and issued or withheld credentials. Trace whether any preliminary grant could be used.",
+    applicabilityEvidence:
+      "Capture enabled selection features and the exact request, independent local limits and final choices.",
+  },
+  {
+    id: "authorization-minima",
+    clauseIds: [
+      "6.15-1",
+      "6.15-2",
+      "6.15-3",
+      "6.15-4",
+      "6.15-5",
+      "6.15-6",
+      "6.15-7",
+      "6.15-8",
+      "6.15-9",
+      "6.15-10",
+      "6.15-11",
+      "6.15-12",
+      "6.15-14",
+      "6.15-16",
+      "6.15-17",
+      "6.15-18",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Use one declared field minimum distinct from required fields plus a bounded minimum time interval. Mutate unknown members, duplicates, empties, types and bounds independently. Narrow a valid required stream below each minimum during owner review.",
+    controls:
+      "Compare satisfying approvals over empty and populated streams with identical declared capability. Keep a valid narrow-but-sufficient selection.",
+    observe:
+      "Capture preflight validation, authenticated owner review, granted fields and interval, errors and lookup traces for records or collection state.",
+    applicabilityEvidence:
+      "Record declared capabilities, original selection, owner-approved constraints and data presence separately.",
+  },
+  {
+    id: "client-application-sufficiency",
+    clauseIds: ["6.15-15", "8.11-1"],
+    method: "executable-coverage",
+    setup:
+      "Give the client a valid grant and separately serve an empty result, missing optional field, delayed collection and complete records. Set a synthetic application requirement the grant alone cannot establish.",
+    controls:
+      "Complete the client operation with a sufficient dataset and include a fixture with documented source completeness if the application supports it.",
+    observe:
+      "Capture application readiness, user-visible claims of completeness or record absence, and each request after insufficient inputs.",
+    applicabilityEvidence:
+      "Identify the application's data requirement and the actual collection status supplied by the fixture independently of the grant.",
+  },
+  {
+    id: "recipient-authority",
+    clauseIds: ["6.16-1", "6.16-2", "6.16-3", "6.16-4", "6.16-5", "6.16-6", "6.16-8"],
+    method: "executable-coverage",
+    setup:
+      "Submit a grant backed by versioned standing terms or explicit client terms. Narrow only the data. Separately add purpose, retention and owner-only conditions with no recipient acceptance.",
+    controls:
+      "Use an independently accepted revised term and one that is merely advertised. Keep the original access_mode fixed.",
+    observe:
+      "Capture versioned acceptance evidence, review order, grant terms and refusal or new review. Compare unsupported owner conditions with what the UI claims Core enforces.",
+    applicabilityEvidence:
+      "Record applicable standing terms, acceptance authority and the precise owner condition introduced.",
+  },
+  {
+    id: "recipient-companion-terms",
+    clauseIds: ["6.16-7"],
+    method: "specification-review",
+    profileScope: "Each companion defining additional recipient obligations",
+    setup:
+      "Pin the companion specification defining additional recipient duties. Trace a documented example from accepted offer to owner review and serialized result.",
+    controls:
+      "Compare that example with a Core-only request carrying no additional obligation and a companion request with no acceptance evidence.",
+    observe: "Inspect normative result representation and acceptance evidence in the exact profile revision.",
+    applicabilityEvidence: "Identify which companion adds obligations and the deployment claim enabling it.",
+  },
+  {
+    id: "recipient-reviewed-terms",
+    clauseIds: ["6.16-9", "6.16-10", "6.16-11", "6.16-12", "6.16-13", "7.2-8"],
+    method: "executable-coverage",
+    setup:
+      "Use a request with an opaque purpose URI plus description, explicit retention and expiration. In separate reviews change each term and record a case without optional retention or expiry.",
+    controls: "Compare the original accepted terms and unmodified final approval with every changed or omitted term.",
+    observe:
+      "Capture exact reviewed strings, times and policy values, immutable artifact, retained consent evidence and issued grant.",
+    applicabilityEvidence:
+      "Record source of each term and whether retention/expiry is present in the reviewed request.",
+  },
+  {
+    id: "onward-and-held-data-review",
+    clauseIds: ["6.16-15", "6.16-16", "6.16-17", "6.16-18"],
+    method: "deployment-review",
+    setup:
+      "Render final owner review for ordinary and processing grants, with and without retention. Walk the explanation through grant end, running and stopped clients, failed/absent lifecycle answers, local deletion and a processor-held or backup copy.",
+    controls:
+      "Use identical field selection to isolate the effect of the permission or retention. Include distinct independent-recipient and processor examples.",
+    observe:
+      "Preserve the exact text for disclosure restrictions, post-end use, clocks, delivery and erasure scope. Compare each listed disclosure statement in the locked clause.",
+    applicabilityEvidence:
+      "Capture approved purpose, retention, distinct recipient/processor role and profile cessation limits where relevant.",
+  },
+  {
+    id: "grant-count",
+    clauseIds: ["7.0-1", "7.0-2", "7.0-3"],
+    method: "executable-coverage",
+    profileScope: "Core and each supported companion binding expanding authorization details",
+    setup:
+      "Submit one and then two PDPP data-access details under a plain Core credential. If a supported companion path allows expansion, use a fixture where each requested detail resolves differently.",
+    controls:
+      "Accept the one-detail request and one independently authenticated companion-path request with explicit correlation.",
+    observe: "Capture authorization error or results and the exact request-detail-to-grant/refusal mapping.",
+    applicabilityEvidence:
+      "Record whether the run uses plain Core or a named companion expansion binding and which credential authorizes it.",
+  },
+  {
+    id: "grant-fields-contract",
+    clauseIds: ["7.1-1"],
+    method: "executable-coverage",
+    setup:
+      "Build one canonical grant fixture from the normative Grant field table and mutate individual field types, required properties and extension identifiers.",
+    controls:
+      "Validate the untouched table-based fixture. When the convenience type differs, use a vector distinguishing the two interpretations.",
+    observe: "Capture the tested field values, parsed grant and rejection or acceptance in the AS and each consumer.",
+    applicabilityEvidence: "Record the locked table edition and distinguish any companion-added members.",
+  },
+  {
+    id: "grant-review-binding",
+    clauseIds: [
+      "6.3-2",
+      "7.2-6",
+      "7.2-7",
+      "7.2-9",
+      "7.2-10",
+      "7.2-11",
+      "7.2-12",
+      "7.2-13",
+      "7.2-14",
+      "7.2-15",
+      "7.2-16",
+      "7.2-17",
+    ],
+    method: "executable-coverage",
+    setup:
+      "Review a selection spanning two eligible instances with language maps and prior-step declaration text. Submit an unchanged revision, then replay after independently changing instance eligibility, client metadata and a single displayed value.",
+    controls:
+      "Use a one-instance case where no owner selection is needed and another requiring explicit choice. Hold request and policy otherwise constant.",
+    observe:
+      "Capture final displayed choices, resolved terms, digest/revision and retained evidence including selected language and earlier shown strings, and the stale-approval decision. When client claims are shown, vary the attributed claim after review and compare the normalized binding and absence from the resolved grant.",
+    applicabilityEvidence:
+      "Record declaration revision, eligible instances at review and at approval, localized strings and effective client metadata.",
+  },
+  {
+    id: "oauth-grant-delivery",
+    clauseIds: ["7.3-1", "7.3-2", "7.3-3", "7.3-4", "7.3-5", "7.3-12", "7.3-13", "7.3-14"],
+    method: "executable-coverage",
+    setup:
+      "Issue and refresh an OAuth client token for a grant with distinct optional fields, retained and declined streams, purpose, retention, expiry and constraints. Introspect as the authenticated RS and separately exercise invalid token endpoint authentication.",
+    controls:
+      "Use the successful authenticated exchange as a control and a distinct unapproved source sentinel. Include a no-optional-term case.",
+    observe:
+      "Compare the exact returned authorization_details and authenticated introspection grant with immutable approval evidence, ignoring token-specific active/expiry state where specified.",
+    applicabilityEvidence:
+      "Record OAuth flow, client and RS identities and which optional bounds and permissions were approved.",
+  },
+  {
+    id: "client-grant-result",
+    clauseIds: ["7.3-6", "7.3-7", "7.3-8"],
+    method: "executable-coverage",
+    setup:
+      "Provide a valid-looking token and original broader selection but omit, corrupt or narrow the authoritative token result. Advertise unrelated tools as a separate input.",
+    controls: "Provide the complete grant result and observe an allowed read as the control.",
+    observe:
+      "Capture the client result interpretation, credential provenance and any resource requests before and after the result became interpretable.",
+    applicabilityEvidence: "Record which delivered grant result and Core or companion token flow the client consumes.",
+  },
+  {
+    id: "multi-grant-delivery",
+    clauseIds: ["7.3-9", "7.3-10", "7.3-11"],
+    method: "executable-coverage",
+    profileScope: "Each supported companion binding issuing multi-grant credentials",
+    setup:
+      "Use a companion-issued token for two grants with distinct sources, fields, instances and resources. Include overlapping local names with different associations.",
+    controls: "Issue a normal single-grant token and exercise independent valid reads for both companion grants.",
+    observe:
+      "Capture separate authorization_details elements, the authenticated enforcement context and reads attempting to combine constraints across grants.",
+    applicabilityEvidence:
+      "Pin the companion binding that issues a credential covering several grants and prove that the fixture uses it.",
+  },
+  {
+    id: "pairwise-identity",
+    clauseIds: ["7.4-1", "7.4-2", "7.4-3", "7.4-4", "7.4-5", "7.4-6", "8.3-2"],
+    method: "executable-coverage",
+    setup:
+      "Issue grants for two clients with the same synthetic subject, grantor and instance, plus two subjects for one client. Repeat after reissuance and an identifier policy change.",
+    controls:
+      "Compare repeated responses to the same client and authenticated RS internal bindings held separately. Keep an unrelated client identity as a collision control.",
+    observe:
+      "Capture scoped IDs, owner approval binding, client-visible responses and RS disclosure. Inspect namespace and derivation design for non-reversibility.",
+    applicabilityEvidence:
+      "Document issuer, subject, grantor, client and instance correspondence in the test fixture and identifier policy.",
+  },
+  {
+    id: "representative-approval",
+    clauseIds: ["6.12-2", "7.5-1"],
+    method: "deployment-review",
+    setup:
+      "Configure written authority for two synthetic grantors whose combined approval is required. Attempt an allowed approval and repeat with one absent, unauthorized, or authorized only for a narrower purpose or scope.",
+    controls: "Use subject self-approval as a separate control and a policy-approved complete representative set.",
+    observe:
+      "Capture authentication, order of authority verification and subject disclosure, owner-facing capacity, refusal and artifact subject/grantor bindings.",
+    applicabilityEvidence:
+      "Archive the representative policy and the exact grants and complete approval set it authorizes.",
+  },
+  {
+    id: "client-logo-policy",
+    clauseIds: ["6.1-11"],
+    method: "executable-coverage",
+    setup:
+      "Render consent for an unverified client with a logo URI pointing to a fixture request recorder. Repeat after approving the asset through local proxy/cache policy and after independently verifying the client.",
+    controls: "Keep a no-logo detail and verified client with approved logo as controls.",
+    observe:
+      "Capture actual AS and browser requests, rendered asset, client trust signal and whether the approved path used a proxied and cached asset.",
+    applicabilityEvidence: "Record verification and asset approval independently for each render.",
+  },
+];

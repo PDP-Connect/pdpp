@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { checkDeclaration } from "../src/source/declaration.ts";
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
@@ -27,6 +28,8 @@ test("source suite reads every stream and page without exporting owner credentia
   const fixture = await sourceFixture(t);
   const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
   assert.equal(report.status, "pass");
+  assert.equal(report.suite_sha256.length, 64);
+  assert.equal(report.spec_sha256, SPEC_SOURCE.sha256);
   assert.equal(report.declaration.source_id, sourceDeclaration().source.id);
   assert.equal(report.declaration.declaration_version, "library-r7");
   assert.deepEqual(report.endpoint_inventory.probes, [{ index: 0, status: "pass", http_status: 204 }]);
@@ -40,6 +43,7 @@ test("source suite reads every stream and page without exporting owner credentia
   assert.equal(probe?.method, "HEAD");
   assert.equal(firstPage?.authorization, `Bearer ${OWNER_TOKEN}`);
   assert.equal(firstPage?.version, "0.1");
+  assert.equal(nextPage?.version, "0.1");
   assert.deepEqual([...(firstPage?.url.searchParams ?? [])], [["limit", "25"]]);
   assert.equal(nextPage?.url.searchParams.get("cursor"), CURSOR);
   const serialized = JSON.stringify(report);
@@ -72,6 +76,128 @@ test("valid first page cannot hide a malformed served full record on a later pag
     record: 1,
   });
   assert.equal(report.records.streams[1]?.status, "pass");
+});
+
+test("every successful source record page confirms the exact Core HTTP contract", async (t) => {
+  const thirdPageCursor = "source-fixture-third-page";
+  const controls = [
+    { label: "exact", version: "0.1", code: undefined },
+    { label: "missing", version: null, code: "missing-pdpp-version" },
+    { label: "mismatch", version: "0.1.0", code: "mismatched-pdpp-version" },
+    { label: "foreign", version: "source-fixture-foreign-contract", code: "mismatched-pdpp-version" },
+    { label: "duplicate", version: ["0.1", "0.1"], code: "invalid-pdpp-version" },
+    { label: "quoted", version: '"0.1"', code: "invalid-pdpp-version" },
+  ];
+  for (const { label, version, code } of controls) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequence loopback fixtures and their test output.
+    await t.test(label, async (context) => {
+      const fixture = await sourceFixture(context, {
+        recordVersion: (url) => (url.searchParams.get("cursor") === CURSOR ? version : "0.1"),
+        serve(_request, response, url) {
+          if (url.pathname !== "/core/streams/books/records" || url.searchParams.get("cursor") !== CURSOR) {
+            return false;
+          }
+          json(
+            response,
+            page([{ ...booksRecord({ id: "book-mid", title: "Second book" }), id: "book-mid" }], thirdPageCursor)
+          );
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      assert.equal(report.status, code ? "fail" : "pass");
+      assert.equal(report.records.streams[1]?.status, "pass");
+      assert.deepEqual(
+        report.records.streams[0],
+        code
+          ? { stream: "books", status: "fail", code, pages_checked: 1, records_checked: 1, page: 2 }
+          : { stream: "books", status: "pass", pages_checked: 3, records_checked: 3 }
+      );
+      assert.equal(
+        fixture.requests.some(({ url }) => url.searchParams.get("cursor") === thirdPageCursor),
+        !code
+      );
+      assert.ok(!JSON.stringify(report).includes("source-fixture-foreign-contract"));
+    });
+  }
+});
+
+function declarationWithConsentTime(property: Record<string, unknown>) {
+  const declaration = sourceDeclaration();
+  const [books, loans] = declaration.streams;
+  assert.ok(books && loans);
+  return {
+    ...declaration,
+    streams: [
+      {
+        ...books,
+        schema: {
+          ...books.schema,
+          properties: {
+            ...books.schema.properties,
+            checked_out: property,
+            title: { $ref: "#/$defs/title", format: "email" },
+          },
+        },
+      },
+      loans,
+    ],
+  };
+}
+
+test("source consent-time declaration requires evidence that the field is string or nullable string", () => {
+  for (const property of [{ format: "date" }, { format: "date", allOf: [{ type: "string" }] }]) {
+    assert.deepEqual(checkDeclaration(declarationWithConsentTime(property)), {
+      status: "not-tested",
+      issues: [{ path: "/streams/0/consent_time_field", code: "unverified-consent-time-type" }],
+    });
+  }
+  assert.deepEqual(checkDeclaration(declarationWithConsentTime({ type: "integer", format: "date" })), {
+    status: "fail",
+    issues: [{ path: "/streams/0/consent_time_field", code: "invalid-consent-time-field" }],
+  });
+});
+
+test("source validates each stored consent time using the declared RFC 3339 format", async (t) => {
+  const examples = [
+    { format: "date", valid: ["2024-02-29"], invalid: ["2026-02-29", "2024-02-29\n", 1_707_523_200] },
+    {
+      format: "date-time",
+      valid: ["2026-01-01t00:00:00.0000001z", "2026-01-01T00:00:00-00:00", "2017-01-01T00:59:60+01:00"],
+      invalid: ["2026-01-01T00:00:00", "2026-01-01T00:00:00+0100", "2014-12-31T23:59:60Z"],
+    },
+  ];
+  for (const { format, valid, invalid } of examples) {
+    const declaration = declarationWithConsentTime({ type: ["string", "null"], format });
+    const records = [undefined, null, ...valid].map((checked_out, index) => {
+      const id = `book-${index + 2}`;
+      return { ...booksRecord({ id, title: "A Book", checked_out }), id };
+    });
+    for (const [index, stored] of [undefined, ...invalid].entries()) {
+      // biome-ignore lint/performance/noAwaitInLoops: Sequence loopback fixtures and their test output.
+      await t.test(`${format} ${index ? `invalid example ${index}` : "valid examples"}`, async (context) => {
+        const fixture = await sourceFixture(context, {
+          declaration,
+          serve(_request, response, url) {
+            if (url.pathname !== "/core/streams/books/records") {
+              return false;
+            }
+            if (url.searchParams.has("cursor")) {
+              json(response, page([booksRecord({ id: "book-1", title: "A Book", checked_out: stored })]));
+            } else {
+              json(response, page(records, stored === undefined ? undefined : CURSOR));
+            }
+            return true;
+          },
+        });
+        const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+        assert.equal(report.declaration.status, "pass");
+        assert.equal(report.status, stored === undefined ? "pass" : "fail");
+        assert.equal(report.records.streams[0]?.code, stored === undefined ? undefined : "invalid-record-consent-time");
+        assert.equal(report.records.streams[0]?.records_checked, records.length);
+      });
+    }
+  }
 });
 
 test("cannot substitute records from a different stream or validate a projected client record as full", async (t) => {

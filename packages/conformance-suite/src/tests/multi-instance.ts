@@ -15,7 +15,7 @@
 // the hook.
 
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
-import { request } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -76,7 +76,7 @@ async function walk(run: Run, fixture: MultiInstanceFixture, query: Record<strin
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
-    const response = await request(adapter.baseUrl, recordsPath, {
+    const response = await requestCore(adapter.baseUrl, recordsPath, {
       token: fixture.grant.accessToken,
       query: { ...query, ...(cursor === undefined ? {} : { cursor }) },
     });
@@ -138,6 +138,57 @@ function expectedOrder(fixture: MultiInstanceFixture): string[] {
 }
 
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering several instances, single-record reads require instance_id even for a unique or absent key.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.issueMultiInstanceGrant?.();
+      if (!fixture || new Set(fixture.instanceIds).size < 2) {
+        return skip("Requires a grant with at least two instance handles for one disposable stream.");
+      }
+      const unique = fixture.records.find(
+        (candidate) => fixture.records.filter((entry) => entry.id === candidate.id).length === 1
+      );
+      const other = fixture.instanceIds.find((id) => id !== unique?.instanceId);
+      if (!(unique && other)) {
+        return skip("Requires a fixture key present on exactly one of the granted instances.");
+      }
+      const token = fixture.grant.accessToken;
+      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const known = `${endpoint}/${encodeURIComponent(unique.id)}`;
+      const control = await requestCore(adapter.baseUrl, known, { token, query: { instance_id: unique.instanceId } });
+      const different = await requestCore(adapter.baseUrl, known, { token, query: { instance_id: other } });
+      const evidence = [control.evidence, different.evidence];
+      const record = control.json as { id?: unknown; instance_id?: unknown } | undefined;
+      if (control.status !== 200 || record?.id !== unique.id || record.instance_id !== unique.instanceId) {
+        return fail("The explicitly selected instance and key did not return their known fixture record.", evidence);
+      }
+      if (different.status !== 404 || errorBody(different)?.code !== "not_found") {
+        return fail(
+          "Choosing another granted instance returned a record outside that instance or the wrong error.",
+          evidence
+        );
+      }
+      const seededKeys = new Set(fixture.records.map((entry) => entry.id));
+      let absentId = "pdpp-conformance-absent";
+      while (seededKeys.has(absentId)) {
+        absentId += "-absent";
+      }
+      const missingKnown = await requestCore(adapter.baseUrl, known, { token });
+      const missingAbsent = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(absentId)}`, { token });
+      evidence.push(missingKnown.evidence, missingAbsent.evidence);
+      return [missingKnown, missingAbsent].every(
+        (read) => read.status === 400 && errorBody(read)?.code === "invalid_request"
+      )
+        ? pass(evidence)
+        : fail(
+            "A fan-in detail read without instance_id must return 400 invalid_request before distinguishing a present key from an absent key.",
+            evidence
+          );
+    },
+  },
   // Core Section 8 `limit`: "Records per page. Default 25, max 100." The
   // defect applies the limit to each instance and concatenates, so limit=100
   // over two instances returns up to 200 rows and a client sizing buffers from

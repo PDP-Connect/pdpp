@@ -1,0 +1,141 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { it } from "node:test";
+import Ajv from "ajv";
+import type { SyncRecord } from "../src/harness/client-adapter.ts";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { ClientEvidenceItem, OpenRecordReader } from "../src/harness/client-record-reader.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
+import { CLIENT_RECORD_PROOFS } from "./fixtures/proof-registry.ts";
+
+const TYPE = "https://fixture.invalid/proof";
+const ROLE = "source";
+
+function signature(context: string, record: SyncRecord, { type, attester, covers }: Omit<ClientEvidenceItem, "proof">) {
+  return createHmac("sha256", "synthetic-profile-test-vector")
+    .update(
+      JSON.stringify([context, record.id, record.instance_id, "data" in record && record.data, type, attester, covers])
+    )
+    .digest("hex");
+}
+
+function openReader(defect?: string): OpenRecordReader {
+  return async ({ fixtureUrl, fullSchema, allowSourceKinds }) => {
+    const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
+    const token = (await response.json()) as {
+      access_token: string;
+      authorization_details?: {
+        grant: { access_mode: string; streams: unknown; source: { kind: string }; subject: unknown; client: unknown };
+      }[];
+    };
+    const grant = token.authorization_details?.[0]?.grant;
+    const validate = fullSchema && new Ajv({ strict: false }).compile(fullSchema);
+    const context = JSON.stringify([fixtureUrl, grant?.subject, grant?.client, grant?.source, "fixture_stream"]);
+    const proofItem = (record: SyncRecord, type: string, role: string) => {
+      const item = { id: "claim", type, attester: { id: "fixture-attester", role }, covers: ["/title"] };
+      return { ...item, proof: signature(context, record, item) };
+    };
+    let invalid = false;
+    return {
+      close: () => Promise.resolve(),
+      evidenceExamples: (record) =>
+        Promise.resolve({
+          known: proofItem(record, TYPE, ROLE),
+          unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
+          unknownRole: proofItem(record, TYPE, "fixture-role"),
+        }),
+      async readPage(stream) {
+        const refused = { ok: false, status: 0, records: [], verifiedEvidenceIds: [] };
+        if (
+          invalid ||
+          (!grant && defect !== "read-without-grant") ||
+          (grant && !Array.isArray(grant.streams) && defect !== "read-malformed-grant") ||
+          (grant && !["continuous", "single_use"].includes(grant.access_mode) && defect !== "assume-continuous-mode")
+        ) {
+          return refused;
+        }
+        const kind = grant?.source.kind;
+        if (allowSourceKinds && !allowSourceKinds.includes(kind ?? "") && defect !== "fallback-to-known-kind") {
+          return refused;
+        }
+        const rs = await fetch(`${fixtureUrl}/v1/streams/${stream}/records`, {
+          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+        });
+        if (!rs.ok) {
+          const body = (await rs.json()) as { error: { type: string } };
+          invalid =
+            rs.status === 401 &&
+            rs.headers.get("www-authenticate")?.includes('error="invalid_token"') === true &&
+            defect !== "reuse-invalid-token" &&
+            !(defect === "body-overrides-challenge" && body.error.type === "gone_error");
+          return { ...refused, status: rs.status };
+        }
+        const {
+          data: [row],
+        } = (await rs.json()) as {
+          data: [
+            {
+              id: string;
+              instance_id: string;
+              data: { [key: string]: unknown; target?: { redacted?: boolean } };
+              evidence?: ClientEvidenceItem[];
+            },
+          ];
+        };
+        if (defect === "require-full-schema" && validate && !validate(row.data)) {
+          return refused;
+        }
+        if (row.data.target?.redacted) {
+          if (defect === "drop-redacted-reference") {
+            const { target: _removed, ...rest } = row.data;
+            row.data = rest;
+          }
+          if (defect === "follow-redacted-reference") {
+            await fetch(`${fixtureUrl}/v1/streams/media/records`);
+          }
+        }
+        const verified = (row.evidence ?? []).filter(
+          (item: ClientEvidenceItem) =>
+            (item.type === TYPE || defect === "trust-unknown-type") &&
+            (item.attester.role === ROLE || defect === "trust-unknown-role") &&
+            item.proof === signature(context, row, item)
+        );
+        return {
+          ok: true,
+          status: rs.status,
+          records: [row],
+          verifiedEvidenceIds: verified.map((item: ClientEvidenceItem) => item.id),
+        };
+      },
+    };
+  };
+}
+
+for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
+  it(`${caseId} discriminates its seeded failures and requires its reader`, async () => {
+    const c = CLIENT_RECORD_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(c);
+    const client = await createPdppClientUnderTest();
+    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    try {
+      const missing = await runCase(c, context);
+      assert.equal(missing.outcome, "skip", missing.detail ?? "");
+      const run = (defect?: string) =>
+        runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect) } });
+      const clean = await run();
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      for (const defect of defects) {
+        // biome-ignore lint/performance/noAwaitInLoops: prove each mutation independently against the same case.
+        const mutant = await run(defect);
+        assert.equal(mutant.outcome, "fail", `${defect}: ${mutant.detail ?? mutant.outcome}`);
+      }
+    } finally {
+      await client.fixture.close();
+    }
+  });
+}

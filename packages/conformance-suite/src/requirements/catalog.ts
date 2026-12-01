@@ -14,8 +14,13 @@
 // without a mapping table. `statement` is a faithful precis, not a replacement
 // for the spec: `specAnchor` is where the binding text lives.
 
-/** The role a requirement constrains. Core Section 9 defines exactly these. */
-export type Role = "authorization-server" | "resource-server" | "client";
+/** Core Section 9 deployment roles. Other normative actors belong only in the clause inventory. */
+export const CORE_ROLES = ["authorization-server", "resource-server", "client"] as const;
+export type Role = (typeof CORE_ROLES)[number];
+
+export function isCoreRole(value: unknown): value is Role {
+  return CORE_ROLES.some((role) => role === value);
+}
 
 /**
  * Normative level per Core Section 2 "Requirements Language" (BCP 14).

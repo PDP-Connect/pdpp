@@ -1,0 +1,383 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
+import type { ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, skip } from "../harness/runner.ts";
+
+type JsonObject = Record<string, unknown>;
+
+export function object(value: unknown): JsonObject | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
+}
+
+export function rows(value: unknown): JsonObject[] | undefined {
+  const data = object(value)?.data;
+  if (!Array.isArray(data)) {
+    return undefined;
+  }
+  const result = data.map(object);
+  return result.every((row) => row !== undefined) ? result : undefined;
+}
+
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
+const DATA_POINTER = /^\/(?:[^/~]|~[01])*$/u;
+const EVIDENCE_MEMBERS = new Set(["id", "type", "attester", "covers", "refs", "proof"]);
+
+function coveredFieldsArePresent(claim: JsonObject, data: JsonObject | undefined): boolean {
+  return (
+    !!data &&
+    Array.isArray(claim.covers) &&
+    claim.covers.length > 0 &&
+    claim.covers.every(
+      (pointer) =>
+        typeof pointer === "string" &&
+        DATA_POINTER.test(pointer) &&
+        Object.hasOwn(data, pointer.slice(1).replaceAll("~1", "/").replaceAll("~0", "~"))
+    )
+  );
+}
+
+function hasTypedAttestation(claim: JsonObject): boolean {
+  const attester = object(claim.attester);
+  return (
+    Object.keys(claim).every((key) => EVIDENCE_MEMBERS.has(key)) &&
+    typeof claim.type === "string" &&
+    URI_SCHEME.test(claim.type) &&
+    typeof attester?.id === "string" &&
+    typeof attester.role === "string" &&
+    Object.hasOwn(claim, "proof")
+  );
+}
+
+/** Core can check the envelope and disclosed pointers independently of a profile's proof format. */
+function evidenceFault(record: JsonObject): string | undefined {
+  const items = record.evidence;
+  if (!Array.isArray(items)) {
+    return "evidence is not an array";
+  }
+  const ids = new Set<string>();
+  const references: string[] = [];
+  for (const item of items) {
+    const claim = object(item);
+    if (!(claim && hasTypedAttestation(claim))) {
+      return "an evidence item did not match the closed typed claim envelope";
+    }
+    const { id, refs } = claim;
+    if (id !== undefined && (typeof id !== "string" || URI_SCHEME.test(id) || ids.has(id))) {
+      return "an evidence item has a duplicate, non-string, or absolute URI id";
+    }
+    if (typeof id === "string") {
+      ids.add(id);
+    }
+    if (refs !== undefined && !(Array.isArray(refs) && refs.every((ref) => typeof ref === "string" && ref !== id))) {
+      return "an evidence item's refs is malformed or refers to itself";
+    }
+    if (Array.isArray(refs)) {
+      references.push(...refs);
+    }
+    if (!coveredFieldsArePresent(claim, object(record.data))) {
+      return "an evidence item does not cover only present top-level members of served data";
+    }
+  }
+  return references.some((ref) => !(URI_SCHEME.test(ref) || ids.has(ref)))
+    ? "an evidence item refers to a local id absent from the array"
+    : undefined;
+}
+
+export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+    requirementId: "RS-30",
+    assertion:
+      "A stored null survives sparse list and detail reads while a required field with no stored value stays absent.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.sparseProjectionFixture?.();
+      if (!fixture) {
+        return skip(
+          "Requires a sparseProjectionFixture whose persisted row has an unavailable frozen-required field and a nullable requested field."
+        );
+      }
+      const { grant, stream, record, requestedField, requiredFields } = fixture;
+      const absent = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
+      if (!absent.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
+        return skip(
+          "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+        );
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
+      const token = grant.accessToken;
+      const query = { fields: requestedField };
+      const listed = await requestCore(adapter.baseUrl, endpoint, { token, query: { ...query, limit: "100" } });
+      const detail = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(record.id)}`, {
+        token,
+        query: { ...query, instance_id: record.instanceId },
+      });
+      const evidence = [listed.evidence, detail.evidence];
+      const inList = rows(listed.json)?.find((row) => row.id === record.id && row.instance_id === record.instanceId);
+      const detailRow = object(detail.json);
+      if (
+        listed.status !== 200 ||
+        detail.status !== 200 ||
+        !inList ||
+        detailRow?.id !== record.id ||
+        detailRow.instance_id !== record.instanceId
+      ) {
+        return fail("The fixture record was not returned under its instance and id by both reads.", evidence);
+      }
+      return [inList, detailRow].every((row) => {
+        const data = object(row.data);
+        return data?.[requestedField] === null && absent.every((field) => !Object.hasOwn(data, field));
+      })
+        ? pass(evidence)
+        : fail(
+            "A sparse read fabricated an unavailable frozen-required value or dropped the explicitly stored null.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+    requirementId: "RS-23",
+    assertion:
+      "A stored same-source resource_ref resolves with the target instance only when the same client grant can disclose the target.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.resourceReferenceFixture?.();
+      if (!fixture?.restricted.length) {
+        return skip(
+          "Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants."
+        );
+      }
+      const { referring, target, allowed, restricted } = fixture;
+      const endpoint = path(`/streams/${encodeURIComponent(referring.stream)}/records`);
+      const read = (leg: typeof allowed) =>
+        requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(referring.id)}`, {
+          token: leg.grant.accessToken,
+          query: { instance_id: leg.referringInstanceId },
+        });
+      const targetId = typeof target.recordId === "string" ? target.recordId : JSON.stringify(target.recordId);
+      const targetPath = path(`/streams/${encodeURIComponent(target.stream)}/records/${encodeURIComponent(targetId)}`);
+      const authorizedTarget = await requestCore(adapter.baseUrl, targetPath, {
+        token: allowed.grant.accessToken,
+        query: { instance_id: target.instanceId },
+      });
+      const evidence = [authorizedTarget.evidence];
+      const targetBody = object(authorizedTarget.json);
+      if (
+        authorizedTarget.status !== 200 ||
+        targetBody?.id !== targetId ||
+        targetBody.instance_id !== target.instanceId
+      ) {
+        return fail(
+          "The allowed fixture grant did not return its existing target record in the expected instance.",
+          evidence
+        );
+      }
+      const redacted = { source_id: target.sourceId, stream: target.stream, redacted: true };
+      const resolved = {
+        source_id: target.sourceId,
+        stream: target.stream,
+        record_id: target.recordId,
+        instance_id: target.instanceId,
+      };
+      for (const leg of [allowed, ...restricted]) {
+        // biome-ignore lint/performance/noAwaitInLoops: each independent grant read is recorded under its specific constraint.
+        const response = await read(leg);
+        evidence.push(response.evidence);
+        const row = object(response.json);
+        if (response.status !== 200 || row?.id !== referring.id || row.instance_id !== leg.referringInstanceId) {
+          return fail(
+            "The fixture grant did not disclose the same referring record under its own instance handle.",
+            evidence
+          );
+        }
+        const reference = object(row.data)?.[referring.field];
+        if (!isDeepStrictEqual(reference, "constraint" in leg ? redacted : resolved)) {
+          const reason = "constraint" in leg ? leg.constraint : "authorized target";
+          return fail(
+            `The referring field under ${reason} did not carry the correct resolved or exactly redacted resource_ref in place.`,
+            evidence
+          );
+        }
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-28/served-evidence-stays-inside-record-envelope",
+    requirementId: "RS-28",
+    assertion:
+      "Evidence on a client list or detail record has a closed item shape, covers disclosed fields, and resolves local references.",
+    async run({ adapter, streams, path }) {
+      const stream = streams.find((entry) => entry.recordCount > 0);
+      if (!stream) {
+        return skip("Seed a populated stream with a profile-supported evidence item to assess evidence delivery.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return skip("The target did not issue the grant needed to read the disposable records.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const token = grant.accessToken;
+      const list = await requestCore(adapter.baseUrl, endpoint, { token, query: { limit: "100" } });
+      const listed = rows(list.json);
+      if (list.status !== 200 || !listed?.length) {
+        return fail("The granted populated stream did not return a record list.", [list.evidence]);
+      }
+      const sample = listed.find((row) => Object.hasOwn(row, "evidence")) ?? listed[0];
+      if (typeof sample?.id !== "string" || typeof sample.instance_id !== "string") {
+        return fail("The sampled record lacked an id or instance_id for readback.", [list.evidence]);
+      }
+      const detail = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(sample.id)}`, {
+        token,
+        query: { instance_id: sample.instance_id },
+      });
+      const single = object(detail.json);
+      const evidence = [list.evidence, detail.evidence];
+      if (detail.status !== 200 || !single || single.id !== sample.id || single.instance_id !== sample.instance_id) {
+        return fail("The single-record control did not return the sampled record and instance.", evidence);
+      }
+      const delivered = [...listed, single].filter((row) => Object.hasOwn(row, "evidence"));
+      const fault = delivered.map(evidenceFault).find((problem) => problem !== undefined);
+      if (fault) {
+        return fail(fault, evidence);
+      }
+      return delivered.some((row) => Array.isArray(row.evidence) && row.evidence.length > 0)
+        ? pass(evidence)
+        : skip(
+            "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
+          );
+    },
+  },
+  {
+    caseId: "4.6-10/emission-time-stays-in-owner-envelope",
+    clauseId: "4.6-10",
+    assertion: "The same list and detail record omit emitted_at for a client and include it for the owner.",
+    async run({ adapter, streams, path }) {
+      const stream = streams.find((entry) => entry.recordCount > 0);
+      const owner = await adapter.ownerToken();
+      if (!(stream && owner && adapter.capabilities.selfExport)) {
+        return skip(
+          "Requires an owner self-export token and a populated stream that the fixture client can also read."
+        );
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return skip("The target did not issue the fixture client grant.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const ownerList = await requestCore(adapter.baseUrl, endpoint, {
+        token: owner,
+        query: adapter.ownerReadParams ?? {},
+      });
+      const clientList = await requestCore(adapter.baseUrl, endpoint, { token: grant.accessToken });
+      const evidence = [ownerList.evidence, clientList.evidence];
+      const ownerRows = rows(ownerList.json);
+      const clientRows = rows(clientList.json);
+      if (ownerList.status !== 200 || clientList.status !== 200 || !ownerRows?.length || !clientRows?.length) {
+        return fail("Expected populated list responses to both fixture tokens.", evidence);
+      }
+      const [clientRecord] = clientRows;
+      const ownerRecord = ownerRows.find((row) => row.id === clientRecord?.id);
+      if (
+        typeof clientRecord?.id !== "string" ||
+        typeof clientRecord.instance_id !== "string" ||
+        typeof ownerRecord?.instance_id !== "string"
+      ) {
+        return skip(
+          "The two list pages did not identify a common fixture record with both token-specific instance handles."
+        );
+      }
+      const detailPath = `${endpoint}/${encodeURIComponent(clientRecord.id)}`;
+      const ownerDetail = await requestCore(adapter.baseUrl, detailPath, {
+        token: owner,
+        query: { ...adapter.ownerReadParams, instance_id: ownerRecord.instance_id },
+      });
+      const clientDetail = await requestCore(adapter.baseUrl, detailPath, {
+        token: grant.accessToken,
+        query: { instance_id: clientRecord.instance_id },
+      });
+      evidence.push(ownerDetail.evidence, clientDetail.evidence);
+      const ownerBody = object(ownerDetail.json);
+      const clientBody = object(clientDetail.json);
+      if (
+        ownerDetail.status !== 200 ||
+        clientDetail.status !== 200 ||
+        !ownerBody ||
+        !clientBody ||
+        ownerBody.id !== clientRecord.id ||
+        clientBody.id !== clientRecord.id
+      ) {
+        return fail("Detail readback did not return the selected fixture record to both tokens.", evidence);
+      }
+      if ([...clientRows, clientBody].some((row) => Object.hasOwn(row, "emitted_at"))) {
+        return fail("A client record exposed emitted_at.", evidence);
+      }
+      return [...ownerRows, ownerBody].every(
+        (row) => typeof row.emitted_at === "string" && Number.isFinite(Date.parse(row.emitted_at))
+      )
+        ? pass(evidence)
+        : fail("An owner record omitted its emission time or returned an invalid timestamp.", evidence);
+    },
+  },
+  {
+    caseId: "RS-23/blob-fetch-url-selects-and-requires-instance",
+    requirementId: "RS-23",
+    assertion:
+      "A served blob reference includes its instance on fetch_url, and the same authorized blob fetch without it returns 400 invalid_request.",
+    appliesWhen: (adapter) => adapter.capabilities.blobs,
+    async run({ adapter, path }) {
+      const fixture = await adapter.blobFixture?.();
+      if (!fixture) {
+        return skip("Requires blobFixture with an authorized stored blob and a record referencing it.");
+      }
+      const grant = await adapter.issueGrant(fixture.grantRequest);
+      const [stream] = fixture.grantRequest.streams;
+      if (!(grant && stream)) {
+        return skip("Could not arrange the blob fixture grant.");
+      }
+      const token = grant.accessToken;
+      const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
+        token,
+        query: { limit: "100" },
+      });
+      const evidence = [listed.evidence];
+      const records = rows(listed.json);
+      if (listed.status !== 200 || !records) {
+        return fail("The grant could not list records for the blob fixture.", evidence);
+      }
+      const [match] = records.flatMap((record) => {
+        const ref = Object.values(object(record.data) ?? {})
+          .map(object)
+          .find((value) => value?.blob_id === fixture.blobId);
+        return ref ? [{ ref, instance: record.instance_id }] : [];
+      });
+      if (!match) {
+        return skip("No reference to the arranged blob appeared in the sampled record page.");
+      }
+      const { ref, instance } = match;
+      if (typeof instance !== "string" || !instance || typeof ref.fetch_url !== "string") {
+        return fail("The disclosed blob reference lacked fetch_url or its record lacked instance_id.", evidence);
+      }
+      const instanceParams = URL.parse(ref.fetch_url, adapter.baseUrl)?.searchParams.getAll("instance_id");
+      if (instanceParams?.length !== 1 || instanceParams[0] !== instance) {
+        return fail("The blob reference fetch_url did not carry the record's instance_id exactly once.", evidence);
+      }
+      const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
+      // Exercise the Core endpoint. Capture any redirect without following it.
+      const withInstance = await requestCoreBytes(adapter.baseUrl, endpoint, { token, query: { instance_id: instance } });
+      evidence.push(withInstance.evidence);
+      if (withInstance.status !== 200 && withInstance.status !== 302) {
+        return fail("The known authorized blob could not be fetched with its instance_id.", evidence);
+      }
+      const without = await requestCore(adapter.baseUrl, endpoint, { token, redirect: "manual" });
+      evidence.push(without.evidence);
+      return without.status === 400 &&
+        errorBody(without)?.code === "invalid_request" &&
+        !Object.hasOwn(object(without.json) ?? {}, "data")
+        ? pass(evidence)
+        : fail("Omitting instance_id did not produce 400 invalid_request without data.", evidence);
+    },
+  },
+];

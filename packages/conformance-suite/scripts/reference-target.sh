@@ -59,6 +59,8 @@
 #   PDPP_REF_STATE_DIR   state root for per-run dirs (default ~/.tmp/pdpp-ref-target)
 
 set -euo pipefail
+# Target diagnostics and server logs can include credentials or record contents.
+umask 077
 
 STATE_ROOT="${PDPP_REF_STATE_DIR:-$HOME/.tmp/pdpp-ref-target}"
 # The data-connect commit this target is known to work with. Keep in step with
@@ -162,6 +164,7 @@ actual_target_version() {
 # count. A package directory that is absent (older checkouts) requires nothing.
 VENDORED_BUILDS=(
   "packages/connector-protocol|packages/connector-protocol/dist/index.js"
+  "packages/collector-runtime|packages/collector-runtime/dist/index.js"
   "reference-implementation/vendor/read-core|reference-implementation/vendor/read-core/dist/index.js"
   "reference-implementation/vendor/cli|reference-implementation/vendor/cli/dist/src/index.js"
   "reference-implementation/vendor/mcp-server|reference-implementation/vendor/mcp-server/dist/src/server.js"
@@ -502,6 +505,10 @@ manifest.pop("profiles", None)
 manifest["connector_id"] = "conformance-fanin"
 manifest["connector_key"] = "conformance-fanin"
 manifest["manifest_uri"] = "https://registry.pdpp.dev/connectors/conformance-fanin"
+# Recent seeds carry an explicit Source id. A clone retaining GitHub's id
+# gives the AS two fulfillment bindings and prevents every GitHub grant.
+if "source" in manifest:
+    manifest["source"]["id"] = manifest["manifest_uri"]
 manifest["display_name"] = "Conformance fan-in"
 manifest["setup"] = {
     "credential_capture": {
@@ -655,7 +662,7 @@ cmd_run_inner() {
 # The files one run writes into its output directory. A run clears exactly these
 # (never the rest of the directory) so a previous run's report cannot be mistaken
 # for this run's, even when this run fails before writing its own.
-OUT_FILES=(target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json)
+OUT_FILES=(results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json)
 
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),

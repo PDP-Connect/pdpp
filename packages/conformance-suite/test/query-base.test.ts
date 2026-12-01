@@ -19,11 +19,15 @@
 // differs from the default.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream } from "../src/harness/adapter.ts";
-import { makeContext } from "../src/harness/runner.ts";
+import { CoreContractUnavailable, requestCoreBytes } from "../src/harness/http.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
 const STREAMS: readonly SeededStream[] = [
   {
@@ -89,4 +93,60 @@ describe("endpoint paths follow the target's declared query base", () => {
     });
     assert.equal(makeContext(adapter, STREAMS).path("/streams"), "/api/streams");
   });
+});
+
+describe("ordinary RS behavior must be observed under the locked Core HTTP contract", () => {
+  for (const confirmation of ["selected", "missing", "different", "duplicate", "refused"] as const) {
+    it(`keeps an alternate default out of behavior evidence when explicit confirmation is ${confirmation}`, async (t) => {
+      const requests: (string | undefined)[] = [];
+      const server = createServer((req, res) => {
+        const requested = req.headers["pdpp-version"];
+        requests.push(typeof requested === "string" ? requested : undefined);
+        if (confirmation === "refused" && requested === "0.1") {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "unsupported_version", param: "PDPP-Version" } }));
+          return;
+        }
+        const selected = requested === "0.1" && confirmation === "selected" ? "0.1" : "2026-04-06";
+        const confirmed = confirmation === "duplicate" ? ["0.1", "0.1"] : selected;
+        res.writeHead(200, {
+          "content-type": "application/json",
+          ...(confirmation === "missing" ? {} : { "pdpp-version": confirmed }),
+        });
+        res.end(JSON.stringify({ object: "list", data: [] }));
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      t.after(() => new Promise<void>((done) => server.close(() => done())));
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const adapter = new HttpTargetAdapter({
+        targetId: "version-fixture",
+        targetVersion: "0",
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        queryBase: "/sandbox/v1",
+        roles: ["resource-server"],
+        capabilities: new ReferenceTargetAdapter().capabilities,
+        streams: STREAMS,
+        grants: { preprovisioned: [{ accessToken: "fixture", grantId: "fixture", streams: STREAMS }] },
+      });
+      const context = makeContext(adapter, STREAMS);
+      const query = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-1/list-streams-envelope");
+      const version = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-11/http-contract-confirmation-on-read");
+      assert.ok(query && version);
+      const behavior = await runCase(query, context);
+      assert.equal(behavior.outcome, confirmation === "selected" ? "pass" : "skip");
+      assert.equal(behavior.evidence?.[0]?.response.status, confirmation === "refused" ? 400 : 200);
+      assert.deepEqual(requests, ["0.1"]);
+
+      if (confirmation === "selected") {
+        assert.equal((await requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture"))).status, 200);
+      } else {
+        await assert.rejects(requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")), CoreContractUnavailable);
+      }
+      const negotiation = await runCase(version, context);
+      assert.equal(negotiation.outcome, "fail");
+      assert.deepEqual(requests.slice(2), [undefined, "0.1", '"0.1"']);
+    });
+  }
 });

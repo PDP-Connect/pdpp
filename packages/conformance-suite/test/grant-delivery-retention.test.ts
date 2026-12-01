@@ -1,0 +1,340 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { it } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { HeldDataDeployment } from "../src/harness/held-data-deployment.ts";
+import type { LifecycleDeployment } from "../src/harness/lifecycle-deployment.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
+import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
+import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
+import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
+import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+
+const TYPE = "https://pdpp.dev/data-access";
+const FIXTURE_STREAM: SeededStream = {
+  name: "entries",
+  fields: ["id", "label"],
+  primaryKey: ["id"],
+  recordCount: 2,
+  semantics: "mutable_state",
+};
+const DAY_FORM = /^P[1-9]\d*D$/u;
+const CASE_THREW = /Case threw/u;
+
+function artifact(id: string, side: string) {
+  return {
+    grant_id: id,
+    version: "0.1.0",
+    issued_at: "2026-07-01T00:00:00Z",
+    client: { client_id: "registered-client" },
+    subject: { id: "synthetic-owner" },
+    source: { id: `https://fixture.invalid/source-${side}`, kind: "connector" },
+    source_declaration: { version: "fixture-version" },
+    purpose_code: "https://pdpp.dev/purpose/analytics",
+    access_mode: "continuous",
+    expires_at: "2027-01-01T00:00:00Z",
+    retention: { max_duration: "P7D", on_expiry: "delete" },
+    streams: [
+      {
+        name: "entries",
+        fields: ["id", side],
+        required_fields: ["id"],
+        instance_ids: [`instance-${side}`],
+        resources: [`record-${side}`],
+      },
+    ],
+  };
+}
+
+function resultFor(access: string, ...artifacts: readonly ReturnType<typeof artifact>[]) {
+  return { access_token: access, authorization_details: artifacts.map((grant) => ({ type: TYPE, grant })) };
+}
+
+type Defect =
+  | "refresh-omits-details"
+  | "refresh-rewrites-grant"
+  | "retention-accepts-months"
+  | "package-merges-fields"
+  | "package-refresh-omits-child"
+  | "recovery-adds-data-grant"
+  | "client-defaults-invalid-retention";
+
+/** Normal reference adapter over a loopback OAuth server. The target's responses
+ * can change independently of the adapter that carries them to each oracle.
+ */
+async function wireTarget(defect?: Defect) {
+  const original = artifact("original-grant", "label");
+  const rewritten = { ...original, retention: { max_duration: "P30D", on_expiry: "delete" } };
+  const server = createServer(async (request, response) => {
+    const [path] = (request.url ?? "").split("?");
+    const json = (status: number, payload: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(payload));
+    };
+    switch (path) {
+      case "/oauth/register":
+        json(201, { client_id: "registered-client" });
+        return;
+      case "/oauth/authorize":
+        response.writeHead(302, { location: "/consent?request_uri=urn:fixture:consent" });
+        response.end();
+        return;
+      case "/consent/review":
+        json(200, { approval_review_revision: "fixture-revision" });
+        return;
+      case "/consent/approve":
+        response.writeHead(302, { location: "/callback?code=fixture-code" });
+        response.end();
+        return;
+      case "/.well-known/oauth-authorization-server":
+        json(200, { introspection_endpoint: `http://127.0.0.1:${serverPort()}/introspect` });
+        return;
+      case "/introspect":
+        json(200, {
+          active: true,
+          ...resultFor("introspected", defect === "refresh-rewrites-grant" ? rewritten : original),
+        });
+        return;
+      default:
+        break;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+      chunks.push(Buffer.from(chunk));
+    }
+    const body = Buffer.concat(chunks).toString("utf8");
+    if (path === "/oauth/par") {
+      const input = JSON.parse(body) as { authorization_details: readonly { retention: { max_duration: unknown } }[] };
+      const duration = input.authorization_details[0]?.retention.max_duration;
+      if (
+        typeof duration === "string" &&
+        (DAY_FORM.test(duration) || (defect === "retention-accepts-months" && duration === "P1M"))
+      ) {
+        json(201, { request_uri: "urn:fixture:pending" });
+      } else {
+        json(400, { error: "invalid_authorization_details" });
+      }
+      return;
+    }
+    if (path === "/oauth/token") {
+      const requestFields = new URLSearchParams(body);
+      if (requestFields.get("grant_type") === "authorization_code") {
+        json(200, { ...resultFor("initial-access", original), refresh_token: "initial-refresh" });
+      } else if (requestFields.get("refresh_token") === "initial-refresh") {
+        const granted = defect === "refresh-rewrites-grant" ? rewritten : original;
+        const delivered =
+          defect === "refresh-omits-details" ? { access_token: "next-access" } : resultFor("next-access", granted);
+        json(200, { ...delivered, refresh_token: "next-refresh" });
+      } else {
+        json(400, { error: "invalid_grant" });
+      }
+      return;
+    }
+    json(404, { error: "not_found" });
+  });
+  const serverPort = () => {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    return address.port;
+  };
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const url = `http://127.0.0.1:${serverPort()}`;
+  return {
+    url,
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+  };
+}
+
+const CAPABILITIES = {
+  blobs: false,
+  incrementalSync: false,
+  ownerTokens: false,
+  refreshTokens: true,
+  selfExport: false,
+  separatedDeployment: true,
+  singleUseGrants: false,
+  views: false,
+};
+
+async function runAgainstWire(
+  testCase: (typeof GRANT_DELIVERY_CASES)[number] | (typeof RETENTION_FORMAT_CASES)[number],
+  defect?: Defect
+) {
+  const target = await wireTarget(defect);
+  try {
+    const adapter = new ReferenceAsAdapter({
+      asUrl: target.url,
+      rsUrl: target.url,
+      capabilities: CAPABILITIES,
+      dcrInitialAccessToken: "fixture-dcr",
+      introspectionCredentials: { clientId: "rs", clientSecret: "fixture-secret" },
+      roles: ["authorization-server"],
+      source: { kind: "connector", id: "https://fixture.invalid/source-label" },
+      streams: [FIXTURE_STREAM],
+      subjectId: "synthetic-owner",
+      targetId: "fixture",
+      targetVersion: "1",
+    });
+    const { streams } = await adapter.setup();
+    return await runCase(testCase, makeContext(adapter, streams));
+  } finally {
+    await target.close();
+  }
+}
+
+function packageAdapter(defect?: Defect): LifecycleDeployment {
+  const deployment = createLifecycleDeployment();
+  return {
+    ...deployment,
+    async open(now) {
+      const fixture = await deployment.open(now);
+      assert.ok(fixture?.issuePackage && fixture.recover && fixture.exchangeRefresh && fixture.introspect);
+      const { issuePackage, recover, exchangeRefresh, introspect } = fixture;
+      let original: readonly ReturnType<typeof artifact>[] = [];
+      return {
+        ...fixture,
+        async issuePackage() {
+          const bundle = await issuePackage();
+          assert.ok(bundle);
+          const [first, second] = bundle.children;
+          const a = artifact(first.grantId, "label");
+          const b = artifact(second.grantId, "note");
+          original = [a, b];
+          const merged = {
+            ...a,
+            streams: [
+              {
+                name: "entries",
+                fields: ["id", "label", "note"],
+                required_fields: ["id"],
+                instance_ids: ["instance-label", "instance-note"],
+                resources: ["record-label", "record-note"],
+              },
+            ],
+          };
+          return {
+            ...bundle,
+            refreshToken: "package-refresh",
+            children: [
+              { ...first, issuedGrant: a },
+              { ...second, issuedGrant: b },
+            ],
+            tokenResponseBody: resultFor(bundle.accessToken, defect === "package-merges-fields" ? merged : a, b),
+          };
+        },
+        exchangeRefresh(token) {
+          if (token !== "package-refresh") {
+            return exchangeRefresh(token);
+          }
+          const accessToken = "renewed-package";
+          return Promise.resolve({
+            accessToken,
+            status: 200,
+            tokenResponseBody: resultFor(
+              accessToken,
+              ...(defect === "package-refresh-omits-child" ? original.slice(0, 1) : original)
+            ),
+          });
+        },
+        introspect(token) {
+          return token === "renewed-package" ? Promise.resolve(resultFor(token, ...original)) : introspect(token);
+        },
+        async recover(client, grants, options) {
+          const response = await recover(client, grants, options);
+          return defect === "recovery-adds-data-grant"
+            ? { ...response, body: { ...(response.body as object), grant: artifact("excess", "label") } }
+            : response;
+        },
+      };
+    },
+  };
+}
+
+function clientAdapter(defect?: Defect): HeldDataDeployment {
+  const deployment = createHeldDataDeployment();
+  return {
+    ...deployment,
+    async open(options) {
+      const fixture = await deployment.open(options);
+      assert.ok(fixture);
+      return {
+        ...fixture,
+        async acquireWithRetentionDuration(input, duration) {
+          if (duration === "P7D" || (defect === "client-defaults-invalid-retention" && duration === "P1M")) {
+            await fixture.acquire({ ...input, retention: { days: 7, onExpiry: "delete" } });
+          }
+        },
+      };
+    },
+  };
+}
+
+function configuredTarget(defect?: Defect): TargetAdapter {
+  return {
+    baseUrl: "https://fixture.invalid",
+    targetId: "delivery-proof",
+    targetVersion: "1",
+    roles: ["authorization-server", "client"],
+    capabilities: CAPABILITIES,
+    lifecycleDeployment: packageAdapter(defect),
+    heldDataDeployment: clientAdapter(defect),
+    issueGrant: () => Promise.resolve(null),
+    ownerToken: () => Promise.resolve(null),
+    revokeGrant: () => Promise.resolve(),
+    setup: () => Promise.resolve({ streams: [] }),
+    teardown: () => Promise.resolve(),
+  };
+}
+
+const PROOFS = [
+  {
+    suffix: "refresh-result-preserves-immutable-grant",
+    defects: ["refresh-omits-details", "refresh-rewrites-grant"],
+    wire: true,
+  },
+  {
+    suffix: "package-token-result-contains-distinct-immutable-grants",
+    defects: ["package-merges-fields"],
+    wire: false,
+  },
+  {
+    suffix: "package-refresh-preserves-distinct-immutable-grants",
+    defects: ["package-refresh-omits-child"],
+    wire: false,
+  },
+  {
+    suffix: "recovery-token-result-contains-only-the-approved-recovery-detail",
+    defects: ["recovery-adds-data-grant"],
+    wire: false,
+  },
+  { suffix: "retention-selection-rejects-non-day-duration", defects: ["retention-accepts-months"], wire: true },
+  { suffix: "invalid-retention-duration-is-already-due", defects: ["client-defaults-invalid-retention"], wire: false },
+] as const satisfies readonly {
+  readonly suffix: string;
+  readonly defects: readonly Defect[];
+  readonly wire: boolean;
+}[];
+
+for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
+  it(`${testCase.caseId} has a passing control and detects each isolated defect`, async () => {
+    const proof = PROOFS.find(({ suffix }) => testCase.caseId.endsWith(`/${suffix}`));
+    assert.ok(proof);
+    const run = (defect?: Defect) =>
+      proof.wire ? runAgainstWire(testCase, defect) : runCase(testCase, makeContext(configuredTarget(defect), []));
+    const passing = await run();
+    assert.equal(passing.outcome, "pass", passing.detail ?? "");
+    for (const defect of proof.defects) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each mutation gets a new fixture and independent control state.
+      const failure = await run(defect);
+      assert.equal(failure.outcome, "fail", failure.detail ?? "");
+      assert.doesNotMatch(failure.detail ?? "", CASE_THREW);
+    }
+  });
+}

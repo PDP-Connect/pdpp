@@ -27,8 +27,20 @@ const LEADING_LABEL = /^[A-Z][A-Za-z0-9 \-/]{0,40}: (?=[A-Z])/u;
 const WORD_BREAK = / (?=\S)/gu;
 const MIN_TAIL_QUOTE = 20;
 const MAX_LOCATOR_WIDTH = 8;
+const NUMBERED_ITEM = /^\s*(?<number>\d+)\.\s+/u;
+const SCENARIO_ROW = /^\|\s*(?<id>[PCDO]\d+[a-z]?)(?:\.|\s*\|)/u;
+const HORIZONTAL_RULE = /^(?:-{3,}|_{3,}|\*{3,})$/u;
+const CONFORMANCE_ROLES = new Map([
+  ["Authorization Server conformance", "AS"],
+  ["Resource Server conformance", "RS"],
+  ["Client conformance", "CL"],
+]);
 
 export type KeywordFamily = "must" | "should";
+
+export function hasKeywordFamily(text: string, family: KeywordFamily): boolean {
+  return (family === "must" ? MUST_FAMILY : SHOULD_FAMILY).test(text);
+}
 
 export interface SpecSentence {
   readonly family: KeywordFamily | undefined;
@@ -193,15 +205,79 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
     .filter((s) => s.family !== undefined);
 }
 
+export interface Section9Entry {
+  readonly id: string;
+  readonly line: number;
+  readonly subsection: string;
+  readonly text: string;
+}
+
+export interface Section9Units {
+  readonly items: readonly Section9Entry[];
+  readonly procedures: readonly Section9Entry[];
+  readonly scenarios: readonly Section9Entry[];
+}
+
+/** Read the numbered items, named scenarios and prose procedures using the same
+ * Markdown units as the normative scan. Preserve explicit item and row IDs.
+ */
+export function scanSection9(specText: string): Section9Units {
+  const lines = specText.split("\n");
+  const items: Section9Entry[] = [];
+  const scenarios: Section9Entry[] = [];
+  const procedures: Section9Entry[] = [];
+  const counts = new Map<string, number>();
+  for (const { section, subsection, lines: content, inFence } of collectUnits(lines)) {
+    const [first] = content;
+    if (!(section === "9" && first) || inFence) {
+      continue;
+    }
+    const text = normalizeSpecText(content.map((line) => line.text).join(" "));
+    const unit = { line: first.line, subsection, text };
+    const role = CONFORMANCE_ROLES.get(subsection);
+    const numbered = role ? NUMBERED_ITEM.exec(lines[first.line - 1] ?? "")?.groups?.number : undefined;
+    if (numbered) {
+      items.push({ id: `${role}-${numbered}`, ...unit });
+      continue;
+    }
+    if (text.startsWith("|")) {
+      const id = SCENARIO_ROW.exec(text)?.groups?.id;
+      if (id) {
+        scenarios.push({ id, ...unit });
+      }
+      continue;
+    }
+    if (text && !HORIZONTAL_RULE.test(text)) {
+      const count = (counts.get(subsection) ?? 0) + 1;
+      counts.set(subsection, count);
+      procedures.push({ id: `${subsection || "Conformance"} ${count}`, ...unit });
+    }
+  }
+  return { items, scenarios, procedures };
+}
+
+/** Preserve exact conformance citations, including Markdown, across elisions. */
+export function verbatimClauseFragments(text: string): readonly string[] {
+  return text
+    .split("[...]")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function missingVerbatimCitations(specText: string, clauseText: string): readonly string[] {
+  return verbatimClauseFragments(clauseText).filter((fragment) => !specText.includes(fragment));
+}
+
 /**
- * Builds a lookup from verbatim spec text to the 1-indexed line it starts on.
+ * Locates the first fragment of a quote after checking that every fragment
+ * appears in the requested section.
  *
  * The narrowest window of consecutive lines that contains the text wins, which
  * pins a list item or wrapped paragraph to its first line. Text that occurs
  * twice resolves to the earlier occurrence within the requested section.
  * Omitting section preserves the historical whole-document lookup.
  */
-export function makeSpecLocator(specText: string): (fragment: string, section?: string) => number | undefined {
+export function makeSpecLocator(specText: string): (quote: string, section?: string) => number | undefined {
   const lines = specText.split("\n");
   let currentSection = "";
   let boundary = 0;
@@ -218,8 +294,7 @@ export function makeSpecLocator(specText: string): (fragment: string, section?: 
       normalizeSpecText(lines.slice(i, i + w + 1).join(" "))
     )
   );
-  return (fragment, section) => {
-    const needle = normalizeSpecText(fragment);
+  const locateFragment = (needle: string, section?: string): number | undefined => {
     const at = windows
       .map((row, width) =>
         row.findIndex(
@@ -231,6 +306,13 @@ export function makeSpecLocator(specText: string): (fragment: string, section?: 
       )
       .find((i) => i !== -1);
     return at === undefined ? undefined : at + 1;
+  };
+  return (quote, section) => {
+    const [first, ...rest] = clauseFragments(quote);
+    if (first === undefined || rest.some((fragment) => locateFragment(fragment, section) === undefined)) {
+      return;
+    }
+    return locateFragment(first, section);
   };
 }
 
@@ -278,7 +360,11 @@ function quotedRanges(sentence: string, fragment: string): readonly (readonly [n
  * accepted is a keyword that no clause text reaches, because that obligation is
  * then invisible to every coverage number.
  */
-export function everyKeywordQuoted(rawSentence: string, clauseTexts: readonly string[], family: KeywordFamily = "must"): boolean {
+export function everyKeywordQuoted(
+  rawSentence: string,
+  clauseTexts: readonly string[],
+  family: KeywordFamily = "must"
+): boolean {
   const sentence = stripLeadingLabel(rawSentence);
   if (clauseTexts.some((text) => normalizeSpecText(text).includes(sentence))) {
     return true;

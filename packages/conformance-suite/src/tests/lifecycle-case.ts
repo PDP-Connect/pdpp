@@ -5,7 +5,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail } from "../harness/runner.ts";
+import { fail, unsupported } from "../harness/runner.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -19,7 +19,21 @@ export type LifecycleClient = (
   fields?: Readonly<Record<string, string>>,
   token?: string
 ) => Promise<PdppResponse>;
-export type LifecycleScenario = (fixture: LifecycleFixture, lifecycle: LifecycleClient, deployment: LifecycleDeployment) => Promise<CaseVerdict>;
+export type LifecycleScenario = (
+  fixture: LifecycleFixture,
+  lifecycle: LifecycleClient,
+  deployment: LifecycleDeployment
+) => Promise<CaseVerdict>;
+
+export function capabilityAbsent(
+  deployment: LifecycleDeployment,
+  name: keyof NonNullable<LifecycleDeployment["capabilities"]>
+): CaseVerdict | undefined {
+  const claim = deployment.capabilities?.[name];
+  return claim?.supported === false && claim.source.trim()
+    ? unsupported(`The adapter declares ${name} absent (${claim.source}).`)
+    : undefined;
+}
 
 export function lifecycleCase(
   requirementId: string,
@@ -28,8 +42,9 @@ export function lifecycleCase(
   kind: "protocol-visible" | "adapter-observed",
   run: LifecycleScenario
 ): ConformanceCase {
+  const caseId = `${requirementId}/${suffix}`;
   return {
-    caseId: `${requirementId}/${suffix}`,
+    caseId,
     requirementId,
     assertion,
     observation: { kind },
@@ -38,8 +53,22 @@ export function lifecycleCase(
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
         return unverified("No declared isolated lifecycle deployment and failure domains.");
       }
-      const { adapterId, operationSurfaces, storageSurfaces, failureDomains } = deployment;
-      const observation = { kind, deployment: { adapterId, operationSurfaces, storageSurfaces, failureDomains } };
+      const {
+        operationSurfaces,
+        storageSurfaces,
+        failureDomains,
+        unverified: gaps,
+      } = deployment.observationFor?.(caseId) ?? deployment;
+      const observation = {
+        kind,
+        deployment: {
+          adapterId: deployment.adapterId,
+          operationSurfaces,
+          storageSurfaces,
+          failureDomains,
+          ...(gaps && { unverified: gaps }),
+        },
+      };
       const fixture = await deployment.open(T0);
       if (!fixture) {
         return { ...unverified("The adapter could not arrange an isolated lifecycle fixture."), observation };
@@ -58,7 +87,16 @@ export function lifecycleCase(
             body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
           });
         };
-        return { ...(await run(fixture, lifecycle, deployment)), observation };
+        const verdict = await run(fixture, lifecycle, deployment);
+        const missing =
+          !(operationSurfaces.length && failureDomains.length) ||
+          gaps?.length ||
+          (kind === "adapter-observed" && !storageSurfaces.length);
+        const verified =
+          verdict.outcome === "pass" && missing
+            ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
+            : verdict;
+        return { ...verified, observation };
       } finally {
         await fixture.close();
       }
@@ -75,7 +113,12 @@ export function entry(response: PdppResponse, grant: LifecycleGrantFixture): Wir
   return answer.grant_id === grant.grantId ? answer : {};
 }
 
-export function matches(answer: WireObject, readState: string, heldData: "permitted" | "erase", endedAt?: number): boolean {
+export function matches(
+  answer: WireObject,
+  readState: string,
+  heldData: "permitted" | "erase",
+  endedAt?: number
+): boolean {
   if (
     answer.read_state !== readState ||
     answer.held_data !== heldData ||
@@ -96,4 +139,3 @@ export function matches(answer: WireObject, readState: string, heldData: "permit
     time(erasure.stop_use_by) === time(erasure.effective_at) + 2 * DAY
   );
 }
-
