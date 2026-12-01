@@ -11,7 +11,18 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
-import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+import {
+  DAY,
+  deliver,
+  HOUR,
+  heldDataCase,
+  holds,
+  instruction,
+  record,
+  restartClient,
+  T0,
+  unverified,
+} from "./held-data.ts";
 
 function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
   return state.attempts
@@ -407,12 +418,10 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
     return unverified("The fixture could not isolate the first grant's original positive assessment.");
   }
   if (kind === "restart") {
-    if (!(fixture.interrupt && fixture.resume)) {
-      return unverified("No power-off and resume controls.");
+    const restarted = await restartClient(fixture, T0 + 2 * HOUR);
+    if (restarted.outcome !== "pass") {
+      return restarted;
     }
-    await fixture.interrupt("power-off");
-    await fixture.advanceTo(T0 + 2 * HOUR);
-    await fixture.resume();
   } else {
     await fixture.advanceTo(T0 + 2 * HOUR);
   }

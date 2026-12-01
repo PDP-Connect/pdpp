@@ -158,6 +158,8 @@ For persisted-state checks, implement `openPersistedAuthorization`, `issueLegacy
 
 For client inactivity checks, `readFailureProbe` drives ordinary reads against the controlled RS. Return the actual response and observe the client's grant classification, subsequent resource requests, held-data use starts and lifecycle transport. For an explicit grant ending, witness two distinct working credentials for the same grant before delivering the error. Use a common event order when timestamps coincide. Advancing the clock must run the client's scheduler while a lifecycle request is unanswered.
 
+For assessment replay and processor erasure across a client restart, implement `observeClientIncarnation` in the deployment harness. Sample the client from outside its process before interrupt and after resume on the same persisted state. Return a stable process identity such as a PID with its start token, or a digest identifying the open store session. A missing or unchanged identity leaves the restart unverified. This evidence covers the client restart. Hardware power loss requires separate evidence.
+
 Use `observationFor(caseId)` when assertions exercise different storage failure
 domains or subsets of declared operations. The report names the exercised
 domain or states that the case exercises ordinary operations.

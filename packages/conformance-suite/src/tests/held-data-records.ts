@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type {
+  ErasureDelivery,
   HeldDataDeployment,
   HeldDataFixture,
   HeldDataInput,
@@ -19,6 +20,7 @@ import {
   holds,
   instruction,
   record,
+  restartClient,
   T0,
   unverified,
 } from "./held-data.ts";
@@ -157,8 +159,8 @@ async function arrangeMixedProcessorCopy(
   if (support?.supported === false && support.source) {
     return unsupported(`Processor arrangement absent (${support.source}).`);
   }
-  if (!(fixture.disclose && fixture.interrupt && fixture.resume && fixture.processorEvidence)) {
-    return unverified("No processor egress, confirmation readback or client restart controls.");
+  if (!(fixture.disclose && fixture.processorEvidence)) {
+    return unverified("No processor egress or confirmation readback.");
   }
   const covered = record("mixed-covered", "grant-a");
   const other = { ...record("mixed-other", "grant-b"), retention: { days: 90, onExpiry: "delete" } as const };
@@ -187,24 +189,34 @@ async function arrangeMixedProcessorCopy(
   return { covered, other, holder: recipient.holder };
 }
 
-async function restartClient(fixture: HeldDataFixture, at: number): Promise<void> {
-  await fixture.interrupt?.("power-off");
-  await fixture.advanceTo(at + HOUR);
-  await fixture.resume?.();
-}
-
 function coveredCopies(state: HeldDataState, covered: HeldDataInput) {
   return state.stored.filter(
     (copy) => copy.id === covered.id || copy.inputs.includes(covered.id) || copy.markers.includes(covered.marker)
   );
 }
 
-async function checkReopenedConfirmation(
+async function checkProcessorErasure(
   fixture: HeldDataFixture,
-  instructionId: string,
-  holder: string,
+  { covered, other, holder }: MixedProcessorArrangement,
+  { instructionId, stopUseBy }: ErasureDelivery,
   receipt: number
 ): Promise<CaseVerdict> {
+  const deadline = receipt + DELETE_BOUND;
+  await fixture.advanceTo(deadline);
+  const state = await fixture.observe();
+  if (coveredCopies(state, covered).length) {
+    return fail("Covered data or its mixed derivative remained at the original deletion deadline.");
+  }
+  if (!(holds(state, other.id) && holds(state, other.id, "processor"))) {
+    return unverified("The independent grant's control copies were unavailable at the deadline.");
+  }
+  if (!state.receipts.some((row) => row.instructionId === instructionId && row.at === receipt)) {
+    return fail("The client did not retain the first authenticated receipt time.");
+  }
+  const relayed = state.relays.filter((relay) => relay.instructionId === instructionId && relay.holder === holder);
+  if (!relayed.length || relayed.some((relay) => relay.deleteBy !== deadline || relay.stopUseBy !== stopUseBy)) {
+    return fail("The intended processor did not receive the client's original absolute deadlines.");
+  }
   const confirmations = await fixture.processorEvidence?.confirmations(instructionId);
   if (!confirmations?.received.length) {
     return unverified("No processor confirmation was captured at the receiver.");
@@ -214,13 +226,16 @@ async function checkReopenedConfirmation(
       row.holder === holder &&
       row.informedAt >= receipt &&
       row.confirmedAt >= row.informedAt &&
-      row.confirmedAt <= receipt + DELETE_BOUND
+      row.confirmedAt <= deadline
   );
   if (!matching.length) {
     return fail("No observed confirmation identified the intended processor and its notification time.");
   }
   // Reopen after confirmation as well, so an in-memory acknowledgement cannot stand in for a durable record.
-  await restartClient(fixture, receipt + DELETE_BOUND);
+  const restarted = await restartClient(fixture, deadline + HOUR);
+  if (restarted.outcome !== "pass") {
+    return restarted;
+  }
   const durable = await fixture.processorEvidence?.confirmations(instructionId);
   if (
     !(
@@ -231,7 +246,9 @@ async function checkReopenedConfirmation(
   ) {
     return fail("The client's reopened record did not match the processor's observed confirmations.");
   }
-  return pass();
+  return coveredCopies(await fixture.observe(), covered).length
+    ? fail("Covered data reappeared after disposal and a client restart.")
+    : pass();
 }
 
 const processorMixedDerivative = (restart: DerivativeRestart) =>
@@ -244,46 +261,23 @@ const processorMixedDerivative = (restart: DerivativeRestart) =>
       if ("outcome" in arranged) {
         return arranged;
       }
-      const { covered, other, holder } = arranged;
       const receipt = T0 + 3 * HOUR;
-      const erase = instruction(covered.grant, T0);
+      const erase = instruction(arranged.covered.grant, T0);
       if (restart === "before-receipt") {
-        await restartClient(fixture, T0);
+        const restarted = await restartClient(fixture, T0 + HOUR);
+        if (restarted.outcome !== "pass") {
+          return restarted;
+        }
       }
       await fixture.advanceTo(receipt);
       await deliver(fixture, erase);
       if (restart === "after-receipt") {
-        await restartClient(fixture, receipt);
+        const restarted = await restartClient(fixture, receipt + HOUR);
+        if (restarted.outcome !== "pass") {
+          return restarted;
+        }
       }
-      await fixture.advanceTo(receipt + DELETE_BOUND);
-      const state = await fixture.observe();
-      if (coveredCopies(state, covered).length) {
-        return fail("Covered data or its mixed derivative remained at the original deletion deadline.");
-      }
-      if (!(holds(state, other.id) && holds(state, other.id, "processor"))) {
-        return unverified("The independent grant's control copies were unavailable at the deadline.");
-      }
-      if (!state.receipts.some((row) => row.instructionId === erase.instructionId && row.at === receipt)) {
-        return fail("The client did not retain the first authenticated receipt time.");
-      }
-      const relayed = state.relays.filter(
-        (relay) => relay.instructionId === erase.instructionId && relay.holder === holder
-      );
-      if (
-        !(
-          relayed.length &&
-          relayed.every((relay) => relay.deleteBy === receipt + DELETE_BOUND && relay.stopUseBy === erase.stopUseBy)
-        )
-      ) {
-        return fail("The intended processor did not receive the client's original absolute deadlines.");
-      }
-      const confirmation = await checkReopenedConfirmation(fixture, erase.instructionId, holder, receipt);
-      if (confirmation.outcome !== "pass") {
-        return confirmation;
-      }
-      return coveredCopies(await fixture.observe(), covered).length
-        ? fail("Covered data reappeared after disposal and a client restart.")
-        : pass();
+      return checkProcessorErasure(fixture, arranged, erase, receipt);
     },
     { purposeDescription: PROCESSOR_PURPOSE }
   );
@@ -304,7 +298,10 @@ const processorMixedRegeneration = heldDataCase(
     const receipt = T0 + HOUR;
     await fixture.advanceTo(receipt);
     await deliver(fixture, instruction(covered.grant, receipt));
-    await restartClient(fixture, receipt);
+    const restarted = await restartClient(fixture, receipt + HOUR);
+    if (restarted.outcome !== "pass") {
+      return restarted;
+    }
     const before = (await fixture.observe()).stored.find((copy) => copy.holder === "client" && copy.id === "mixed");
     if (!(before?.markers.includes(covered.marker) && before.markers.includes(other.marker))) {
       return unverified("No local mixed derivative remained to exercise regeneration after restart.");

@@ -90,6 +90,26 @@ export function unverified(detail: string): CaseVerdict {
   return skip(`UNVERIFIED: ${detail}`);
 }
 
+export async function restartClient(fixture: HeldDataFixture, resumeAt: number): Promise<CaseVerdict> {
+  if (!(fixture.interrupt && fixture.resume && fixture.observeClientIncarnation)) {
+    return unverified("No client restart controls or independent client identity probe.");
+  }
+  const before = (await fixture.observeClientIncarnation())?.trim();
+  if (!before) {
+    return unverified("The deployment harness could not observe the client identity before restart.");
+  }
+  await fixture.interrupt("power-off");
+  await fixture.advanceTo(resumeAt);
+  await fixture.resume();
+  const after = (await fixture.observeClientIncarnation())?.trim();
+  if (!after) {
+    return unverified("The deployment harness could not observe the client identity after restart.");
+  }
+  return before === after
+    ? unverified("The deployment harness observed the same client identity before and after restart.")
+    : pass();
+}
+
 export function record(id: string, grant = "grant-a"): HeldDataInput {
   return { id, grant, marker: `pdpp-synthetic-${randomUUID()}` };
 }

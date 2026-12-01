@@ -212,6 +212,13 @@ export interface HeldDataFixture {
   };
   /** Read storage, operation traces, lifecycle transport, and actual recipient sinks. */
   observe: () => Promise<HeldDataState>;
+  /**
+   * From outside the client, read a stable identifier for its current process or open durable
+   * store session in this fixture. Use a PID with a process-start token or a store-session
+   * digest. Return null if unavailable. Sample the running target independently of restart
+   * commands, before interrupt and after resume on the same persisted state.
+   */
+  observeClientIncarnation?: () => Promise<string | null>;
   /** Read actual processor terms and durable acknowledgement records for one intended recipient. */
   readonly processorEvidence?: {
     terms: (recordId: string) => Promise<{
@@ -220,6 +227,7 @@ export interface HeldDataFixture {
       readonly retentionDays: number;
       readonly duties: readonly string[];
     } | null>;
+    /** Capture the processor's confirmation at the receiver and read the client's own record separately. */
     confirmations: (instructionId: string) => Promise<{
       readonly received: readonly ProcessorConfirmation[];
       readonly recorded: readonly ProcessorConfirmation[];

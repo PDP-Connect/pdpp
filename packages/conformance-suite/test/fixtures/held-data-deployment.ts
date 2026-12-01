@@ -118,6 +118,7 @@ export function createHeldDataDeployment(
       let nextAttempt = now + DAY;
       let scheduledGrant = "";
       let offline = false;
+      let clientGeneration = 1;
       let ordinal = 0;
       let uncertaintyMs = 0;
       let disposalDeferred = false;
@@ -724,7 +725,13 @@ export function createHeldDataDeployment(
         async interrupt() {
           offline = true;
         },
+        async observeClientIncarnation() {
+          return offline ? null : `synthetic-client-${clientGeneration}`;
+        },
         async resume() {
+          if (offline) {
+            clientGeneration += 1;
+          }
           offline = false;
           switch (defect) {
             case "restore-old-clock":

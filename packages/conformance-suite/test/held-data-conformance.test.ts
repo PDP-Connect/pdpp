@@ -92,18 +92,83 @@ describe("held data and independent-recipient deployment probes", () => {
     });
   }
 
-  const incompleteProbes: readonly [string, (fixture: HeldDataFixture) => HeldDataFixture][] = [
+  const restartCases = [
+    "assessment-replay-after-restart-is-not-a-new-assessment",
+    "C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+    "C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+    "C8-processor-mixed-derivative-regenerated-after-restart",
+  ];
+  const incompleteProbes: readonly (readonly [string, string, (fixture: HeldDataFixture) => HeldDataFixture])[] = [
     [
       "assessment-redelivered-answer-is-not-a-new-assessment",
+      "the transport observed no redelivery",
       (fixture) => ({ ...fixture, replayAnswer: async () => null }),
     ],
     [
       "C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+      "processor evidence is absent",
       ({ processorEvidence: _missing, ...rest }) => rest,
     ],
+    ...restartCases.flatMap((suffix) => [
+      [
+        suffix,
+        "the harness has no client identity",
+        (fixture: HeldDataFixture) => ({
+          ...fixture,
+          observeClientIncarnation: async (): Promise<string | null> => null,
+        }),
+      ] as const,
+      [
+        suffix,
+        "the restart is a no-op",
+        (fixture: HeldDataFixture) => ({
+          ...fixture,
+          interrupt: () => Promise.resolve(),
+          resume: () => Promise.resolve(),
+        }),
+      ] as const,
+    ]),
+    [
+      "assessment-replay-after-restart-is-not-a-new-assessment",
+      "client identity is unavailable after resume",
+      (fixture) => {
+        let resumed = false;
+        return {
+          ...fixture,
+          async resume() {
+            await fixture.resume?.();
+            resumed = true;
+          },
+          async observeClientIncarnation() {
+            return resumed ? null : ((await fixture.observeClientIncarnation?.()) ?? null);
+          },
+        };
+      },
+    ],
+    [
+      "C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+      "the restart after processor confirmation is a no-op",
+      (fixture) => {
+        let resumed = false;
+        return {
+          ...fixture,
+          async interrupt(kind) {
+            if (!resumed) {
+              await fixture.interrupt?.(kind);
+            }
+          },
+          async resume() {
+            if (!resumed) {
+              await fixture.resume?.();
+              resumed = true;
+            }
+          },
+        };
+      },
+    ],
   ];
-  for (const [suffix, omitEvidence] of incompleteProbes) {
-    it(`${suffix} reports unverified with missing delivery evidence`, async () => {
+  for (const [suffix, gap, omitEvidence] of incompleteProbes) {
+    it(`${suffix} reports unverified when ${gap}`, async () => {
       const scenario = [...HELD_DATA_RECONCILIATION_CASES, ...HELD_DATA_RECORD_CASES].find(({ caseId }) =>
         caseId.endsWith(`/${suffix}`)
       );
