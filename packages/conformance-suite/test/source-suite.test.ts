@@ -11,6 +11,7 @@ import { caseRole } from "../src/report/requirements.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { checkDeclaration } from "../src/source/declaration.ts";
+import { declarationEvidence } from "../src/source/declaration-evidence.ts";
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
 import { runSourceCli } from "../src/source-cli.ts";
@@ -189,7 +190,7 @@ test("every successful source record page confirms the exact Core HTTP contract"
   }
 });
 
-function declarationWithConsentTime(property: Record<string, unknown>) {
+function declarationWithConsentTime(property: Record<string, unknown>, definitions: Record<string, unknown> = {}) {
   const declaration = sourceDeclaration();
   const [books, loans] = declaration.streams;
   assert.ok(books && loans);
@@ -200,6 +201,7 @@ function declarationWithConsentTime(property: Record<string, unknown>) {
         ...books,
         schema: {
           ...books.schema,
+          $defs: { ...books.schema.$defs, ...definitions },
           properties: {
             ...books.schema.properties,
             checked_out: property,
@@ -263,6 +265,28 @@ test("source consent-time declaration requires evidence that the field is string
     status: "fail",
     issues: [{ path: "/streams/0/consent_time_field", code: "invalid-consent-time-field" }],
   });
+});
+
+test("Core §5.6 accepts a consent-time format declared through a local schema reference", () => {
+  const temporal = { type: ["string", "null"], format: "date" };
+  const inline = declarationWithConsentTime(temporal);
+  const reference = { $ref: "#/$defs/temporal" };
+  const referenced = declarationWithConsentTime(reference, { temporal });
+  for (const [label, declaration] of [
+    ["inline control", inline],
+    ["local reference", referenced],
+  ] as const) {
+    const checked = checkDeclaration(declaration);
+    assert.equal(checked.status, "pass", label);
+    assert.deepEqual(checked.streams[0]?.consentTime, { field: "checked_out", format: "date" });
+    const evidence = declarationEvidence(checked);
+    assert.equal(evidence.find(({ clause_id }) => clause_id === "5.6-2")?.result, "pass");
+    assert.equal(evidence.find(({ clause_id }) => clause_id === "5.6-4")?.result, "review-required");
+  }
+  const wrongFormat = declarationWithConsentTime(reference, { temporal: { ...temporal, format: "duration" } });
+  const checked = checkDeclaration(wrongFormat);
+  assert.equal(checked.status, "fail");
+  assert.equal(declarationEvidence(checked).find(({ clause_id }) => clause_id === "5.6-2")?.result, "fail");
 });
 
 test("source validates each stored consent time using the declared RFC 3339 format", async (t) => {

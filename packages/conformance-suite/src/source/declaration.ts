@@ -218,22 +218,39 @@ function streamIssues(member: Stream, index: number, language: string | undefine
   }
 }
 
-function checkConsentTime({ consent_time_field: field, schema: { properties } }: Stream, path: string) {
+function checkConsentTime(
+  { consent_time_field: field, schema: { properties } }: Stream,
+  path: string,
+  resolveReference: ((reference: string) => unknown) | undefined
+) {
   if (field === undefined) {
     return { status: "pass", consentTime: undefined } as const;
   }
   const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
   const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field" } } as const;
-  if (!isObject(property) || (property.format !== "date" && property.format !== "date-time")) {
-    return { ...invalid, issue: { ...invalid.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
+  const invalidFormat = { ...invalid, issue: { ...invalid.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
+  if (!isObject(property)) {
+    return invalidFormat;
   }
-  if (property.type === undefined) {
+  // A root property without its own $id resolves fragments against the stream schema.
+  const referenced =
+    typeof property.$ref === "string" && property.$id === undefined ? resolveReference?.(property.$ref) : undefined;
+  const referencedSchema = isObject(referenced) ? referenced : undefined;
+  const format = property.format ?? referencedSchema?.format;
+  if (format === undefined && (property.$ref !== undefined || property.$dynamicRef !== undefined)) {
+    return { status: "not-tested", issue: { path, code: "unverified-consent-time-format" } } as const;
+  }
+  if (format !== "date" && format !== "date-time") {
+    return invalidFormat;
+  }
+  const declaredType = property.type ?? referencedSchema?.type;
+  if (declaredType === undefined) {
     // A reference or applicator may establish the type. A format annotation alone cannot.
     return { status: "not-tested", issue: { path, code: "unverified-consent-time-type" } } as const;
   }
-  const types: unknown[] = Array.isArray(property.type) ? property.type : [property.type];
+  const types: unknown[] = Array.isArray(declaredType) ? declaredType : [declaredType];
   return types.includes("string") && types.every((type) => type === "string" || type === "null")
-    ? ({ status: "pass", consentTime: { field, format: property.format } } as const)
+    ? ({ status: "pass", consentTime: { field, format } } as const)
     : invalid;
 }
 
@@ -296,7 +313,17 @@ function checkRecordSchema(schema: Record<string, unknown>, path: string) {
     if (!ajv.validateSchema(schema)) {
       return { status: "fail", issue: { path, code: "invalid-stream-metaschema" } } as const;
     }
-    return { status: "pass", validate: ajv.compile(schema) } as const;
+    const validate = ajv.compile(schema);
+    const id = typeof schema.$id === "string" ? schema.$id : "";
+    const baseId = id.endsWith("#") ? id.slice(0, -1) : id;
+    const resolveReference = (reference: string): unknown => {
+      try {
+        return ajv.getSchema(baseId + reference)?.schema;
+      } catch {
+        return undefined;
+      }
+    };
+    return { status: "pass", validate, resolveReference } as const;
   } catch {
     // Compilation can fail on a schema this validator cannot evaluate, even
     // though the metaschema passed. Never fetch a missing schema.
@@ -367,8 +394,12 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
     untested.push({ path: "/source/kind", code: "unsupported-source-kind" });
   }
   for (const [index, member] of value.streams.entries()) {
-    const time = checkConsentTime(member, `/streams/${index}/consent_time_field`);
     const schema = checkRecordSchema(member.schema, `/streams/${index}/schema`);
+    const time = checkConsentTime(
+      member,
+      `/streams/${index}/consent_time_field`,
+      schema.status === "pass" ? schema.resolveReference : undefined
+    );
     for (const check of [time, schema]) {
       if (check.status === "fail") {
         issues.push(check.issue);
