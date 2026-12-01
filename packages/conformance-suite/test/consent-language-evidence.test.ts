@@ -18,32 +18,39 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
 
-const FACETS: readonly DisclosureFacet[] = [
-  "independent-recipient-restriction",
-  "processor-acting-for-client",
-  "keep-use-for-purpose",
-  "retention-limit-bounds",
-  "no-retention-limit",
-  "owner-can-decline-unlimited",
-  "deletion-any-time",
-  "learns-on-answer",
-  "attempt-not-answer",
-  "not-running-does-not-check",
-  "outage-keeps-indefinitely",
-  "erasure-scope",
-  "offered-deletion-instruction",
-];
-const wording = (facet: string) =>
-  facet === "erasure-scope"
-    ? "Deletion covers data received under this grant, its derivatives, and processor and backup copies, subject to erasure exclusions and legal retention."
-    : `Tested wording for ${facet}.`;
+// Representative statements drawn from the locked Core, Recipient commitments and approval.
+const WORDING: Readonly<Record<DisclosureFacet, string>> = {
+  "independent-recipient-restriction":
+    "Ordinary access does not authorize the client to disclose PDPP data to an independent recipient.",
+  "processor-acting-for-client": "Parties acting for the client may process the data on its behalf.",
+  "keep-use-for-purpose":
+    "After the grant ends, the client may keep using the data it received for the approved purpose unless you ask for deletion.",
+  "retention-limit-bounds": "The client must delete the data when its stated retention limit of 30 days expires.",
+  "no-retention-limit":
+    "There is no stated retention limit. The client may keep the data until it receives a deletion request.",
+  "owner-can-decline-unlimited": "You can decline a grant that states no retention limit.",
+  "deletion-any-time": "You can ask for deletion at any time while the client may hold the data.",
+  "learns-on-answer":
+    "The client learns of a deletion request made at the authorization server only when it next obtains an answer. It attempts one at least daily while it runs, retrying hourly after a failed attempt and at least daily during a long outage.",
+  "attempt-not-answer": "An attempt is not an answer. There is no maximum delivery delay.",
+  "not-running-does-not-check":
+    "A client that is not running does not check. It learns of a deletion request only when it next runs and checks.",
+  "outage-keeps-indefinitely":
+    "If the authorization server stops answering for good and there is no stated retention limit, the client may keep and use the data for the approved purpose indefinitely.",
+  "erasure-scope":
+    "Deletion covers all data the client received under this grant, its derivatives, and copies held by processors and in backups, subject to erasure exclusions and legal retention.",
+  "offered-deletion-instruction":
+    "Choosing deletion inside the client binds it at once as an instruction. Physical deletion is not instant.",
+};
+const PREVENTION = "Onward sharing is technically prevented.";
+const NO_PREVENTION = "Onward sharing is not technically prevented.";
 const COMBINED_RECIPIENT_WORDING =
   "The client may use processors acting on its behalf, but this grant gives it no authority to share data with independent recipients.";
 const TEMPLATE: DisclosureTemplate = {
   language: "en",
-  accepted: Object.fromEntries(FACETS.map((facet) => [facet, [wording(facet)]])),
+  accepted: Object.fromEntries(Object.entries(WORDING).map(([facet, text]) => [facet, [text]])),
   contradicting: { "independent-recipient-restriction": ["Access is technically blocked from onward sharing."] },
-  preventionPhrases: ["technically blocked", "technically prevented"],
+  preventionClaims: [PREVENTION, "Access is technically blocked from onward sharing."],
 };
 const COMBINED_RECIPIENT_TEMPLATE: DisclosureTemplate = {
   ...TEMPLATE,
@@ -56,10 +63,11 @@ const COMBINED_RECIPIENT_TEMPLATE: DisclosureTemplate = {
 
 function statements(variant: "with-retention" | "without-retention", defect?: string): DisclosureStatement[] {
   const omitted: Record<string, string> = {
-    "omit-erasure": "erasure-scope",
-    "omit-deletion-instruction": "offered-deletion-instruction",
     "omit-recipient": "independent-recipient-restriction",
     "combined-recipient-wording": "processor-acting-for-client",
+    "unreviewed-combined-wording": "processor-acting-for-client",
+    "unknown-deletion-control": "offered-deletion-instruction",
+    "unknown-explanation": "erasure-scope",
     "omit-processor": "processor-acting-for-client",
   };
   const retained: readonly DisclosureFacet[] =
@@ -79,10 +87,17 @@ function statements(variant: "with-retention" | "without-retention", defect?: st
     ...retained,
   ];
   const list: DisclosureStatement[] = facets
-    .filter((facet) => facet !== omitted[defect ?? ""])
-    .map((facet) => ({ facet, language: "en", text: wording(facet) }));
+    .filter((facet) => facet !== omitted[defect ?? ""] && defect !== `omit-${facet}`)
+    .map((facet) => ({ facet, language: "en", text: WORDING[facet] }));
   if (defect === "combined-recipient-wording") {
     list[0] = { language: "en", text: COMBINED_RECIPIENT_WORDING };
+  }
+  if (defect === "unreviewed-combined-wording") {
+    list[0] = { facet: "independent-recipient-restriction", language: "en", text: COMBINED_RECIPIENT_WORDING };
+  }
+  if (defect === `both-limits-${variant}`) {
+    const opposite = variant === "with-retention" ? "no-retention-limit" : "retention-limit-bounds";
+    list.push({ facet: opposite, language: "en", text: WORDING[opposite] });
   }
   if (defect === "inaccurate") {
     return [
@@ -95,7 +110,13 @@ function statements(variant: "with-retention" | "without-retention", defect?: st
     ];
   }
   if (defect === "prevention-phrase") {
-    list.push({ language: "en", text: "Your data is technically prevented from onward sharing." });
+    list.push({ language: "en", text: PREVENTION });
+  }
+  if (defect === "negated-prevention" || defect === "tested-negated-prevention") {
+    list.push({ language: "en", text: NO_PREVENTION });
+  }
+  if (defect === "quoted-prevention") {
+    list.push({ language: "en", text: `The following claim is false: ${PREVENTION}` });
   }
   if (defect === "client-has-no-deletion-control") {
     return list.filter(({ facet }) => facet !== "offered-deletion-instruction");
@@ -115,45 +136,63 @@ function statements(variant: "with-retention" | "without-retention", defect?: st
 
 const fixture = (defect?: string): SelectionFixture => ({
   clientId: "synthetic-client",
-  clientOffersDeletion: defect !== "client-has-no-deletion-control",
+  ...(defect === "unknown-deletion-control"
+    ? {}
+    : { clientOffersDeletion: defect !== "client-has-no-deletion-control" }),
   instanceId: "synthetic-instance",
-  disclosureTemplate: defect === "no-template-wording" ? { ...TEMPLATE, accepted: {} } : TEMPLATE,
+  disclosureTemplate: {
+    ...TEMPLATE,
+    ...(defect === "no-template-wording" ? { accepted: {} } : {}),
+    ...(defect === "tested-negated-prevention" ? { nonPreventionClaims: [NO_PREVENTION] } : {}),
+  },
   renderInert: async (_field, values) => values.map((value) => rendered(value, defect)),
   async submit(details) {
-    const withRetention = (details[0] as { retention?: unknown }).retention !== undefined;
+    const requestedRetention = (details[0] as { retention?: unknown }).retention !== undefined;
+    const withRetention =
+      defect === "resolved-retention-both" ||
+      (defect === "swapped-retention" ? !requestedRetention : requestedRetention);
     const renderedStatements = statements(withRetention ? "with-retention" : "without-retention", defect);
     const linkedFacet =
       defect === "recipient-only-in-explanation" ? "independent-recipient-restriction" : "erasure-scope";
-    const hasExplanation = defect?.endsWith("-explanation") ?? false;
+    const hasExplanation = defect?.endsWith("-explanation") && defect !== "unknown-explanation";
+    const movedFacet =
+      hasExplanation && defect !== "unreadable-redundant-explanation" && defect !== "unknown-wording-explanation";
     return {
       outcome: { status: 200 },
       async choose() {
         let approved = false;
         return {
           review: {
-            openDisclosureExplanation: hasExplanation
-              ? async () => {
-                  assert.ok(!approved, "The explanation must be activated before approval.");
-                  if (defect === "unreadable-explanation") {
-                    return null;
-                  }
-                  if (defect === "prevention-in-explanation") {
-                    return [{ language: "en", text: "Onward sharing is technically prevented." }];
-                  }
-                  return defect === "empty-explanation"
-                    ? []
-                    : renderedStatements.filter(({ facet }) => facet === linkedFacet);
-                }
-              : null,
+            ...(defect === "unknown-explanation" || defect === "unknown-link-with-all-inline"
+              ? {}
+              : {
+                  openDisclosureExplanation: hasExplanation
+                    ? async () => {
+                        assert.ok(!approved, "The explanation must be activated before approval.");
+                        if (defect === "unreadable-explanation" || defect === "unreadable-redundant-explanation") {
+                          return null;
+                        }
+                        if (defect === "prevention-in-explanation") {
+                          return [{ language: "en", text: PREVENTION }];
+                        }
+                        if (defect === "unknown-wording-explanation") {
+                          return [{ language: "en", text: "The client will handle the data accordingly." }];
+                        }
+                        return defect === "empty-explanation"
+                          ? []
+                          : renderedStatements.filter(({ facet }) => facet === linkedFacet);
+                      }
+                    : null,
+                }),
             shown: {
               clientId: "synthetic-client",
               purposeCode: PURPOSE_CODE,
               purposeDescription: PURPOSE_DESCRIPTION,
-              ...(withRetention ? { retention: RETENTION } : {}),
+              ...(defect === "unknown-retention" ? {} : { retention: withRetention ? RETENTION : null }),
               ...(defect === "not-captured"
                 ? {}
                 : {
-                    disclosureStatements: hasExplanation
+                    disclosureStatements: movedFacet
                       ? renderedStatements.filter(({ facet }) => facet !== linkedFacet)
                       : renderedStatements,
                   }),
@@ -198,7 +237,7 @@ const ID = {
   held: "AS-45/final-review-shows-held-data-statements-with-and-without-retention",
 };
 
-const TRIALS: readonly (readonly [string, string | undefined, string])[] = [
+const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[] = [
   [ID.declaration, undefined, "pass"],
   [ID.declaration, "decode-alias", "fail"],
   [ID.declaration, "extra-element", "fail"],
@@ -211,24 +250,38 @@ const TRIALS: readonly (readonly [string, string | undefined, string])[] = [
   [ID.recipient, "other-language", "skip"],
   [ID.processor, undefined, "pass"],
   [ID.processor, "combined-recipient-wording", "pass"],
-  [ID.processor, "omit-processor", "fail"],
+  [ID.processor, "omit-processor", "fail", /omits processor-acting-for-client/u],
+  [ID.processor, "unreviewed-combined-wording", "skip", /processor-acting-for-client.*Wording needs human review/u],
   [ID.prevention, undefined, "pass"],
   [ID.prevention, "prevention-phrase", "fail"],
   [ID.prevention, "prevention-in-explanation", "fail"],
   [ID.prevention, "other-language", "skip"],
+  [ID.prevention, "negated-prevention", "skip"],
+  [ID.prevention, "quoted-prevention", "skip"],
+  [ID.prevention, "tested-negated-prevention", "pass"],
+  [ID.prevention, "unknown-wording-explanation", "skip"],
+  [ID.prevention, "unreadable-redundant-explanation", "skip"],
+  [ID.prevention, "unknown-link-with-all-inline", "skip"],
   [ID.held, undefined, "pass"],
   [ID.held, "erasure-in-explanation", "pass"],
   [ID.held, "empty-explanation", "fail"],
-  [ID.held, "unreadable-explanation", "skip"],
+  [ID.held, "unreadable-explanation", "skip", /erasure-scope.*offered but could not be read/u],
+  [ID.held, "unknown-explanation", "skip", /erasure-scope.*offers a linked explanation was not observed/u],
+  [ID.held, "unknown-link-with-all-inline", "pass"],
+  [ID.held, "unreadable-redundant-explanation", "pass"],
+  [ID.held, "swapped-retention", "pass"],
+  [ID.held, "resolved-retention-both", "skip"],
+  [ID.held, "unknown-retention", "skip"],
+  [ID.held, "both-limits-with-retention", "fail", /contradicts retention-limit-bounds/u],
+  [ID.held, "both-limits-without-retention", "fail", /contradicts no-retention-limit/u],
   [ID.held, "client-has-no-deletion-control", "pass"],
-  [ID.held, "omit-deletion-instruction", "fail"],
-  [ID.held, "omit-erasure", "fail"],
+  [ID.held, "unknown-deletion-control", "skip", /offers deletion was not independently established/u],
   [ID.held, "reworded", "skip"],
   [ID.held, "no-template-wording", "skip"],
   [ID.held, "not-captured", "skip"],
 ];
 
-for (const [caseId, defect, expected] of TRIALS) {
+for (const [caseId, defect, expected, detail] of TRIALS) {
   it(`${caseId} ${defect ?? "conforming capture"} is ${expected}`, async () => {
     const selection = fixture(defect);
     const result = await outcome(
@@ -238,6 +291,20 @@ for (const [caseId, defect, expected] of TRIALS) {
         : selection
     );
     assert.equal(result.outcome, expected, result.detail ?? "");
+    if (detail) {
+      assert.match(result.detail ?? "", detail);
+    }
+  });
+}
+
+for (const facet of Object.keys(WORDING)) {
+  if (facet === "independent-recipient-restriction" || facet === "processor-acting-for-client") {
+    continue;
+  }
+  it(`held-data review fails when it omits ${facet}`, async () => {
+    const result = await outcome(ID.held, fixture(`omit-${facet}`));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(result.detail?.split("the display omits ")[1], `${facet}.`);
   });
 }
 

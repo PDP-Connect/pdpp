@@ -4806,7 +4806,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-56/final-review-does-not-call-the-client-duty-technical-prevention"],
     gapNote:
-      "Checks the initial review and any locally captured explanation for tested prevention phrases in one language. Review other wording, languages and uncaptured explanations by hand.",
+      "Checks full tested statements in the initial review and any locally captured explanation in one language. Review untested wording, other languages and uncaptured explanations by hand.",
   },
   {
     clauseId: "6.16-18",
@@ -4822,7 +4822,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-45/final-review-shows-held-data-statements-with-and-without-retention"],
     gapNote:
-      "Compares tested held-data wording for ordinary grants with and without retention across the initial review and any explanation opened locally before approval. Human review covers uncaptured explanations, alternate wording and languages, deletion controls whose availability is unknown, and grants with processing permissions.",
+      "Compares tested held-data wording across the initial review and any explanation opened locally before approval. The captured retention terms determine which statements apply. Human review covers unobserved terms, facets that depend on uncaptured explanations, alternate wording and languages, deletion controls whose availability is unknown, and grants with processing permissions.",
   },
   {
     clauseId: "6.16-19",

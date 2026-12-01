@@ -170,8 +170,10 @@ export interface DisclosureTemplate {
   /** Exact tested wordings that contradict the facet. */
   readonly contradicting: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
   readonly language: string;
-  /** Tested phrases that equate the client duty with technical prevention of onward disclosure. */
-  readonly preventionPhrases: readonly string[];
+  /** Additional exact tested statements that do not describe the duty as technical prevention. */
+  readonly nonPreventionClaims?: readonly string[];
+  /** Exact tested statements that describe the client duty as technical prevention of onward disclosure. */
+  readonly preventionClaims: readonly string[];
 }
 
 export type IdentifierElection = "pairwise" | "chosen";
@@ -224,6 +226,8 @@ export interface SelectionReviewTerms {
   readonly recipientTerms?: { readonly id: string; readonly version: string };
   /** Actual rendered requester text, including the client_id fallback. */
   readonly requesterLabel?: string | null;
+  /** Exact retention terms. When capturing disclosure statements, use null for a witnessed absence
+   * of a retention limit and omit the field when the retention terms are unobservable. */
   readonly retention?: unknown;
   readonly streams?: unknown;
   /** The exact subject.id bound on this surface. Omit if the surface does not carry it. */

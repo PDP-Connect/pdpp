@@ -24,7 +24,7 @@ import type {
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
 import { detail } from "./selection-request-shape.ts";
-import { both, exactMinimum, select } from "./selection-resolution.ts";
+import { both, exactMinimum, object, select } from "./selection-resolution.ts";
 
 const MISSING = "Requires the disposable OAuth/RAR selectionFixture with this observation hook.";
 
@@ -129,7 +129,15 @@ const HELD_DATA: Readonly<Record<Variant, readonly DisclosureFacet[]>> = {
   ],
 };
 
-async function observedReview(fixture: SelectionFixture, variant: Variant) {
+type ReviewObservation =
+  | { readonly verdict: CaseVerdict }
+  | {
+      readonly inline: readonly DisclosureStatement[];
+      readonly openExplanation: (() => Promise<readonly DisclosureStatement[] | null>) | null | undefined;
+      readonly retention: unknown;
+    };
+
+async function observedReview(fixture: SelectionFixture, variant: Variant): Promise<ReviewObservation> {
   const payload = variant === "with-retention" ? both : detail(both.streams, { retention: undefined });
   const result = await select(fixture, payload, { streams: [exactMinimum] });
   if ("verdict" in result) {
@@ -138,83 +146,87 @@ async function observedReview(fixture: SelectionFixture, variant: Variant) {
   if ("refusal" in result) {
     return { verdict: skip(`The ${variant} review was refused, so no display was observed.`) };
   }
-  const inline = result.review.shown.disclosureStatements;
+  const { disclosureStatements: inline, retention } = result.review.shown;
   return inline
-    ? { inline, openExplanation: result.review.openDisclosureExplanation }
+    ? { inline, retention, openExplanation: result.review.openDisclosureExplanation }
     : { verdict: skip(`The ${variant} final review display was not captured. The grant does not stand in for it.`) };
 }
 
-interface Judgement {
-  readonly contradicted: DisclosureFacet[];
-  readonly omitted: DisclosureFacet[];
-  readonly open: DisclosureFacet[];
-  readonly review: DisclosureFacet[];
+interface Explanation {
+  readonly gap?: string;
+  readonly statements: readonly DisclosureStatement[];
+}
+
+async function observeExplanation(
+  open: (() => Promise<readonly DisclosureStatement[] | null>) | null | undefined
+): Promise<Explanation> {
+  if (open === null) {
+    return { statements: [] };
+  }
+  if (open === undefined) {
+    return { statements: [], gap: "Whether the review offers a linked explanation was not observed." };
+  }
+  const statements = await open();
+  return statements
+    ? { statements }
+    : { statements: [], gap: "The linked explanation was offered but could not be read." };
 }
 
 function judge(
   statements: readonly DisclosureStatement[],
   template: DisclosureTemplate,
-  facets: readonly DisclosureFacet[]
-): Judgement {
-  const result: Judgement = { contradicted: [], omitted: [], open: [], review: [] };
-  const sameLanguage = statements.filter((entry) => entry.language === template.language);
+  facets: readonly DisclosureFacet[],
+  label: string,
+  explanationGap?: string
+): CaseVerdict {
+  const texts = statements.filter((entry) => entry.language === template.language).map((entry) => entry.text);
   const testedText = new Set([
     ...Object.values(template.accepted).flat(),
     ...Object.values(template.contradicting).flat(),
+    ...template.preventionClaims,
+    ...(template.nonPreventionClaims ?? []),
   ]);
-  const unclassified = statements.some(
-    (entry) => entry.language !== template.language || !(entry.facet || testedText.has(entry.text))
-  );
-  for (const facet of facets) {
-    if (sameLanguage.some((entry) => template.contradicting[facet]?.includes(entry.text))) {
-      result.contradicted.push(facet);
-      continue;
-    }
-    const accepted = template.accepted[facet];
-    if (!accepted?.length) {
-      result.open.push(facet);
-      continue;
-    }
-    if (sameLanguage.some((entry) => accepted.includes(entry.text))) {
-      continue;
-    }
-    if (unclassified || statements.some((entry) => entry.facet === facet)) {
-      result.review.push(facet);
-    } else {
-      result.omitted.push(facet);
-    }
+  // A message-catalog tag can name one meaning of a combined statement. Only
+  // reviewed wording tells us whether the statement also covers another facet.
+  const unknown = texts.length !== statements.length || texts.some((text) => !testedText.has(text));
+  const matches = (wording: readonly string[] | undefined) => texts.some((text) => wording?.includes(text));
+  const contradicted = facets.filter((facet) => matches(template.contradicting[facet]));
+  if (facets.includes("retention-limit-bounds") && matches(template.accepted["no-retention-limit"])) {
+    contradicted.push("retention-limit-bounds");
   }
-  return result;
-}
+  if (facets.includes("no-retention-limit") && matches(template.accepted["retention-limit-bounds"])) {
+    contradicted.push("no-retention-limit");
+  }
+  if (contradicted.length > 0) {
+    return fail(`${label}: the display contradicts ${[...new Set(contradicted)].join(", ")}.`);
+  }
 
-function judgement(found: Judgement, label: string, complete = true): CaseVerdict {
-  if (found.contradicted.length > 0) {
-    return fail(`${label}: the display contradicts ${found.contradicted.join(", ")}.`);
+  const missing = facets.filter((facet) => !matches(template.accepted[facet]));
+  const withoutWording = missing.filter((facet) => !template.accepted[facet]?.length);
+  const unmatched = missing.filter((facet) => template.accepted[facet]?.length);
+  if (unmatched.length > 0 && !unknown && !explanationGap) {
+    return fail(`${label}: the display omits ${unmatched.join(", ")}.`);
   }
-  if (found.omitted.length > 0) {
-    const missing = found.omitted.join(", ");
-    return complete
-      ? fail(`${label}: the display omits ${missing}.`)
-      : skip(`${label}: the explanation was not captured for ${missing}.`);
+  const unresolved: string[] = [];
+  if (unmatched.length > 0) {
+    const reason = [unknown ? "Wording needs human review." : undefined, explanationGap].filter(Boolean).join(" ");
+    unresolved.push(`Could not establish ${unmatched.join(", ")}. ${reason}`);
   }
-  const unresolved = [
-    ...found.review.map((f) => `${f} (wording needs human review)`),
-    ...found.open.map((f) => `${f} (no tested wording)`),
-  ];
-  return unresolved.length > 0 ? skip(`${label}: open facets: ${unresolved.join("; ")}.`) : pass();
+  if (withoutWording.length > 0) {
+    unresolved.push(`No tested wording for ${withoutWording.join(", ")}.`);
+  }
+  return unresolved.length > 0 ? skip(`${label}: ${unresolved.join(" ")}`) : pass();
 }
 
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return verdicts.find((v) => v.outcome === "fail") ?? verdicts.find((v) => v.outcome === "skip") ?? pass();
 }
 
-function statementCase(
+function inlineCase(
   scope: Scope,
   slug: string,
   assertion: string,
-  variants: readonly Variant[],
-  facetsFor: (variant: Variant, fixture: SelectionFixture) => readonly DisclosureFacet[],
-  surface: "inline" | "review-and-explanation" = "inline"
+  facets: readonly DisclosureFacet[]
 ): ConformanceCase {
   return languageCase(
     scope,
@@ -226,25 +238,10 @@ function statementCase(
       if (!template) {
         return skip(MISSING);
       }
-      const verdicts: CaseVerdict[] = [];
-      for (const variant of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh ordinary review.
-        const observed = await observedReview(fixture, variant);
-        if ("verdict" in observed) {
-          verdicts.push(observed.verdict);
-          continue;
-        }
-        const { inline, openExplanation } = observed;
-        const includeExplanation = surface === "review-and-explanation";
-        const explanation = includeExplanation && openExplanation ? await openExplanation() : null;
-        const statements = explanation ? [...inline, ...explanation] : inline;
-        const complete = !includeExplanation || openExplanation === null || explanation !== null;
-        const label = includeExplanation ? "final review and any captured explanation" : "initial final review";
-        verdicts.push(
-          judgement(judge(statements, template, facetsFor(variant, fixture)), `${variant} ${label}`, complete)
-        );
-      }
-      return combine(verdicts);
+      const observed = await observedReview(fixture, "with-retention");
+      return "verdict" in observed
+        ? observed.verdict
+        : judge(observed.inline, template, facets, "Initial final review");
     }
   );
 }
@@ -253,7 +250,7 @@ function preventionCase(): ConformanceCase {
   return languageCase(
     { requirementId: "AS-56" },
     "final-review-does-not-call-the-client-duty-technical-prevention",
-    "Neither final review nor a captured explanation uses a tested phrase that equates the client's duty with technical prevention of onward disclosure.",
+    "The initial final review and any linked explanation use only tested wording that does not equate the client duty with technical prevention of onward disclosure.",
     (fixture) => fixture.disclosureTemplate,
     async (fixture) => {
       const template = fixture.disclosureTemplate;
@@ -264,22 +261,84 @@ function preventionCase(): ConformanceCase {
       if ("verdict" in observed) {
         return observed.verdict;
       }
-      const { inline, openExplanation } = observed;
-      const explanation = await openExplanation?.();
-      const statements = explanation ? [...inline, ...explanation] : inline;
-      const offending = statements.find(
-        (entry) =>
-          entry.language === template.language &&
-          template.preventionPhrases.some((phrase) => entry.text.toLowerCase().includes(phrase.toLowerCase()))
-      );
-      if (offending) {
+      const explanation = await observeExplanation(observed.openExplanation);
+      const statements = [...observed.inline, ...explanation.statements];
+      if (
+        statements.some(
+          ({ language, text }) => language === template.language && template.preventionClaims.includes(text)
+        )
+      ) {
         return fail("A displayed statement equates the client's duty with technical prevention.");
       }
-      if (openExplanation && explanation === null) {
-        return skip("The linked explanation was not captured.");
+      if (explanation.gap) {
+        return skip(explanation.gap);
       }
-      if (template.preventionPhrases.length === 0 || statements.some((entry) => entry.language !== template.language)) {
-        return skip("Other wording or languages are open for human review; no tested phrase list covers them.");
+      const safeText = new Set([...Object.values(template.accepted).flat(), ...(template.nonPreventionClaims ?? [])]);
+      if (
+        template.preventionClaims.length === 0 ||
+        statements.some(({ language, text }) => language !== template.language || !safeText.has(text))
+      ) {
+        return skip("The prevention claim needs human review of untested wording or languages.");
+      }
+      return pass();
+    }
+  );
+}
+
+async function judgeHeldData(
+  fixture: SelectionFixture,
+  template: DisclosureTemplate,
+  requested: Variant
+): Promise<{ readonly variant: Variant | undefined; readonly verdict: CaseVerdict }> {
+  const observed = await observedReview(fixture, requested);
+  if ("verdict" in observed) {
+    return { variant: undefined, verdict: observed.verdict };
+  }
+  const retention = object(observed.retention);
+  let variant: Variant | undefined;
+  if (observed.retention === null) {
+    variant = "without-retention";
+  } else if (typeof retention?.max_duration === "string" && retention.on_expiry === "delete") {
+    variant = "with-retention";
+  }
+  // Score common facets even when the retention terms could not be read.
+  const applicable = variant ? HELD_DATA[variant] : COMMON_HELD_DATA;
+  const facets: readonly DisclosureFacet[] =
+    fixture.clientOffersDeletion === true ? [...applicable, "offered-deletion-instruction"] : applicable;
+  const explanation = await observeExplanation(observed.openExplanation);
+  const label = variant ? `Final review ${variant}` : "Final review with unobserved retention";
+  const verdict = judge([...observed.inline, ...explanation.statements], template, facets, label, explanation.gap);
+  return {
+    variant,
+    verdict:
+      !variant && verdict.outcome === "pass"
+        ? skip("The retention limit or its absence was not captured from the final review.")
+        : verdict,
+  };
+}
+
+function heldDataCase(): ConformanceCase {
+  return languageCase(
+    { requirementId: "AS-45" },
+    "final-review-shows-held-data-statements-with-and-without-retention",
+    "The final review, including any explanation the owner can open before approval, covers the tested held-data statements for an ordinary grant with and without retention.",
+    (fixture) => fixture.disclosureTemplate,
+    async (fixture) => {
+      const template = fixture.disclosureTemplate;
+      if (!template) {
+        return skip(MISSING);
+      }
+      const first = await judgeHeldData(fixture, template, "with-retention");
+      const second = await judgeHeldData(fixture, template, "without-retention");
+      const incomplete = combine([first.verdict, second.verdict]);
+      if (incomplete.outcome !== "pass") {
+        return incomplete;
+      }
+      if (first.variant === second.variant) {
+        return skip("The captured reviews did not establish both retention variants.");
+      }
+      if (fixture.clientOffersDeletion === undefined) {
+        return skip("Whether the client offers deletion was not independently established.");
       }
       return pass();
     }
@@ -299,28 +358,18 @@ export const CONSENT_LANGUAGE_CASES: readonly ConformanceCase[] = [
     "Ordinary text with literal delimiters and entity-looking aliases keeps its visible text and the plain-text structure in each sink that shows a client-authored value.",
     ["client-display-name", "purpose-description", "client-claim"]
   ),
-  statementCase(
+  inlineCase(
     { requirementId: "AS-56" },
     "final-review-states-no-independent-recipient-disclosure-authority",
     "The displayed final review carries the tested statement that ordinary access gives no independent-recipient disclosure authority.",
-    ["with-retention"],
-    () => ["independent-recipient-restriction"]
+    ["independent-recipient-restriction"]
   ),
-  statementCase(
+  inlineCase(
     { requirementId: "AS-45" },
     "final-review-distinguishes-processors-from-independent-recipients",
     "The initial final review uses tested wording that distinguishes the independent-recipient restriction from processing on the client's behalf.",
-    ["with-retention"],
-    () => ["independent-recipient-restriction", "processor-acting-for-client"]
+    ["independent-recipient-restriction", "processor-acting-for-client"]
   ),
   preventionCase(),
-  statementCase(
-    { requirementId: "AS-45" },
-    "final-review-shows-held-data-statements-with-and-without-retention",
-    "The final review, including any explanation the owner can open before approval, covers the tested held-data statements for an ordinary grant with and without retention.",
-    ["with-retention", "without-retention"],
-    (variant, fixture) =>
-      fixture.clientOffersDeletion ? [...HELD_DATA[variant], "offered-deletion-instruction"] : HELD_DATA[variant],
-    "review-and-explanation"
-  ),
+  heldDataCase(),
 ];
