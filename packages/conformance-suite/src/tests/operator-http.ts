@@ -488,7 +488,7 @@ function compareSuccessTimes(before: string | null, after: string | null): numbe
   return compareConsentTimes(before, after, "date-time") ?? Number.NaN;
 }
 
-function closedCollectionBoundary({ completion, observedAt, protectedMetadata }: CollectionFreshness) {
+function closedCollectionInterval({ completion, observedAt, protectedMetadata }: CollectionFreshness) {
   const granularity = protectedMetadata.status === 200 ? advertisedGranularity(protectedMetadata.body) : undefined;
   const completed = parseRfc3339Instant(completion);
   const observed = parseRfc3339Instant(observedAt);
@@ -497,18 +497,24 @@ function closedCollectionBoundary({ completion, observedAt, protectedMetadata }:
   }
   // Both the boundary and the end of its interval fall on whole Unix seconds.
   const boundary = Math.floor(completed.unixMillis / 1000 / granularity) * granularity;
-  return observed.unixMillis / 1000 >= boundary + granularity ? boundary : undefined;
+  return observed.unixMillis / 1000 >= boundary + granularity ? { boundary, granularity } : undefined;
 }
 
 function collectionProgressCase(
   slug: string,
   assertion: string,
-  judge: (observation: { order: number; before: string | null; after: string | null; boundary: number }) => CaseVerdict
+  judge: (observation: {
+    order: number;
+    before: string | null;
+    after: string | null;
+    boundary: number;
+    granularity: number;
+  }) => CaseVerdict
 ): ConformanceCase {
   return collectionFreshnessCase(slug, assertion, (freshness) => {
     const { before, afterIncluded, updatedInstance } = freshness;
-    const boundary = closedCollectionBoundary(freshness);
-    if (boundary === undefined) {
+    const interval = closedCollectionInterval(freshness);
+    if (!interval) {
       return skip("Requires a committed collection with an interval known to have closed at the declared granularity.");
     }
     const instances = collectionInventory(freshness);
@@ -526,7 +532,7 @@ function collectionProgressCase(
     if (Number.isNaN(order)) {
       return skip("Requires readable success timestamps for the collected instance.");
     }
-    return judge({ order, before: previous, after: current, boundary });
+    return judge({ order, before: previous, after: current, ...interval });
   });
 }
 
@@ -1135,8 +1141,12 @@ export const OPERATOR_HTTP_CASES = [
   collectionProgressCase(
     "freshness-advances-after-committed-collection",
     "An independently observed committed collection advances last_success_at for the updated instance.",
-    ({ order, before, boundary }) => {
-      if (wholeUnixSecond(before) === boundary) {
+    ({ order, before, boundary, granularity }) => {
+      const initialSecond = wholeUnixSecond(before);
+      if (before !== null && (initialSecond === undefined || initialSecond % granularity !== 0)) {
+        return skip("The initial success time does not establish a valid collection interval for measuring progress.");
+      }
+      if (initialSecond === boundary) {
         return skip("The fixture did not distinguish the original value from the later collection interval.");
       }
       return order < 0 ? pass() : fail("Last success did not advance after the committed authorized collection.");
@@ -1145,11 +1155,15 @@ export const OPERATOR_HTTP_CASES = [
   collectionProgressCase(
     "freshness-truncates-known-collection-completion",
     "Last success equals the declared interval boundary of the independently timed collection.",
-    ({ order, after, boundary }) => {
+    ({ order, after, boundary, granularity }) => {
+      const second = wholeUnixSecond(after);
+      if (after !== null && (second === undefined || second % granularity !== 0)) {
+        return fail("Client last_success_at does not align with the declared granularity.");
+      }
       if (after === null || order === 0) {
         return skip("The captured success did not advance to a value that can be compared with the new collection.");
       }
-      return wholeUnixSecond(after) === boundary
+      return second === boundary
         ? pass()
         : fail("Client last_success_at disagreed with the truncated completion time of the committed collection.");
     }

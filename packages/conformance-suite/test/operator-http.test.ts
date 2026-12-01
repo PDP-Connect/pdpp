@@ -423,6 +423,18 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       [],
     ],
     [
+      "unchanged fractional success fails alignment alone",
+      7200,
+      [COLLECTED, NEVER_COLLECTED],
+      twoHourFixture({
+        before: withFreshness("2026-01-01T00:00:00.000000001Z"),
+        afterExcluded: withFreshness("2026-01-01T00:00:00.000000001Z"),
+        afterIncluded: withFreshness("2026-01-01T00:00:00.000000001Z"),
+      }),
+      rawGrant,
+      ["8.10-4"],
+    ],
+    [
       "hourly truncation contradicts the actual two-hour declaration",
       7200,
       [COLLECTED, NEVER_COLLECTED],
