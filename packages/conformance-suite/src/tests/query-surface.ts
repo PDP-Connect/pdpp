@@ -1240,7 +1240,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/deletion-surfaces-as-a-tombstone",
     requirementId: "RS-7",
-    assertion: "A record deleted after a sync cursor was issued appears as a tombstone when that cursor resumes.",
+    assertion:
+      "When the owner resumes sync, a record deleted after the owner received the cursor appears as a tombstone.",
     async run(context) {
       const { adapter } = context;
       const armed = await armTombstone(context);

@@ -225,6 +225,7 @@ export interface ConformanceReport {
     readonly failedShouldRequirements: readonly string[];
     /** Requirements conformant on every MUST but carrying a SHOULD observation. */
     readonly advisoryRequirements: readonly string[];
+    /** Requirement IDs with a skip or not-tested outcome. Per-role counts distinguish the two. */
     readonly notTestedRequirements: readonly string[];
     /** True only when every applicable Section 9 MUST and MUST clause passed executable cases. */
     readonly allApplicableMustsTestedAndPassed: boolean;
