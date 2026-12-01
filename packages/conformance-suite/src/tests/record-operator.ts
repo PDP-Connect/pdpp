@@ -260,6 +260,8 @@ async function checkTimeWindowExit(context: CaseContext) {
     !(grant?.grantId && grant.accessToken && fixture.instanceId && fixture.ownerToken) ||
     grant.accessToken === fixture.ownerToken ||
     !scope ||
+    !Array.isArray(scope.fields) ||
+    !scope.fields.includes(timeConstraint.field) ||
     scope.resources !== undefined ||
     !hasFrozenSingleInstance(grant, stream, grant.clientInstanceId) ||
     !frozenWindowMatches(grant.rawGrant, grant.grantId, stream, "date-time", timeConstraint)
@@ -316,9 +318,15 @@ async function checkTimeWindowExit(context: CaseContext) {
   if (baseline.records.length !== 1 || !isLiveClientRecord(baseline.records[0])) {
     return fail("The opening client sync did not contain only the known in-window record.", evidence);
   }
+  const hasSeededTime = (row: Record<string, unknown> | undefined) =>
+    compareConsentTimes(object(row?.data)?.event_at, leaving.data.event_at, "date-time") === 0;
+  if (!hasSeededTime(baseline.records[0])) {
+    return skip("The opening sync did not establish the owner-witnessed consent time.", evidence);
+  }
   const served = await arrange("read the in-window record as the client", clientDetail);
   evidence.push(served.evidence);
-  if (served.status !== 200 || !isLiveClientRecord(object(served.json))) {
+  const initialDetail = object(served.json);
+  if (served.status !== 200 || !isLiveClientRecord(initialDetail) || !hasSeededTime(initialDetail)) {
     return skip("The normal client detail did not establish the live in-window record.", evidence);
   }
 

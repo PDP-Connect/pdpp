@@ -2382,6 +2382,9 @@ describe("ordinary disposable Section 4 operator cases", () => {
   for (const [variant, expected] of [
     ["clean", "pass"],
     ["paired-handles", "pass"],
+    ["time-field-ungranted", "skip"],
+    ["stale-opening-sync", "skip"],
+    ["missing-opening-detail-time", "skip"],
     ["unbound-client-handle", "skip"],
     ["deletions-only", "fail"],
     ["always-outside-tombstone", "fail"],
@@ -2441,6 +2444,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
                   {
                     name: stream,
                     instance_ids: [clientInstanceId],
+                    fields: variant === "time-field-ungranted" ? ["id", "label"] : ["id", "label", "event_at"],
                     time_constraint: { field: "event_at", type: "date-time", since: from },
                   },
                 ],
@@ -2488,7 +2492,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
             assert.ok(record);
             if (String(record.data.event_at) >= from) {
               detailStatuses.push(200);
-              return clientRow(record);
+              return variant === "missing-opening-detail-time" ? { ...envelope(id), data: { id } } : clientRow(record);
             }
             if (variant === "client-still-served" || variant === "stale-client-detail") {
               const event_at = variant === "client-still-served" ? "2025-12-29T19:00:00-05:00" : "2026-01-02T00:00:00Z";
@@ -2503,7 +2507,9 @@ describe("ordinary disposable Section 4 operator cases", () => {
           if (checkpoint === "beginning") {
             return {
               has_more: false,
-              data: visible.map(([, row]) => clientRow(row)),
+              data: visible.map(([, row]) =>
+                clientRow(variant === "stale-opening-sync" ? { ...row, data: { ...row.data, event_at: from } } : row)
+              ),
               next_changes_since: "opening",
             };
           }
