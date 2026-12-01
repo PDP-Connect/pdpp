@@ -527,6 +527,7 @@
     "RS-23/single-record-needs-explicit-instance-for-fan-in": "skip",
     "RS-24/separated-instance-binding-faults-fail-closed": "skip",
     "RS-25/client-freshness-uses-closed-intervals": "skip",
+    "RS-25/freshness-covers-instances-absent-from-record-pages": "skip",
     "RS-25/freshness-snapshot-survives-collection-between-sync-pages": "skip",
     "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress": "skip",
     "RS-26/refuses-projection-whose-meaning-needs-withheld-unit": "skip",

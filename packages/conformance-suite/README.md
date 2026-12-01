@@ -69,6 +69,13 @@ For CL-26, implement `instructionRecords.read` against the client's stored erasu
 
 ### Record operator adapters
 
+For RS-25, supply `operatorHttpFixture.freshnessPageCoverage` with an independent
+instance inventory from the frozen client grant and fixture collection history.
+Capture a populated page with a reportable success time and an empty page for
+the same grant and stream, within the same freshness interval and with no
+intervening collection. A current sync checkpoint can produce the empty page.
+Both pages must attach freshness to complete the observation.
+
 Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
 
 Provide `recordOperatorFixture(semantics)` only for an independently provisioned

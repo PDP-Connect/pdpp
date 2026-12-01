@@ -14,6 +14,10 @@ import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 
 const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
 const LIST = { object: "list", data: ROWS, has_more: false };
+const FRESHNESS_PAGE_CASE = "freshness-covers-instances-absent-from-record-pages";
+const COLLECTED = { instance_id: "instance-a", last_success_at: "2026-01-01T02:00:00Z" };
+const NEVER_COLLECTED = { instance_id: "instance-b", last_success_at: null };
+const EMPTY_SYNC_PAGE = { ...LIST, data: [], next_changes_since: "current-checkpoint" };
 const CORE_TYPES = ["https://pdpp.dev/data-access", "https://pdpp.dev/grant-lifecycle"];
 const GRANT = {
   version: "0.1.0",
@@ -142,6 +146,17 @@ function fixture(): OperatorHttpFixture {
       instances: ["instance-a", "instance-b"],
       updatedInstance: "instance-a",
       protectedMetadata: { status: 200, headers: [], body: { pdpp_freshness_granularity_seconds: 3600 } },
+    },
+    freshnessPageCoverage: {
+      // The synthetic grant and provisioning history provide these handles independently of the wire captures.
+      instances: ["instance-a", "instance-b"],
+      collectedInstance: "instance-a",
+      neverCollectedInstance: "instance-b",
+      populated: observed({ ...LIST, freshness: [COLLECTED, NEVER_COLLECTED] }),
+      empty: {
+        ...observed({ ...EMPTY_SYNC_PAGE, freshness: [NEVER_COLLECTED, COLLECTED] }),
+        query: { changes_since: "current-checkpoint" },
+      },
     },
     freshnessSnapshot: {
       first: {
@@ -283,6 +298,17 @@ const FAULTS: Readonly<Record<string, Fault>> = {
     assert.ok(freshness);
     return { ...source, freshness: { ...freshness, afterExcluded: freshness.afterIncluded } };
   },
+  [FRESHNESS_PAGE_CASE]: (source) => {
+    const { freshnessPageCoverage } = source;
+    assert.ok(freshnessPageCoverage);
+    return {
+      ...source,
+      freshnessPageCoverage: {
+        ...freshnessPageCoverage,
+        empty: observed({ ...EMPTY_SYNC_PAGE, freshness: [] }),
+      },
+    };
+  },
   "freshness-snapshot-survives-collection-between-sync-pages": (source) => {
     const { freshnessSnapshot } = source;
     assert.ok(freshnessSnapshot);
@@ -314,6 +340,68 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
     assert.equal(unavailable.outcome, "skip", unavailable.detail ?? "");
+  });
+}
+
+const FRESHNESS_PAGE_DEPARTURES = [
+  ["omits the never-collected handle on a populated page", "populated", [COLLECTED]],
+  ["omits the never-collected handle on an empty page", "empty", [COLLECTED]],
+  ["omits the collected handle on an empty page", "empty", [NEVER_COLLECTED]],
+  ["duplicates a handle", "empty", [NEVER_COLLECTED, NEVER_COLLECTED]],
+  ["substitutes an unrelated handle", "empty", [COLLECTED, { ...NEVER_COLLECTED, instance_id: "outside" }]],
+  ["omits the required null member", "empty", [COLLECTED, { instance_id: NEVER_COLLECTED.instance_id }]],
+  [
+    "reports a timestamp for the never-collected handle",
+    "populated",
+    [COLLECTED, { ...COLLECTED, instance_id: NEVER_COLLECTED.instance_id }],
+  ],
+  ["erases reportable progress", "empty", [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED]],
+] as const;
+
+for (const [name, page, freshness] of FRESHNESS_PAGE_DEPARTURES) {
+  it(`RS-25 freshness fails when a record page ${name}`, async () => {
+    const { freshnessPageCoverage } = fixture();
+    assert.ok(freshnessPageCoverage);
+    const capture = freshnessPageCoverage[page];
+    const body = page === "populated" ? LIST : EMPTY_SYNC_PAGE;
+    const result = await runCase(
+      caseFor(FRESHNESS_PAGE_CASE),
+      makeContext(
+        adapterWith({
+          freshnessPageCoverage: {
+            ...freshnessPageCoverage,
+            [page]: { ...capture, response: { ...capture.response, body: { ...body, freshness } } },
+          },
+        }),
+        []
+      )
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+const FRESHNESS_PAGE_MISSING_CONTROLS: Readonly<
+  Record<string, Partial<NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>>>
+> = {
+  "the authorized inventory omits the never-collected instance": { instances: ["instance-a"] },
+  "the populated page has only null success times": {
+    populated: observed({ ...LIST, freshness: [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED] }),
+  },
+  "the empty page does not attach optional freshness": { empty: observed(EMPTY_SYNC_PAGE) },
+  "the purported empty page contains a record": {
+    empty: observed({ ...LIST, freshness: [COLLECTED, NEVER_COLLECTED] }),
+  },
+};
+
+for (const [name, change] of Object.entries(FRESHNESS_PAGE_MISSING_CONTROLS)) {
+  it(`RS-25 freshness stays unresolved when ${name}`, async () => {
+    const { freshnessPageCoverage } = fixture();
+    assert.ok(freshnessPageCoverage);
+    const result = await runCase(
+      caseFor(FRESHNESS_PAGE_CASE),
+      makeContext(adapterWith({ freshnessPageCoverage: { ...freshnessPageCoverage, ...change } }), [])
+    );
+    assert.equal(result.outcome, "skip", result.detail ?? "");
   });
 }
 

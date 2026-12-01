@@ -9413,9 +9413,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: [
       "RS-25/client-freshness-uses-closed-intervals",
       "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress",
+      "RS-25/freshness-covers-instances-absent-from-record-pages",
     ],
     gapNote:
-      "Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on ordinary captured client lists. Empty pages, never-collected instances, exact membership on discovery surfaces and owner-token responses remain unobserved.",
+      "Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on captured client lists. Populated and empty client pages exercise inclusion of a never-collected handle with null against a collected control. Exact membership on discovery surfaces, wholly empty streams, and owner-token responses remain unobserved.",
   },
   {
     clauseId: "8.10-8",
@@ -9429,7 +9430,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     caseIds: [],
     gapNote:
-      "The cases accept null but do not establish uncertain relevance independently or require null when relevance is uncertain.",
+      "The captured client lists check null for a known never-collected instance. No case establishes uncertain operation relevance independently.",
   },
   {
     clauseId: "8.10-9",

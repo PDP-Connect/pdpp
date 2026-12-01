@@ -64,6 +64,19 @@ export interface OperatorHttpFixture {
     readonly protectedMetadata: OperatorRead["response"];
     readonly updatedInstance: string;
   };
+  /** Ordinary client record lists for the same stream and grant, with no intervening collection or interval change. */
+  readonly freshnessPageCoverage?: {
+    /** Independently read from the frozen grant for this stream, before inspecting either response. */
+    readonly instances: readonly string[];
+    /** Established by the fixture's committed collection history, independently of the responses. */
+    readonly collectedInstance: string;
+    /** Established by the fixture's instance provisioning and collection history. */
+    readonly neverCollectedInstance: string;
+    /** Contains a record from the collected instance and none from the never-collected instance. */
+    readonly populated: OperatorRead;
+    /** Contains no records, for example an ordinary sync read from a current checkpoint. */
+    readonly empty: OperatorRead;
+  };
   /** Captures of a paged sync plus a fresh session after a committed synthetic collection. */
   readonly freshnessSnapshot?: {
     readonly continuation: OperatorRead;
