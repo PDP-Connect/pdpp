@@ -18,34 +18,26 @@
 //     observed. Conferring status is the technical committee's act under
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
-import { profileClaimReceipt } from "./profile-scope.ts";
-import { SUITE_SHA256 } from "../suite-identity.ts";
-import {
-	REQUIREMENTS,
-	isCoreRole,
-	type Requirement,
-	type Role,
-	SPEC_SOURCE,
-	requirementById,
-} from "../requirements/catalog.ts";
+import type { TargetReviewIdentity } from "../harness/adapter.ts";
+import type { Requirement, Role } from "../requirements/catalog.ts";
+import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
-import {
-	CLAUSE_MATRIX,
-	clauseById,
-	clausesForRequirement,
-	DEFAULT_SPEC_VERSION,
-	type SpecVersion,
-} from "../requirements/matrix.ts";
-import { assessGovernanceReview, type GovernanceReview } from "./governance-review.ts";
-import { assessClause, type ClauseResult } from "./requirements.ts";
-import { type ReviewEvidence, type ReviewEvidenceInput, validateReviewEvidence } from "./review-evidence.ts";
-import {
-  buildSection9ScenarioEvidence,
-  section9ScenarioId,
-  type PlannedSection9Assertion,
-  type ProcessingSupportEvidence,
-  type Section9ScenarioEvidence,
+import type { SpecVersion } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById, clausesForRequirement, DEFAULT_SPEC_VERSION } from "../requirements/matrix.ts";
+import { SUITE_SHA256 } from "../suite-identity.ts";
+import type { GovernanceReview } from "./governance-review.ts";
+import { assessGovernanceReview } from "./governance-review.ts";
+import { profileClaimReceipt } from "./profile-scope.ts";
+import type { ClauseResult } from "./requirements.ts";
+import { assessClause } from "./requirements.ts";
+import type { ReviewEvidence, ReviewEvidenceInput } from "./review-evidence.ts";
+import { readTargetReviewIdentity, validateReviewEvidence } from "./review-evidence.ts";
+import type {
+  PlannedSection9Assertion,
+  ProcessingSupportEvidence,
+  Section9ScenarioEvidence,
 } from "./section9-scenarios.ts";
+import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
 
 /**
  * The outcome of a single conformance case.
@@ -67,112 +59,103 @@ import {
  * - `not-tested`: no case exists in this suite version for the requirement.
  *   Generated from the catalogue, never written by a test.
  */
-export type Outcome =
-	| "pass"
-	| "fail"
-	| "advisory"
-	| "unsupported"
-	| "skip"
-	| "not-tested";
+export type Outcome = "pass" | "fail" | "advisory" | "unsupported" | "skip" | "not-tested";
 
 /**
  * A captured HTTP exchange backing a result where the case observed a wire response.
  */
-export type Evidence = {
-	readonly request: {
-		readonly method: string;
-		readonly url: string;
-		/** Authorization values are redacted before capture. */
-		readonly headers: Readonly<Record<string, string>>;
-	};
-	readonly response: {
-		readonly status: number;
-		readonly headers: Readonly<Record<string, string>>;
-		/** Truncated to keep reports reviewable; see EVIDENCE_BODY_LIMIT. */
-		readonly body: string;
-	};
-};
+export interface Evidence {
+  readonly request: {
+    readonly method: string;
+    readonly url: string;
+    /** Authorization values are redacted before capture. */
+    readonly headers: Readonly<Record<string, string>>;
+  };
+  readonly response: {
+    readonly status: number;
+    readonly headers: Readonly<Record<string, string>>;
+    /** Truncated to keep reports reviewable; see EVIDENCE_BODY_LIMIT. */
+    readonly body: string;
+  };
+}
 
 /** Declared probe coverage. Reports carry labels only, never target captures. */
-export type DeploymentObservation = {
+export interface DeploymentObservation {
   readonly adapterId: string;
+  readonly failureDomains: readonly string[];
   readonly operationSurfaces: readonly string[];
   readonly storageSurfaces: readonly string[];
-  readonly failureDomains: readonly string[];
   readonly unverified?: readonly string[];
-};
+}
 
-export type CaseObservation = {
-  readonly kind: "protocol-visible" | "adapter-observed";
+export interface CaseObservation {
   readonly deployment?: DeploymentObservation;
-};
+  readonly kind: "protocol-visible" | "adapter-observed";
+}
 
 export type CaseScope =
   | { readonly requirementId: string; readonly clauseId?: never }
   | { readonly requirementId?: never; readonly clauseId: string };
 
 export type CaseResult = CaseScope & {
-	/** Stable case identifier, e.g. "RS-2/stream-not-in-grant". */
-	readonly caseId: string;
-	readonly outcome: Outcome;
-	/** What the case asserted, in one line. */
-	readonly assertion: string;
-	/** Why the outcome is what it is. Required for fail/skip/unsupported. */
-	readonly detail?: string;
-	readonly evidence?: readonly Evidence[];
-	/** The shareable projection retains HTTP statuses without retaining any HTTP text. */
-	readonly httpStatuses?: readonly number[];
-	readonly durationMs?: number;
-	readonly observation?: CaseObservation;
+  /** Stable case identifier, e.g. "RS-2/stream-not-in-grant". */
+  readonly caseId: string;
+  readonly outcome: Outcome;
+  /** What the case asserted, in one line. */
+  readonly assertion: string;
+  /** Why the outcome is what it is. Required for fail/skip/unsupported. */
+  readonly detail?: string;
+  readonly evidence?: readonly Evidence[];
+  /** The shareable projection retains HTTP statuses without retaining any HTTP text. */
+  readonly httpStatuses?: readonly number[];
+  readonly durationMs?: number;
+  readonly observation?: CaseObservation;
 };
 
 /**
  * A MUST-level clause under a requirement that no case exercises.
  *
- * Carried in the report so a reader of a PASSING requirement sees what that pass
- * does NOT establish. A requirement rolls up to `pass` on the strength of its
- * cases; if those cases reach three of the seven clauses the item summarizes,
- * the other four are absence of evidence hiding inside a green result. Listing
- * them is the clause-level analogue of reporting `not-tested` requirements.
+ * Listing the clause and its gap ties each incomplete numbered requirement
+ * back to the missing executable evidence.
  */
-export type UncoveredClause = {
-	readonly clauseId: string;
-	/** The missing hook, fixture, or capability. Never empty for a MUST. */
-	readonly gapNote: string;
-};
+export interface UncoveredClause {
+  readonly clauseId: string;
+  /** The missing hook, fixture, or capability. Never empty for a MUST. */
+  readonly gapNote: string;
+}
 
-/** Per-requirement roll-up: the worst outcome across its cases. */
-export type RequirementResult = {
-	readonly requirement: Requirement;
-	readonly outcome: Outcome;
-	readonly reason?: string;
-	readonly cases: readonly CaseResult[];
-	/**
-	 * Every clause in sections 4-8/10 this requirement summarizes, in matrix
-	 * order. Added, never replacing anything: the JSON report's existing fields
-	 * keep their shape and meaning.
-	 */
-	readonly clauseIds: readonly string[];
-	/** The subset of `clauseIds` that are MUST-level with no case. */
-	readonly uncoveredMustClauses: readonly UncoveredClause[];
-};
+/** A Section 9 item and the executable evidence supporting its result. */
+export interface RequirementResult {
+  /** Result from this item's cases, including registered cases missing from the run. */
+  readonly caseOutcome: Outcome;
+  readonly cases: readonly CaseResult[];
+  /** Every clause mapped to this requirement, in matrix order. */
+  readonly clauseIds: readonly string[];
+  readonly missingCaseIds: readonly string[];
+  /** Combined result from the registered cases and the role's mapped MUST clauses. */
+  readonly outcome: Outcome;
+  readonly reason?: string;
+  readonly requirement: Requirement;
+  /** The subset of `clauseIds` that are MUST-level with no case. */
+  readonly uncoveredMustClauses: readonly UncoveredClause[];
+}
 
-export type RoleCoverage = {
-	readonly role: Role;
-	/** Requirements defined for the role in the catalogue. */
-	readonly total: number;
-	/** Requirements that apply to this target (total minus `unsupported`). */
-	readonly applicable: number;
-	/** Applicable requirements rolled up to pass, advisory, or fail. */
-	readonly tested: number;
-	readonly passed: number;
-	readonly failed: number;
-	readonly skipped: number;
-	readonly unsupported: number;
-	readonly notTested: number;
-	/** Requirements whose MUSTs passed but that carry a SHOULD-level observation. */
-	readonly advisory: number;
-};
+export interface RoleCoverage {
+  /** Requirements whose MUSTs passed but that carry a SHOULD-level observation. */
+  readonly advisory: number;
+  /** Requirements that apply to this target (total minus `unsupported`). */
+  readonly applicable: number;
+  readonly failed: number;
+  readonly notTested: number;
+  readonly passed: number;
+  readonly role: Role;
+  readonly skipped: number;
+  /** Applicable requirements rolled up to pass, advisory, or fail. */
+  readonly tested: number;
+  /** Requirements defined for the role in the catalogue. */
+  readonly total: number;
+  readonly unsupported: number;
+}
 
 /**
  * Clause counts at the revision the run reported against.
@@ -187,77 +170,61 @@ export type RoleCoverage = {
  * It is stated with the report because a coverage count is meaningful only when its
  * spec revision is named.
  */
-export type ClauseCoverage = {
-	readonly specVersion: SpecVersion;
-	/** Clauses in force at this revision, after supersession. */
-	readonly total: number;
-	readonly mustTotal: number;
-	/**
-	 * MUST-level clauses with at least one registered case. A "has a case"
-	 * count: it says the suite reaches the clause, NOT that the clause passed
-	 * (a partial or skipped clause counts here).
-	 */
-	readonly mustWithCase: number;
-	/** MUST-level clauses with no case at all. */
-	readonly mustWithoutCase: number;
-	/** MUST-level clauses whose roll-up is `pass` across all in-scope roles they bind. */
-	readonly mustClausesPassed: number;
-};
+export interface ClauseCoverage {
+  /** MUST-level clauses whose roll-up is `pass` across all in-scope roles they bind. */
+  readonly mustClausesPassed: number;
+  readonly mustTotal: number;
+  /**
+   * MUST-level clauses with at least one registered case. A "has a case"
+   * count: it says the suite reaches the clause, NOT that the clause passed
+   * (a partial or skipped clause counts here).
+   */
+  readonly mustWithCase: number;
+  /** MUST-level clauses with no case at all. */
+  readonly mustWithoutCase: number;
+  readonly specVersion: SpecVersion;
+  /** Clauses in force at this revision, after supersession. */
+  readonly total: number;
+}
 
-export type ConformanceReport = {
-	readonly reportVersion: "2";
-	readonly processingProfileClaim: ReturnType<typeof profileClaimReceipt>;
-  readonly suite: { readonly name: string; readonly version: string; readonly sha256: string };
-	readonly spec: typeof SPEC_SOURCE;
-	/**
-	 * The spec revision this report’s clause inventory was selected at.
-	 */
-	readonly specVersion: SpecVersion;
-	/** Clause-level counts at `specVersion`. */
-	readonly clauseCoverage: ClauseCoverage;
-	/**
-	 * MUST-level clauses with no case that ALSO roll up to no Section 9 item, so
-	 * no `RequirementResult` lists them.
-	 *
-	 * Without this field those clauses count in `clauseCoverage.mustUncovered`
-	 * and then appear nowhere: the reader sees the denominator grow and cannot
-	 * find out which obligations moved it, and the `gapNote` naming the missing
-	 * hook is unreachable. The report lists them so the clause denominator always has an auditable source.
-	 */
-	readonly unmappedMustClauses: readonly UncoveredClause[];
-	readonly target: {
-		readonly id: string;
-		readonly version: string;
-		readonly baseUrl: string;
-		readonly roles: readonly Role[];
-	};
-	readonly run: {
-		readonly startedAt: string;
-		readonly finishedAt: string;
-		/** Whether SOURCE_DATE_EPOCH fixed the run timestamps. */
-		readonly timestampsFixed: boolean;
-	};
-	readonly coverage: readonly RoleCoverage[];
-	readonly requirements: readonly RequirementResult[];
-	/** Cases for clauses with no Section 9 item. */
-	readonly clauseCases: readonly CaseResult[];
-  readonly section9Scenarios: readonly Section9ScenarioEvidence[];
-	/** Human-review evidence, kept separate from executable case results. */
-	readonly reviewEvidence: readonly ReviewEvidence[];
+export interface ConformanceReport {
+  /** Cases for clauses with no Section 9 item. */
+  readonly clauseCases: readonly CaseResult[];
+  /** Clause-level counts at `specVersion`. */
+  readonly clauseCoverage: ClauseCoverage;
+  readonly coverage: readonly RoleCoverage[];
   /** Combined clause evidence by claimed role. Human findings never change executable coverage. */
   readonly evidenceReadiness: readonly RoleEvidenceReadiness[];
   readonly governanceReview: GovernanceReview;
-	/**
-	 * The one-line honest summary. Deliberately NOT a boolean: a caller asking
-	 * "did it pass" must confront coverage, because a run with zero failures and
-	 * 30% coverage is not the same claim as a complete run.
-	 */
-	readonly summary: {
-		readonly failedRequirements: readonly string[];
-		readonly failedShouldRequirements: readonly string[];
-		/** Requirements conformant on every MUST but carrying a SHOULD observation. */
-		readonly advisoryRequirements: readonly string[];
-		readonly notTestedRequirements: readonly string[];
+  readonly processingProfileClaim: ReturnType<typeof profileClaimReceipt>;
+  readonly reportVersion: "2";
+  readonly requirements: readonly RequirementResult[];
+  /** Human-review evidence, kept separate from executable case results. */
+  readonly reviewEvidence: readonly ReviewEvidence[];
+  readonly run: {
+    readonly startedAt: string;
+    readonly finishedAt: string;
+    /** Whether SOURCE_DATE_EPOCH fixed the run timestamps. */
+    readonly timestampsFixed: boolean;
+  };
+  readonly section9Scenarios: readonly Section9ScenarioEvidence[];
+  readonly spec: typeof SPEC_SOURCE;
+  /**
+   * The spec revision this report’s clause inventory was selected at.
+   */
+  readonly specVersion: SpecVersion;
+  readonly suite: { readonly name: string; readonly version: string; readonly sha256: string };
+  /**
+   * The one-line honest summary. Deliberately NOT a boolean: a caller asking
+   * "did it pass" must confront coverage, because a run with zero failures and
+   * 30% coverage is not the same claim as a complete run.
+   */
+  readonly summary: {
+    readonly failedRequirements: readonly string[];
+    readonly failedShouldRequirements: readonly string[];
+    /** Requirements conformant on every MUST but carrying a SHOULD observation. */
+    readonly advisoryRequirements: readonly string[];
+    readonly notTestedRequirements: readonly string[];
     /** True only when every applicable Section 9 MUST and MUST clause passed executable cases. */
     readonly allApplicableMustsTestedAndPassed: boolean;
     /** MUST clauses with observed failures, including those absent from Section 9. */
@@ -266,76 +233,101 @@ export type ConformanceReport = {
     readonly incompleteMustClauses: readonly { readonly clauseId: string; readonly result: ClauseResult }[];
     /** Applicable MUST clauses no black-box run can execute (review-only). */
     readonly untestableMustClauses: readonly string[];
-
-	};
-};
+  };
+  readonly target: {
+    readonly id: string;
+    readonly version: string;
+    readonly baseUrl: string;
+    readonly reviewIdentity?: TargetReviewIdentity;
+    readonly roles: readonly Role[];
+  };
+  /**
+   * MUST-level clauses with no case that ALSO roll up to no Section 9 item, so
+   * no `RequirementResult` lists them.
+   *
+   * Without this field those clauses count in `clauseCoverage.mustUncovered`
+   * and then appear nowhere: the reader sees the denominator grow and cannot
+   * find out which obligations moved it, and the `gapNote` naming the missing
+   * hook is unreachable. The report lists them so the clause denominator always has an auditable source.
+   */
+  readonly unmappedMustClauses: readonly UncoveredClause[];
+}
 
 export interface RoleEvidenceReadiness {
-  readonly role: Role;
-  readonly tested: number;
-  readonly reviewed: number;
+  readonly failed: number;
   readonly notApplicable: number;
   readonly pending: number;
-  readonly failed: number;
+  readonly reviewed: number;
+  readonly role: Role;
+  readonly tested: number;
 }
 
 export const EVIDENCE_BODY_LIMIT = 4096;
 
-/**
- * Roll a requirement's cases up to one outcome, worst-first.
- *
- * Order matters and encodes the honesty rule: a single `fail` dominates any
- * number of passes, and an untested-but-applicable requirement outranks a pass
- * so that a half-exercised requirement cannot read as satisfied.
- */
+/** A failure dominates incomplete evidence. Every absence of evidence dominates a pass. */
 const OUTCOME_SEVERITY: Record<Outcome, number> = {
-	fail: 6,
-	"not-tested": 5,
-	skip: 4,
-	// Above `pass` so a requirement with one advisory case does not read as a clean
-	// pass, but below `skip` because the MUSTs were actually exercised and met.
-	advisory: 3,
-	pass: 2,
-	unsupported: 1,
+  fail: 6,
+  "not-tested": 5,
+  skip: 4,
+  unsupported: 3,
+  advisory: 2,
+  pass: 1,
 };
 
-export function rollUpOutcome(cases: readonly CaseResult[]): Outcome {
-	if (cases.length === 0) {
-		return "not-tested";
-	}
-	let worst: Outcome = "unsupported";
-	for (const c of cases) {
-		if (OUTCOME_SEVERITY[c.outcome] > OUTCOME_SEVERITY[worst]) {
-			worst = c.outcome;
-		}
-	}
-	return worst;
+export function rollUpOutcome(cases: readonly CaseResult[], hasMissingCases = false): Outcome {
+  if (cases.length === 0) {
+    return "not-tested";
+  }
+  let worst: Outcome = hasMissingCases ? "not-tested" : "pass";
+  for (const c of cases) {
+    if (OUTCOME_SEVERITY[c.outcome] > OUTCOME_SEVERITY[worst]) {
+      worst = c.outcome;
+    }
+  }
+  return worst;
 }
 
-function coverageForRole(
-	role: Role,
-	results: readonly RequirementResult[],
-): RoleCoverage {
-	const forRole = results.filter((r) => r.requirement.role === role);
-	const count = (o: Outcome) => forRole.filter((r) => r.outcome === o).length;
-	const unsupported = count("unsupported");
-	const notTested = count("not-tested");
-	const skipped = count("skip");
-	const applicable = forRole.length - unsupported;
-	return {
-		role,
-		total: forRole.length,
-		applicable,
-		tested: applicable - notTested - skipped,
-		// An advisory requirement met its MUSTs, so it counts as passed for
-		// conformance purposes and is additionally surfaced under `advisory`.
-		passed: count("pass") + count("advisory"),
-		failed: count("fail"),
-		advisory: count("advisory"),
-		skipped,
-		unsupported,
-		notTested,
-	};
+function coverageForRole(role: Role, results: readonly RequirementResult[]): RoleCoverage {
+  const forRole = results.filter((r) => r.requirement.role === role);
+  const count = (o: Outcome) => forRole.filter((r) => r.outcome === o).length;
+  const unsupported = count("unsupported");
+  const notTested = count("not-tested");
+  const skipped = count("skip");
+  const applicable = forRole.length - unsupported;
+  return {
+    role,
+    total: forRole.length,
+    applicable,
+    tested: applicable - notTested - skipped,
+    // An advisory requirement met its MUSTs, so it counts as passed for
+    // conformance purposes and is additionally surfaced under `advisory`.
+    passed: count("pass") + count("advisory"),
+    failed: count("fail"),
+    advisory: count("advisory"),
+    skipped,
+    unsupported,
+    notTested,
+  };
+}
+
+function clauseEvidenceOutcome(
+  result: ClauseResult,
+  review: ReviewEvidence["outcome"] | undefined,
+  requiresExecution: boolean
+): keyof Omit<RoleEvidenceReadiness, "role"> {
+  if (result === "fail" || review === "fail") {
+    return "failed";
+  }
+  if (result === "pass") {
+    return "tested";
+  }
+  if (review === "pass" && !requiresExecution) {
+    return "reviewed";
+  }
+  if (result === "not-applicable" || (review === "not-applicable" && !requiresExecution)) {
+    return "notApplicable";
+  }
+  return "pending";
 }
 
 /**
@@ -346,23 +338,26 @@ function coverageForRole(
  * cannot drift when someone deletes a test.
  */
 export function buildReport(input: {
-	readonly suite: { readonly name: string; readonly version: string };
-	readonly target: ConformanceReport["target"];
-	readonly run: ConformanceReport["run"];
-	readonly cases: readonly CaseResult[];
-	readonly reviewEvidence?: ReviewEvidenceInput;
+  readonly suite: { readonly name: string; readonly version: string };
+  readonly target: ConformanceReport["target"];
+  readonly run: ConformanceReport["run"];
+  readonly cases: readonly CaseResult[];
+  readonly reviewEvidence?: ReviewEvidenceInput;
   readonly processingSupport?: ProcessingSupportEvidence;
   readonly plannedSection9Assertions?: readonly PlannedSection9Assertion[];
   /** The complete registered case catalogue, independent of the cases selected for execution. */
   readonly registeredCases?: readonly { readonly caseId: string; readonly observation?: CaseObservation }[];
-	/** Defaults to the adopted revision, so an existing caller is unaffected. */
-	readonly specVersion?: SpecVersion;
+  /** Defaults to the adopted revision, so an existing caller is unaffected. */
+  readonly specVersion?: SpecVersion;
 }): ConformanceReport {
-	const specVersion = input.specVersion ?? DEFAULT_SPEC_VERSION;
+  const specVersion = input.specVersion ?? DEFAULT_SPEC_VERSION;
   const scopedRoles = new Set(validateTargetRoles(input.target.roles));
   validateTargetIdentity(input.target);
+  const { id, version, baseUrl } = input.target;
+  const reviewIdentity = readTargetReviewIdentity(input.target.reviewIdentity);
+  const target = { id, version, baseUrl, roles: [...scopedRoles], ...(reviewIdentity && { reviewIdentity }) };
   const reviewEvidence = input.reviewEvidence
-    ? validateReviewEvidence(input.reviewEvidence, input.target, SPEC_SOURCE.sha256)
+    ? validateReviewEvidence(input.reviewEvidence, target, SPEC_SOURCE.sha256)
     : [];
   const byRequirement = new Map<string, CaseResult[]>();
   const casesById = new Map<string, CaseResult>();
@@ -388,64 +383,76 @@ export function buildReport(input: {
     byRequirement.set(c.requirementId, list);
   }
 
-	const requirements: RequirementResult[] = REQUIREMENTS.filter((r) =>
-		scopedRoles.has(r.role),
-	).map((requirement) => {
-		const cases = byRequirement.get(requirement.id) ?? [];
-		const clauses = clausesForRequirement(requirement.id);
-		return {
-			requirement,
-      outcome: requirementOutcome(requirement, cases),
-      ...(requirement.retired ? { reason: requirement.statement } : {}),
-			cases,
-			clauseIds: clauses.map((c) => c.clauseId),
-			uncoveredMustClauses: clauses
-				.filter((c) => c.level === "must" && c.caseIds.length === 0)
-				.map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" })),
-		};
-	});
-
-  const plannedAssertions = input.registeredCases?.flatMap(({ caseId, observation }) =>
-    section9ScenarioId(caseId) ? [{ caseId, kind: observation?.kind ?? "protocol-visible" as const }] : []
-  ) ?? input.plannedSection9Assertions;
-  const section9Scenarios = buildSection9ScenarioEvidence(
-    [...casesById.values()], scopedRoles, input.processingSupport, plannedAssertions, reviewEvidence
-  );
-	const coverage = [...scopedRoles].map((role) =>
-		coverageForRole(role, requirements),
-	);
-
-	const failed = requirements.filter((r) => r.outcome === "fail");
-	const notTested = requirements.filter(
-		(r) => r.outcome === "not-tested" || r.outcome === "skip",
-	);
-	const applicableMusts = requirements.filter(
-		(r) => r.requirement.level === "must" && r.outcome !== "unsupported",
-	);
-	// Collected from CASES, not from requirement roll-ups: a requirement with one
-	// advisory case and one passing case rolls up to `pass`, and the observation
-	// would otherwise vanish from the summary entirely.
-	const advisoryCases = [...casesById.values()].filter((c) => c.outcome === "advisory");
-
-	// Counted over the whole revision, not over the roles in scope: the question
-	// "how much of the spec does this suite reach" is about the suite, and
-	// scoping it to the target's roles would let a single-role run report a
-	// flattering clause number that says nothing about the suite's reach.
-	const clausesInForce = CLAUSE_MATRIX;
-	const mustClauses = clausesInForce.filter((c) => c.level === "must");
-	const mustWithCase = mustClauses.filter((c) => c.caseIds.length > 0).length;
-
+  const clausesInForce = CLAUSE_MATRIX;
+  const mustClauses = clausesInForce.filter((c) => c.level === "must");
   const assessments = mustClauses.map((clause) => ({ clause, ...assessClause(clause, casesById, scopedRoles) }));
+  const mustById = new Map(assessments.map((assessment) => [assessment.clause.clauseId, assessment]));
+  const missingRegistered = (input.registeredCases ?? []).filter(({ caseId }) => !casesById.has(caseId));
+  const requirements: RequirementResult[] = REQUIREMENTS.filter((r) => scopedRoles.has(r.role)).map((requirement) => {
+    const cases = byRequirement.get(requirement.id) ?? [];
+    const clauses = clausesForRequirement(requirement.id);
+    const missingCaseIds = missingRegistered
+      .filter(({ caseId }) => caseId.startsWith(`${requirement.id}/`))
+      .map(({ caseId }) => caseId);
+    const caseOutcome = rollUpOutcome(cases, missingCaseIds.length > 0);
+    const mustResults = clauses.flatMap(({ clauseId }) => {
+      const assessed = mustById.get(clauseId)?.applicableByRole.find(({ role }) => role === requirement.role);
+      return assessed ? [assessed.result] : [];
+    });
+    return {
+      requirement,
+      outcome: requirementOutcome(requirement, caseOutcome, mustResults),
+      caseOutcome,
+      missingCaseIds,
+      ...(requirement.retired ? { reason: requirement.statement } : {}),
+      cases,
+      clauseIds: clauses.map((c) => c.clauseId),
+      uncoveredMustClauses: clauses
+        .filter((c) => c.level === "must" && c.caseIds.length === 0)
+        .map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" })),
+    };
+  });
+
+  const plannedAssertions =
+    input.registeredCases?.flatMap(({ caseId, observation }) =>
+      section9ScenarioId(caseId) ? [{ caseId, kind: observation?.kind ?? ("protocol-visible" as const) }] : []
+    ) ?? input.plannedSection9Assertions;
+  const section9Scenarios = buildSection9ScenarioEvidence(
+    [...casesById.values()],
+    scopedRoles,
+    input.processingSupport,
+    plannedAssertions,
+    reviewEvidence
+  );
+  const coverage = [...scopedRoles].map((role) => coverageForRole(role, requirements));
+
+  const failed = requirements.filter((r) => r.outcome === "fail");
+  const notTested = requirements.filter((r) => r.outcome === "not-tested" || r.outcome === "skip");
+  const applicableMusts = requirements.filter((r) => r.requirement.level === "must" && r.outcome !== "unsupported");
+  // Keep an advisory visible when the numbered item also has an incomplete case or MUST clause.
+  const advisoryCases = [...casesById.values()].filter((c) => c.outcome === "advisory");
+
+  // Counted over the whole revision, not over the roles in scope: the question
+  // "how much of the spec does this suite reach" is about the suite, and
+  // scoping it to the target's roles would let a single-role run report a
+  // flattering clause number that says nothing about the suite's reach.
+  const mustWithCase = mustClauses.filter((c) => c.caseIds.length > 0).length;
+
   const mustClausesPassed = assessments.filter(({ result }) => result === "pass").length;
   const failedMustClauses = assessments.filter(({ result }) => result === "fail").map(({ clause }) => clause.clauseId);
   const incompleteMustClauses = assessments
-    .filter(({ result }) => result === "partial" || result === "skip" || result === "not-tested" || result === "untestable")
+    .filter(
+      ({ result }) => result === "partial" || result === "skip" || result === "not-tested" || result === "untestable"
+    )
     .map(({ clause, result }) => ({ clauseId: clause.clauseId, result }));
   const untestableMustClauses = assessments
     .filter(({ applicableByRole }) => applicableByRole.some(({ result }) => result === "untestable"))
     .map(({ clause }) => clause.clauseId);
-  const reviewByScope = new Map(reviewEvidence.filter((packet) => packet.clauseId !== undefined)
-    .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome]));
+  const reviewByScope = new Map(
+    reviewEvidence
+      .filter((packet) => packet.clauseId !== undefined)
+      .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome])
+  );
   const evidenceReadiness = [...scopedRoles].map((role) => {
     const counts = { role, tested: 0, reviewed: 0, notApplicable: 0, pending: 0, failed: 0 };
     for (const { clause, applicableByRole } of assessments) {
@@ -454,91 +461,87 @@ export function buildReport(input: {
         continue;
       }
       const review = reviewByScope.get(`${clause.clauseId}/${role}`);
-      const requiresExecution = evidenceProcedureFor(clause)?.method === "executable-coverage";
-      if (assessed.result === "fail" || review === "fail") {
-        counts.failed += 1;
-      } else if (assessed.result === "pass") {
-        counts.tested += 1;
-      } else if (review === "pass" && !requiresExecution) {
-        counts.reviewed += 1;
-      } else if (assessed.result === "not-applicable" || (review === "not-applicable" && !requiresExecution)) {
-        counts.notApplicable += 1;
-      } else {
-        counts.pending += 1;
-      }
+      const method = evidenceProcedureFor(clause)?.method;
+      const requiresExecution = method === "executable-coverage" || method === "mixed-evidence";
+      const outcome = clauseEvidenceOutcome(assessed.result, review, requiresExecution);
+      counts[outcome] += 1;
     }
     return counts;
   });
 
   const governanceReview = assessGovernanceReview(
-    evidenceReadiness, requirements, section9Scenarios, input.registeredCases, casesById
+    evidenceReadiness,
+    requirements,
+    section9Scenarios,
+    input.registeredCases,
+    casesById,
+    reviewIdentity !== undefined
   );
 
-	// Uncovered MUSTs that no requirement roll-up will list, because they
-	// summarize to no Section 9 item. Reported here so a growing denominator is
-	// always traceable to named clauses carrying their own gap notes.
-	const unmappedMustClauses = mustClauses
-		.filter((c) => c.caseIds.length === 0 && c.requirementIds.length === 0)
-		.map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" }));
+  // Uncovered MUSTs that no requirement roll-up will list, because they
+  // summarize to no Section 9 item. Reported here so a growing denominator is
+  // always traceable to named clauses carrying their own gap notes.
+  const unmappedMustClauses = mustClauses
+    .filter((c) => c.caseIds.length === 0 && c.requirementIds.length === 0)
+    .map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" }));
 
-	return {
-		reportVersion: "2",
-		suite: { ...input.suite, sha256: SUITE_SHA256 },
+  return {
+    reportVersion: "2",
+    suite: { ...input.suite, sha256: SUITE_SHA256 },
     processingProfileClaim: profileClaimReceipt(input.processingSupport),
-		spec: SPEC_SOURCE,
-		specVersion,
-		clauseCoverage: {
-			specVersion,
-			total: clausesInForce.length,
-			mustTotal: mustClauses.length,
-			mustWithCase,
-			mustWithoutCase: mustClauses.length - mustWithCase,
-			mustClausesPassed,
-		},
-		unmappedMustClauses,
-		target: { ...input.target, roles: [...scopedRoles] },
-		run: input.run,
-		coverage,
-		requirements,
-		clauseCases,
+    spec: SPEC_SOURCE,
+    specVersion,
+    clauseCoverage: {
+      specVersion,
+      total: clausesInForce.length,
+      mustTotal: mustClauses.length,
+      mustWithCase,
+      mustWithoutCase: mustClauses.length - mustWithCase,
+      mustClausesPassed,
+    },
+    unmappedMustClauses,
+    target,
+    run: input.run,
+    coverage,
+    requirements,
+    clauseCases,
     section9Scenarios,
-		reviewEvidence,
+    reviewEvidence,
     evidenceReadiness,
     governanceReview,
-		summary: {
-			failedRequirements: failed
-				.filter((r) => r.requirement.level === "must")
-				.map((r) => r.requirement.id),
-			failedShouldRequirements: failed
-				.filter((r) => r.requirement.level === "should")
-				.map((r) => r.requirement.id),
-			advisoryRequirements: [...new Set(advisoryCases.flatMap((c) => c.requirementId ?? []))],
-			notTestedRequirements: notTested.map((r) => r.requirement.id),
-			allApplicableMustsTestedAndPassed:
-				applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
-				incompleteMustClauses.length === 0 &&
+    summary: {
+      failedRequirements: failed.filter((r) => r.requirement.level === "must").map((r) => r.requirement.id),
+      failedShouldRequirements: failed.filter((r) => r.requirement.level === "should").map((r) => r.requirement.id),
+      advisoryRequirements: [...new Set(advisoryCases.flatMap((c) => c.requirementId ?? []))],
+      notTestedRequirements: notTested.map((r) => r.requirement.id),
+      allApplicableMustsTestedAndPassed:
+        applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
+        incompleteMustClauses.length === 0 &&
         failedMustClauses.length === 0 &&
         section9Scenarios.every((scenario) =>
-          scenario.assertions.every(({ verdict }) => verdict === "PASS" || verdict === "NOT APPLICABLE")),
+          scenario.assertions.every(({ verdict }) => verdict === "PASS" || verdict === "NOT APPLICABLE")
+        ),
       failedMustClauses,
-			incompleteMustClauses,
-			untestableMustClauses,
-		},
-	};
+      incompleteMustClauses,
+      untestableMustClauses,
+    },
+  };
 }
 
 /** The CLI exit code for a report: 1 failures, 0 complete pass, 2 no failures but incomplete. */
-export function exitCodeFor(report: Pick<ConformanceReport, "summary"> & {
-  readonly reviewEvidence: readonly Pick<ReviewEvidence, "outcome">[];
-}): 0 | 1 | 2 {
-	if (
+export function exitCodeFor(
+  report: Pick<ConformanceReport, "summary" | "target"> & {
+    readonly reviewEvidence: readonly Pick<ReviewEvidence, "outcome">[];
+  }
+): 0 | 1 | 2 {
+  if (
     report.summary.failedRequirements.length > 0 ||
     report.summary.failedMustClauses.length > 0 ||
     report.reviewEvidence.some((packet) => packet.outcome === "fail")
   ) {
-		return 1;
-	}
-	return report.summary.allApplicableMustsTestedAndPassed ? 0 : 2;
+    return 1;
+  }
+  return report.target.reviewIdentity && report.summary.allApplicableMustsTestedAndPassed ? 0 : 2;
 }
 
 /** Validate untyped JSON and JavaScript adapters before selecting or running any cases. */
@@ -553,7 +556,9 @@ export function validateTargetRoles(roles: readonly Role[]): readonly Role[] {
 }
 
 function validateTargetIdentity(target: ConformanceReport["target"]): void {
-  if (!(typeof target.id === "string" && target.id.trim() && typeof target.version === "string" && target.version.trim())) {
+  if (
+    !(typeof target.id === "string" && target.id.trim() && typeof target.version === "string" && target.version.trim())
+  ) {
     throw new Error("A report requires the target ID and deployed version.");
   }
   const url = URL.parse(target.baseUrl);
@@ -562,24 +567,35 @@ function validateTargetIdentity(target: ConformanceReport["target"]): void {
   }
 }
 
-function requirementOutcome(requirement: Requirement, cases: readonly CaseResult[]): Outcome {
+function requirementOutcome(
+  requirement: Requirement,
+  caseOutcome: Outcome,
+  mustResults: readonly ClauseResult[]
+): Outcome {
   if (requirement.retired) {
     return "unsupported";
   }
-  const outcome = rollUpOutcome(cases);
-  // An adapter exemption does not waive an unconditional Section 9 item.
-  return outcome === "unsupported" && requirement.applicability === "always" ? "skip" : outcome;
+  if (caseOutcome === "fail" || mustResults.includes("fail")) {
+    return "fail";
+  }
+  if (caseOutcome === "not-tested" || mustResults.includes("not-tested")) {
+    return "not-tested";
+  }
+  if (caseOutcome === "unsupported" || mustResults.some((result) => result !== "pass" && result !== "not-applicable")) {
+    return "skip";
+  }
+  return caseOutcome;
 }
 
 /** Look up the requirement a case names, failing loudly on a typo'd ID. */
 function assertRequirementExists(requirementId: string): Requirement {
-	const requirement = requirementById(requirementId);
-	if (!requirement) {
-		throw new Error(
-			`Case references unknown requirement "${requirementId}". Requirement IDs must exist in the Core Section 9 catalogue.`,
-		);
-	}
-	return requirement;
+  const requirement = requirementById(requirementId);
+  if (!requirement) {
+    throw new Error(
+      `Case references unknown requirement "${requirementId}". Requirement IDs must exist in the Core Section 9 catalogue.`
+    );
+  }
+  return requirement;
 }
 
 /** Run a case within its numbered item or its standalone clause's wire role. */
@@ -596,9 +612,17 @@ export function assertCaseScope(candidate: CaseScope & { readonly caseId: string
     return requirement.role;
   }
   const clause = clauseById(candidate.clauseId);
-  const role = clause?.role[0];
-  if (!(isCoreRole(role) && clause?.role.length === 1 &&
-    clause.requirementIds.length === 0 && clause.caseIds.includes(candidate.caseId))) {
+  const roles = clause?.role.filter(isCoreRole);
+  const role = roles?.[0];
+  if (
+    !(
+      role &&
+      roles?.length === 1 &&
+      clause &&
+      clause.requirementIds.length === 0 &&
+      clause.caseIds.includes(candidate.caseId)
+    )
+  ) {
     throw new Error(`Case "${candidate.caseId}" must be registered under a standalone clause with one wire role.`);
   }
   return role;

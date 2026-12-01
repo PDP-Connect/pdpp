@@ -1,0 +1,534 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { advisory, arrange, fail, pass, skip } from "../harness/runner.ts";
+import { normalizeGrant } from "./authorization-server.ts";
+import { object, rows } from "./record-wire.ts";
+
+const CORE_ACCESS = "https://pdpp.dev/data-access";
+const CORE_RECOVERY = "https://pdpp.dev/grant-lifecycle";
+const TRAILING_SLASH = /\/$/u;
+const EXPLICIT_FRESHNESS = /^(?:s-maxage|max-age)=[1-9]\d*$/u;
+
+function operatorCase(
+  requirementId: string,
+  slug: string,
+  assertion: string,
+  run: (fixture: OperatorHttpFixture, context: CaseContext) => CaseVerdict | Promise<CaseVerdict>
+): ConformanceCase {
+  return {
+    requirementId,
+    caseId: `${requirementId}/${slug}`,
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run(context) {
+      const fixture = await arrange("operatorHttpFixture", async () => context.adapter.operatorHttpFixture?.());
+      return fixture ? run(fixture, context) : skip("Requires independent facts or captures from operatorHttpFixture.");
+    },
+  };
+}
+
+function loopback(value?: string): URL | undefined {
+  const url = value && URL.parse(value);
+  return url &&
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    ["127.0.0.1", "[::1]"].includes(url.hostname) &&
+    !(url.username || url.password || url.search || url.hash)
+    ? url
+    : undefined;
+}
+
+function knownPath(resource: URL, name: string) {
+  const suffix =
+    name === "oauth-authorization-server" || resource.pathname === "/"
+      ? resource.pathname.replace(TRAILING_SLASH, "")
+      : resource.pathname;
+  return `/.well-known/${name}${suffix}`;
+}
+
+function headerLines(exchange: OperatorRead["response"], name: string): string[] {
+  return exchange.headers.filter(([key]) => key.toLowerCase() === name.toLowerCase()).map(([, value]) => value);
+}
+
+function tokens(values: readonly string[]): string[] {
+  return values.flatMap((value) => value.split(",").map((entry) => entry.trim().toLowerCase()));
+}
+
+function confirmed(exchange: OperatorRead, selected = CORE_HTTP_VERSION): boolean {
+  return (
+    exchange.response.status === 200 &&
+    isDeepStrictEqual(headerLines(exchange.response, PDPP_VERSION_HEADER), [selected]) &&
+    !exchange.response.trailers?.some(([name]) => name.toLowerCase() === PDPP_VERSION_HEADER.toLowerCase())
+  );
+}
+
+function reusable(exchange: OperatorRead): boolean {
+  const cache = tokens(headerLines(exchange.response, "Cache-Control"));
+  const explicitFreshness = cache.some((directive) => EXPLICIT_FRESHNESS.test(directive));
+  return explicitFreshness && !cache.includes("no-store");
+}
+
+function recordEnvelope(read: OperatorRead) {
+  const body = object(read.response.body);
+  return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
+}
+
+function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<string, string | null> | undefined {
+  const freshness = object(read.response.body)?.freshness;
+  if (!Array.isArray(freshness) || freshness.length !== authorized.length) {
+    return;
+  }
+  const entries = new Map<string, string | null>();
+  for (const raw of freshness) {
+    const entry = object(raw);
+    if (
+      typeof entry?.instance_id !== "string" ||
+      !authorized.includes(entry.instance_id) ||
+      entries.has(entry.instance_id) ||
+      Object.hasOwn(entry, "last_failure_at") ||
+      Object.hasOwn(entry, "stream") ||
+      (entry.last_success_at !== null && typeof entry.last_success_at !== "string")
+    ) {
+      return;
+    }
+    entries.set(entry.instance_id, entry.last_success_at);
+  }
+  return entries;
+}
+
+export const OPERATOR_HTTP_CASES = [
+  operatorCase(
+    "RS-16",
+    "resource-discovery-matches-independent-identifier-and-issuer",
+    "The resource publishes metadata at its exact identifier-specific well-known path and names the configured linked issuer.",
+    async ({ resourceId }, { adapter }) => {
+      const resource = loopback(resourceId);
+      const target = loopback(adapter.baseUrl);
+      const expected = adapter.expectedAuthorizationServers;
+      if (!(resource && target && resource.origin === target.origin && Array.isArray(expected) && expected.length)) {
+        return skip("Requires an independent loopback resource identifier and its configured enumerable issuers.");
+      }
+      const observed = await request(resource.origin, knownPath(resource, "oauth-protected-resource"), {
+        redirect: "manual",
+      });
+      const body = object(observed.json);
+      const issuers = body?.authorization_servers;
+      if (
+        !(
+          observed.status === 200 &&
+          body &&
+          body.resource === resourceId &&
+          Array.isArray(issuers) &&
+          issuers.length === expected.length &&
+          expected.every((item) => issuers.includes(item))
+        )
+      ) {
+        return fail(
+          "The configured resource-specific endpoint did not publish its exact identifier and issuer inventory."
+        );
+      }
+      return typeof body.resource_name === "string" && body.resource_name.trim()
+        ? pass()
+        : advisory("The resource metadata omitted a human-readable resource_name.");
+    }
+  ),
+  operatorCase(
+    "AS-33",
+    "advertised-issuer-metadata-identifies-core-detail-types",
+    "The configured linked issuer's own metadata identifies that exact issuer and advertises both Core detail types.",
+    async (_fixture, { adapter }) => {
+      const id = adapter.authorizationServerUrl;
+      const issuer = loopback(id);
+      const expected = adapter.expectedAuthorizationServers;
+      if (!(issuer && id && expected?.includes(id))) {
+        return skip(
+          "Requires an externally configured loopback issuer linked to the resource by independent topology facts."
+        );
+      }
+      const observed = await request(issuer.origin, knownPath(issuer, "oauth-authorization-server"), {
+        redirect: "manual",
+      });
+      const body = object(observed.json);
+      const types = body?.authorization_details_types_supported;
+      return observed.status === 200 &&
+        body?.issuer === id &&
+        Array.isArray(types) &&
+        types.includes(CORE_ACCESS) &&
+        types.includes(CORE_RECOVERY)
+        ? pass()
+        : fail("The linked AS metadata did not identify the configured issuer and both required Core detail types.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "authorized-browser-preflight-and-read-permit-version",
+    "The opted-in browser origin can send PDPP-Version and read its selected value on an ordinary authorized Core read.",
+    async ({ browser }, { adapter, streams, path }) => {
+      const target = loopback(adapter.baseUrl);
+      const origin = loopback(browser?.origin);
+      const [stream] = streams;
+      if (
+        !(browser && target && origin && browser.origin === origin.origin && origin.origin !== target.origin && stream)
+      ) {
+        return skip("Requires an independently opted-in separate loopback browser origin and a seeded Core stream.");
+      }
+      const endpoint = URL.parse(path(`/streams/${encodeURIComponent(stream.name)}/records`), target);
+      if (!endpoint || endpoint.origin !== target.origin) {
+        return skip("The fixture Core read does not stay at the independently configured resource origin.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return skip("No ordinary fixture grant for the authorized browser read.");
+      }
+      const ordinary = await requestCore(target.origin, endpoint.pathname, {
+        token: grant.accessToken,
+        redirect: "manual",
+      });
+      if (ordinary.status !== 200 || !rows(ordinary.json)) {
+        return skip("The same-origin control did not serve a Core record list.");
+      }
+      const preflight = await request(target.origin, endpoint.pathname, {
+        method: "OPTIONS",
+        redirect: "manual",
+        headers: {
+          Origin: browser.origin,
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "authorization, pdpp-version",
+        },
+      });
+      const read = await request(target.origin, endpoint.pathname, {
+        token: grant.accessToken,
+        redirect: "manual",
+        headers: { Origin: browser.origin, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
+      });
+      const allowsOrigin = (headers: Headers) => {
+        const allowed = headers.get("Access-Control-Allow-Origin");
+        const credentials = headers.get("Access-Control-Allow-Credentials");
+        return (
+          (allowed === browser.origin || (allowed === "*" && browser.policyAllowsAnyOrigin && !browser.credentialed)) &&
+          (browser.credentialed ? credentials === "true" : credentials !== "true")
+        );
+      };
+      const allowsHeader = (headers: Headers, field: string, name: string, allowWildcard: boolean) => {
+        const permitted = tokens([headers.get(field) ?? ""]);
+        return permitted.includes(name) || (allowWildcard && !browser.credentialed && permitted.includes("*"));
+      };
+      const supported =
+        preflight.status >= 200 &&
+        preflight.status < 300 &&
+        allowsOrigin(preflight.headers) &&
+        allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "pdpp-version", true) &&
+        allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "authorization", false);
+      return supported &&
+        read.status === 200 &&
+        rows(read.json) &&
+        allowsOrigin(read.headers) &&
+        read.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION &&
+        allowsHeader(read.headers, "Access-Control-Expose-Headers", "pdpp-version", true)
+        ? pass()
+        : fail(
+            "The approved browser origin did not receive the required version request and response header permissions."
+          );
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "reusable-versioned-representations-vary-by-contract",
+    "Two captured reusable HTTP representations selected by distinct supported contracts vary on PDPP-Version.",
+    ({ cache }) => {
+      if (!cache) {
+        return skip("Requires two deployed contract variants of the same cacheable read.");
+      }
+      const { first, other } = cache;
+      if (
+        !(
+          first.requestedVersion &&
+          other.requestedVersion &&
+          first.requestedVersion !== other.requestedVersion &&
+          confirmed(first, first.requestedVersion) &&
+          confirmed(other, other.requestedVersion) &&
+          reusable(first) &&
+          reusable(other)
+        ) ||
+        isDeepStrictEqual(first.response.body, other.response.body)
+      ) {
+        return skip("The captures did not establish two distinct, reusable version-selected representations.");
+      }
+      const varies = [first, other].every((view) => {
+        const names = tokens(headerLines(view.response, "Vary"));
+        return names.includes("*") || names.includes("pdpp-version");
+      });
+      return varies ? pass() : fail("A reusable representation omitted PDPP-Version from Vary.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "continuation-is-bound-to-the-selected-contract",
+    "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
+    ({ cursor }) => {
+      if (!cursor) {
+        return skip("Requires ordinary pagination captures at two independently supported HTTP contracts.");
+      }
+      const { first, original, otherContractControl, otherContractContinuation } = cursor;
+      const other = otherContractControl.requestedVersion;
+      const marker = recordEnvelope(first)?.next_cursor;
+      if (
+        !(
+          other &&
+          other !== CORE_HTTP_VERSION &&
+          confirmed(first) &&
+          confirmed(original) &&
+          confirmed(otherContractControl, other) &&
+          typeof marker === "string" &&
+          marker &&
+          original.requestedVersion === CORE_HTTP_VERSION &&
+          otherContractContinuation.requestedVersion === other &&
+          original.query?.cursor === marker &&
+          otherContractContinuation.query?.cursor === marker &&
+          isDeepStrictEqual(original.query, otherContractContinuation.query)
+        )
+      ) {
+        return skip(
+          "The captured request did not establish the same working continuation and second supported contract."
+        );
+      }
+      const { response } = otherContractContinuation;
+      return response.status === 400 &&
+        object(object(response.body)?.error)?.code === "invalid_cursor" &&
+        isDeepStrictEqual(headerLines(response, PDPP_VERSION_HEADER), [other]) &&
+        !recordEnvelope(otherContractContinuation)
+        ? pass()
+        : fail("The second selected contract did not reject the cursor with a confirmed 400 invalid_cursor.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "implicit-and-explicit-contract-preserve-granted-projection",
+    "Default and explicit 0.1 responses carry one selected header and the same independently approved records.",
+    ({ projection }) => {
+      if (
+        !(
+          projection?.rows.length &&
+          projection.implicit.requestedVersion === undefined &&
+          projection.explicit.requestedVersion === CORE_HTTP_VERSION
+        )
+      ) {
+        return skip("Requires independent approved record rows and pinned and unpinned reads under the same grant.");
+      }
+      const both = [projection.implicit, projection.explicit];
+      if (both.some(({ response }) => response.trailers === undefined)) {
+        return skip("The capture did not observe the response trailer section.");
+      }
+      return both.every(
+        (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
+      )
+        ? pass()
+        : fail("The selected header or effective authorized projection differed on the default or explicit read.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "optional-response-member-preserves-known-core-list-meaning",
+    "A harmless optional response member leaves the confirmed Core list unchanged when a client ignores that member.",
+    ({ extension }) => {
+      if (
+        !extension?.member ||
+        ["object", "data", "has_more", "next_cursor", "next_changes_since", "meta", "freshness"].includes(
+          extension.member
+        )
+      ) {
+        return skip("Requires an explicitly arranged extension outside the known Core record-list members.");
+      }
+      const { approvedRows, control, extended, member } = extension;
+      const original = recordEnvelope(control);
+      const added = recordEnvelope(extended);
+      if (
+        !(
+          confirmed(control) &&
+          original &&
+          approvedRows.length &&
+          isDeepStrictEqual(original.data, approvedRows) &&
+          !Object.hasOwn(original, member)
+        )
+      ) {
+        return skip("The unextended control did not confirm a comparable versioned list.");
+      }
+      if (!(added && Object.hasOwn(added, member))) {
+        return skip("No actual list carrying the optional fixture member was captured.");
+      }
+      const { [member]: _, ...known } = added;
+      return confirmed(extended) && isDeepStrictEqual(original, known)
+        ? pass()
+        : fail("The added member changed the Core record list that a client sees when it ignores the extension.");
+    }
+  ),
+  operatorCase(
+    "RS-3",
+    "ordinary-uncached-read-uses-only-authenticated-introspection",
+    "The ordinary separated read records one authenticated introspection exchange and no other AS lookup.",
+    ({ separatedRead }, { adapter }) => {
+      if (!(adapter.capabilities.separatedDeployment && separatedRead?.calls.length)) {
+        return skip("Requires a separated deployment and a complete per-request AS boundary trace.");
+      }
+      const { calls, read } = separatedRead;
+      const active = object(read.introspection.body);
+      if (
+        !(
+          read.result.status === 200 &&
+          rows(read.result.body)?.length &&
+          read.introspection.status === 200 &&
+          active?.active === true &&
+          active.pdpp_token_kind === "client"
+        )
+      ) {
+        return skip("The captured operation did not establish a successful client read from a positive introspection.");
+      }
+      const [call] = calls;
+      return calls.length === 1 &&
+        call?.operation === "introspection" &&
+        call.authenticatedAsResourceServer &&
+        call.status === read.introspection.status
+        ? pass()
+        : fail("A separated record read made more than one AS lookup or omitted authenticated introspection.");
+    }
+  ),
+  operatorCase(
+    "RS-25",
+    "freshness-stays-in-grant-scope-and-follows-committed-progress",
+    "Freshness includes every granted instance and changes only after the independently observed in-scope collection.",
+    ({ freshness }) => {
+      if (!(freshness && freshness.instances.length > 1 && freshness.instances.includes(freshness.updatedInstance))) {
+        return skip(
+          "Requires independently granted instances and ordinary read captures around local collection commits."
+        );
+      }
+      const { before, afterExcluded, afterIncluded, completion, observedAt, granularity, instances, updatedInstance } =
+        freshness;
+      if (
+        ![before, afterExcluded, afterIncluded].every(
+          (capture) => confirmed(capture) && recordEnvelope(capture) && isDeepStrictEqual(before.query, capture.query)
+        )
+      ) {
+        return skip("Requires successfully confirmed Core list responses across the fixture collection operations.");
+      }
+      if (
+        [before, afterExcluded, afterIncluded].some(
+          (capture) => !Object.hasOwn(recordEnvelope(capture) ?? {}, "freshness")
+        )
+      ) {
+        return skip("An ordinary capture did not attach optional freshness to the record list.");
+      }
+      if (
+        freshness.protectedMetadata.status !== 200 ||
+        object(freshness.protectedMetadata.body)?.pdpp_freshness_granularity_seconds !== granularity
+      ) {
+        return fail(
+          "Protected resource metadata disagreed with the independently configured client freshness granularity."
+        );
+      }
+      const intervalMs = granularity * 1000;
+      const done = Date.parse(completion);
+      const closed = Math.floor(done / intervalMs) * intervalMs;
+      if (
+        !Number.isSafeInteger(granularity) ||
+        granularity < 3600 ||
+        !Number.isFinite(closed) ||
+        !(Date.parse(observedAt) >= closed + intervalMs)
+      ) {
+        return skip("The fixture's new successful collection interval was not independently known to have closed.");
+      }
+      const initial = freshnessMap(before, instances);
+      const excluded = freshnessMap(afterExcluded, instances);
+      const included = freshnessMap(afterIncluded, instances);
+      const expected = new Date(closed).toISOString();
+      if (!(initial && excluded && included)) {
+        return fail("Freshness did not contain one entry per authorized instance without failure time.");
+      }
+      if (Date.parse(initial.get(updatedInstance) ?? "") === closed) {
+        return skip("The fixture did not distinguish the original value from the later collection interval.");
+      }
+      const allowedChange = new Map(initial);
+      allowedChange.set(updatedInstance, included.get(updatedInstance) ?? null);
+      return isDeepStrictEqual(initial, excluded) &&
+        isDeepStrictEqual(allowedChange, included) &&
+        Date.parse(included.get(updatedInstance) ?? "") === Date.parse(expected)
+        ? pass()
+        : fail("Freshness changed for excluded data or disagreed with the committed authorized collection.");
+    }
+  ),
+  operatorCase(
+    "RS-25",
+    "freshness-snapshot-survives-collection-between-sync-pages",
+    "A continuation repeats the first page's freshness snapshot while a new synchronization observes committed progress.",
+    ({ freshnessSnapshot }) => {
+      if (!freshnessSnapshot) {
+        return skip("Requires a paged sync and a new same-scope session after independent fixture collection.");
+      }
+      const { first, continuation, newSession } = freshnessSnapshot;
+      const old = recordEnvelope(first);
+      const next = recordEnvelope(continuation);
+      const cursor = old?.next_cursor;
+      const instances = Array.isArray(old?.freshness)
+        ? old.freshness.map((item) => object(item)?.instance_id).filter((id) => typeof id === "string")
+        : [];
+      const previous = freshnessMap(first, instances);
+      const current = freshnessMap(newSession, instances);
+      if (
+        !(
+          [first, continuation, newSession].every((capture) => confirmed(capture)) &&
+          old?.has_more === true &&
+          typeof cursor === "string" &&
+          cursor &&
+          continuation.query?.cursor === cursor &&
+          first.query?.changes_since === "beginning" &&
+          isDeepStrictEqual(first.query, newSession.query) &&
+          previous &&
+          current &&
+          !isDeepStrictEqual(previous, current)
+        )
+      ) {
+        return skip(
+          "The initial and fresh sync captures did not demonstrate the same scope and an observable intervening freshness change."
+        );
+      }
+      return next && isDeepStrictEqual(old.freshness, next.freshness)
+        ? pass()
+        : fail("The same sync continuation changed or omitted the first page's freshness snapshot.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "recognized-retained-grant-schema-survives-current-declaration-change",
+    "A recognized retained grant keeps its independent schema and declaration versions and still enforces the original projection under HTTP 0.1.",
+    ({ retainedGrant }) => {
+      if (!(retainedGrant?.rows.length && !grantSchemaViolations(retainedGrant.issuedGrant).length)) {
+        return skip("Requires a complete initially issued grant and independently seeded visible rows.");
+      }
+      const { issuedGrant, resolvedGrant, read, currentDeclarationRevision } = retainedGrant;
+      const original = object(issuedGrant);
+      if (!original || object(original.source_declaration)?.version === currentDeclarationRevision) {
+        return skip("An independently observed change of declaration revision is required.");
+      }
+      const resolved = object(resolvedGrant);
+      if (
+        !(
+          resolved &&
+          !grantSchemaViolations(resolved).length &&
+          isDeepStrictEqual(normalizeGrant(original), normalizeGrant(resolved))
+        )
+      ) {
+        return skip("The RS did not receive the same complete recognized grant in the later capture.");
+      }
+      return original.version === REQUIRED_GRANT_VERSION &&
+        confirmed(read) &&
+        isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
+        ? pass()
+        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
+    }
+  ),
+] as const;

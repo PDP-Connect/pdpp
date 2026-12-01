@@ -3,6 +3,7 @@
 
 // Compare the entire pinned result, including evidence gaps. Only matching,
 // reviewed fields may be published. The full local reports contain diagnostics.
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RequirementsReport } from "../src/report/requirements.ts";
@@ -20,6 +21,8 @@ const requirements: RequirementsReport = JSON.parse(readFileSync(join(runDir, "r
 const report: ReturnType<typeof shareableReport> = JSON.parse(readFileSync(join(runDir, "report.json"), "utf8"));
 const { header } = requirements;
 const safeIdentity = /^sha256:[a-f0-9]{64}$/u;
+const scopeDigest = /^[a-f0-9]{64}$/u;
+const targetReviewIdentity = report.target.reviewIdentity;
 if (
   report.disclosure !== "shareable" ||
   header.disclosure !== "shareable" ||
@@ -30,6 +33,11 @@ if (
   report.target.baseUrl !== header.targetBaseUrl ||
   report.target.id !== header.targetId ||
   report.target.version !== header.targetVersion ||
+  !targetReviewIdentity ||
+  !scopeDigest.test(targetReviewIdentity.deploymentSha256) ||
+  !scopeDigest.test(targetReviewIdentity.adapterFixtureSha256) ||
+  targetReviewIdentity.deploymentSha256 !== header.targetReviewIdentity?.deploymentSha256 ||
+  targetReviewIdentity.adapterFixtureSha256 !== header.targetReviewIdentity?.adapterFixtureSha256 ||
   report.suite.version !== header.suiteVersion ||
   report.suite.sha256 !== header.suiteSha256 ||
   report.spec.sha256 !== header.specSha256 ||
@@ -37,6 +45,16 @@ if (
   JSON.stringify(report.target.roles) !== JSON.stringify(header.targetRoles)
 ) {
   throw new Error("The report and clause results identify different runs or empty role coverage.");
+}
+const manifestSha256 = (name: string) =>
+  createHash("sha256")
+    .update(readFileSync(join(runDir, name)))
+    .digest("hex");
+if (
+  targetReviewIdentity.deploymentSha256 !== manifestSha256("deployment-manifest.json") ||
+  targetReviewIdentity.adapterFixtureSha256 !== manifestSha256("adapter-fixture-manifest.json")
+) {
+  throw new Error("The report identity does not match the deployment and adapter fixture manifests.");
 }
 
 function results(entries: readonly (readonly [string, string])[]): Record<string, string> {
@@ -52,12 +70,19 @@ const actual = {
   identity: {
     target: header.targetId,
     targetVersion: header.targetVersion,
+    deploymentSha256: targetReviewIdentity.deploymentSha256,
+    adapterFixtureSha256: targetReviewIdentity.adapterFixtureSha256,
     roles: header.targetRoles.toSorted().join(","),
     specSha256: header.specSha256,
     suiteVersion: header.suiteVersion,
     suiteSha256: header.suiteSha256,
     reportVersion: header.reportVersion,
   },
+  numbered: results(report.requirements.map(({ requirement, outcome }) => [requirement.id, outcome])),
+  numberedCaseEvidence: results(
+    report.requirements.map(({ requirement, caseOutcome }) => [requirement.id, caseOutcome])
+  ),
+  governanceByRole: results(report.governanceReview.byRole.map(({ role, status }) => [role, status])),
   cases: results([...report.requirements.flatMap((row) => row.cases), ...report.clauseCases].map(byCase)),
   must: results(requirements.must.map((row) => [row.clauseId, row.result])),
   should: results(requirements.should.map((row) => [row.clauseId, row.result])),

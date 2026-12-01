@@ -185,7 +185,7 @@ function controlRow(evidence: FrozenReadEvidence): Json | undefined {
   if (context?.active !== true || context.pdpp_token_kind !== "client" || grantSchemaViolations(grant).length) {
     return;
   }
-  const targetStream = (grant?.streams as Json[]).find(({ name }) => name === control.selection.stream);
+  const targetStream = ((grant?.streams ?? []) as Json[]).find(({ name }) => name === control.selection.stream);
   return targetStream &&
     rows(control.result.body)?.some((row) => row.id === record.id && row.instance_id === record.instance)
     ? targetStream
@@ -229,7 +229,9 @@ function faultOutcome(
 function contextWithStream(control: IntrospectedRead, override: Json): Json {
   const original = object(control.introspection.body);
   const grant = coreGrant(original);
-  const streams = (grant?.streams as Json[]).map((row) => (row.name === control.selection.stream ? override : row));
+  const streams = ((grant?.streams ?? []) as Json[]).map((row) =>
+    row.name === control.selection.stream ? override : row
+  );
   return { ...original, authorization_details: [{ type: DATA_ACCESS, grant: { ...grant, streams } }] };
 }
 
@@ -356,12 +358,16 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
 function sameFrozenContext(before: IntrospectedRead, after: IntrospectedRead): boolean {
   const first = object(before.introspection.body);
   const latest = object(after.introspection.body);
+  const bindings = latest?.pdpp_instance_bindings;
   return (
     after.introspection.status === 200 &&
     latest?.active === true &&
     latest.pdpp_token_kind === "client" &&
+    latest.subject_id === first?.subject_id &&
     equalGrant(coreGrant(first), coreGrant(latest)) &&
-    isDeepStrictEqual(first?.pdpp_instance_bindings, latest.pdpp_instance_bindings)
+    Array.isArray(bindings) &&
+    bindings.every((row) => object(row)) &&
+    bindingsMatch(first?.pdpp_instance_bindings, bindings, CLIENT_BINDING)
   );
 }
 
@@ -382,7 +388,7 @@ function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
   ) {
     return;
   }
-  const stream = (grant?.streams as Json[]).find(({ name }) => name === constrained.selection.stream);
+  const stream = ((grant?.streams ?? []) as Json[]).find(({ name }) => name === constrained.selection.stream);
   return isDeepStrictEqual(stream?.time_constraint, { ...constraint, type }) ? stream : undefined;
 }
 
@@ -399,6 +405,7 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
   if (
     !(
       allowedRead(control) &&
+      object(control.result.body)?.has_more === false &&
       new Set(distinct).size === distinct.length &&
       observedValues &&
       queryMatches(control, constrained)
@@ -430,7 +437,10 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
       isDeepStrictEqual(controlGrant?.[key], boundedGrant?.[key])
     );
   const boundedIds = rows(constrained.result.body)?.map(({ id }) => id);
-  return allowedRead(constrained) && matchesScope && sameSet(boundedIds, [records.atSince, records.inside])
+  return allowedRead(constrained) &&
+    matchesScope &&
+    object(constrained.result.body)?.has_more === false &&
+    sameSet(boundedIds, [records.atSince, records.inside])
     ? pass()
     : fail(
         "The separated RS did not produce exactly the inclusive-lower, exclusive-upper result for the captured typed constraint."
@@ -474,13 +484,17 @@ export const SEPARATED_INTROSPECTION_CASES = [
       ) {
         return skip("The independent fixture did not distinguish the stated source, instance and pairwise scopes.");
       }
+      if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
+        return skip("The repeated-consent capture did not contain a distinct issued grant.");
+      }
       if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
         return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
       }
-      const original = [...scopeHandles(client)].sort();
+      const original = scopeHandles(client);
       const disjoint = (capture: IntrospectedIssuance) =>
-        [...scopeHandles(capture)].every((handle) => !original.includes(handle));
+        [...scopeHandles(capture)].every((handle) => !original.has(handle));
       return clientSubject(client) === clientSubject(repeatedClient) &&
+        clientSubject(client) === clientSubject(otherSource) &&
         clientSubject(client) !== clientSubject(otherClient) &&
         isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
         disjoint(otherClient) &&
@@ -537,7 +551,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       if (
         !(
           stream &&
-          frozenRead?.afterDeclarationChange &&
+          frozenRead.afterDeclarationChange &&
           frozenRead.currentRequiredFields &&
           !sameSet(stream.required_fields, frozenRead.currentRequiredFields)
         )

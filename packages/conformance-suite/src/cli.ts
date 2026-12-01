@@ -15,12 +15,14 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import type { TargetAdapter } from "./harness/adapter.ts";
+import { rolePlan } from "./plan.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
 import { exitCodeFor } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { shareableReport } from "./report/shareable.ts";
+import { isCoreRole } from "./requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "./suite.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
@@ -31,6 +33,8 @@ import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
 Options:
+  --plan <role>      Print the case and obligation inventory without opening a target.
+                     Use client, authorization-server or resource-server.
   --target <t>       One of:
                        "reference"  the bundled in-process target (self-test)
                        a .json path  an HTTP target config (see README)
@@ -148,10 +152,54 @@ function writePrivateReport(path: string, contents: string): void {
   }
 }
 
+function checkDestinations(paths: readonly string[], inputs: readonly string[]): void {
+  const destinations = new Set(paths.map(reportFilePath));
+  const aliasesInput = inputs.some(
+    (path) => destinations.has(reportFilePath(path)) || (existsSync(path) && destinations.has(realpathSync(path)))
+  );
+  if (destinations.size !== paths.length || aliasesInput) {
+    throw new CliError("Report destinations must be distinct from each other and from inputs.");
+  }
+}
+
+function executionFailure(error: unknown, privatePath?: string): never {
+  if (error instanceof ReviewEvidenceError) {
+    throw error;
+  }
+  if (privatePath) {
+    // On failure a report may never have validated its input artifacts. Only
+    // create a new file. An existing input, symlink or prior run is preserved.
+    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    try {
+      writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } catch (cause) {
+      throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
+        cause,
+      });
+    }
+    throw new CliError("The suite stopped before producing a report. Details are in the private diagnostic file.");
+  }
+  throw new CliError(
+    "The suite stopped before producing a report. Use --private-diagnostics with a new file to inspect the cause."
+  );
+}
+
+function printPlan(role: string, options: readonly string[]): number {
+  if (!isCoreRole(role) || options.some((key) => !["plan", "quiet", "help"].includes(key))) {
+    throw new CliError("Use --plan with one Core role and no target or output paths.");
+  }
+  process.stdout.write(`${JSON.stringify(rolePlan(role), null, 2)}\n`);
+  return 0;
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
       target: { type: "string" },
+      plan: { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
@@ -162,13 +210,21 @@ async function main(): Promise<number> {
     },
   });
 
+  if (values.plan !== undefined && !values.help) {
+    return printPlan(values.plan, Object.keys(values));
+  }
   if (values.help || !values.target) {
     process.stdout.write(USAGE);
     return values.help ? 0 : 1;
   }
 
+  const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(
+    (path) => path !== undefined
+  );
+  checkDestinations(paths, [values.target, ...(values["review-evidence"] ? [values["review-evidence"]] : [])]);
   const spec = readSpecText();
-  const adapter = await loadAdapter(values.target);
+  const targetPath = values.target;
+  const adapter = await loadAdapter(targetPath);
   const manifest = values["review-evidence"];
   const reviewEvidence: ReviewEvidenceInput | undefined =
     manifest === undefined
@@ -177,32 +233,17 @@ async function main(): Promise<number> {
           directory: dirname(resolve(manifest)),
           packets: readJsonFile(manifest, "Review evidence manifest"),
         };
-  const diagnostics = await runSuite(adapter, ALL_CASES, reviewEvidence ? { reviewEvidence } : {}).catch(
-    (error: unknown) => {
-      if (error instanceof ReviewEvidenceError) {
-        throw error;
-      }
-      throw new CliError("The target adapter or suite failed before it could produce a report.", { cause: error });
-    }
-  );
-  const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(
-    (path) => path !== undefined
-  );
-  const destinations = new Set(paths.map(reportFilePath));
-  const inputs = [resolve(values.target)];
-  if (manifest !== undefined && reviewEvidence) {
-    inputs.push(
-      resolve(manifest),
-      ...diagnostics.reviewEvidence.flatMap(({ evidenceFiles }) =>
-        evidenceFiles.map(({ path }) => resolve(reviewEvidence.directory, path))
-      )
+  const diagnostics = await runSuite(adapter, ALL_CASES, {
+    ...(reviewEvidence ? { reviewEvidence } : {}),
+    ...(adapter.roles.length === 1 && adapter.roles.includes("client")
+      ? { createClientTarget: () => loadAdapter(targetPath) }
+      : {}),
+  }).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
+  if (reviewEvidence) {
+    const artifacts = diagnostics.reviewEvidence.flatMap(({ evidenceFiles }) =>
+      evidenceFiles.map(({ path }) => resolve(reviewEvidence.directory, path))
     );
-  }
-  const aliasesInput = inputs.some(
-    (path) => destinations.has(reportFilePath(path)) || (existsSync(path) && destinations.has(realpathSync(path)))
-  );
-  if (destinations.size !== paths.length || aliasesInput) {
-    throw new CliError("Report destinations must be distinct from each other and from inputs.");
+    checkDestinations(paths, artifacts);
   }
   const report = shareableReport(diagnostics);
   const markdown = renderMarkdown(report);

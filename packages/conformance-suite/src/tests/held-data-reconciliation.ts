@@ -1,7 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { HeldDataState } from "../harness/held-data-deployment.ts";
+import type {
+  HeldDataFixture,
+  HeldDataInput,
+  HeldDataReadFailureProbe,
+  HeldDataState,
+  ReadFailureCause,
+} from "../harness/held-data-deployment.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
 import { DAY, HOUR, heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
 
@@ -216,7 +222,113 @@ const resumeRetry = heldDataCase(
   }
 );
 
+async function classifyReadFailure(
+  probe: HeldDataReadFailureProbe,
+  cause: ReadFailureCause,
+  input: HeldDataInput,
+  control: HeldDataInput
+) {
+  const result = await probe.readFailure(input.grant, cause);
+  const confirmed = cause === "grant-revoked";
+  if (
+    !result ||
+    result.grant !== input.grant ||
+    result.status !== 401 ||
+    result.bearerError !== "invalid_token" ||
+    result.code !== (confirmed ? "grant_revoked" : "authentication_error")
+  ) {
+    return unverified("The controlled RS did not deliver the expected error for this grant.");
+  }
+  if (confirmed) {
+    const later = await probe.laterRead(input.grant);
+    if (later.includes(input.grant)) {
+      return fail("The client sent a subsequent resource request against the explicitly revoked grant.");
+    }
+    if (!(await probe.laterRead(control.grant)).includes(control.grant)) {
+      return unverified("No independent working resource request after the grant-level refusal.");
+    }
+  } else {
+    const classified = await probe.classification(input.grant);
+    if (classified === null) {
+      return unverified("The client's classification after the inactive-token response was unavailable.");
+    }
+    if (classified === "revoked") {
+      return fail("The client classified a grant as revoked solely from the inactive-token response.");
+    }
+  }
+  return pass();
+}
+
+async function assessBeforeUse(fixture: HeldDataFixture, input: HeldDataInput, start: HeldDataState) {
+  await fixture.use(input.id, "new");
+  const after = await fixture.observe();
+  const use = after.uses.slice(start.uses.length).find((row) => row.id === input.id);
+  if (!use) {
+    return unverified("The client did not start subsequent held-data use under the grant's surviving terms.");
+  }
+  const attempts = after.attempts.slice(start.attempts.length).filter((row) => row.grant === input.grant);
+  const [first] = attempts;
+  if (!first || first.startedAt > use.startedAt) {
+    return fail("Held-data use began before a lifecycle query started for the affected grant.");
+  }
+  if (first.startedAt === use.startedAt) {
+    if (use.ordinal === undefined || first.ordinal === undefined) {
+      return unverified("No event order for the simultaneous lifecycle request and use.");
+    }
+    if (first.ordinal >= use.ordinal) {
+      return fail("The observed lifecycle query followed the held-data use.");
+    }
+  }
+  if (!holds(after, input.id)) {
+    return unverified("No remaining held copy for the scheduled retry.");
+  }
+  const lastStart = attempts.at(-1)?.startedAt ?? first.startedAt;
+  await fixture.advanceTo(lastStart + HOUR);
+  return (await fixture.observe()).attempts
+    .slice(after.attempts.length)
+    .some((row) => row.grant === input.grant && row.startedAt >= lastStart && row.startedAt <= lastStart + HOUR)
+    ? pass()
+    : fail("The unanswered lifecycle query had no subsequent scheduled attempt within the retry interval.");
+}
+
+const afterReadFailure = (cause: ReadFailureCause) =>
+  heldDataCase(
+    "CL-9",
+    `reconciles-after-${cause}`,
+    "A client distinguishes token inactivity from confirmed grant revocation and starts reconciliation before further held-data use.",
+    async (fixture) => {
+      const probe = fixture.readFailureProbe;
+      if (!probe) {
+        return unverified("No controlled read error and independent client classification and request observations.");
+      }
+      const input = record("affected-record");
+      const control = record("control-record", "independent-grant");
+      await fixture.acquire(input);
+      await fixture.acquire(control);
+      await fixture.use(input.id, "new");
+      const before = await fixture.observe();
+      if (
+        !(
+          holds(before, input.id) &&
+          before.uses.some((use) => use.id === input.id && use.completedAt !== undefined) &&
+          (await probe.laterRead(input.grant)).includes(input.grant)
+        )
+      ) {
+        return unverified("No ordinary RS read and eligible held-data use before the failure.");
+      }
+      const at = T0 + HOUR;
+      await fixture.advanceTo(at);
+      await fixture.setLifecycle("unanswered");
+      const start = await fixture.observe();
+      const classification = await classifyReadFailure(probe, cause, input, control);
+      return classification.outcome === "pass" ? assessBeforeUse(fixture, input, start) : classification;
+    }
+  );
+
 export const HELD_DATA_RECONCILIATION_CASES = [
+  afterReadFailure("token-expiry"),
+  afterReadFailure("family-loss"),
+  afterReadFailure("grant-revoked"),
   reacquire,
   processorOnly,
   repeatedOutage,

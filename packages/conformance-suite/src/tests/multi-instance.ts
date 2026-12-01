@@ -177,7 +177,9 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         absentId += "-absent";
       }
       const missingKnown = await requestCore(adapter.baseUrl, known, { token });
-      const missingAbsent = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(absentId)}`, { token });
+      const missingAbsent = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(absentId)}`, {
+        token,
+      });
       evidence.push(missingKnown.evidence, missingAbsent.evidence);
       return [missingKnown, missingAbsent].every(
         (read) => read.status === 400 && errorBody(read)?.code === "invalid_request"

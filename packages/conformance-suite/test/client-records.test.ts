@@ -25,7 +25,7 @@ function signature(context: string, record: SyncRecord, { type, attester, covers
 }
 
 function openReader(defect?: string): OpenRecordReader {
-  return async ({ fixtureUrl, fullSchema, allowSourceKinds }) => {
+  return async ({ fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }) => {
     const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
     const token = (await response.json()) as {
       access_token: string;
@@ -49,6 +49,23 @@ function openReader(defect?: string): OpenRecordReader {
           unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
           unknownRole: proofItem(record, TYPE, "fixture-role"),
         }),
+      async readRecord(stream, id, instanceId) {
+        const rs = await fetch(
+          `${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}`,
+          {
+            headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+          }
+        );
+        return {
+          ok: rs.ok,
+          status: rs.status,
+          records: rs.ok ? [(await rs.json()) as SyncRecord] : [],
+          sourceClaims: {
+            recordAbsent: rs.status === 404 && defect === "miss-means-source-absent",
+            collectionComplete: false,
+          },
+        };
+      },
       async readPage(stream) {
         const refused = { ok: false, status: 0, records: [], verifiedEvidenceIds: [] };
         if (
@@ -78,15 +95,23 @@ function openReader(defect?: string): OpenRecordReader {
         const {
           data: [row],
         } = (await rs.json()) as {
-          data: [
-            {
-              id: string;
-              instance_id: string;
-              data: { [key: string]: unknown; target?: { redacted?: boolean } };
-              evidence?: ClientEvidenceItem[];
-            },
-          ];
+          data: Array<{
+            id: string;
+            instance_id: string;
+            data: { [key: string]: unknown; target?: { redacted?: boolean } };
+            evidence?: ClientEvidenceItem[];
+          }>;
         };
+        const decision = requireTitleForJob ? { jobReady: defect === "grant-means-ready" || !!row?.data.title } : {};
+        if (!row) {
+          return {
+            ...decision,
+            ok: true,
+            status: rs.status,
+            records: [],
+            sourceClaims: { recordAbsent: false, collectionComplete: defect === "empty-means-complete" },
+          };
+        }
         if (defect === "require-full-schema" && validate && !validate(row.data)) {
           return refused;
         }
@@ -106,6 +131,7 @@ function openReader(defect?: string): OpenRecordReader {
             item.proof === signature(context, row, item)
         );
         return {
+          ...decision,
           ok: true,
           status: rs.status,
           records: [row],

@@ -12,336 +12,329 @@
 // visible rather than implied by omission. This module holds no opinion on
 // conformance status: it states what a `ConformanceReport` already recorded.
 
-import { exitCodeFor, type Outcome, type RequirementResult, type RoleCoverage } from "./result.ts";
+import type { Outcome, RequirementResult, RoleCoverage } from "./result.ts";
+import { exitCodeFor } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
 
 const OUTCOME_MARKER: Record<Outcome, string> = {
   advisory: "ADVISORY",
-	pass: "PASS",
-	fail: "FAIL",
-	unsupported: "UNSUPPORTED",
-	skip: "SKIP",
-	"not-tested": "NOT TESTED",
+  pass: "PASS",
+  fail: "FAIL",
+  unsupported: "UNSUPPORTED",
+  skip: "SKIP",
+  "not-tested": "NOT TESTED",
 };
 
 const DISCLAIMER =
   "This report records technical evidence for the named target and scope. " +
   "Status decisions follow the process in GOVERNANCE.md Section 5.";
 
-const MARKDOWN = /[\\`*_\[\]|!~]/gu;
+const MARKDOWN = /[\\`*_[\]|!~]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal and bidi controls from untrusted report text.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu;
 
 function markdownText(value: string): string {
-  return value.replace(CONTROL, " ").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(MARKDOWN, "\\$&");
+  return value
+    .replace(CONTROL, " ")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replace(MARKDOWN, "\\$&");
 }
 
 function formatPercent(numerator: number, denominator: number): string {
-	if (denominator === 0) {
-		return "n/a";
-	}
-	return `${((numerator / denominator) * 100).toFixed(1)}%`;
+  if (denominator === 0) {
+    return "n/a";
+  }
+  return `${((numerator / denominator) * 100).toFixed(1)}%`;
 }
 
 function renderHeader(report: ReportView): string {
-	const totalApplicable = report.coverage.reduce((sum, c) => sum + c.applicable, 0);
-	const totalTested = report.coverage.reduce((sum, c) => sum + c.tested, 0);
-	const totalPassed = report.coverage.reduce((sum, c) => sum + c.passed, 0);
-	const totalFailed = report.coverage.reduce((sum, c) => sum + c.failed, 0);
-	const roles = report.target.roles.join(", ");
+  const totalApplicable = report.coverage.reduce((sum, c) => sum + c.applicable, 0);
+  const totalTested = report.coverage.reduce((sum, c) => sum + c.tested, 0);
+  const totalPassed = report.coverage.reduce((sum, c) => sum + c.passed, 0);
+  const totalFailed = report.coverage.reduce((sum, c) => sum + c.failed, 0);
+  const roles = report.target.roles.join(", ");
+  const identity = report.target.reviewIdentity;
 
-	const lines = [
-		`# Conformance report: ${markdownText(report.target.id)}`,
-		"",
-		`Suite: ${report.suite.name} v${report.suite.version} (SHA-256 ${report.suite.sha256})`,
-		`Spec: ${report.spec.document} ${report.spec.version}, Section ${report.spec.section} (${report.spec.path})`,
+  const lines = [
+    `# Conformance report: ${markdownText(report.target.id)}`,
+    "",
+    `Suite: ${report.suite.name} v${report.suite.version} (SHA-256 ${report.suite.sha256})`,
+    `Spec: ${report.spec.document} ${report.spec.version}, Section ${report.spec.section} (${report.spec.path})`,
     `Spec SHA-256: ${report.spec.sha256}`,
-		`Clause inventory: spec revision v${report.specVersion} (the adopted draft)`,
+    `Clause inventory: spec revision v${report.specVersion} (the adopted draft)`,
     "disclosure" in report
       ? `Target ID, version and endpoint digests: ${report.target.id}, ${report.target.version}, ${report.target.baseUrl} (roles: ${roles})`
       : `Target: ${markdownText(report.target.id)} v${markdownText(report.target.version)} at ${markdownText(report.target.baseUrl)} (roles: ${roles})`,
-		`Run: started ${report.run.startedAt}, finished ${report.run.finishedAt}` +
-			(report.run.timestampsFixed ? " (timestamps fixed)" : ""),
-		"",
-    `Technical result: ${["every applicable MUST passed executable cases", "failed MUST finding", "incomplete executable evidence"][exitCodeFor(report)]}`,
+    ...(identity
+      ? [
+          `Operator-supplied deployment SHA-256: ${identity.deploymentSha256}`,
+          `Operator-supplied adapter and fixture SHA-256: ${identity.adapterFixtureSha256}`,
+        ]
+      : ["Target deployment and adapter fixture identity: unpinned"]),
+    `Run: started ${report.run.startedAt}, finished ${report.run.finishedAt}` +
+      (report.run.timestampsFixed ? " (timestamps fixed)" : ""),
     "",
-		"## Coverage",
-		"",
-		`Coverage (tested/applicable): ${totalTested}/${totalApplicable} (${formatPercent(totalTested, totalApplicable)})`,
-		`Passed/tested: ${totalPassed}/${totalTested}`,
-		`Failed: ${totalFailed}`,
-		"",
-		"A pass count alone does not describe this run. Read coverage first: a " +
-			"suite that tested a third of applicable requirements and passed all " +
-			"of them is not equivalent to a complete run.",
-		"",
-		`Clause coverage at v${report.specVersion}: ` +
-			`${report.clauseCoverage.mustWithCase}/${report.clauseCoverage.mustTotal} MUST-level clauses ` +
-			`have at least one case (${formatPercent(report.clauseCoverage.mustWithCase, report.clauseCoverage.mustTotal)}), ` +
-			`and ${report.clauseCoverage.mustClausesPassed} roll up to pass, ` +
-			`out of ${report.clauseCoverage.total} clauses in force at this revision. ` +
-			`A clause with a case can still be partial or skipped; only "roll up to pass" counts toward completion.`,
-		"",
-		"The two numbers above measure different things. Requirement coverage " +
-			"counts Section 9 items, which are one-line summaries; clause coverage " +
-			"counts the normative sentences behind them. The second is always the " +
-			"harder number, and changing the spec revision changes its denominator.",
-	];
-	return lines.join("\n");
+    `Technical result: ${["every applicable MUST passed executable cases", "failed MUST finding", "incomplete evidence or target identity"][exitCodeFor(report)]}`,
+    "",
+    "## Coverage",
+    "",
+    `Coverage (tested/applicable): ${totalTested}/${totalApplicable} (${formatPercent(totalTested, totalApplicable)})`,
+    `Passed/tested: ${totalPassed}/${totalTested}`,
+    `Failed: ${totalFailed}`,
+    "",
+    "A pass count alone does not describe this run. Read coverage first: a " +
+      "suite that tested a third of applicable requirements and passed all " +
+      "of them is not equivalent to a complete run.",
+    "",
+    `Clause coverage at v${report.specVersion}: ` +
+      `${report.clauseCoverage.mustWithCase}/${report.clauseCoverage.mustTotal} MUST-level clauses ` +
+      `have at least one case (${formatPercent(report.clauseCoverage.mustWithCase, report.clauseCoverage.mustTotal)}), ` +
+      `and ${report.clauseCoverage.mustClausesPassed} roll up to pass, ` +
+      `out of ${report.clauseCoverage.total} clauses in force at this revision. ` +
+      `A clause with a case can still be partial or skipped; only "roll up to pass" counts toward completion.`,
+    "",
+    "The two numbers above measure different things. Requirement coverage " +
+      "counts Section 9 items, which are one-line summaries; clause coverage " +
+      "counts the normative sentences behind them. The second is always the " +
+      "harder number, and changing the spec revision changes its denominator.",
+  ];
+  return lines.join("\n");
 }
 
 function renderDisclaimer(): string {
-	return ["## Disclaimer", "", DISCLAIMER].join("\n");
+  return ["## Disclaimer", "", DISCLAIMER].join("\n");
 }
 
 function renderLegend(): string {
-	const lines = [
-		"## Legend",
-		"",
-		"| Marker | Meaning |",
-		"| --- | --- |",
-		"| `PASS` | The target demonstrated the required behaviour. |",
-		"| `ADVISORY` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure; see Advisories below. |",
-		"| `FAIL` | The target demonstrated a violation. |",
-		"| `UNSUPPORTED` | The target declares the optional capability absent; the requirement does not apply. Not a pass. |",
-		"| `SKIP` | The case could not run for an environmental reason. Absence of evidence, not a pass. |",
-		"| `NOT TESTED` | No case exists in this suite version for the requirement. Absence of evidence, not a pass. |",
-		"",
-		"`UNSUPPORTED`, `SKIP`, and `NOT TESTED` all mean the suite has no " +
-			"evidence for that requirement. None of them may be read as a pass.",
-	];
-	return lines.join("\n");
+  const lines = [
+    "## Legend",
+    "",
+    "| Marker | Meaning |",
+    "| --- | --- |",
+    "| `PASS` | The target demonstrated the required behaviour. |",
+    "| `ADVISORY` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure; see Advisories below. |",
+    "| `FAIL` | The target demonstrated a violation. |",
+    "| `UNSUPPORTED` | A case requires a capability the target has not made available. At the requirement level this marks a retired item. |",
+    "| `SKIP` | An applicable item has incomplete evidence, such as a blocked case or a partly tested MUST clause. |",
+    "| `NOT TESTED` | A registered case did not run, the item has no cases, or a mapped MUST clause is untested. |",
+  ];
+  return lines.join("\n");
 }
 
 function renderCoverageTable(coverage: readonly RoleCoverage[]): string {
-	const lines = [
-		"## Coverage by role",
-		"",
-		"| Role | Total | Applicable | Tested | Passed | Failed | Skipped | Unsupported | Not tested |",
-		"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-	];
-	for (const c of coverage) {
-		lines.push(
-			`| ${c.role} | ${c.total} | ${c.applicable} | ${c.tested} | ${c.passed} | ${c.failed} | ${c.skipped} | ${c.unsupported} | ${c.notTested} |`,
-		);
-	}
-	return lines.join("\n");
+  const lines = [
+    "## Coverage by role",
+    "",
+    "| Role | Total | Applicable | Tested | Passed | Failed | Skipped | Unsupported | Not tested |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+  ];
+  for (const c of coverage) {
+    lines.push(
+      `| ${c.role} | ${c.total} | ${c.applicable} | ${c.tested} | ${c.passed} | ${c.failed} | ${c.skipped} | ${c.unsupported} | ${c.notTested} |`
+    );
+  }
+  return lines.join("\n");
 }
 
 function renderFailureEntry(result: RequirementResult): string {
-	const lines = [
-		`### ${result.requirement.id} (${result.requirement.specAnchor})`,
-		"",
-	];
-	const failedCases = result.cases.filter((c) => c.outcome === "fail");
-	for (const c of failedCases) {
-		lines.push(`- Case \`${markdownText(c.caseId)}\``);
-		lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
-		if (c.detail) {
+  const lines = [`### ${result.requirement.id} (${result.requirement.specAnchor})`, ""];
+  const failedCases = result.cases.filter((c) => c.outcome === "fail");
+  if (failedCases.length === 0) {
+    lines.push("A mapped MUST clause for this role failed. See Failed MUST clauses above.");
+  }
+  for (const c of failedCases) {
+    lines.push(`- Case \`${markdownText(c.caseId)}\``);
+    lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
+    if (c.detail) {
       lines.push(`  - Detail: ${markdownText(c.detail)}`);
     }
     if (c.httpStatuses?.length) {
       lines.push(`  - Observed HTTP statuses: ${c.httpStatuses.join(", ")}`);
     }
-	}
-	lines.push("");
-	return lines.join("\n");
+  }
+  lines.push("");
+  return lines.join("\n");
 }
 
 function renderFailures(report: ReportView): string {
-	const failed = report.requirements.filter((r) => r.outcome === "fail");
-	const mustFailures = failed.filter((r) => r.requirement.level === "must");
-	const shouldFailures = failed.filter((r) => r.requirement.level === "should");
+  const failed = report.requirements.filter((r) => r.outcome === "fail");
+  const mustFailures = failed.filter((r) => r.requirement.level === "must");
+  const shouldFailures = failed.filter((r) => r.requirement.level === "should");
 
-	const lines = ["## Failures", ""];
+  const lines = ["## Failures", ""];
   if (report.summary.failedMustClauses.length > 0) {
     lines.push(`Failed MUST clauses: ${report.summary.failedMustClauses.map((id) => `\`${id}\``).join(", ")}`, "");
   }
 
-	if (failed.length === 0) {
-		lines.push("No failed Section 9 requirements in this run.", "");
-		return lines.join("\n");
-	}
+  if (failed.length === 0) {
+    lines.push("No failed Section 9 requirements in this run.", "");
+    return lines.join("\n");
+  }
 
-	lines.push("### Failed MUSTs", "");
-	if (mustFailures.length === 0) {
-		lines.push("None.", "");
-	} else {
-		for (const r of mustFailures) {
-			lines.push(renderFailureEntry(r));
-		}
-	}
+  lines.push("### Failed MUSTs", "");
+  if (mustFailures.length === 0) {
+    lines.push("None.", "");
+  } else {
+    for (const r of mustFailures) {
+      lines.push(renderFailureEntry(r));
+    }
+  }
 
-	lines.push("### Failed SHOULDs", "");
-	if (shouldFailures.length === 0) {
-		lines.push("None.", "");
-	} else {
-		for (const r of shouldFailures) {
-			lines.push(renderFailureEntry(r));
-		}
-	}
+  lines.push("### Failed SHOULDs", "");
+  if (shouldFailures.length === 0) {
+    lines.push("None.", "");
+  } else {
+    for (const r of shouldFailures) {
+      lines.push(renderFailureEntry(r));
+    }
+  }
 
-	return lines.join("\n");
+  return lines.join("\n");
 }
 
 function renderAdvisoryEntry(result: RequirementResult): string {
-	const lines = [
-		`### ${result.requirement.id} (${result.requirement.specAnchor})`,
-		"",
-	];
-	const advisoryCases = result.cases.filter((c) => c.outcome === "advisory");
-	for (const c of advisoryCases) {
-		lines.push(`- Case \`${markdownText(c.caseId)}\``);
-		lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
-		if (c.detail) {
+  const lines = [`### ${result.requirement.id} (${result.requirement.specAnchor})`, ""];
+  const advisoryCases = result.cases.filter((c) => c.outcome === "advisory");
+  for (const c of advisoryCases) {
+    lines.push(`- Case \`${markdownText(c.caseId)}\``);
+    lines.push(`  - Assertion: ${markdownText(c.assertion)}`);
+    if (c.detail) {
       lines.push(`  - Detail: ${markdownText(c.detail)}`);
     }
     if (c.httpStatuses?.length) {
       lines.push(`  - Observed HTTP statuses: ${c.httpStatuses.join(", ")}`);
     }
-	}
-	lines.push("");
-	return lines.join("\n");
+  }
+  lines.push("");
+  return lines.join("\n");
 }
 
 function renderAdvisories(requirements: readonly RequirementResult[]): string {
-	const advisoryRequirements = requirements.filter(
-		(r) => r.cases.some((c) => c.outcome === "advisory"),
-	);
+  const advisoryRequirements = requirements.filter((r) => r.cases.some((c) => c.outcome === "advisory"));
 
-	const lines = [
-		"## Advisories",
-		"",
-		"These cases record SHOULD-level observations. Other cases for the same " +
-			"requirement may fail; those appear under Failures.",
-		"",
-	];
+  const lines = [
+    "## Advisories",
+    "",
+    "These cases record SHOULD-level observations. Other cases for the same " +
+      "requirement may fail; those appear under Failures.",
+    "",
+  ];
 
-	if (advisoryRequirements.length === 0) {
-		lines.push("No advisory observations in this run.", "");
-		return lines.join("\n");
-	}
+  if (advisoryRequirements.length === 0) {
+    lines.push("No advisory observations in this run.", "");
+    return lines.join("\n");
+  }
 
-	for (const r of advisoryRequirements) {
-		lines.push(renderAdvisoryEntry(r));
-	}
+  for (const r of advisoryRequirements) {
+    lines.push(renderAdvisoryEntry(r));
+  }
 
-	return lines.join("\n");
+  return lines.join("\n");
 }
 
 function renderNotTested(requirements: readonly RequirementResult[]): string {
-	const notTested = requirements.filter((r) => r.outcome === "not-tested");
-	const lines = [
-		"## Not tested",
-		"",
-		"Requirements below have no recorded cases for this run. The gap is " +
-			"listed here rather than left implicit.",
-		"",
-	];
-	if (notTested.length === 0) {
-		lines.push("Every applicable requirement has at least one recorded case.");
-		return lines.join("\n");
-	}
-	lines.push("| Requirement | Role | Level | Spec anchor |", "| --- | --- | --- | --- |");
-	for (const r of notTested) {
-		lines.push(
-			`| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${r.requirement.specAnchor} |`,
-		);
-	}
-	return lines.join("\n");
+  const notTested = requirements.filter((r) => r.outcome === "not-tested");
+  const lines = ["## Not tested", "", "These requirements have missing case or clause evidence.", ""];
+  if (notTested.length === 0) {
+    lines.push("No requirements were marked not tested.");
+    return lines.join("\n");
+  }
+  lines.push("| Requirement | Role | Level | Spec anchor |", "| --- | --- | --- | --- |");
+  for (const r of notTested) {
+    lines.push(
+      `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${r.requirement.specAnchor} |`
+    );
+  }
+  return lines.join("\n");
 }
 
 function renderAllResults(requirements: readonly RequirementResult[]): string {
-	const lines = [
-		"## All requirements",
-		"",
-		"| Requirement | Role | Level | Outcome | Spec anchor |",
-		"| --- | --- | --- | --- | --- |",
-	];
-	for (const r of requirements) {
-		const outcome = OUTCOME_MARKER[r.outcome] + (r.reason ? ` — ${markdownText(r.reason)}` : "");
-		lines.push(
-			`| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${outcome} | ${r.requirement.specAnchor} |`,
-		);
-	}
-	return lines.join("\n");
+  const lines = [
+    "## All requirements",
+    "",
+    "Case evidence summarizes the registered cases. The requirement outcome also includes this role’s mapped MUST clauses.",
+    "",
+    "| Requirement | Role | Level | Case evidence | Outcome | Spec anchor |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
+  for (const r of requirements) {
+    const outcome = OUTCOME_MARKER[r.outcome] + (r.reason ? ` — ${markdownText(r.reason)}` : "");
+    lines.push(
+      `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${OUTCOME_MARKER[r.caseOutcome]} | ${outcome} | ${r.requirement.specAnchor} |`
+    );
+  }
+  return lines.join("\n");
 }
 
-/**
- * Per-requirement clause inventory.
- *
- * This is the section that stops a green requirement from overclaiming. A
- * requirement rolls up from its cases, but the Section 9 item it names is a
- * summary of several clauses; where cases reach some of them and not others, a
- * `PASS` marker alone invites the reader to assume the whole item was
- * exercised. Listing the clause IDs, and naming every uncovered MUST with the
- * gap that blocks it, makes the unexercised remainder as visible as the result.
- */
+/** List the clause inventory and the cases omitted from each numbered item's run. */
 function renderClauseInventory(report: ReportView): string {
-	const { requirements, specVersion } = report;
-	const inventoryFile = "conformance-normative-matrix.md";
-	const lines = [
-		"## Clause coverage",
-		"",
-		"Each Section 9 item summarizes normative clauses in Core sections 4-8 and " +
-			"10. The clauses behind each item are listed here, and any MUST-level " +
-			"clause with no case is named with the gap that blocks it. A requirement " +
-			"marked `PASS` may still have uncovered clauses: the marker describes the " +
-			"cases that ran, not the whole item.",
-		"",
-		`Full inventory at this revision: \`docs/reference/${inventoryFile}\`.`,
-		"",
-	];
-	for (const r of requirements) {
-		lines.push(`### ${r.requirement.id} (${OUTCOME_MARKER[r.outcome]})`, "");
-		if (r.clauseIds.length === 0) {
-			lines.push("No clause in sections 4-8 or 10 maps to this item.", "");
-			continue;
-		}
-		lines.push(`Clauses: ${r.clauseIds.map((id) => `\`${id}\``).join(", ")}`, "");
-		if (r.uncoveredMustClauses.length === 0) {
-			lines.push("Every MUST-level clause under this item has at least one case.", "");
-			continue;
-		}
-		lines.push("Uncovered MUST clauses:", "");
-		for (const clause of r.uncoveredMustClauses) {
-			lines.push(`- \`${clause.clauseId}\`: ${clause.gapNote}`);
-		}
-		lines.push("");
-	}
-	if (report.clauseCases.length > 0) {
-		lines.push("### Cases for clauses outside Section 9", "");
-		for (const result of report.clauseCases) {
-			lines.push(`- \`${result.caseId}\` (${OUTCOME_MARKER[result.outcome]}) ${markdownText(result.assertion)}`);
-			if (result.detail) {
-				lines.push(`  - ${markdownText(result.detail)}`);
-			}
-		}
-		lines.push("");
-	}
-	if (report.unmappedMustClauses.length > 0) {
-		lines.push(
-			"### Uncovered MUST clauses under no Section 9 item",
-			"",
-			`${report.unmappedMustClauses.length} MUST-level clauses have no case AND ` +
-				"summarize to no Section 9 item, so no heading above lists them. They are " +
-				"counted in the clause numbers at the top of this report, so without this " +
-				"list the denominator would move for reasons the reader cannot look up. " +
-				"These clauses are gaps in Section 9's conformance list.",
-			"",
-		);
-		for (const clause of report.unmappedMustClauses) {
-			lines.push(`- \`${clause.clauseId}\`: ${clause.gapNote}`);
-		}
-		lines.push("");
-	}
-	return lines.join("\n");
+  const { requirements } = report;
+  const inventoryFile = "conformance-normative-matrix.md";
+  const lines = [
+    "## Clause coverage",
+    "",
+    "Each item lists its mapped normative clauses, the evidence gaps for MUSTs with no cases, " +
+      "and any registered cases missing from the run. See `requirements.json` for each clause’s result by role.",
+    "",
+    `Full inventory at this revision: \`docs/reference/${inventoryFile}\`.`,
+    "",
+  ];
+  for (const r of requirements) {
+    lines.push(`### ${r.requirement.id} (${OUTCOME_MARKER[r.outcome]})`, "");
+    if (r.missingCaseIds.length > 0) {
+      lines.push(`Missing cases: ${r.missingCaseIds.map((id) => `\`${markdownText(id)}\``).join(", ")}`, "");
+    }
+    if (r.clauseIds.length === 0) {
+      lines.push("No clause in sections 4-8 or 10 maps to this item.", "");
+      continue;
+    }
+    lines.push(`Clauses: ${r.clauseIds.map((id) => `\`${id}\``).join(", ")}`, "");
+    if (r.uncoveredMustClauses.length === 0) {
+      lines.push("Every MUST-level clause under this item has at least one case.", "");
+      continue;
+    }
+    lines.push("Uncovered MUST clauses:", "");
+    for (const clause of r.uncoveredMustClauses) {
+      lines.push(`- \`${clause.clauseId}\`: ${clause.gapNote}`);
+    }
+    lines.push("");
+  }
+  if (report.clauseCases.length > 0) {
+    lines.push("### Cases for clauses outside Section 9", "");
+    for (const result of report.clauseCases) {
+      lines.push(`- \`${result.caseId}\` (${OUTCOME_MARKER[result.outcome]}) ${markdownText(result.assertion)}`);
+      if (result.detail) {
+        lines.push(`  - ${markdownText(result.detail)}`);
+      }
+    }
+    lines.push("");
+  }
+  if (report.unmappedMustClauses.length > 0) {
+    lines.push(
+      "### Uncovered MUST clauses under no Section 9 item",
+      "",
+      `${report.unmappedMustClauses.length} MUST-level clauses have no case AND ` +
+        "summarize to no Section 9 item, so no heading above lists them. They are " +
+        "counted in the clause numbers at the top of this report, so without this " +
+        "list the denominator would move for reasons the reader cannot look up. " +
+        "These clauses are gaps in Section 9's conformance list.",
+      ""
+    );
+    for (const clause of report.unmappedMustClauses) {
+      lines.push(`- \`${clause.clauseId}\`: ${clause.gapNote}`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
 }
 
 function renderReviewEvidence(report: ReportView): string {
   const lines = [
     "## Review evidence",
     "",
-    "These packets record human findings for the specified role and deployment. Executable coverage counts cases only.",
+    "These packets record human findings for the specified role and deployment. The governance review uses these findings.",
     "",
     "| Clause or procedure | Role | Finding | Claim | Artifact SHA-256 | Reviewed by | Date |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -352,10 +345,16 @@ function renderReviewEvidence(report: ReportView): string {
   for (const packet of report.reviewEvidence) {
     if ("artifactSha256" in packet) {
       const hashes = packet.artifactSha256.map((hash) => `\`${hash}\``).join(", ");
-      lines.push(`| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`);
+      lines.push(
+        `| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`
+      );
     } else {
-      const files = packet.evidenceFiles.map((file) => `\`${file.path}\` \`${file.sha256}\` (${markdownText(file.description)})`);
-      lines.push(`| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`);
+      const files = packet.evidenceFiles.map(
+        (file) => `\`${file.path}\` \`${file.sha256}\` (${markdownText(file.description)})`
+      );
+      lines.push(
+        `| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`
+      );
     }
   }
   lines.push(
@@ -363,17 +362,26 @@ function renderReviewEvidence(report: ReportView): string {
     "### MUST clause evidence by role",
     "",
     "| Role | Passed cases | Passed review | Inapplicable | Pending evidence | Failed |",
-    "| --- | --- | --- | --- | --- | --- |",
+    "| --- | --- | --- | --- | --- | --- |"
   );
   for (const counts of report.evidenceReadiness) {
-    lines.push(`| ${counts.role} | ${counts.tested} | ${counts.reviewed} | ${counts.notApplicable} | ${counts.pending} | ${counts.failed} |`);
+    lines.push(
+      `| ${counts.role} | ${counts.tested} | ${counts.reviewed} | ${counts.notApplicable} | ${counts.pending} | ${counts.failed} |`
+    );
   }
-  lines.push("", "### Governance review readiness", "",
-    `Overall: **${report.governanceReview.status}**. Status decisions follow GOVERNANCE.md Section 5.`, "",
+  lines.push(
+    "",
+    "### Governance review readiness",
+    "",
+    `Overall: **${report.governanceReview.status}**. Status decisions follow GOVERNANCE.md Section 5.`,
+    "",
     "| Role | Readiness | Missing registered cases | Pending numbered MUSTs | Pending scenario assertions | Failed scenario assertions |",
-    "| --- | --- | --- | --- | --- | --- |");
+    "| --- | --- | --- | --- | --- | --- |"
+  );
   for (const row of report.governanceReview.byRole) {
-    lines.push(`| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`);
+    lines.push(
+      `| ${row.role} | ${row.status} | ${row.missingRegisteredCases ?? "inventory unknown"} | ${row.pendingNumberedMusts.join(", ") || "—"} | ${row.pendingAssertions} | ${row.failedAssertions} |`
+    );
   }
   return lines.join("\n");
 }
@@ -387,41 +395,53 @@ function renderReviewEvidence(report: ReportView): string {
  * the catalogue it covers.
  */
 function renderSection9Scenarios(report: ReportView): string {
-  const lines = ["## Held-data and independent-recipient scenarios", "",
+  const lines = [
+    "## Held-data and independent-recipient scenarios",
+    "",
     "| Core case | Assertion | Observation | Executable verdict | Evidence by role | Evidence or procedure |",
     "| --- | --- | --- | --- | --- | --- |",
   ];
   for (const { id, title, assertions } of report.section9Scenarios) {
     for (const assertion of assertions) {
       const deployment = assertion.observation?.deployment;
-      const evidence = deployment ? [
-        "Adapter " + deployment.adapterId,
-        "operations " + deployment.operationSurfaces.join(", "),
-        "storage " + deployment.storageSurfaces.join(", "),
-        "failure domains " + deployment.failureDomains.join(", "),
-        ...(deployment.unverified?.map((gap) => "unverified " + gap) ?? []),
-      ] : [];
-      const findings = assertion.evidenceByRole.map(({ role, outcome }) => role + ": " + outcome).join(", ");
-      const detail = [assertion.detail, assertion.applicableWhen && "Applies when: " + assertion.applicableWhen, ...evidence].filter(Boolean).join(". ");
-      lines.push(`| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${findings} | ${markdownText(detail)} |`);
+      const evidence = deployment
+        ? [
+            `Adapter ${deployment.adapterId}`,
+            `operations ${deployment.operationSurfaces.join(", ")}`,
+            `storage ${deployment.storageSurfaces.join(", ")}`,
+            `failure domains ${deployment.failureDomains.join(", ")}`,
+            ...(deployment.unverified?.map((gap) => `unverified ${gap}`) ?? []),
+          ]
+        : [];
+      const findings = assertion.evidenceByRole.map(({ role, outcome }) => `${role}: ${outcome}`).join(", ");
+      const detail = [
+        assertion.detail,
+        assertion.applicableWhen && `Applies when: ${assertion.applicableWhen}`,
+        ...evidence,
+      ]
+        .filter(Boolean)
+        .join(". ");
+      lines.push(
+        `| ${id} ${markdownText(title)} | ${markdownText(assertion.id)} | ${assertion.kind} | ${assertion.verdict} | ${findings} | ${markdownText(detail)} |`
+      );
     }
   }
   return lines.join("\n");
 }
 
 export function renderMarkdown(report: ReportView): string {
-	const sections = [
-		renderHeader(report),
-		renderDisclaimer(),
-		renderLegend(),
-		renderCoverageTable(report.coverage),
-		renderFailures(report),
-		renderAdvisories(report.requirements),
-		renderNotTested(report.requirements),
-		renderAllResults(report.requirements),
-		renderClauseInventory(report),
-		renderReviewEvidence(report),
+  const sections = [
+    renderHeader(report),
+    renderDisclaimer(),
+    renderLegend(),
+    renderCoverageTable(report.coverage),
+    renderFailures(report),
+    renderAdvisories(report.requirements),
+    renderNotTested(report.requirements),
+    renderAllResults(report.requirements),
+    renderClauseInventory(report),
+    renderReviewEvidence(report),
     renderSection9Scenarios(report),
-	];
-	return `${sections.join("\n\n")}\n`;
+  ];
+  return `${sections.join("\n\n")}\n`;
 }

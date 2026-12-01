@@ -6,7 +6,7 @@ import type { EvidenceProcedure } from "./evidence-plans.ts";
 export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "independent-versions",
-    clauseIds: ["7.7-1", "7.7-2", "8.17-22", "8.17-23"],
+    clauseIds: ["7.7-2", "8.17-22"],
     method: "executable-coverage",
     setup:
       "Use a 0.1 HTTP contract with a supported grant schema while independently changing the document release and an optional companion version. Exercise an incompatible HTTP contract and an unsupported major grant schema independently.",
@@ -495,5 +495,20 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Capture outbound messages at each processor sink, absolute deadlines, recorded recipient identities and confirmations.",
     applicabilityEvidence:
       "Use acquisition and receipt records to identify which parties act on the client's behalf and which copies they hold.",
+  },
+  {
+    id: "version-axis-independence",
+    clauseIds: ["7.7-1"],
+    method: "mixed-evidence",
+    setup:
+      "Hold HTTP 0.1 constant while varying the grant schema independently. Separately vary the published document and any enabled profile revision.",
+    controls:
+      "Use a valid grant at the advertised 0.1 base and an unsupported grant major version as distinct controls.",
+    observe:
+      "Capture actual selected HTTP values, issued grant schema, client request decisions and deployment profile revision.",
+    applicabilityEvidence:
+      "Record all three version axes from their authoritative inputs and identify the supported settings.",
+    review:
+      "Review where each role chooses and validates each version axis. Boundary examples can detect conflation but do not establish the full version-selection design.",
   },
 ];

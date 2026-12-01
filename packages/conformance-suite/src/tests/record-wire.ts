@@ -366,7 +366,10 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       }
       const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
       // Exercise the Core endpoint. Capture any redirect without following it.
-      const withInstance = await requestCoreBytes(adapter.baseUrl, endpoint, { token, query: { instance_id: instance } });
+      const withInstance = await requestCoreBytes(adapter.baseUrl, endpoint, {
+        token,
+        query: { instance_id: instance },
+      });
       evidence.push(withInstance.evidence);
       if (withInstance.status !== 200 && withInstance.status !== 302) {
         return fail("The known authorized blob could not be fetched with its instance_id.", evidence);

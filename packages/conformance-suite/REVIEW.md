@@ -7,9 +7,23 @@ SPDX-License-Identifier: Apache-2.0
 
 Reviewers can attach findings for a PDPP Core MUST clause or a listed Section 9 procedure on a specific role and deployment. Use a packet when the finding depends on evidence outside the suite's observable surface, such as a consent screen, deployment configuration, or storage behavior across a restart.
 
+## Pin the deployment and fixture
+
+1. Verify which immutable build serves the endpoint or runs the client. Save `deployment-manifest.json` with the actual image or binary digest, the deployment revision, and the nonsecret configuration and backend versions that determine behavior. For a source-built target, record the full commit and tree, dependency lockfile digest, and effective backend profile. Use the deployment provider's revision receipt or the build launcher to tie the manifest to the running deployment.
+2. Save `adapter-fixture-manifest.json` with the adapter module revision or source digest, the fixture generator and synthetic seed digests, and a credential-free view of the effective settings. For the built-in HTTP adapter, record the suite digest and the selected roles, capabilities, stream declarations, and fixture provisioning mode. For a real client, pin the application build in the deployment manifest and pin the AS/RS fixture and the module driving the application in the adapter fixture manifest.
+3. Run `sha256sum deployment-manifest.json adapter-fixture-manifest.json`. Put the first lowercase digest in `reviewIdentity.deploymentSha256` and the second in `reviewIdentity.adapterFixtureSha256` on the HTTP configuration or returned `TargetAdapter`. Keep the exact manifest files alongside the private review evidence. Copy this same object into each packet's `target`.
+
+Use only nonsecret manifest inputs. Record credential requirements by role or environment variable name. Keep tokens, keys, signed URLs, and private records out of the hashed inputs. Keep each manifest's exact bytes so another reviewer can check the same digests. If a deployment or fixture changes, regenerate its manifest and repeat affected observations.
+
+These are operator-supplied pins. The generic runner verifies their form and their match to the packet. The operator and reviewer verify the deployment behind the URL, the client build, and the fixture. An unpinned target can run diagnostics, and its report records incomplete readiness. Localhost follows the same rules.
+
+### Reference launcher manifests
+
+The launcher writes both manifest files to the run output directory for a clean, built checkout at the selected Git pin. Each file uses sorted JSON keys, compact separators, UTF-8, and a final newline. The deployment manifest records the full commit and tree, the actual root `package-lock.json` SHA-256, and the isolated AS/RS profile with a fresh SQLite file. The fixture manifest records digests of the versioned launcher, adapter contract, adapter implementation and synthetic seed declaration, plus the allowlisted fixture settings from the reference template. Dynamically allocated ports and runtime credentials are outside both manifests. Run `sha256sum` on the two output files and compare the digests with `report.json.target.reviewIdentity`. Dirty checkouts and off-pin diagnostic runs leave the pins absent.
+
 ## Run and inspect
 
-1. Point the suite at a disposable deployment with synthetic records and dedicated credentials. Record the exact deployed build or commit and configuration. Use an immutable build identifier for the target version.
+1. Point the suite at a disposable deployment with synthetic records and dedicated credentials. Verify the deployed build and prepare the identity manifests.
 2. From the repository root, run the CLI. A run with gaps writes its reports and exits `2`.
 
    ```sh
@@ -24,6 +38,8 @@ Reviewers can attach findings for a PDPP Core MUST clause or a listed Section 9 
 
 The report lists procedures for publishers, registries and other actors under `externalActorEvidence`. Record those results with the relevant publication, registry, conformance report or profile. Deployment packets are scoped to the AS, RS and client roles.
 
+A `mixed-evidence` procedure names both a runtime observation and a review question. Preserve both artifacts for the same clause and role. An executable observation may establish part of that clause. A review packet alone leaves its evidence pending.
+
 For a client assessment, point `--target` at an adapter module that claims `client` and supplies a `clientUnderTest` connected to the fixture. The adapter closes the fixture in `teardown`. For an adapter-observed case, inspect the reported operation surfaces, storage surfaces, and failure domains before using its result for a deployment finding.
 
 ## Manifest
@@ -37,8 +53,12 @@ The manifest is a JSON array of packets. Each completed finding includes at leas
     "role": "authorization-server",
     "target": {
       "id": "example-as",
-      "version": "<immutable deployment build identifier>",
-      "baseUrl": "https://as.example.com"
+      "version": "example-release",
+      "baseUrl": "https://as.example.com",
+      "reviewIdentity": {
+        "deploymentSha256": "<SHA-256 of deployment-manifest.json>",
+        "adapterFixtureSha256": "<SHA-256 of adapter-fixture-manifest.json>"
+      }
     },
     "specSha256": "<spec.sha256 from report.json>",
     "claim": "The consent screen attributes claims to the client and presents them separately from grant terms. The capture reproduces this for the test request.",
@@ -56,9 +76,9 @@ The manifest is a JSON array of packets. Each completed finding includes at leas
 ]
 ```
 
-Copy the exact target ID, version, and base URL from the adapter or its configuration. Use one packet per scope and role. Choose `pass` or `fail` when the reviewed artifacts determine the finding. Use `pending` when evidence is incomplete. Use `not-applicable` only for a conditional scope. State the absent condition in the claim and attach evidence of its absence on this role and revision.
+Copy the exact target ID, version, base URL, and both identity digests from the adapter or its configuration. Use one packet per scope and role. Choose `pass` or `fail` when the reviewed artifacts determine the finding. Use `pending` when evidence is incomplete. Use `not-applicable` only for a conditional scope. State the absent condition in the claim and attach evidence of its absence on this role and revision.
 
-Add `--review-evidence ./review.json` to the same run command. The CLI checks the manifest against the target, claimed roles, and locked Core digest. It resolves each artifact beneath the manifest directory and verifies its contents against the supplied hash. The reported metadata identifies the reviewed files. Keep the files with the manifest so another reviewer can repeat the verification.
+Add `--review-evidence ./review.json` to the same run command. The CLI checks the manifest against the target, both identity digests, claimed roles, and locked Core digest. It resolves each evidence artifact beneath the manifest directory and verifies its contents against the supplied hash. The reported metadata identifies the reviewed files. Keep the files with the manifest so another reviewer can repeat the verification.
 
 ## Review a Section 9 procedure
 
@@ -71,10 +91,10 @@ The suite accepts a procedure packet only for the listed facet and role. An exec
 ## Interpret and share
 
 - Each scenario assertion has an executable `verdict` and an `evidenceByRole` entry for every applicable claimed role. The entries distinguish `tested`, `reviewed`, `not-applicable`, `pending`, and `failed`. A procedure packet can resolve that role’s finding while the executable row remains `UNVERIFIED`. A disabled hook or an unsupported case with a reason leaves the assertion pending. A procedure finding that contradicts the deployment’s processing-profile inventory also stays pending until the reviewer reconciles the evidence.
-- `governanceReview.status` and `governanceReview.byRole` report readiness for human review. A failed MUST or scenario finding takes precedence over gaps. Readiness requires the full registered case inventory for each claimed role, resolved numbered MUSTs, resolved MUST-clause evidence and resolved scenario assertions for that role. Missing rows and unselected cases leave the dossier incomplete. The committee and maintainers determine status under Governance §5.
+- `governanceReview.status` and `governanceReview.byRole` report readiness for human review. A failed MUST or scenario finding takes precedence over gaps. Readiness requires both target identity digests, the full registered case inventory for each claimed role, resolved numbered MUSTs, resolved MUST-clause evidence and resolved scenario assertions for that role. Missing rows and unselected cases leave the dossier incomplete. The committee and maintainers determine status under Governance §5.
 
 - Executable results retain their case outcomes, including `untestable` and other evidence gaps. The per-role evidence table records which MUST clauses passed cases or review, which were inapplicable, and which remain pending or failed.
-- Exit `0` requires complete executable MUST evidence. Exit `1` means a failed MUST in execution or review, or an error producing the report. Exit `2` means executable evidence is incomplete and no MUST finding failed. A passing packet for a review procedure can resolve the review in the evidence table. Procedures marked `executable-coverage` require executable evidence to resolve that gap.
-- Share the default report files and retain the original manifest and artifacts as separate evidence. Default output includes case and review verdicts, observed HTTP status codes, and artifact digests. Report target identity, version, and base URL use `sha256:` followed by the SHA-256 of the exact UTF-8 value. Keep real secrets out of those target labels.
+- Exit `0` requires complete executable MUST evidence and both target identity digests. Exit `1` means a failed MUST in execution or review, or an error producing the report. Exit `2` means evidence or target identity is incomplete and no MUST finding failed. A passing packet for a review procedure can resolve the review in the evidence table. Procedures marked `executable-coverage` require executable evidence to resolve that gap.
+- Share the default report files and retain the original manifests and artifacts as separate evidence. Default output includes case and review verdicts, observed HTTP status codes, and artifact digests. Each public review receipt carries the matched deployment and adapter fixture digests. Target ID, version, and base URL use `sha256:` followed by the SHA-256 of the exact UTF-8 value. Keep real secrets out of those target labels.
 - For local debugging, add `--private-diagnostics ./diagnostics.json` to write target metadata, case details, review fields, and HTTP captures to a separate file with restricted permissions. This file and the original review manifest can contain deployment details or record data. Inspect and scrub their contents before disclosing them. `--quiet` suppresses the shareable Markdown on stdout.
 - Review the actual artifacts and confirm the reviewer and deployed build independently. Hash checks establish which bytes were reviewed. Governance decisions follow the review, identity, and recommendation process in [GOVERNANCE.md §5](../../GOVERNANCE.md#5-conformance).

@@ -27,7 +27,9 @@ pnpm --filter @pdpp/conformance-suite verify
 | Operator | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
 | Fixture  | `--target reference`                                                                                        | Harness behavior on the bundled loopback AS and RS                                                                                    |
 
-For an HTTP target, copy the example and configure its URLs, roles, capabilities, streams and credential environment variables. For a module target, default-export the adapter factory. Supply a distinct version or immutable build identifier and a disposable test namespace. Bind setup, grant issuance, owner choices, revocation and teardown to the target's normal operations. If the fixture cannot arrange a prerequisite, return the contract's missing-hook result or throw `PreconditionFailed`. Return actual observations from the adapter. The suite applies the assertions.
+Before provisioning test records, list the clauses, cases and review procedures for a role with `node --import tsx packages/conformance-suite/src/cli.ts --plan resource-server` from the repository root. This prints a plan and makes no target requests.
+
+For an HTTP target, copy the example and configure its URLs, roles, capabilities, streams and credential environment variables. For a module target, default-export the adapter factory. Supply a version label and a disposable test namespace. For a review submission, set `reviewIdentity` on the JSON configuration or returned module adapter. Use the deployment and adapter fixture digests described in [Review evidence](REVIEW.md#pin-the-deployment-and-fixture). Bind setup, grant issuance, owner choices, revocation and teardown to the target's normal operations. If the fixture cannot arrange a prerequisite, return the contract's missing-hook result or throw `PreconditionFailed`. Return actual observations from the adapter. The suite applies the assertions.
 
 ```sh
 cd packages/conformance-suite
@@ -35,9 +37,42 @@ node --import tsx src/cli.ts --target /absolute/path/to/target.json \
   --json report.json --requirements-json requirements.json --markdown report.md
 ```
 
-Use the same command with an absolute adapter module path to exercise a client. Use whole-string environment placeholders such as `${PDPP_OWNER_TOKEN}` in JSON configurations. Run against synthetic records and disposable grants. An operator plan can seed, revoke and delete. `SOURCE_DATE_EPOCH` fixes timestamps. Reproducing a result also requires the suite and target revisions, fixture state, enabled options, topology, and backend.
+Use the same command with an absolute adapter module path to exercise a client. Use whole-string environment placeholders such as `${PDPP_OWNER_TOKEN}` in JSON configurations. Run against synthetic records and disposable grants. An operator plan can seed, revoke and delete. The HTTP harness allows 30 seconds and 16 MiB per exchange. When a read exceeds those limits, the case records missing evidence. `SOURCE_DATE_EPOCH` fixes timestamps. Reproducing a result also requires the suite and target revisions, fixture state, enabled options, topology, and backend.
+
+In JavaScript or TypeScript, `runSuite(adapter)` returns private diagnostics. The result may contain HTTP captures, target metadata, record data, and review fields. Import `shareableReport` from `@pdpp/conformance-suite` and call it on the result before serializing, rendering Markdown, or building a report for publication. Case IDs and assertion text appear in the shareable result, so use public text in any custom cases.
+
+The HTTP adapter matches preprovisioned grants against the requested stream fields, views and any access mode, time constraint, retention, purpose or client claims. Include those terms only when they describe how the credential was provisioned. Store the actual issued artifact as `rawGrant`, or have the configured issue endpoint return it as `grant` alongside `grant_id` and `access_token`. A preprovisioned grant's artifact can supply its time constraint directly. A token-only response still supports cases that can establish their prerequisites without an artifact. The time-window cases need the exact frozen field, format and bounds from the issued artifact or active introspection through a module adapter's `authorizationServerUrl` and `introspectionCredentials`, or its `coLocatedIntrospect` hook. The configured request shape does not supply that evidence.
 
 For isolated record cases, implement the optional `ClientUnderTest.openRecordReader` hook. Start the application with a fresh credential cache, deliver the fixture's token response through its usual grant handler, and return records from the application's output. Evidence cases also need a supported profile with valid test proofs and a way to observe which claims the application trusted. A missing control leaves the case incomplete. [Reader contract](src/harness/client-record-reader.ts)
+
+For provider-action cases, bind the target's permission checks and response projection to the disposable in-memory stamp protocol. Read the existing provider permission, frozen data grant and append journal independently. Return the complete caller-visible result. An absent hook or unavailable control leaves the observation incomplete. A non-applicability finding needs deployment evidence identifying the enabled actions and data surfaces. [Provider-action fixture](src/harness/provider-action.ts)
+
+For independent stream lookups, supply the source-only, target-only and time-bounded grants on `resourceReferenceFixture.independentLookup` and its restricted legs. The client lookup case also needs caller-visible source claims from an empty list and a single-record miss. [Resource reference fixture](src/harness/adapter.ts) · [Reader contract](src/harness/client-record-reader.ts)
+
+### Record operator adapters
+
+Provide `recordOperatorFixture(semantics)` only for an independently provisioned
+empty disposable owner instance. Declare `id` and `label` as required strings,
+`event_at` as a date-time sort field, and `metadata` as an optional object. Bind
+`write` to the normal producer path and translate its observed outcomes to
+`accepted`, `duplicate`, `conflict`, or `rejected`. The suite checks the results
+through owner detail and sync reads. The fixture must serve an empty owner
+checkpoint before writes begin. Supply `history` to confirm durable versions
+and change events independently. Supply `removeHistory` only if the fixture can
+remove the old horizon's history while keeping the grant and fresh horizon usable.
+
+Use `envelopeConsentFixture` for three independent owner transactions with
+rendered pre-approval observations and client-facing issuance results. Use
+`projectionMeaningFixture` for a disposable record whose amount needs its unit
+to retain meaning, with independently arranged full and restricted grants.
+Use `evidenceDisclosureFixture` for stable, nonempty evidence with a fixed clock
+and separately confirmed hidden and visible edits. Its Core checks cover exposed
+markers and changes in the observed claim series. Evidence-profile verification
+and remote proof retrieval require separate profile evidence.
+`resourceReferenceFixture.ownerLookup` supplies two owner scopes over the
+same referring row. Its optional `sync.removeDependencyHistory` control
+removes history for the issued reference checkpoint while preserving the
+fresh checkpoint.
 
 ### Held-data and independent-recipient adapters
 
@@ -53,9 +88,27 @@ and assertions. Start with these exports from `@pdpp/conformance-suite`.
 | `heldDataDeployment`  | A clean client namespace per case, with acquisition through a controlled RS and authenticated lifecycle delivery through a controlled AS. Implement use, disclosure, and disposal against the actual client, with a clock that drives scheduled work. Observe stores, lineage, job cessation times, outbound payloads, and recipient sinks. On a client-only adapter this property can also be supplied on `ClientUnderTest`. |
 | `processingSupport`   | An explicit list of supported registered processing profiles with a source label identifying the claim or metadata. An empty evidenced list marks C7 and O9a not applicable.                                                                                                                                                                                                                                                  |
 
+For single-use checks, capture the first raw Core token response in `tokenResponseBody`. Keep the AS and RS on the fixture clock and return the real introspection result. Set `revocationUrl` from the isolated AS configuration independently of discovery. The runner matches it against RFC 8414 metadata before sending a disposable public-client refresh token.
+
+For persisted-state checks, implement `openPersistedAuthorization`, `issueLegacyFamily` and `upgradeFamilies` against a disposable copy of the deployed writer's records. Report the observed input version, shape and binding, reader and continuation counts, or the actual pre-upgrade family links. Issue fresh consent through the normal authorization flow. Omit a hook or return `null` when those observations are unavailable. Each migration or package binding needs evidence from its own reader.
+
+For client inactivity checks, `readFailureProbe` drives ordinary reads against the controlled RS. Return the actual response and observe the client's grant classification, subsequent resource requests, held-data use starts and lifecycle transport. Use a common event order when timestamps coincide. Advancing the clock must run the client's scheduler while a lifecycle request is unanswered.
+
+
 Use `observationFor(caseId)` when assertions exercise different storage failure
 domains or subsets of declared operations. The report names the exercised
 domain or states that the case exercises ordinary operations.
+
+Bind `holdLifecycleRequest` to a point before the backend decides authority.
+Resolve `started` when the real request reaches that point and bound the wait
+if no request arrives. Use `freezeLifecycleReplica` to hold a replica at its
+observed history while the owner changes authoritative state. Bind
+`failNextTerminalEvidenceWrite`, `restartFromDurableHistory`, and
+`compactLifecycleHistory` to the storage path used by the disposable service.
+For recovery, capture the owner review through `recoveryProbe.stage` before
+approval, then read the approval and retained consent from their normal outputs.
+For clock probes, drive the client's time dependency with `setClockUncertainty`
+and derive disposal and use ordinals from the same observed event order.
 
 The observations are inputs to suite assertions. For example, capture the
 processor's actual relay message and store at the absolute deadline. For
@@ -74,15 +127,23 @@ evidence for their own target. See [Core §9](../../spec-core.md#held-data-cases
 
 For a versioned processing profile, supply its registration identifier, version and document SHA-256 as `{ id, version, sha256 }` in `processingSupport.profiles`. The public report hashes the identifier, version label and claim source. It distinguishes an absent inventory, an explicit empty inventory, a legacy identifier with no pin and a versioned claim. Keep the named profile document and source with the adapter. Core results do not establish the behavior of a companion profile.
 
+The locked Core reserves AI training and defines no independent-recipient permission. Its suite registration inventory is empty. A deployment that advertises an unrecognized profile receives incomplete proof for its conditional cases. When the sourced inventory and observed advertisement are both empty, those cases report unsupported. The deterministic profile in the test fixtures is case-oracle-only.
+
+For an independently adopted registration, the optional lifecycle fixture hook `processingProfile` supplies both the registration document and the defining document. The suite compares their bytes with independent SHA-256 pins and checks the role, profile ID, version, registration digest, trial and fresh challenge on every receipt. Run the probes against isolated grant artifacts, acquisition records and simulated use or delivery indicators. The requirements matrix lists the affected clauses and their outstanding evidence.
+
+Independent review supplies the registration and complete-profile evidence for `2.5-1` and `6.8-3`, including version, erasure and disclosure-contract obligations `6.8-5` through `6.8-18`. Deployment review establishes operator and recipient practice for `6.9-5` and `6.9-6`, the meaning of the description and training label in `6.10-1` and `6.10-3`, and the owner statements in `6.10-7` through `6.10-10`. An instrumented delivery also leaves processor agreements and actual downstream performance under `7.19-1` through `7.19-4` for separate evidence.
+
 ## Read the result
 
 The case result identifies the observation. The requirements report records each MUST and SHOULD in its own section, its role-specific result, and the named cases that supplied evidence. A section 9 item can involve several independent obligations. Inspect the clause results and scenario variants when assessing an item.
 
 | Process exit | Meaning                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| 0            | The run satisfied its executable completeness conditions for the selected roles.                                                        |
+| 0            | The run satisfied its executable completeness conditions for the selected roles and supplied both target identity digests.              |
 | 1            | A failure was observed or the command could not produce a valid run. Require fresh, valid reports before interpreting a target verdict. |
-| 2            | The run produced incomplete evidence and observed no blocking failure.                                                                  |
+| 2            | Evidence or target identity is incomplete. The run observed no blocking failure.                                                        |
+
+The numbered item’s `outcome` accounts for the registered cases and the MUST clauses for the claimed role. `caseOutcome` describes its case evidence, and `missingCaseIds` lists registered cases missing from the run.
 
 Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
 
@@ -99,7 +160,7 @@ PDPP_DC_REF=/absolute/path/to/data-connect \
 
 Run this command from the repository root. The launcher installs the pinned dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
 
-CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. Only the compact results file is uploaded. The local run directory can contain configuration and server diagnostics. Keep it private.
+CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. Only the compact results file is uploaded. The local run directory can contain configuration and server diagnostics. Keep it private.
 
 ## Revising an assertion
 
@@ -108,4 +169,26 @@ CI compares the reference run with [the checked-in results](targets/reference-im
 3. Register the case and its fault proof, map only the clauses it demonstrates, and run `pnpm --filter @pdpp/conformance-suite matrix:md`. Review the generated diff and the pinned target run before updating expected outcomes.
 4. Use `pnpm --filter @pdpp/conformance-suite spec:delta /path/to/candidate.md` for a deterministic JSON comparison against the locked Core file. It shows MUST and SHOULD gaps by section, missing citations, and changed, missing, or new §9 items, scenarios, and procedures. The output is a proposed-spec delta with both file digests.
 
-The design draws on OpenID's role-specific plans, including attaching owner-visible evidence to a particular FAPI test. The UK Open Banking suite versions its manifest and API schema separately. W3C EARL distinguishes an indeterminate result from an inapplicable or unexecuted test, and W3C implementation experience asks for independent interoperable implementations per feature. These distinctions determine how the runner identifies its evidence and which claims an implementation report can support. [OpenID FAPI](https://openid.net/certification/certification-fapi_op_testing/) · [Open Banking](https://github.com/OpenBankingUK/conformance-suite) · [EARL](https://www.w3.org/TR/EARL10-Schema/#OutcomeValue) · [W3C Process](https://www.w3.org/policies/process/#implementation-experience)
+## What the evidence establishes
+
+| Decision                                                      | Consequence for an implementer                                                                                                                                                                         | Precedent                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Select a role and identify the implementation and test plan.  | Save the target build, adapter, fixture state and suite digest. A client run observes requests from the application. An operator run observes the server's response to a controlled peer.              | [OpenID FAPI operator testing](https://openid.net/certification/certification-fapi_op_testing/)          |
+| Keep the contract, fixture and runner revisions distinct.     | Re-run a proposed revision beside the locked plan. A new expectation requires inspecting the changed behavior, including a newly skipped case.                                                         | [Open Banking conformance suite](https://github.com/OpenBankingUK/conformance-suite)                     |
+| Record the assertion, subject, observation method and result. | A missing hook leaves the assertion open. A reviewer binds a finding to a named role, target revision, clause or procedure and artifact digest. Retain the private evidence with the submitting party. | [W3C EARL assertion and outcome model](https://www.w3.org/TR/2017/NOTE-EARL10-Schema-20170202/)          |
+| Identify both ends of an interoperability claim.              | A fault fixture shows whether an oracle discriminates. Record the two independent implementations and the specific operation they performed together before claiming interoperability.                 | [W3C implementation experience](https://www.w3.org/policies/process/20250818/#implementation-experience) |
+| Apply PDPP's admission rules to each submission.              | Submit the applicable results, evidence and participation form. Verified status additionally requires the committee's assessment and identity evidence. No CLI exit changes the register.              | [PDPP Governance §§5 and Appendix A](../../GOVERNANCE.md#5-conformance)                                  |
+
+### Run an external accessor against loopback peers
+
+From the repository root, run the example with Node, the installed workspace dependencies and Python 3.
+
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts --target packages/conformance-suite/examples/accessor.mjs --json accessor-report.json
+```
+
+The [adapter](examples/accessor.mjs) starts a loopback fixture and creates a separate credential directory for each case. The [external reader](examples/loopback-reader.py) performs discovery, requests a code with S256 PKCE and exchanges it for a token. Set `PDPP_EXAMPLE_BINDING=form` or `par` to exercise form POST or pushed authorization. The default uses an authorization query. The two selection cases observe the detail bound to the redeemed code. The report includes incomplete obligations for operations the example cannot perform.
+
+To bind a real application, replace the example's action invocation with the application's own authorization and record-read entry points. Give each factory instance its own process or isolated application namespace, credential and sync cache, and fixture. Use `startClientFixture(undefined, {clientId, redirectUri})` to register the application's HTTP loopback callback. The peer supports one public client, one fixed export selection, code flow and S256. A client requiring another grant, HTTPS, a different consent mechanism or unsupported operation should report `PreconditionFailed` for that setup.
+
+The CLI calls a client-only module's default factory for each accessor case. Mixed-role adapters can expose `createClientTarget`. Programmatic callers can also pass it to `runSuite` to supply a fresh client target with the same ID and revision. Missing isolation leaves accessor cases incomplete.

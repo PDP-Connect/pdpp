@@ -13,6 +13,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -218,6 +219,58 @@ describe("build provenance: a failed or empty rebuild never inherits a stamp or 
 });
 
 describe("target provenance: reports describe what actually ran", () => {
+  it("pins clean stamped deployments reproducibly and leaves dirty or off-pin runs unpinned", () => {
+    const { root, git } = fakeCheckout("review-identity", {});
+    const seedDirectory = join(root, "reference-implementation", "fixtures", "seed-manifests");
+    mkdirSync(seedDirectory, { recursive: true });
+    writeFileSync(join(seedDirectory, "github.json"), "{}\n");
+    writeFileSync(join(root, "package-lock.json"), "{}\n");
+    assert.equal(git("add", ".").status, 0);
+    assert.equal(git("commit", "-q", "-m", "pin fixture inputs").status, 0);
+    const head = git("rev-parse", "HEAD").stdout.trim();
+    const env = { PDPP_DC_REF: root, PDPP_DC_PIN: head };
+    const built = sh("build_vendored_and_stamp", env);
+    assert.equal(built.status, 0, built.stderr);
+
+    const deploymentFile = "deployment-manifest.json";
+    const fixtureFile = "adapter-fixture-manifest.json";
+    function writeConfig(name: string, port: string, overrides = {}) {
+      const output = join(scratch, name);
+      mkdirSync(output);
+      const result = sh(
+        'OUT_DIR="$REVIEW_OUT"; RUN_DIR="$REVIEW_OUT"; AS_PORT="$REVIEW_PORT"; RS_PORT=10001; write_target_config',
+        { ...env, REVIEW_OUT: output, REVIEW_PORT: port, ...overrides }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      return { output, config: JSON.parse(readFileSync(join(output, "target.json"), "utf8")) };
+    }
+    const first = writeConfig("review-first", "10000");
+    const second = writeConfig("review-second", "10002");
+    assert.notEqual(first.config.asUrl, second.config.asUrl);
+    assert.deepEqual(first.config.reviewIdentity, second.config.reviewIdentity);
+    const deployment = readFileSync(join(first.output, deploymentFile), "utf8");
+    const fixture = readFileSync(join(first.output, fixtureFile), "utf8");
+    assert.deepEqual(first.config.reviewIdentity, {
+      deploymentSha256: createHash("sha256").update(deployment).digest("hex"),
+      adapterFixtureSha256: createHash("sha256").update(fixture).digest("hex"),
+    });
+    assert.equal(JSON.parse(deployment).gitCommit, head);
+    assert.equal(JSON.parse(deployment).gitTree, git("rev-parse", "HEAD^{tree}").stdout.trim());
+    assert.ok(!fixture.includes(first.config.dcrInitialAccessToken));
+    assert.ok(!fixture.includes(first.config.introspectionCredentials.clientSecret));
+    assert.ok(!fixture.includes(first.config.asUrl));
+
+    const otherPin = head.startsWith("0") ? "1".repeat(40) : "0".repeat(40);
+    const offPin = writeConfig("review-off-pin", "10000", { PDPP_DC_PIN: otherPin, PDPP_DC_ALLOW_UNPINNED: "1" });
+    writeFileSync(join(root, "local-change.txt"), "uncommitted");
+    const dirty = writeConfig("review-dirty", "10000");
+    for (const run of [offPin, dirty]) {
+      assert.equal(run.config.reviewIdentity, undefined);
+      assert.equal(existsSync(join(run.output, deploymentFile)), false);
+      assert.equal(existsSync(join(run.output, fixtureFile)), false);
+    }
+  });
+
   it("refuses a checkout off the pin without the explicit override", () => {
     const { root, git } = fakeCheckout("unapproved-head", {});
     const head = git("rev-parse", "HEAD").stdout.trim();
@@ -277,11 +330,15 @@ describe("output directories: concurrent runs cannot share one", () => {
     const out = join(scratch, "out-clear");
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "report.json"), "STALE");
+    writeFileSync(join(out, "deployment-manifest.json"), "STALE");
+    writeFileSync(join(out, "adapter-fixture-manifest.json"), "STALE");
     writeFileSync(join(out, "server.log"), "STALE");
     writeFileSync(join(out, "notes.txt"), "mine");
     const result = sh(`claim_out_dir "${out}"`);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(join(out, "report.json")), false);
+    assert.equal(existsSync(join(out, "deployment-manifest.json")), false);
+    assert.equal(existsSync(join(out, "adapter-fixture-manifest.json")), false);
     assert.equal(existsSync(join(out, "server.log")), false);
     assert.equal(readFileSync(join(out, "notes.txt"), "utf8"), "mine");
   });

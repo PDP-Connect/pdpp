@@ -142,7 +142,10 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
       if (confirmation === "selected") {
         assert.equal((await requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture"))).status, 200);
       } else {
-        await assert.rejects(requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")), CoreContractUnavailable);
+        await assert.rejects(
+          requestCoreBytes(adapter.baseUrl, context.path("/blobs/fixture")),
+          CoreContractUnavailable
+        );
       }
       const negotiation = await runCase(version, context);
       assert.equal(negotiation.outcome, "fail");

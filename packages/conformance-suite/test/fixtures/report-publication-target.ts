@@ -60,6 +60,15 @@ export default async function target(): Promise<TargetAdapter> {
     throw new Error("Expected a fixture IP endpoint.");
   }
   const baseUrl = `http://127.0.0.1:${address.port}/${syn.endpoint}`;
+  const deploymentManifest = '{"schema":"synthetic deployment"}\n';
+  const adapterFixtureManifest = '{"schema":"synthetic adapter and fixture"}\n';
+  const reviewIdentity = {
+    deploymentSha256: createHash("sha256").update(deploymentManifest).digest("hex"),
+    adapterFixtureSha256: createHash("sha256").update(adapterFixtureManifest).digest("hex"),
+    ignoredCredentialField: syn.reviewer,
+  };
+  writeFileSync(join(dirname(manifest), "deployment-manifest.json"), deploymentManifest);
+  writeFileSync(join(dirname(manifest), "adapter-fixture-manifest.json"), adapterFixtureManifest);
 
   const artifact = "Synthetic review artifact.";
   writeFileSync(join(dirname(manifest), syn.artifact), artifact);
@@ -71,7 +80,7 @@ export default async function target(): Promise<TargetAdapter> {
         role: "resource-server",
         outcome: "pass",
         specSha256: SPEC_SOURCE.sha256,
-        target: { id: syn.targetId, version: syn.targetVersion, baseUrl },
+        target: { id: syn.targetId, version: syn.targetVersion, baseUrl, reviewIdentity },
         claim: syn.reviewer,
         reviewedBy: syn.reviewer,
         reviewedOn: "2026-11-30",
@@ -90,6 +99,7 @@ export default async function target(): Promise<TargetAdapter> {
     baseUrl,
     targetId: syn.targetId,
     targetVersion: syn.targetVersion,
+    reviewIdentity,
     roles: ["resource-server"],
     capabilities,
     wellKnownPath: `/.well-known/oauth-protected-resource?attachment=${syn.query}`,

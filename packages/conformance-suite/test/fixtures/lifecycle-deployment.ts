@@ -10,8 +10,18 @@ import type {
   LifecycleOwnerView,
   RevocationOptions,
 } from "../../src/harness/lifecycle-deployment.ts";
+import { persistedReaderFixture } from "./persisted-authorization.ts";
 
 export type LifecycleDefect =
+  | "continue-on-unvalidated-record"
+  | "omit-single-use-expiry"
+  | "single-use-readable-after-window"
+  | "single-use-refresh"
+  | "omit-revocation-discovery"
+  | "accept-unknown-disposition"
+  | "infer-missing-family-link"
+  | "require-fresh-consent-for-all-families"
+  | "single-use-token-ends-with-grant"
   | "preselect-disposition"
   | "withdrawal-erases"
   | "expiry-erases"
@@ -27,6 +37,7 @@ export type LifecycleDefect =
   | "replay-ends-grant"
   | "decommission-no-warning"
   | "unknown-release-fallback"
+  | "malformed-permission-fallback"
   | "restore-adopts-stale-election"
   | "convey-stamps-arrival"
   | "forget-pending-delete"
@@ -47,13 +58,25 @@ export type LifecycleDefect =
   | "restore-extends-original-cache"
   | "restore-ignores-read-deadline"
   | "honor-late-positive-introspection"
-  | "collapse-decommission-stages";
+  | "collapse-decommission-stages"
+  | "omit-recovery-discovery"
+  | "leak-recovery-grant"
+  | "recovery-retains-different-grants"
+  | "recovery-creates-data-grant"
+  | "lose-advance-election-on-restore"
+  | "reaccept-advance-election"
+  | "decide-from-arrival-state"
+  | "stale-replica-promotes-election"
+  | "forget-acknowledged-instruction-on-reopen"
+  | "ack-without-currency-evidence"
+  | "compaction-drops-legally-retained-history";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
 const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
+const RECOVERY_TYPE = "https://pdpp.dev/grant-lifecycle";
 const RESTORE_CASE = /\/D1a?-/u;
 const LIFECYCLE_OPS = ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"];
 const LIFECYCLE_STORES = ["main grant history", "independent acknowledgement position"];
@@ -61,6 +84,7 @@ type RetentionHistory = NonNullable<LifecycleOwnerView["grants"][number]["retain
 
 type Grant = LifecycleGrantFixture & {
   accessMode: "continuous" | "single_use";
+  ownerId?: string;
   ended?: number;
   securityReason?: string;
   accessDisabled?: boolean;
@@ -77,13 +101,50 @@ type Grant = LifecycleGrantFixture & {
   };
 };
 
-export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDeployment {
+function copyGrant(grant: Grant): Grant {
+  return { ...grant, ...(grant.erasure && { erasure: structuredClone(grant.erasure) }) };
+}
+
+function dropFutureElections(history: Map<string, Grant>, now: number) {
+  for (const [id, grant] of history) {
+    if (grant.erasure && grant.erasure.effective > now) {
+      const { erasure: _erasure, ...restored } = grant;
+      history.set(id, restored);
+    }
+  }
+}
+
+function persistedObservation(caseId: string) {
+  if (caseId.includes("persisted-reader-rejects")) {
+    return {
+      operationSurfaces: ["introspection", "records", "fresh consent"],
+      storageSurfaces: ["versioned authorization records", "reader and caller counters"],
+      failureDomains: ["unsupported persisted record with no available migration"],
+    };
+  }
+  if (caseId.includes("upgrade-requires-fresh-consent")) {
+    return {
+      operationSurfaces: ["legacy issuance", "upgrade", "introspection", "records", "refresh", "fresh consent"],
+      storageSurfaces: ["versioned family and bearer records"],
+      failureDomains: ["old writer to current reader"],
+    };
+  }
+}
+
+export function createLifecycleDeployment(
+  defect?: LifecycleDefect,
+  advertisedPermissions?: unknown
+): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
     operationSurfaces: LIFECYCLE_OPS,
     storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],
     observationFor(caseId) {
+      const persisted = persistedObservation(caseId);
+      if (persisted) {
+        return persisted;
+      }
       let domain = "None exercised";
       if (RESTORE_CASE.test(caseId)) {
         domain = "main grant-history snapshot excluding acknowledgement position";
@@ -97,14 +158,45 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
       if (caseId.includes("/P4-revocation-completes")) {
         domain = "interruption after retaining the authenticated revocation request";
       }
+      if (caseId.includes("stale-replica")) {
+        domain = "independent replica captured before a later acknowledgement";
+      }
+      if (caseId.includes("ordered-authority") || caseId.includes("latest-acknowledged-event")) {
+        domain = "request queued before its authority decision";
+      }
+      if (caseId.includes("disposable-service-reopen") || caseId.includes("currency-evidence-failure")) {
+        domain = "discarded process state or unavailable currency-evidence write";
+      }
+      if (caseId.includes("compaction-preserves")) {
+        domain = "normal history compaction with unresolved legal retention";
+      }
       return { operationSurfaces: LIFECYCLE_OPS, storageSurfaces: LIFECYCLE_STORES, failureDomains: [domain] };
     },
     async open(started) {
       let now = started;
+      let persistedReader: ReturnType<typeof persistedReaderFixture> | undefined;
+      const legacy = {
+        version: "family-store-v1",
+        grants: [] as {
+          grant: Omit<Grant, "currentRefresh" | "refreshToken">;
+          family: { currentRefresh: string };
+          bearerFamily?: string;
+        }[],
+      };
       let nextId = 0;
       let sequence = 0;
       let acknowledged = 0;
       let history = new Map<string, Grant>();
+      const durable = new Map<string, Grant>();
+      let failEvidence = false;
+      let replica: { history: Map<string, Grant>; sequence: number } | undefined;
+      let held:
+        | {
+            operation: "query" | "write";
+            started: PromiseWithResolvers<boolean>;
+            release: PromiseWithResolvers<void>;
+          }
+        | undefined;
       let snapshot: Map<string, Grant>;
       let snapshotSequence: number;
       let redeemed = new Set<string>();
@@ -117,6 +209,8 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
       const packages = new Map<string, readonly [string, string]>();
       const authorizedDisconnects = new Set<string>();
       const queryTimes = new Map<string, number>();
+      const singleUseTokenDeadline = (grantExpiry: number) =>
+        defect === "single-use-token-ends-with-grant" ? grantExpiry : now + HOUR;
       let failedChild: string | undefined;
       let pauseRevocation = false;
       let restarted = false;
@@ -166,6 +260,9 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           grant.erasure = { accepted: now, effective };
         } else if (timing === "now" && grant.erasure.effective > now) {
           grant.erasure.effective = now;
+          if (defect === "reaccept-advance-election") {
+            grant.erasure.accepted = now;
+          }
         }
         if ((timing === "now" || early) && readState(grant) === "active") {
           grant.ended = now;
@@ -246,10 +343,24 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           res.end(JSON.stringify(body));
         };
         if (req.url === "/.well-known/oauth-authorization-server" && req.method === "GET") {
-          answer(200, { pdpp_grant_lifecycle_endpoint: "/lifecycle", pdpp_package_disconnect_endpoint: "/disconnect" });
+          answer(200, {
+            ...(advertisedPermissions !== undefined && {
+              pdpp_processing_permissions_supported: advertisedPermissions,
+            }),
+            ...(defect !== "omit-revocation-discovery" && { revocation_endpoint: operations.revocationUrl }),
+            pdpp_grant_lifecycle_endpoint: "/lifecycle",
+            pdpp_package_disconnect_endpoint: "/disconnect",
+            authorization_details_types_supported: [
+              "https://pdpp.dev/data-access",
+              ...(defect === "omit-recovery-discovery" ? [] : [RECOVERY_TYPE]),
+            ],
+          });
           return;
         }
-        if (!["/lifecycle", "/disconnect"].includes(req.url ?? "") || req.method !== "POST") {
+        if (
+          !["/lifecycle", "/disconnect", "/replica-lifecycle", "/revoke"].includes(req.url ?? "") ||
+          req.method !== "POST"
+        ) {
           answer(404, { error: "not_found" });
           return;
         }
@@ -260,6 +371,46 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         const fields = new URLSearchParams(chunks.join(""));
         const id = fields.get("grant_id") ?? "";
         const token = fields.get("token") ?? "";
+        if (req.url === "/revoke") {
+          const disposition = fields.get("pdpp_disposition");
+          if (disposition !== "keep" && disposition !== "delete") {
+            answer(defect === "accept-unknown-disposition" ? 200 : 400, { error: "invalid_request" });
+            return;
+          }
+          const status = await operations.revokeToken?.(token, "refresh_token", { disposition });
+          answer(status ?? 503, {});
+          return;
+        }
+        const grantEntry = (value: Record<string, unknown>) => answer(200, { grants: [{ grant_id: id, ...value }] });
+        if (req.url === "/replica-lifecycle") {
+          const captured = replica?.history.get(id);
+          if (!captured || captured.accessToken !== token) {
+            answer(401, { error: "invalid_token" });
+            return;
+          }
+          if ((replica?.sequence ?? 0) < acknowledged && defect !== "stale-replica-promotes-election") {
+            answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
+            return;
+          }
+          const old = captured.erasure;
+          const read = readState(captured);
+          const effective = old && old.effective <= now;
+          grantEntry({
+            assessed_at: iso(now),
+            read_state: read,
+            ...((read === "expired" || read === "revoked") && { ended_at: iso(captured.ended ?? captured.expiresAt) }),
+            held_data: effective ? "erase" : "permitted",
+            ...(effective && {
+              erasure: {
+                instruction_id: `erasure-${id}`,
+                accepted_at: iso(old.accepted),
+                effective_at: iso(old.effective),
+                stop_use_by: iso(old.effective + 2 * DAY),
+              },
+            }),
+          });
+          return;
+        }
         if (req.url === "/disconnect") {
           if (fields.get("pdpp_disposition") !== "delete") {
             answer(400, { error: "invalid_request" });
@@ -269,10 +420,23 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           answer(result.status, result.body, result.status === 503 ? { "Retry-After": "3600" } : {});
           return;
         }
+        const report = fields.get("report");
+        const disposition = fields.get("pdpp_disposition");
+        const operation = report || disposition ? "write" : "query";
+        if (held?.operation === operation && history.get(id)?.accessToken === token) {
+          const waiting = held;
+          held = undefined;
+          const earlier = now;
+          waiting.started.resolve(true);
+          await waiting.release.promise;
+          if (defect === "decide-from-arrival-state") {
+            grantEntry({ assessed_at: iso(earlier), read_state: "active", held_data: "permitted" });
+            return;
+          }
+        }
         const dataGrant = grantWithToken(token);
         const recoveryScope = recovered.get(token);
         const grant = history.get(id);
-        const grantEntry = (value: Record<string, unknown>) => answer(200, { grants: [{ grant_id: id, ...value }] });
         if (!current()) {
           answer(503, { error: "temporarily_unavailable" }, { "Retry-After": "3600" });
           return;
@@ -296,8 +460,6 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           grantEntry({ error: "invalid_grant", ...metadata });
           return;
         }
-        const report = fields.get("report");
-        const disposition = fields.get("pdpp_disposition");
         if (!(report || disposition) && defect === "rate-limit-too-long") {
           const previous = queryTimes.get(id);
           if (previous !== undefined && now < previous + DAY) {
@@ -357,6 +519,7 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         throw new Error("Fixture did not open a TCP listener");
       }
       const operations: LifecycleFixture = {
+        revocationUrl: `http://127.0.0.1:${address.port}/revoke`,
         metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
         narrowingFixture: { wider: ["id", "public_note", "private_note"], narrower: ["id", "public_note"] },
         ordinaryDetail: {
@@ -366,7 +529,10 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         },
         async authorizeDetails(details) {
           const [detail] = details;
-          return detail?.processing_permissions && defect !== "unknown-release-fallback"
+          return detail &&
+            "processing_permissions" in detail &&
+            defect !== "unknown-release-fallback" &&
+            !(defect === "malformed-permission-fallback" && detail.processing_permissions === null)
             ? { status: 400, body: { error: "invalid_authorization_details" } }
             : { status: 200, body: { access_token: "synthetic-ordinary" } };
         },
@@ -376,26 +542,52 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
         async issue(options) {
           nextId += 1;
           const n = nextId;
+          const expiresAt = options.expiresAt ?? started + 30 * DAY;
+          const accessMode = options.accessMode ?? "continuous";
+          const clientId = options.client ?? "fixture-client";
+          const tokenExpiresAt =
+            accessMode === "single_use"
+              ? Math.min(expiresAt, options.tokenExpiresAt ?? singleUseTokenDeadline(expiresAt))
+              : (options.tokenExpiresAt ?? started + 40 * DAY);
+          const refresh = options.refresh && (accessMode === "continuous" || defect === "single-use-refresh");
           const grant: Grant = {
             grantId: `grant-${n}`,
-            clientId: options.client ?? "fixture-client",
+            clientId,
+            ownerId: options.ownerId ?? "fixture-owner",
+            issuedGrant: {
+              grant_id: `grant-${n}`,
+              access_mode: accessMode,
+              expires_at: iso(expiresAt),
+              source: { id: "https://fixture.invalid/events" },
+              purpose_code: "https://pdpp.dev/purpose/analytics",
+              issued_at: iso(now),
+            },
             ...(options.clientAuthentication === "confidential" && {
-              lifecycleAuthentication: () =>
-                Promise.resolve({ fields: { client_id: options.client ?? "fixture-client" } }),
+              lifecycleAuthentication: () => Promise.resolve({ fields: { client_id: clientId } }),
             }),
             accessToken: `access-${n}`,
-            accessMode: options.accessMode ?? "continuous",
-            tokenExpiresAt: options.tokenExpiresAt ?? started + 40 * DAY,
-            expiresAt: options.expiresAt ?? started + 30 * DAY,
+            accessMode,
+            tokenExpiresAt,
+            expiresAt,
             ...(options.fields && { fields: options.fields }),
-            ...(options.refresh ? { refreshToken: `refresh-${n}` } : {}),
+            ...(refresh ? { refreshToken: `refresh-${n}` } : {}),
           };
           if (grant.refreshToken) {
             grant.currentRefresh = grant.refreshToken;
             refreshOwners.set(grant.refreshToken, grant.grantId);
           }
           history.set(grant.grantId, grant);
-          return { ...grant };
+          durable.set(grant.grantId, copyGrant(grant));
+          return {
+            ...grant,
+            tokenResponseBody: {
+              access_token: grant.accessToken,
+              authorization_details: [
+                { type: "https://pdpp.dev/data-access", grant: structuredClone(grant.issuedGrant) },
+              ],
+              ...(grant.refreshToken && { refresh_token: grant.refreshToken }),
+            },
+          };
         },
         async issuePackage() {
           const issued = await operations.issue({});
@@ -510,11 +702,55 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           return { acknowledged: true, status: 200 };
         },
         async ownerErase(id, timing) {
+          if (failEvidence) {
+            failEvidence = false;
+            return { acknowledged: defect === "ack-without-currency-evidence", status: 503 };
+          }
           const grant = history.get(id);
           if (grant) {
             erase(grant, timing);
+            if (defect !== "forget-acknowledged-instruction-on-reopen") {
+              durable.set(grant.grantId, copyGrant(grant));
+            }
           }
-          return { acknowledged: grant !== undefined };
+          return {
+            acknowledged: grant !== undefined,
+            ...(grant?.erasure && { instruction: { id: `erasure-${id}`, acceptedAt: grant.erasure.accepted } }),
+          };
+        },
+        async failNextTerminalEvidenceWrite() {
+          failEvidence = true;
+        },
+        async restartFromDurableHistory() {
+          history = new Map([...durable].map(([id, grant]) => [id, copyGrant(grant)]));
+        },
+        async holdLifecycleRequest(operation) {
+          const reached = Promise.withResolvers<boolean>();
+          const release = Promise.withResolvers<void>();
+          const timer = setTimeout(() => reached.resolve(false), 3000);
+          held = { operation, started: reached, release };
+          return {
+            started: reached.promise,
+            release: () => {
+              clearTimeout(timer);
+              held = undefined;
+              release.resolve();
+              return Promise.resolve();
+            },
+          };
+        },
+        async freezeLifecycleReplica() {
+          replica = { history: new Map([...history].map(([id, grant]) => [id, copyGrant(grant)])), sequence };
+          return { endpoint: "/replica-lifecycle" };
+        },
+        async compactLifecycleHistory() {
+          const compacted = new Map<string, Grant>();
+          for (const [id, grant] of history) {
+            if (!(grant.erasure?.retained && defect === "compaction-drops-legally-retained-history")) {
+              compacted.set(id, copyGrant(grant));
+            }
+          }
+          history = compacted;
         },
         async ownerNarrow(id, fields, disposition) {
           const old = history.get(id);
@@ -530,6 +766,13 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           return operations.issue({ client: old.clientId, fields });
         },
         async read(token) {
+          const grant = grantWithToken(token);
+          if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
+            return 403;
+          }
+          if (defect === "single-use-readable-after-window" && grantWithToken(token)?.accessMode === "single_use") {
+            return 200;
+          }
           return active(token) ? 200 : 403;
         },
         async readPackageChild(accessToken, grantId) {
@@ -551,7 +794,17 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           return { status: 200, clientId: enforced.clientId, grantId: enforced.grantId, recordIds: ["fixture-record"] };
         },
         async introspect(token) {
-          return { active: active(token) };
+          const grant = grantWithToken(token);
+          if (grant && persistedReader && !persistedReader.load(grant.grantId, "introspection")) {
+            return { active: false };
+          }
+          return active(token) && grant
+            ? {
+                active: true,
+                grant_id: grant.grantId,
+                ...(defect !== "omit-single-use-expiry" && { exp: Math.floor(grant.tokenExpiresAt / 1000) }),
+              }
+            : { active: false };
         },
         introspectionProbe: {
           async cached(token) {
@@ -661,13 +914,17 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
             retainedRevocations.clear();
           }
         },
-        async recover(_client, ids, options) {
+        async recover(client, ids, options) {
           if (options?.mixed) {
             return { status: 400, body: { error: "invalid_authorization_details" } };
           }
           nextId += 1;
           const token = `recovery-${nextId}`;
           recovered.set(token, ids);
+          if (defect === "recovery-creates-data-grant") {
+            const ownerId = history.get(ids[0] ?? "")?.ownerId ?? "fixture-owner";
+            await operations.issue({ client, ownerId });
+          }
           return {
             status: 200,
             body: {
@@ -677,10 +934,132 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
             },
           };
         },
+        recoveryProbe: {
+          async inventory(ownerId, clientId) {
+            return [...history.values()]
+              .filter((row) => row.ownerId === ownerId && row.clientId === clientId)
+              .map((row) => row.grantId);
+          },
+          async stage(clientId, ownerId, details) {
+            const denied = { status: 400, body: { error: "invalid_authorization_details" } };
+            if (ownerId === null) {
+              return { status: 401, body: { error: "login_required" } };
+            }
+            const [detail] = details;
+            const ids = detail?.grant_ids;
+            if (
+              details.length !== 1 ||
+              detail?.type !== RECOVERY_TYPE ||
+              Object.keys(detail).length !== 2 ||
+              !Array.isArray(ids) ||
+              !ids.length ||
+              !ids.every((id) => typeof id === "string" && id.length) ||
+              ids.length !== new Set(ids).size
+            ) {
+              return denied;
+            }
+            const granted = ids.map((id) => history.get(id));
+            if (granted.some((row) => !row || row.clientId !== clientId || row.ownerId !== ownerId)) {
+              return defect === "leak-recovery-grant"
+                ? { ...denied, body: { ...denied.body, grant_id: ids.at(-1) } }
+                : denied;
+            }
+            const review = {
+              operations: ["query", "report", "erase"],
+              grants: granted.flatMap((row) =>
+                row
+                  ? [
+                      {
+                        grantId: row.grantId,
+                        clientId: row.clientId,
+                        sourceId: "https://fixture.invalid/events",
+                        purpose: "https://pdpp.dev/purpose/analytics",
+                        issuedAt: (row.issuedGrant as { issued_at: string }).issued_at,
+                      },
+                    ]
+                  : []
+              ),
+            };
+            return {
+              status: 200,
+              body: {},
+              review,
+              approve: async () => {
+                const approval = await operations.recover?.(clientId, ids);
+                return {
+                  status: approval?.status ?? 503,
+                  body: approval?.body,
+                  approved: { clientId, grantIds: [...ids] },
+                  retained: {
+                    clientId,
+                    grantIds: defect === "recovery-retains-different-grants" ? ids.slice(0, 1) : [...ids],
+                  },
+                };
+              },
+            };
+          },
+        },
+        async openPersistedAuthorization(controlId, candidateId, example) {
+          const control = history.get(controlId);
+          const candidate = history.get(candidateId);
+          if (!(control && candidate)) {
+            return null;
+          }
+          persistedReader = persistedReaderFixture(
+            control,
+            candidate,
+            example,
+            defect === "continue-on-unvalidated-record"
+          );
+          return persistedReader.observation;
+        },
+        async issueLegacyFamily(linkage) {
+          const issued = await operations.issue({ refresh: true });
+          const original = issued && history.get(issued.grantId);
+          if (!original?.refreshToken) {
+            return null;
+          }
+          const { currentRefresh, refreshToken, ...grant } = original;
+          if (currentRefresh !== refreshToken) {
+            return null;
+          }
+          legacy.grants.push(
+            structuredClone({
+              grant,
+              family: { currentRefresh },
+              ...(linkage === "linked" && { bearerFamily: currentRefresh }),
+            })
+          );
+          return issued;
+        },
+        async upgradeFamilies() {
+          history = new Map();
+          refreshOwners.clear();
+          for (const { grant, family, bearerFamily } of legacy.grants) {
+            const revoked =
+              defect === "require-fresh-consent-for-all-families" ||
+              (family !== undefined && bearerFamily === undefined && defect !== "infer-missing-family-link");
+            history.set(grant.grantId, {
+              ...grant,
+              refreshToken: family.currentRefresh,
+              currentRefresh: family.currentRefresh,
+              familyRevoked: revoked,
+            });
+            refreshOwners.set(family.currentRefresh, grant.grantId);
+          }
+          return {
+            writerVersion: legacy.version,
+            readerVersion: "family-store-v2",
+            families: legacy.grants.map(({ grant, bearerFamily }) => ({
+              grantId: grant.grantId,
+              persistedBearerLink: bearerFamily !== undefined,
+            })),
+          };
+        },
         async exchangeRefresh(token) {
           const grant = history.get(refreshOwners.get(token) ?? "");
           if (!(current() && grant && readState(grant) === "active") || grant.familyRevoked) {
-            return { status: 400 };
+            return { status: 400, tokenResponseBody: { error: "invalid_grant" } };
           }
           if (grant.currentRefresh !== token) {
             grant.familyRevoked = true;
@@ -698,15 +1077,18 @@ export function createLifecycleDeployment(defect?: LifecycleDefect): LifecycleDe
           return { status: 200, accessToken, refreshToken };
         },
         async captureMain() {
-          snapshot = structuredClone(history);
+          snapshot = new Map([...history].map(([id, grant]) => [id, copyGrant(grant)]));
           snapshotSequence = sequence;
           snapshotRedemptions = structuredClone(redeemed);
           return "fixture-snapshot";
         },
         async restoreMain() {
-          history = snapshot;
+          history = new Map([...snapshot].map(([id, grant]) => [id, copyGrant(grant)]));
+          if (defect === "lose-advance-election-on-restore") {
+            dropFutureElections(history, now);
+          }
           sequence = snapshotSequence;
-          redeemed = snapshotRedemptions;
+          redeemed = new Set(snapshotRedemptions);
           for (const cache of positiveCache.values()) {
             if (defect === "restore-extends-original-cache") {
               cache.requestedAt = now;

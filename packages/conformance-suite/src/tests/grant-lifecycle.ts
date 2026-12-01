@@ -99,8 +99,8 @@ function inactiveTokenViolation(response: PdppResponse, cause: "grant_expired" |
 
 export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
   {
-    caseId: "AS-8/revoked-grant-refused",
-    requirementId: "AS-8",
+    caseId: "RS-19/revoked-grant-refused",
+    requirementId: "RS-19",
     assertion:
       "A token that read successfully is refused by the resource server after its grant is revoked, no later than the 60-second propagation ceiling.",
     async run({ adapter, streams, path }) {
@@ -137,7 +137,21 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         if (violation) {
           return fail(violation, [before.evidence, after.evidence]);
         }
-        return pass([before.evidence, after.evidence]);
+        const independent = await adapter.issueGrant({
+          streams: [{ name: stream.name, fields: [...stream.fields] }],
+        });
+        if (!independent || independent.grantId === grant.grantId || independent.accessToken === grant.accessToken) {
+          return skip("The adapter could not arrange an independently active grant for the same stream.");
+        }
+        const active = await requestCore(adapter.baseUrl, recordsPath, { token: independent.accessToken });
+        const evidence = [before.evidence, after.evidence, active.evidence];
+        if (active.status !== 200) {
+          return {
+            ...skip("The independent active grant did not read after revocation, so the denial is ambiguous."),
+            evidence,
+          };
+        }
+        return pass(evidence);
       }
       const last = polled.stillServed;
 
@@ -149,8 +163,8 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
   },
 
   {
-    caseId: "AS-8/expired-grant-refused",
-    requirementId: "AS-8",
+    caseId: "RS-19/expired-grant-refused",
+    requirementId: "RS-19",
     assertion: "A token bound to an expired grant is refused with 401 and Bearer error=invalid_token.",
     async run({ adapter, streams, path }) {
       const [stream] = streams;
@@ -162,18 +176,23 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
           "The adapter cannot produce a token bound to an expired grant, so expiry enforcement is not demonstrable."
         );
       }
-      const token = await adapter.expiredGrantToken();
-      if (!token) {
-        return skip("The adapter returned no expired-grant token.");
+      const active = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      if (!active) {
+        return skip("The target could not arrange an active control for the expired grant's stream.");
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
-        token,
-      });
+      const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: active.accessToken });
+      if (control.status !== 200) {
+        return skip("The active control could not read the same stream.");
+      }
+      const token = await adapter.expiredGrantToken(stream.name);
+      if (!token || token === active.accessToken) {
+        return skip("The adapter did not arrange a separate expired-grant token covering the same stream.");
+      }
+      const response = await requestCore(adapter.baseUrl, recordsPath, { token });
+      const evidence = [control.evidence, response.evidence];
       const violation = inactiveTokenViolation(response, "grant_expired");
-      if (violation) {
-        return fail(violation, [response.evidence]);
-      }
-      return pass([response.evidence]);
+      return violation ? fail(violation, evidence) : pass(evidence);
     },
   },
 
@@ -181,40 +200,41 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
     caseId: "AS-10/single-use-grant-consumed",
     requirementId: "AS-10",
     appliesWhen: (adapter) => adapter.capabilities.singleUseGrants,
-    assertion: "A second client access token attempted against the SAME already-consumed single_use grant is refused.",
+    assertion:
+      "After issuing a single-use token, the AS refuses another issuance against the same grant outside its refresh family.",
+    observation: { kind: "adapter-observed" },
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
         return skip("The adapter seeded no streams.");
       }
       if (!adapter.reissueAgainstConsumedGrant) {
-        // Issuing a second, DIFFERENT grant does not test reuse of the first:
-        // a target that always mints a fresh grant would pass that check
-        // vacuously. Only an attempt against the SAME grant id isolates
-        // atomic consumption, and this harness has no hook to drive that
-        // attempt yet. This is a harness-coverage gap, not a target defect —
-        // the target's declared singleUseGrants capability is not in
-        // question here.
-        return skip(
-          "The adapter declares singleUseGrants but implements no reissueAgainstConsumedGrant hook, so the suite cannot attempt a second token issuance against the SAME consumed grant. A second, different grant would not prove reuse of the first is refused."
-        );
+        return skip("The adapter has no reissueAgainstConsumedGrant hook for the same consumed grant.");
       }
       const first = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
         accessMode: "single_use",
       });
       if (!first) {
-        return skip("The target declares single_use support but could not issue such a grant.");
+        return skip("The target could not arrange the first token issuance for a single-use grant.");
       }
-      // A reissuance attempt against the SAME consumed grant id must be
-      // refused. The hook returning null IS the conformant outcome here.
-      const replay = await adapter.reissueAgainstConsumedGrant(first.grantId);
-      if (replay) {
-        return fail(
-          `A second access token was issued against the already-consumed single_use grant ${first.grantId}. Section 9 AS item 10 requires atomic consumption with first issuance.`
-        );
+
+      const attempt = await adapter.reissueAgainstConsumedGrant(first.grantId);
+      const evidence = attempt.evidence ? [attempt.evidence] : [];
+      if (!evidence.length || attempt.kind === "inconclusive") {
+        const detail = attempt.kind === "inconclusive" ? attempt.detail : "The issuance decision carried no evidence.";
+        return { ...skip(detail), evidence };
       }
-      return pass();
+      if (attempt.grantId !== first.grantId) {
+        return { ...skip("The issuance decision did not concern the same consumed grant."), evidence };
+      }
+      if (attempt.kind === "refused") {
+        return pass(evidence);
+      }
+      if (attempt.accessToken === first.accessToken) {
+        return { ...skip("The target returned the original token; a second issuance was not observed."), evidence };
+      }
+      return fail("The AS issued another access token for the same consumed single-use grant.", evidence);
     },
   },
 ];

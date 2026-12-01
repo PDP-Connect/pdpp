@@ -693,11 +693,11 @@ const historyLoss = lifecycleCase(
 );
 
 const packageCase = (requirementId: string, suffix: string, assertion: string, run: LifecycleScenario) =>
-  lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (fixture, query, deployment) => {
-    const support = deployment.capabilities?.packages;
+  lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (...inputs) => {
+    const support = inputs[2].capabilities?.packages;
     return support?.supported === false && support.source.trim()
       ? Promise.resolve(unsupported(`Packages are absent (${support.source}).`))
-      : run(fixture, query, deployment);
+      : run(...inputs);
   });
 
 async function packageDisconnect(

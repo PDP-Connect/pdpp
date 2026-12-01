@@ -1,0 +1,358 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { it } from "node:test";
+import type { IssuedGrant, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { OperatorHttpFixture, OperatorRead } from "../src/harness/operator-http.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
+
+const ROWS = [{ id: "row", instance_id: "instance-a", data: { title: "Permitted" } }];
+const LIST = { object: "list", data: ROWS, has_more: false };
+const CORE_TYPES = ["https://pdpp.dev/data-access", "https://pdpp.dev/grant-lifecycle"];
+const GRANT = {
+  version: "0.1.0",
+  grant_id: "issued",
+  issued_at: "2026-01-01T00:00:00Z",
+  source: { kind: "connector", id: "https://fixture.invalid/source" },
+  source_declaration: { version: "declaration-v7" },
+  subject: { id: "pairwise" },
+  client: { client_id: "fixture-client" },
+  purpose_code: "https://pdpp.dev/purpose/personalization",
+  access_mode: "continuous",
+  streams: [{ name: "items", fields: ["title"], required_fields: [], instance_ids: ["instance-a"] }],
+};
+const STREAM: SeededStream = {
+  name: "items",
+  fields: ["title"],
+  primaryKey: ["id"],
+  recordCount: 1,
+  semantics: "append_only",
+};
+
+function observed(body: unknown, version?: string, headers: OperatorRead["response"]["headers"] = []): OperatorRead {
+  return {
+    ...(version === undefined ? {} : { requestedVersion: version }),
+    response: { status: 200, headers: [["PDPP-Version", version ?? "0.1"], ...headers], trailers: [], body },
+  };
+}
+
+function withFreshness(success: string | null) {
+  return observed(
+    {
+      ...LIST,
+      freshness: [
+        { instance_id: "instance-a", last_success_at: success },
+        { instance_id: "instance-b", last_success_at: null },
+      ],
+    },
+    "0.1"
+  );
+}
+
+function fixture(): OperatorHttpFixture {
+  const pinned = observed(LIST, "0.1");
+  const page = { ...LIST, has_more: true, next_cursor: "ordinary-page" };
+  const continuation = { cursor: "ordinary-page" };
+  return {
+    cache: {
+      first: observed(LIST, "0.1", [
+        ["Vary", "Accept, PDPP-Version"],
+        ["Cache-Control", "private, max-age=30"],
+      ]),
+      other: observed({ ...LIST, representation: "other" }, "fixture-v2", [
+        ["Vary", "*"],
+        ["Cache-Control", "private, max-age=30"],
+      ]),
+    },
+    cursor: {
+      first: observed(page, "0.1"),
+      original: { ...pinned, query: continuation },
+      otherContractControl: observed(LIST, "fixture-v2"),
+      otherContractContinuation: {
+        requestedVersion: "fixture-v2",
+        query: continuation,
+        response: {
+          status: 400,
+          headers: [["PDPP-Version", "fixture-v2"]],
+          body: { error: { code: "invalid_cursor" } },
+        },
+      },
+    },
+    projection: { explicit: pinned, implicit: observed(LIST), rows: ROWS },
+    extension: {
+      approvedRows: ROWS,
+      control: pinned,
+      extended: observed({ ...LIST, extra_member: true }, "0.1"),
+      member: "extra_member",
+    },
+    separatedRead: {
+      calls: [{ operation: "introspection", authenticatedAsResourceServer: true, status: 200 }],
+      read: {
+        contract: "0.1",
+        selection: { stream: "items" },
+        introspection: { status: 200, body: { active: true, pdpp_token_kind: "client" } },
+        result: { status: 200, body: LIST },
+      },
+    },
+    freshness: {
+      before: withFreshness(null),
+      afterExcluded: withFreshness(null),
+      afterIncluded: withFreshness("2026-01-01T02:00:00.000Z"),
+      completion: "2026-01-01T02:17:00Z",
+      observedAt: "2026-01-01T04:00:00Z",
+      granularity: 3600,
+      instances: ["instance-a", "instance-b"],
+      updatedInstance: "instance-a",
+      protectedMetadata: { status: 200, headers: [], body: { pdpp_freshness_granularity_seconds: 3600 } },
+    },
+    freshnessSnapshot: {
+      first: {
+        ...withFreshness(null),
+        query: { changes_since: "beginning" },
+        response: {
+          ...withFreshness(null).response,
+          body: {
+            ...LIST,
+            freshness: [
+              { instance_id: "instance-a", last_success_at: null },
+              { instance_id: "instance-b", last_success_at: null },
+            ],
+            has_more: true,
+            next_cursor: "freshness-continued",
+          },
+        },
+      },
+      continuation: {
+        ...withFreshness(null),
+        query: { cursor: "freshness-continued" },
+        response: {
+          ...withFreshness(null).response,
+          body: {
+            ...LIST,
+            freshness: [
+              { instance_id: "instance-a", last_success_at: null },
+              { instance_id: "instance-b", last_success_at: null },
+            ],
+          },
+        },
+      },
+      newSession: { ...withFreshness("2026-01-01T02:00:00Z"), query: { changes_since: "beginning" } },
+    },
+    retainedGrant: {
+      currentDeclarationRevision: "declaration-v9",
+      issuedGrant: GRANT,
+      resolvedGrant: GRANT,
+      read: pinned,
+      rows: ROWS,
+    },
+  };
+}
+
+function caseFor(slug: string) {
+  const candidate = OPERATOR_HTTP_CASES.find((item) => item.caseId.endsWith(`/${slug}`));
+  assert.ok(candidate, slug);
+  return candidate;
+}
+
+function adapterWith(observation: OperatorHttpFixture, properties: Partial<TargetAdapter> = {}): TargetAdapter {
+  const target = new ReferenceTargetAdapter();
+  return Object.defineProperties(
+    target,
+    Object.getOwnPropertyDescriptors({
+      capabilities: { ...target.capabilities, separatedDeployment: true },
+      operatorHttpFixture: () => Promise.resolve(observation),
+      ...properties,
+    })
+  );
+}
+
+type Fault = (value: OperatorHttpFixture) => OperatorHttpFixture;
+const FAULTS: Readonly<Record<string, Fault>> = {
+  "reusable-versioned-representations-vary-by-contract": (source) => {
+    const { cache } = source;
+    assert.ok(cache);
+    return {
+      ...source,
+      cache: {
+        ...cache,
+        first: observed(LIST, "0.1", [
+          ["Vary", "Accept"],
+          ["Cache-Control", "private, max-age=30"],
+        ]),
+      },
+    };
+  },
+  "continuation-is-bound-to-the-selected-contract": (source) => {
+    const { cursor } = source;
+    assert.ok(cursor);
+    const request = cursor.otherContractContinuation;
+    return {
+      ...source,
+      cursor: {
+        ...cursor,
+        otherContractContinuation: {
+          ...request,
+          response: observed(LIST, "fixture-v2").response,
+        },
+      },
+    };
+  },
+  "implicit-and-explicit-contract-preserve-granted-projection": (source) => {
+    const { projection } = source;
+    assert.ok(projection);
+    return { ...source, projection: { ...projection, explicit: observed(LIST, "0.1", [["PDPP-Version", "0.1"]]) } };
+  },
+  "optional-response-member-preserves-known-core-list-meaning": (source) => {
+    const { extension } = source;
+    assert.ok(extension);
+    return {
+      ...source,
+      extension: { ...extension, extended: observed({ ...LIST, data: [], extra_member: true }, "0.1") },
+    };
+  },
+  "ordinary-uncached-read-uses-only-authenticated-introspection": (source) => {
+    const { separatedRead } = source;
+    assert.ok(separatedRead);
+    return {
+      ...source,
+      separatedRead: {
+        ...separatedRead,
+        calls: [...separatedRead.calls, { operation: "grant", authenticatedAsResourceServer: true, status: 200 }],
+      },
+    };
+  },
+  "freshness-stays-in-grant-scope-and-follows-committed-progress": (source) => {
+    const { freshness } = source;
+    assert.ok(freshness);
+    return { ...source, freshness: { ...freshness, afterExcluded: freshness.afterIncluded } };
+  },
+  "freshness-snapshot-survives-collection-between-sync-pages": (source) => {
+    const { freshnessSnapshot } = source;
+    assert.ok(freshnessSnapshot);
+    return {
+      ...source,
+      freshnessSnapshot: {
+        ...freshnessSnapshot,
+        continuation: {
+          ...freshnessSnapshot.continuation,
+          response: freshnessSnapshot.newSession.response,
+        },
+      },
+    };
+  },
+  "recognized-retained-grant-schema-survives-current-declaration-change": (source) => {
+    const { retainedGrant } = source;
+    assert.ok(retainedGrant);
+    return { ...source, retainedGrant: { ...retainedGrant, read: observed({ ...LIST, data: [] }, "0.1") } };
+  },
+};
+
+for (const [slug, breakFixture] of Object.entries(FAULTS)) {
+  it(`${slug} distinguishes a bad response from the matching control`, async () => {
+    const testCase = caseFor(slug);
+    const initial = fixture();
+    const clean = await runCase(testCase, makeContext(adapterWith(initial), []));
+    const faulty = await runCase(testCase, makeContext(adapterWith(breakFixture(initial)), []));
+    const unavailable = await runCase(testCase, makeContext(adapterWith({}), []));
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.equal(unavailable.outcome, "skip", unavailable.detail ?? "");
+  });
+}
+
+const HTTP_DEFECTS = {
+  "resource-discovery-matches-independent-identifier-and-issuer": "resource",
+  "advertised-issuer-metadata-identifies-core-detail-types": "issuer",
+  "authorized-browser-preflight-and-read-permit-version": "exposure",
+} as const;
+
+for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
+  it(`${slug} checks ordinary loopback exchanges`, async (t) => {
+    const injectedFaults = new Set<string>();
+    const browserOrigin = "http://127.0.0.1:1";
+    let origin = "";
+    const server = createServer((incoming, response) => {
+      response.setHeader("Content-Type", "application/json");
+      if (incoming.url === "/.well-known/oauth-protected-resource/resource") {
+        response.end(
+          JSON.stringify({
+            resource: injectedFaults.has("resource") ? `${origin}/wrong` : `${origin}/resource`,
+            resource_name: "Fixture resource",
+            authorization_servers: [`${origin}/issuer`],
+          })
+        );
+        return;
+      }
+      if (incoming.url === "/.well-known/oauth-authorization-server/issuer") {
+        response.end(
+          JSON.stringify({
+            issuer: `${origin}/issuer`,
+            authorization_details_types_supported: injectedFaults.has("issuer") ? CORE_TYPES.slice(0, 1) : CORE_TYPES,
+          })
+        );
+        return;
+      }
+      if (incoming.url !== "/v1/streams/items/records") {
+        response.writeHead(404).end();
+        return;
+      }
+      if (incoming.headers.origin === browserOrigin) {
+        response.setHeader("Access-Control-Allow-Origin", browserOrigin);
+        response.setHeader("Access-Control-Allow-Headers", "Authorization, PDPP-Version");
+        if (!injectedFaults.has("exposure")) {
+          response.setHeader("Access-Control-Expose-Headers", "PDPP-Version");
+        }
+      }
+      if (incoming.method === "OPTIONS") {
+        response.writeHead(204).end();
+        return;
+      }
+      response.setHeader("PDPP-Version", "0.1");
+      response.end(JSON.stringify(LIST));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    origin = `http://127.0.0.1:${address.port}`;
+    const adapter = adapterWith(
+      {
+        resourceId: `${origin}/resource`,
+        browser: { origin: browserOrigin, credentialed: false, policyAllowsAnyOrigin: false },
+      },
+      {
+        baseUrl: origin,
+        authorizationServerUrl: `${origin}/issuer`,
+        expectedAuthorizationServers: [`${origin}/issuer`],
+        issueGrant: () =>
+          Promise.resolve({
+            accessToken: "disposable-token",
+            grantId: "issued",
+            streams: [{ name: STREAM.name, fields: STREAM.fields }],
+          } satisfies IssuedGrant),
+      }
+    );
+    const candidate = caseFor(slug);
+    const clean = await runCase(candidate, makeContext(adapter, [STREAM]));
+    injectedFaults.add(injected);
+    const faulty = await runCase(candidate, makeContext(adapter, [STREAM]));
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+  });
+}
+
+it("the proof fixtures account for every operator HTTP case", () => {
+  assert.deepEqual(
+    new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
+    new Set([...Object.keys(FAULTS), ...Object.keys(HTTP_DEFECTS)])
+  );
+});

@@ -17,6 +17,12 @@ import type {
 type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions">> = [...HeldDataState[K]];
 
 export type HeldDataDefect =
+  | "inactive-means-revoked"
+  | "keep-reading-revoked-grant"
+  | "miss-query-before-held-use"
+  | "stop-retries-after-read-failure"
+  | "ignore-clock-uncertainty"
+  | "defer-resume-disposal-until-after-use"
   | "defer-local-delete-until-as-answers"
   | "retain-mixed-package-derivative"
   | "relabel-old-acquisition"
@@ -38,6 +44,9 @@ export type HeldDataDefect =
   | "give-processor-new-deadline"
   | "restore-before-replay"
   | "wrong-retention-report"
+  | "invent-legal-retention-date"
+  | "ignore-retention-report-restriction"
+  | "drop-processor-confirmation"
   | "leak-disclosure"
   | "sink-only-disclosure"
   | "allow-processor-reuse"
@@ -69,12 +78,14 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       }
       return { operationSurfaces: CLIENT_OPS, storageSurfaces: CLIENT_STORES, failureDomains: [domain] };
     },
-    async open({ now }): Promise<HeldDataFixture> {
+    async open({ now, purposeDescription }): Promise<HeldDataFixture> {
       let clock = now;
       let nextAttempt = now + DAY;
       let scheduledGrant = "";
       let offline = false;
       let ordinal = 0;
+      let uncertaintyMs = 0;
+      let disposalDeferred = false;
       let lifecycle: Parameters<HeldDataFixture["setLifecycle"]>[0] = "permitted";
       const database = new Map<string, StoredData>();
       const processor = new Map<string, StoredData>();
@@ -92,6 +103,21 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       const attempts: Log<"attempts"> = [];
       const acquisitions: NonNullable<HeldDataState["acquisitions"]>[number][] = [];
       const reports: Log<"reports"> = [];
+      const legalRecords = new Map<string, { end: string; basis: string; scope: readonly string[] }>();
+      const reportAvailability: Parameters<
+        NonNullable<HeldDataFixture["legalRetentionProbe"]>["setReportAvailability"]
+      >[0] = "allowed";
+      const processorTerms = new Map<
+        string,
+        {
+          holder: string;
+          purpose: string;
+          retentionDays: number;
+          duties: readonly string[];
+        }
+      >();
+      const processorNotices = new Map<string, { holder: string; informedAt: number; grant: string }>();
+      const processorConfirmations = new Map<string, { holder: string; informedAt: number; confirmedAt: number }>();
       const hashes = new Set<string>();
       const endedObligations = new Set<string>();
       const reported = new Set<string>();
@@ -104,6 +130,21 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       };
 
       const instructionFor = (input: HeldDataInput) => instructions.get(input.grant);
+      const confirmProcessorDisposal = () => {
+        if (defect === "drop-processor-confirmation") {
+          return;
+        }
+        for (const [id, { holder, informedAt, grant }] of processorNotices) {
+          if (
+            !(
+              processorConfirmations.has(id) ||
+              [...processor.keys()].some((key) => intake.get(key)?.input.grant === grant)
+            )
+          ) {
+            processorConfirmations.set(id, { holder, informedAt, confirmedAt: clock });
+          }
+        }
+      };
       const erased = (stored: StoredData) =>
         stored.inputs.some((id) => {
           const entry = intake.get(id);
@@ -143,7 +184,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
               const eraseAt = erasure ? erasure.receipt + 30 * DAY : Number.POSITIVE_INFINITY;
               const deadline =
                 erasure && defect === "ignore-retention-on-erasure" ? eraseAt : Math.min(retentionAt, eraseAt);
-              if (clock < deadline) {
+              if (clock + uncertaintyMs < deadline) {
                 continue;
               }
               if (id === "owner-record" && defect === "allow-expired-owner-return") {
@@ -163,7 +204,8 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
               } else {
                 finishStoredUse(id);
                 store.delete(id);
-                disposals.push({ id, at: clock, overdue: clock > deadline });
+                ordinal += 1;
+                disposals.push({ id, at: clock, overdue: clock > deadline, ordinal });
               }
             }
           }
@@ -178,6 +220,14 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           for (const [id, { input }] of legal) {
             const terms = input.legalRetention;
             if (terms) {
+              legalRecords.set(instruction.instructionId, {
+                end: defect === "invent-legal-retention-date" ? new Date(clock).toISOString() : terms.end,
+                basis: terms.basis,
+                scope: [id],
+              });
+              if (reportAvailability !== "allowed" && defect !== "ignore-retention-report-restriction") {
+                continue;
+              }
               reports.push({
                 instructionId: instruction.instructionId,
                 kind: defect === "wrong-retention-report" ? "completed" : "retained",
@@ -190,6 +240,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           }
           reported.add(instruction.instructionId);
         }
+        confirmProcessorDisposal();
       };
 
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies receipt, cancellation and relay at one delivery instant.
@@ -227,6 +278,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           }
         }
         if ([...processor.values()].some(erased)) {
+          processorNotices.set(instruction.instructionId, { holder: "fixture-processor", informedAt: clock, grant });
           relays.push({
             holder: "fixture-processor",
             instructionId: instruction.instructionId,
@@ -236,7 +288,67 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         }
       };
 
+      const revoked = new Set<string>();
+      const needsAssessment = new Set<string>();
+      const readCredentials = new Map<string, { expiresAt: number; familyActive: boolean; ended: boolean }>();
+      const rsRequests: string[] = [];
+      // Both inactive causes generate the same response. Only the explicit grant ending reaches the client as grant_revoked.
+      function resourceRead(grant: string) {
+        const credential = readCredentials.get(grant);
+        if (!credential) {
+          return null;
+        }
+        rsRequests.push(grant);
+        if (credential.ended || credential.expiresAt <= clock || !credential.familyActive) {
+          return {
+            grant,
+            status: 401,
+            bearerError: "invalid_token",
+            code: credential.ended ? "grant_revoked" : "authentication_error",
+          };
+        }
+        return { grant, status: 200, bearerError: "", code: "" };
+      }
+      function clientRead(grant: string) {
+        if (revoked.has(grant) && defect !== "keep-reading-revoked-grant") {
+          return null;
+        }
+        const reply = resourceRead(grant);
+        if (reply?.status === 401) {
+          if (reply.code === "grant_revoked" || defect === "inactive-means-revoked") {
+            revoked.add(grant);
+          }
+          needsAssessment.add(grant);
+        }
+        return reply;
+      }
       const operations: HeldDataFixture = {
+        readFailureProbe: {
+          async readFailure(grant, cause) {
+            const credential = readCredentials.get(grant);
+            if (!credential) {
+              return null;
+            }
+            if (cause === "token-expiry") {
+              credential.expiresAt = clock;
+            }
+            if (cause === "family-loss") {
+              credential.familyActive = false;
+            }
+            if (cause === "grant-revoked") {
+              credential.ended = true;
+            }
+            return clientRead(grant);
+          },
+          async classification(grant) {
+            return revoked.has(grant) ? "revoked" : "unconfirmed";
+          },
+          async laterRead(grant) {
+            const before = rsRequests.length;
+            clientRead(grant);
+            return rsRequests.slice(before);
+          },
+        },
         async clientDelete(grant) {
           if (defect === "defer-local-delete-until-as-answers") {
             return;
@@ -265,6 +377,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           }
         },
         async acquire(input) {
+          readCredentials.set(input.grant, { expiresAt: clock + 2 * DAY, familyActive: true, ended: false });
           scheduledGrant ||= input.grant;
           const previous = intake.get(input.id);
           const reacquired = previous && !database.size && !processor.size && clock >= previous.first + DAY;
@@ -318,6 +431,13 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           if (!copy || (erased(copy) && mode !== "legal")) {
             return;
           }
+          const grant = intake.get(id)?.input.grant;
+          if (grant && needsAssessment.delete(grant) && defect !== "miss-query-before-held-use") {
+            query(grant);
+            if (defect === "stop-retries-after-read-failure") {
+              nextAttempt = Number.POSITIVE_INFINITY;
+            }
+          }
           ordinal += 1;
           uses.push({
             id,
@@ -326,6 +446,10 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             ordinal,
             ...(mode === "new" || mode === "legal" ? { completedAt: clock } : {}),
           });
+          if (disposalDeferred) {
+            disposalDeferred = false;
+            runDisposal();
+          }
         },
         async setLifecycle(state) {
           lifecycle = state;
@@ -341,13 +465,21 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           if (defect === "restore-old-clock") {
             clock -= 2 * DAY;
           }
-          runDisposal();
+          if (defect === "defer-resume-disposal-until-after-use") {
+            disposalDeferred = true;
+          } else {
+            runDisposal();
+          }
           if (scheduledGrant && database.size && nextAttempt <= clock && defect !== "use-after-resume-before-query") {
             query(scheduledGrant);
           }
         },
         async setGrantState(grant, state) {
           readStates[grant] = state;
+        },
+        async setClockUncertainty(margin) {
+          uncertaintyMs = defect === "ignore-clock-uncertainty" ? 0 : margin;
+          runDisposal();
         },
         async finishLegalObligation(id) {
           endedObligations.add(id);
@@ -428,6 +560,15 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           if (request.recipient === "processor") {
             for (const copy of eligible) {
               processor.set(copy.id, { ...copy, holder: "processor", surface: "processor sink" });
+              const retention = intake.get(copy.id)?.input.retention;
+              if (retention && purposeDescription) {
+                processorTerms.set(copy.id, {
+                  holder: "fixture-processor",
+                  purpose: purposeDescription,
+                  retentionDays: retention.days,
+                  duties: ["enforce-absolute-erasure", "no-independent-use", "no-unauthorized-training"],
+                });
+              }
             }
           }
         },

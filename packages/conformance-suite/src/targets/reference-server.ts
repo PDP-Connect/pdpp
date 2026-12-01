@@ -48,6 +48,7 @@ export type Defect =
   | "accept-client-filters"
   /** Keeps serving a revoked grant (AS-8). */
   | "ignore-revocation"
+  | "reissue-consumed-single-use-grant"
   /**
    * CONFORMANT, not a violation: introspection flips to inactive at once, but
    * resource reads keep serving for 3 seconds, as Section 8 (Revocation)
@@ -555,6 +556,7 @@ interface GrantState {
    * resource server, which is the whole job of the introspection projection.
    */
   readonly accessMode: string;
+  consumed: boolean;
   expired: boolean;
   readonly grantId: string;
   readonly issuedAt: string;
@@ -1139,13 +1141,8 @@ export class ReferenceServer {
         return null;
       }
     }
-    // Core Section 9 AS item 14: the sole purpose code with a protocol-level
-    // consent requirement. The defect models a server that issues the grant
-    // anyway, so the oracle can prove it actually checks this rather than
-    // passing on every target regardless.
     this.counter += 1;
     const grantId = `grant_${this.counter}`;
-    const accessToken = `token_${this.counter}`;
     this.grants.set(grantId, {
       grantId,
       issuedAt: new Date().toISOString(),
@@ -1159,14 +1156,45 @@ export class ReferenceServer {
         ...(s.resolvedFromView === undefined ? {} : { resolvedFromView: s.resolvedFromView }),
       })),
       revoked: false,
-      expired: options.expired ?? false,
+      consumed: false,
+      expired: false,
       schemaVersion: options.schemaVersion ?? GRANT_SCHEMA_VERSION,
       purposeCode: options.purposeCode ?? DEFAULT_PURPOSE,
       source: SEEDED_SOURCE,
       accessMode: options.accessMode ?? "continuous",
     });
+    const result = this.issueAccessTokenForGrant(grantId);
+    if (result.kind !== "issued") {
+      return null;
+    }
+    if (options.expired) {
+      const grant = this.grants.get(grantId);
+      if (grant) {
+        grant.expired = true;
+      }
+    }
+    return { grantId, accessToken: result.accessToken };
+  }
+
+  /** The same issuance decision used for a new grant and subsequent issuance. */
+  issueAccessTokenForGrant(
+    grantId: string
+  ):
+    | { readonly kind: "issued"; readonly accessToken: string }
+    | { readonly kind: "refused"; readonly code: "grant_consumed" }
+    | { readonly kind: "unavailable" } {
+    const grant = this.grants.get(grantId);
+    if (!grant || grant.expired || grant.revoked) {
+      return { kind: "unavailable" };
+    }
+    if (grant.consumed && !this.has("reissue-consumed-single-use-grant")) {
+      return { kind: "refused", code: "grant_consumed" };
+    }
+    this.counter += 1;
+    const accessToken = `token_${this.counter}`;
     this.tokens.set(accessToken, { kind: "client", grantId });
-    return { grantId, accessToken };
+    grant.consumed = grant.accessMode === "single_use";
+    return { kind: "issued", accessToken };
   }
 
   private resolveFields(streamName: string, requested: readonly string[]): string[] {

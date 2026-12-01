@@ -26,6 +26,7 @@ import {
 import type { ClauseEntry, ClauseRole } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX, clausesForRequirement, clausesWithoutRequirement } from "../src/requirements/matrix.ts";
 import { makeSpecLocator } from "../src/requirements/spec-scan.ts";
+import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(PACKAGE_ROOT, "..", "..");
@@ -54,7 +55,11 @@ function specLineOf(clause: ClauseEntry): number {
 }
 
 function clauseRow(clause: ClauseEntry): string {
-  const cases = clause.caseIds.length > 0 ? clause.caseIds.map((id) => `\`${id}\``).join("<br>") : "—";
+  const sourceCheck = clause.role.includes("source-declaration") ? sourceDeclarationCheckId(clause.clauseId) : undefined;
+  const cases = [
+    ...clause.caseIds.map((id) => `\`${id}\``),
+    ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
+  ].join("<br>") || "—";
   const gap = evidenceGapNote(clause);
   const procedure = evidenceProcedureFor(clause);
   const evidence = procedure && unresolvedRoles(clause).length > 0 ? `[${procedure.id}](#${procedure.id})` : "—";
@@ -123,6 +128,7 @@ function renderEvidenceProcedures(clauses: readonly ClauseEntry[]): readonly str
       "",
       `**Observe.** ${procedure.observe}`,
       "",
+      ...(procedure.review ? [`**Review.** ${procedure.review}`, ""] : []),
       `**Applicability evidence.** ${procedure.applicabilityEvidence}`,
       "",
       ...clauseLinks.map((link) => `- ${link}`),
@@ -270,11 +276,13 @@ export function renderMatrixMarkdown(): string {
       "exercise it. Section 9 is the index here, not the authority: its 123 numbered",
       "items are one-line precis of the clauses below.",
       "",
-      "`Observable` records how a clause could be checked at all, independent of",
-      "whether this suite checks it today. `review-only` marks a clause that",
-      "black-box observation cannot reach — a rendered consent surface, an internal",
-      "ordering, a legal commitment — so that it is never silently counted as",
-      "covered.",
+      "`Observable` identifies the evidence surface. `black-box-http` uses wire outcomes,",
+      "`client-capture` uses the fixture's record of actual client behavior, and",
+      "`adapter-observed` needs an independently captured deployment surface, such as a",
+      "rendered review, a storage readback or an event trace. `artifact-static` checks a",
+      "generated artifact, and `declaration-static` checks a source declaration.",
+      "`review-only` requires judgment on the clause as a whole. A mixed-evidence procedure",
+      "also names the runtime observations and the specific question the review must settle.",
       "",
       "## Obligations from referenced standards",
       "",

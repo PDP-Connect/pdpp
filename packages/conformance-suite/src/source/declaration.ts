@@ -8,6 +8,7 @@ import type { Ajv as AjvClass, Plugin, ValidateFunction } from "ajv";
 import type { FormatsPluginOptions } from "ajv-formats";
 import { parse } from "bcp-47";
 import type { ConsentTimeFormat } from "./consent-time.ts";
+import type { SourceDeclarationClause } from "./declaration-evidence.ts";
 
 const requireCjs = createRequire(import.meta.url);
 const Ajv2020 = requireCjs("ajv/dist/2020.js") as typeof AjvClass;
@@ -129,6 +130,7 @@ type Declaration = Omit<SourceDeclaration, "display" | "selection_presets" | "so
 export interface Issue {
   code: string;
   path: string;
+  clauses?: readonly SourceDeclarationClause[];
 }
 interface CheckedStream {
   consentTime: { field: string; format: ConsentTimeFormat } | undefined;
@@ -160,10 +162,10 @@ function checkDisplay(
   }
   const keys = Object.keys(text).map((key) => key.toLowerCase());
   if (new Set(keys).size !== keys.length) {
-    issues.push({ path, code: "duplicate-display-language" });
+    issues.push({ path, code: "duplicate-display-language", clauses: ["5.5-2"] });
   }
   if (language === undefined || !keys.includes(language)) {
-    issues.push({ path, code: "missing-default-display-language" });
+    issues.push({ path, code: "missing-default-display-language", clauses: language === undefined ? ["5.3-2", "5.5-6"] : ["5.5-6"] });
   }
 }
 
@@ -176,9 +178,22 @@ function streamIssues(member: Stream, index: number, language: string | undefine
   }
   for (const field of member.primary_key) {
     const property = Object.hasOwn(properties, field) ? properties[field] : undefined;
-    if (!isObject(property) || property.type !== "string" || !required.includes(field)) {
-      issues.push({ path: `${path}/primary_key`, code: "primary-key-must-be-required-string" });
+    const clauses: SourceDeclarationClause[] = [];
+    if (!Object.hasOwn(properties, field)) {
+      clauses.push("5.3-3");
     }
+    if (!isObject(property) || property.type !== "string") {
+      clauses.push("4.6-3");
+    }
+    if (!required.includes(field)) {
+      clauses.push("4.6-4");
+    }
+    if (clauses.length > 0) {
+      issues.push({ path: `${path}/primary_key`, code: "primary-key-must-be-required-string", clauses });
+    }
+  }
+  if (member.cursor_field !== undefined && !Object.hasOwn(properties, member.cursor_field)) {
+    issues.push({ path: `${path}/cursor_field`, code: "undeclared-cursor-field", clauses: ["5.3-3"] });
   }
   checkDisplay(member.description, language, `${path}/description`, issues);
   checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
@@ -200,7 +215,7 @@ function checkConsentTime({ consent_time_field: field, schema: { properties } }:
     return { status: "pass", consentTime: undefined } as const;
   }
   const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
-  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field" } } as const;
+  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field", clauses: ["5.3-5", "5.6-2"] } } as const;
   if (!isObject(property) || (property.format !== "date" && property.format !== "date-time")) {
     return invalid;
   }
@@ -324,7 +339,13 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
   if (!validateShape(value)) {
     return {
       status: "fail",
-      issues: (validateShape.errors ?? []).map(({ instancePath, keyword }) => ({ path: instancePath, code: keyword })),
+      issues: (validateShape.errors ?? []).map(({ instancePath, keyword, schemaPath }) => ({
+        path: instancePath,
+        code: keyword,
+        ...(keyword === "propertyNames" && schemaPath.includes("/anyOf/1/propertyNames") ? { clauses: ["5.5-1" as const] } : {}),
+        ...(schemaPath.includes("/anyOf/1/") && (keyword === "minProperties" || schemaPath.includes("/additionalProperties/"))
+          ? { clauses: ["5.5-3" as const] } : {}),
+      })),
     };
   }
   const issues = declarationIssues(value);

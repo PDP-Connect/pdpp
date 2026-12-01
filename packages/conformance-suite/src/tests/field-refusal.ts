@@ -4,7 +4,7 @@
 import type { FieldRefusalFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
-import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -35,7 +35,11 @@ function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): stri
   if (!body || Object.hasOwn(body, "data") || body.object === "list" || body.object === "record") {
     return "The whole read must be refused without a record or list payload.";
   }
-  const names = new Set((error.message?.match(MESSAGE_WORD) ?? []).filter((name) => FIXTURE_FIELD.test(name)));
+  const names = new Set(
+    (typeof error.message === "string" ? (error.message.match(MESSAGE_WORD) ?? []) : []).filter((name) =>
+      FIXTURE_FIELD.test(name)
+    )
+  );
   if (names.size !== fixture.deniedFields.length || !fixture.deniedFields.every((name) => names.has(name))) {
     return "The error message did not name exactly the ungranted fixture fields.";
   }
@@ -93,7 +97,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const prepared = await prepare(context);
       if ("verdict" in prepared) {
-        return prepared.verdict as CaseVerdict;
+        return prepared.verdict;
       }
       const response = await prepared.deny();
       const fault = denialFault(response, prepared.fixture);
@@ -109,7 +113,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const prepared = await prepare(context);
       if ("verdict" in prepared) {
-        return prepared.verdict as CaseVerdict;
+        return prepared.verdict;
       }
       const { fixture, control, deny } = prepared;
       const [changed] = fixture.deniedFields;
@@ -119,8 +123,12 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       }
       const first = await deny();
       const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
-      const expected = [...absent, changed].sort();
-      if (!present || JSON.stringify([...present].sort()) !== JSON.stringify(expected)) {
+      const presentFields = new Set(present ?? []);
+      if (
+        presentFields.size !== new Set(absent).size + 1 ||
+        !presentFields.has(changed) ||
+        !absent.every((field) => presentFields.has(field))
+      ) {
         return skip(
           "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
         );
@@ -145,7 +153,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const prepared = await prepare(context);
       if ("verdict" in prepared) {
-        return prepared.verdict as CaseVerdict;
+        return prepared.verdict;
       }
       const { fixture, control, deny } = prepared;
       const { readTrace } = fixture;
@@ -163,8 +171,8 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       if (!(controlId && denialId) || controlId === denialId) {
         return skip("The two requests did not produce distinct trace correlations.");
       }
-      const positiveTrace = await readTrace(controlId);
-      const denialTrace = await readTrace(denialId);
+      const positiveTrace = await arrange("read the granted-only lookup trace", () => readTrace(controlId));
+      const denialTrace = await arrange("read the correlated denial trace", () => readTrace(denialId));
       if (!(positiveTrace?.includes("record-data") && denialTrace)) {
         return skip("Independent traces did not establish the control record lookup and a correlated refusal.");
       }

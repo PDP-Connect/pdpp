@@ -389,8 +389,11 @@ BOOT
     # Draft connections (a second instance of one connector) are refused unless
     # an operator credential-encryption key is configured. Nothing is encrypted
     # in these runs; the key is random and lives only in this process.
-    PDPP_CREDENTIAL_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
-      exec "${guard[@]}" node --import tsx "$boot_file" > "$LOG_FILE" 2>&1 < /dev/null
+    # Keep ambient deployment flags, URLs, and credentials out of this
+    # reproducible local backend profile.
+    exec "${guard[@]}" env -i PATH="$PATH" HOME="$RUN_DIR" PDPP_DATA_DIR="$RUN_DIR/data" \
+      PDPP_CREDENTIAL_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
+      node --import tsx "$boot_file" > "$LOG_FILE" 2>&1 < /dev/null
   ) &
   SERVER_PID=$!
   SERVER_START=$(proc_start_time "$SERVER_PID" || true)
@@ -600,18 +603,73 @@ stop_all() {
   stop_owned "$server" "$server_start"
 }
 
-# Per-run target config: the committed template with this run's URLs and the
-# actual data-connect version. The template is never edited.
+# Per-run target config and reproducible review manifests. Only a clean,
+# installed checkout at the configured pin can contribute review identity.
 write_target_config() {
-  python3 - "$PACKAGE_DIR/targets/reference-implementation.json" "$RUN_DIR/target.json" \
-    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" <<'PY'
-import json, sys
-template, out, as_port, rs_port, version = sys.argv[1:6]
-config = json.load(open(template))
+  local commit tree=""
+  commit=$(checkout_head)
+  case "$commit" in
+    "$PDPP_DC_PIN"*)
+      if is_installed; then
+        tree=$(git -C "$PDPP_DC_REF" rev-parse "$commit^{tree}")
+      fi
+      ;;
+  esac
+  python3 - "$PACKAGE_DIR" "$PDPP_DC_REF" "$OUT_DIR" "$RUN_DIR" \
+    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" "$commit" "$tree" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+package, checkout, out, run = map(Path, sys.argv[1:5])
+as_port, rs_port, version, commit, tree = sys.argv[5:]
+config = json.loads((package / "targets/reference-implementation.json").read_bytes())
+config.pop("reviewIdentity", None)
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def write_manifest(name, manifest):
+    path = out / name
+    path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+    return sha256(path)
+
+lockfile = checkout / "package-lock.json"
+seed = checkout / "reference-implementation/fixtures/seed-manifests/github.json"
+if tree and lockfile.is_file() and seed.is_file():
+    deployment = write_manifest("deployment-manifest.json", {
+        "schema": "pdpp-reference-deployment-v1",
+        "gitCommit": commit,
+        "gitTree": tree,
+        "packageLockSha256": sha256(lockfile),
+        "profile": "loopback-reference-as-rs-fresh-file-sqlite",
+    })
+    # Hash the public launcher and adapter sources, and an allowlisted view
+    # of the template without credential fields, endpoints or runtime state.
+    fixture = write_manifest("adapter-fixture-manifest.json", {
+        "schema": "pdpp-reference-adapter-fixture-v1",
+        "sourceSha256": {
+            name: sha256(package / name) for name in (
+                "scripts/reference-target.sh",
+                "src/harness/adapter.ts",
+                "src/targets/reference-as-adapter.ts",
+            )
+        },
+        "seedDeclarationSha256": sha256(seed),
+        "template": {
+            key: config[key] for key in (
+                "kind", "roles", "capabilities", "streams", "source", "subjectId",
+                "foreignSubjectId", "foreignSubjectRecordIds", "ownerReadParams",
+            ) if key in config
+        },
+    })
+    config["reviewIdentity"] = {"deploymentSha256": deployment, "adapterFixtureSha256": fixture}
+
 config["asUrl"] = f"http://127.0.0.1:{as_port}"
 config["rsUrl"] = f"http://127.0.0.1:{rs_port}"
 config["targetVersion"] = version
-json.dump(config, open(out, "w"), indent=2)
+(run / "target.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 PY
 }
 
@@ -662,7 +720,7 @@ cmd_run_inner() {
 # The files one run writes into its output directory. A run clears exactly these
 # (never the rest of the directory) so a previous run's report cannot be mistaken
 # for this run's, even when this run fails before writing its own.
-OUT_FILES=(results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json)
+OUT_FILES=(results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
 
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),

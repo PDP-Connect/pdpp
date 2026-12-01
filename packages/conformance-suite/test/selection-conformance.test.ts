@@ -114,6 +114,17 @@ function requestAccepted(details: readonly unknown[]): boolean {
 }
 
 function fixture(defect?: string): SelectionFixture {
+  let names: { registration?: string; statement?: string; binding?: string } = {};
+  const authority = { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2028-01-01T00:00:00Z" };
+  const label = { member: "streams.fixture_items.display.label", text: "Catalogue" };
+  const budgetDateMeaning = "The budget date you entered for the purchase.";
+  const explanations: Record<string, string | null> = {
+    "omit-date-meaning": null,
+    "localized-date": "La date budgétaire que vous avez saisie pour cet achat.",
+  };
+  const dateExplanation =
+    defect && Object.hasOwn(explanations, defect) ? (explanations[defect] ?? null) : budgetDateMeaning;
+  let trusted = false;
   let newDeclaration = false;
   let optionalEligible = true;
   const submit: Submit = async (details, options) => {
@@ -124,8 +135,16 @@ function fixture(defect?: string): SelectionFixture {
     return {
       outcome: STAGED,
       async choose(choice) {
-        const request = details[0] as { streams: readonly Json[] };
+        const request = details[0] as { streams: readonly Json[]; purpose_description: string };
         const requestedOptional = request.streams.find((stream) => stream.name === FIXTURE.optional);
+        if (choice.proposedCondition) {
+          return {
+            refusal: {
+              ...REFUSED,
+              refusalCoreConditions: defect === "claim-owner-condition" ? [choice.proposedCondition] : [],
+            },
+          };
+        }
         if (choice.proposedRetention && defect !== "accept-owner-terms") {
           return { refusal: REFUSED };
         }
@@ -165,7 +184,27 @@ function fixture(defect?: string): SelectionFixture {
           streams,
           clientId: CLIENT,
           purposeCode: PURPOSE_CODE,
-          purposeDescription: PURPOSE_DESCRIPTION,
+          purposeDescription: defect === "omit-custom-description" ? "" : request.purpose_description,
+          timeExplanation: dateExplanation,
+          positiveTrustIndicator: trusted || defect === "always-verified" ? "Registry member" : null,
+          claimPresentation: {
+            claim: (details[0] as { client_claims?: { commitments: string[] } }).client_claims?.commitments[0] ?? null,
+            attributedTo: CLIENT,
+            claimTreatment: defect === "flatten-claim" ? "Granted fields" : "Requester statement",
+            fieldTreatment: "Granted fields",
+            purposeTreatment: "Purpose",
+            declarationTreatment: "Publisher description",
+          },
+          coreEnforcedConditions: [],
+          requesterLabel:
+            (defect === "inline-wins" ? options?.clientDisplay.name : undefined) ??
+            names.registration ??
+            names.statement ??
+            names.binding ??
+            options?.clientDisplay.name ??
+            CLIENT,
+          declarationLabel: { ...label, language: defect === "assume-language" ? "en" : null },
+          expiresAt: authority.expiresAt,
           retention: choice.proposedRetention ?? RETENTION,
         };
         return {
@@ -193,9 +232,27 @@ function fixture(defect?: string): SelectionFixture {
               if (defect === "ignore-ineligible" && requestedOptional && !optionalEligible) {
                 result = grant([row, optional]);
               }
+              result = { ...result, ...(defect === "omit-issued-expiry" ? {} : { expires_at: authority.expiresAt }) };
               return {
                 outcome: oauthSuccess(result),
-                retained: shown,
+                retained: {
+                  ...shown,
+                  recipientTerms: {
+                    id: authority.id,
+                    version: defect === "old-terms" ? "revision-1" : authority.version,
+                  },
+                },
+                issuance: [
+                  ...(defect === "temporary-wider-grant"
+                    ? [
+                        {
+                          phase: "choices-unresolved" as const,
+                          grant: grant([{ ...row, fields: [...row.fields, FIXTURE.removable] }]),
+                        },
+                      ]
+                    : []),
+                  { phase: "approved", grant: result },
+                ],
                 refresh: async () =>
                   oauthSuccess(
                     newDeclaration && defect === "change-refreshed-floor"
@@ -211,6 +268,40 @@ function fixture(defect?: string): SelectionFixture {
   };
   return {
     clientId: CLIENT,
+    setIdentityNames: async (input) => {
+      names = { ...input };
+      return { ...names };
+    },
+    budgetDateMeaning,
+    representativeReview: async () =>
+      defect === "show-before-authority"
+        ? ["subject-review", "authority-verified", "private-resolution", "approval"]
+        : ["authority-verified", "private-resolution", "subject-review", "approval"],
+    supportsFixtureStatement: true,
+    setRegistryMembership: async (active) => {
+      trusted = active;
+      return trusted;
+    },
+    publicEntry: async (eligible) => ({
+      eligibleInstances: eligible ? [INSTANCE] : [],
+      inputs: defect === "read-private-capabilities" ? ["public-capabilities", "owner-state"] : ["public-capabilities"],
+      capabilities: { fields: true },
+      clientOutcome: STAGED,
+    }),
+    minimumRefusal: {
+      unapproved: {
+        source: "source-canary",
+        instance: "connection-canary",
+        record: "record-canary",
+        field: "field-canary",
+      },
+      capture: async () => ({
+        outcome: REFUSED.outcome,
+        descriptions: [defect === "refusal-names-private-record" ? "record-canary ineligible" : "Owner declined."],
+      }),
+    },
+    recipientAuthority: authority,
+    untaggedLabel: label,
     instanceId: INSTANCE,
     submit,
     countItems: async () => 0,
@@ -241,6 +332,19 @@ for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
 }
 
 const DEFECTS: Readonly<Record<string, string>> = {
+  "unrepresented-owner-condition-is-not-a-core-term": "claim-owner-condition",
+  "minimum-refusal-withholds-private-identifiers": "refusal-names-private-record",
+  "owner-review-shows-declared-budget-date-meaning": "omit-date-meaning",
+  "representative-authority-precedes-private-review": "show-before-authority",
+  "positive-registry-trust-is-visible": "always-verified",
+  "client-claim-has-attribution-and-separate-treatment": "flatten-claim",
+  "public-capability-decision-before-owner-entry": "read-private-capabilities",
+  "requester-label-follows-authorized-sources": "inline-wins",
+  "untagged-declaration-label": "assume-language",
+  "custom-purpose-description-on-owner-review": "omit-custom-description",
+  "retained-versioned-recipient-terms": "old-terms",
+  "grant-carries-reviewed-expiry": "omit-issued-expiry",
+  "unresolved-choices-cannot-issue-a-wider-field-grant": "temporary-wider-grant",
   "empty-stream-permission-minimum": "deny-empty",
   "declining-required-stream-refuses-detail": "issue-denied-choice",
   "unmet-required-field-minimum-denies": "issue-denied-choice",
@@ -363,4 +467,16 @@ it("ordinary noninteractive evidence detects a fixture hint substituted for owne
   });
   const faulty = await runCase(testCase, makeContext(adapter, []));
   assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});
+
+it("routes alternative budget-date wording to human review", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find((c) =>
+    c.caseId.endsWith("/owner-review-shows-declared-budget-date-meaning")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => fixture("localized-date");
+  const result = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(result.outcome, "skip", result.detail ?? "");
+  assert.ok(result.detail?.includes("Human review"));
 });

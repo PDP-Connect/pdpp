@@ -660,9 +660,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const evidence: Evidence[] = [];
       for (const stream of fixture.grantRequest.streams) {
         // biome-ignore lint/performance/noAwaitInLoops: one read per granted stream, in order, so evidence stays attributable.
-        const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
-          token: grant.accessToken,
-        });
+        const response = await requestCore(
+          adapter.baseUrl,
+          path(`/streams/${encodeURIComponent(stream.name)}/records`),
+          {
+            token: grant.accessToken,
+          }
+        );
         if (response.status !== 200) {
           return skip(
             `Reading the blob fixture's records returned ${response.status}, so no blob_ref could be observed.`
@@ -780,10 +784,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const positiveEvidence = positive.evidence ?? [];
 
-      const response = await requestCore(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`), {
-        token: grant.accessToken,
-        query: { instance_id: instanceId },
-      });
+      const response = await requestCore(
+        adapter.baseUrl,
+        path(`/blobs/${encodeURIComponent(fixture.outOfGrantBlobId)}`),
+        {
+          token: grant.accessToken,
+          query: { instance_id: instanceId },
+        }
+      );
       if (response.status === 200 || response.status === 302) {
         return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
       }
@@ -1048,9 +1056,13 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return skip("The target could not issue a single-stream grant.");
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(ungranted.name)}/records`), {
-        token: grant.accessToken,
-      });
+      const response = await requestCore(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(ungranted.name)}/records`),
+        {
+          token: grant.accessToken,
+        }
+      );
       if (response.status === 200) {
         return skip(
           "The request was served rather than refused, so there is no error to classify. RS-2 reports that as the enforcement failure it is."
@@ -1621,7 +1633,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const evidence = [...(positive.evidence ?? [])];
 
-      const metadataResponse = await requestCore(adapter.baseUrl, metadataPath, { token: owner, query: { ...ownerQuery } });
+      const metadataResponse = await requestCore(adapter.baseUrl, metadataPath, {
+        token: owner,
+        query: { ...ownerQuery },
+      });
       evidence.push(metadataResponse.evidence);
       if (metadataResponse.status !== 200) {
         return fail(

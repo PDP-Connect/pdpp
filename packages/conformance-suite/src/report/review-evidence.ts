@@ -4,19 +4,21 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 
 export interface ReviewEvidenceFile {
-  readonly path: string;
   readonly description: string;
+  readonly path: string;
   readonly sha256: string;
 }
 
 interface ReviewedTarget {
   readonly baseUrl: string;
   readonly id: string;
+  readonly reviewIdentity: TargetReviewIdentity;
   readonly version: string;
 }
 
@@ -46,8 +48,26 @@ export class ReviewEvidenceError extends Error {}
 const SHA256 = /^[a-f0-9]{64}$/u;
 const REVIEW_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const ARTIFACT_PATH = /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/u;
-// Keep untrusted metadata on a single line in JSON and in a terminal.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject terminal and bidi controls in untrusted metadata.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
+
+export function readTargetReviewIdentity(value: unknown): TargetReviewIdentity | undefined {
+  if (value === undefined) {
+    return;
+  }
+  const { deploymentSha256, adapterFixtureSha256 } = object(value, "Target review identity");
+  if (
+    typeof deploymentSha256 !== "string" ||
+    typeof adapterFixtureSha256 !== "string" ||
+    !SHA256.test(deploymentSha256) ||
+    !SHA256.test(adapterFixtureSha256)
+  ) {
+    throw new ReviewEvidenceError(
+      "Target review identity requires lowercase deployment and adapter fixture SHA-256 digests."
+    );
+  }
+  return { deploymentSha256, adapterFixtureSha256 };
+}
 
 function object(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -67,7 +87,9 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
   const file = object(value, "Review evidence artifact");
   const path = text(file.path, "Artifact path");
   if (!(ARTIFACT_PATH.test(path) && path.split("/").every((segment) => segment !== "." && segment !== ".."))) {
-    throw new ReviewEvidenceError("Review evidence artifact paths must be relative and stay under the manifest directory.");
+    throw new ReviewEvidenceError(
+      "Review evidence artifact paths must be relative and stay under the manifest directory."
+    );
   }
   const description = text(file.description, "Artifact description");
   const sha256 = text(file.sha256, "Artifact SHA-256");
@@ -80,16 +102,24 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
   try {
     resolved = realpathSync(resolve(root, path));
     const within = relative(root, resolved);
-    if (!within || within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within) || !statSync(resolved).isFile()) {
+    if (
+      !within ||
+      within === ".." ||
+      within.startsWith(`..${sep}`) ||
+      isAbsolute(within) ||
+      !statSync(resolved).isFile()
+    ) {
       throw new ReviewEvidenceError("Artifact is outside the directory or is not a file.");
     }
   } catch {
+    // biome-ignore lint/style/useErrorCause: the enclosed filesystem error may contain a private path.
     throw new ReviewEvidenceError(`${label} must be a readable regular file under the manifest directory.`);
   }
   let digest: string;
   try {
     digest = createHash("sha256").update(readFileSync(resolved)).digest("hex");
   } catch {
+    // biome-ignore lint/style/useErrorCause: keep the enclosing filesystem path out of the report error.
     throw new ReviewEvidenceError(`${label} could not be read.`);
   }
   if (digest !== sha256) {
@@ -99,33 +129,58 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
 }
 
 function reviewScope(packet: Record<string, unknown>): {
-  scope: ReviewScope; roles: readonly string[]; conditional: boolean;
+  scope: ReviewScope;
+  roles: readonly string[];
+  conditional: boolean;
 } {
-  if (("clauseId" in packet) === ("procedureId" in packet)) {
+  const hasClause = "clauseId" in packet;
+  const hasProcedure = "procedureId" in packet;
+  if (hasClause === hasProcedure) {
     throw new ReviewEvidenceError("Review evidence requires exactly one clauseId or procedureId.");
   }
-  if ("procedureId" in packet) {
+  if (hasProcedure) {
     const procedureId = text(packet.procedureId, "Review procedure ID");
     const procedure = section9ProcedureById(procedureId);
-    if (!procedure) { throw new ReviewEvidenceError("Review evidence must name a known static Section 9 procedure."); }
+    if (!procedure) {
+      throw new ReviewEvidenceError("Review evidence must name a known static Section 9 procedure.");
+    }
     return { scope: { procedureId }, roles: procedure.roles, conditional: Boolean(procedure.condition) };
   }
   const clauseId = text(packet.clauseId, "Review clause ID");
   const clause = clauseById(clauseId);
-  if (!clause || clause.level !== "must") {
+  if (clause?.level !== "must") {
     throw new ReviewEvidenceError("Review evidence must name a known MUST clause.");
   }
   return { scope: { clauseId }, roles: clause.role, conditional: clause.applicability !== "always" };
 }
 
+function reviewDate(value: unknown, key: string): string {
+  const reviewedOn = text(value, "Review date");
+  const date = new Date(reviewedOn);
+  if (!REVIEW_DATE.test(reviewedOn) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== reviewedOn) {
+    throw new ReviewEvidenceError(`Review evidence "${key}" requires a valid YYYY-MM-DD date.`);
+  }
+  return reviewedOn;
+}
+
 /** Verify scope and artifact contents before including the packet metadata in either report. */
 export function validateReviewEvidence(
   input: ReviewEvidenceInput,
-  target: ReviewedTarget & { readonly roles: readonly Role[] },
+  target: Omit<ReviewedTarget, "reviewIdentity"> & {
+    readonly reviewIdentity?: TargetReviewIdentity;
+    readonly roles: readonly Role[];
+  },
   specSha256: string
 ): readonly ReviewEvidence[] {
   if (!Array.isArray(input.packets)) {
     throw new ReviewEvidenceError("Review evidence manifest must be an array of packets.");
+  }
+  if (input.packets.length === 0) {
+    return [];
+  }
+  const { reviewIdentity } = target;
+  if (reviewIdentity === undefined) {
+    throw new ReviewEvidenceError("Attaching review evidence requires a pinned deployment and adapter fixture.");
   }
 
   const directory = realpathSync(input.directory);
@@ -145,13 +200,18 @@ export function validateReviewEvidence(
     seen.add(key);
 
     const reviewedTarget = object(packet.target, "Reviewed target");
+    const reviewedIdentity = readTargetReviewIdentity(reviewedTarget.reviewIdentity);
     if (
       reviewedTarget.id !== target.id ||
       reviewedTarget.version !== target.version ||
       reviewedTarget.baseUrl !== target.baseUrl ||
+      reviewedIdentity?.deploymentSha256 !== reviewIdentity.deploymentSha256 ||
+      reviewedIdentity.adapterFixtureSha256 !== reviewIdentity.adapterFixtureSha256 ||
       packet.specSha256 !== specSha256
     ) {
-      throw new ReviewEvidenceError(`Review evidence "${key}" does not match the target or spec for this run.`);
+      throw new ReviewEvidenceError(
+        `Review evidence "${key}" does not match the target, deployment, adapter fixture, or locked spec for this run.`
+      );
     }
 
     const { outcome, evidenceFiles } = packet;
@@ -161,11 +221,7 @@ export function validateReviewEvidence(
     if (outcome === "not-applicable" && !conditional) {
       throw new ReviewEvidenceError(`Review evidence "${key}" cannot waive an unconditional MUST.`);
     }
-    const reviewedOn = text(packet.reviewedOn, "Review date");
-    const date = new Date(reviewedOn);
-    if (!REVIEW_DATE.test(reviewedOn) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== reviewedOn) {
-      throw new ReviewEvidenceError(`Review evidence "${key}" requires a valid YYYY-MM-DD date.`);
-    }
+    const reviewedOn = reviewDate(packet.reviewedOn, key);
     if (!Array.isArray(evidenceFiles) || (evidenceFiles.length === 0 && outcome !== "pending")) {
       throw new ReviewEvidenceError(`Review evidence "${key}" requires an artifact for a completed finding.`);
     }
@@ -173,13 +229,15 @@ export function validateReviewEvidence(
     return {
       ...scope,
       role,
-      target: { id: target.id, version: target.version, baseUrl: target.baseUrl },
+      target: { id: target.id, version: target.version, baseUrl: target.baseUrl, reviewIdentity },
       specSha256,
       claim: text(packet.claim, "Review claim"),
       reviewedBy: text(packet.reviewedBy, "Reviewer"),
       reviewedOn,
       outcome,
-      evidenceFiles: evidenceFiles.map((file, index) => readArtifact(directory, file, `Review evidence ${key}, artifact ${index + 1}`)),
+      evidenceFiles: evidenceFiles.map((file, index) =>
+        readArtifact(directory, file, `Review evidence ${key}, artifact ${index + 1}`)
+      ),
     };
   });
 }

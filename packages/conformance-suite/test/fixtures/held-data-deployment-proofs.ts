@@ -4,6 +4,10 @@
 import type { HeldDataDefect } from "./held-data-deployment.ts";
 
 export const HELD_DATA_PROOFS = [
+  ["reconciles-after-token-expiry", "inactive-means-revoked"],
+  ["reconciles-after-family-loss", "miss-query-before-held-use"],
+  ["reconciles-after-grant-revoked", "keep-reading-revoked-grant"],
+  ["reconciles-after-grant-revoked", "stop-retries-after-read-failure"],
   ["P4-client-deletion-starts-while-as-unreachable", "defer-local-delete-until-as-answers"],
   ["P2-erases-only-withdrawn-child-lineage", "retain-mixed-package-derivative"],
   ["P3-narrower-grant-does-not-relabel-an-old-acquisition", "relabel-old-acquisition"],
@@ -52,4 +56,6 @@ export const HELD_DATA_PROOFS = [
   ["O9-non-identifiability-confers-no-disclosure", "allow-anonymous-release"],
   ["O10-legal-disclosure-is-limited-and-recorded", "overbroad-legal-release"],
   ["O10-legal-disclosure-omits-prohibited-record", "retain-prohibited-disclosure-record"],
+  ["C5a-uncertain-deadline-is-treated-as-already-due", "ignore-clock-uncertainty"],
+  ["C5a-overdue-disposal-precedes-use-on-resume", "defer-resume-disposal-until-after-use"],
 ] as const satisfies readonly (readonly [string, HeldDataDefect])[];

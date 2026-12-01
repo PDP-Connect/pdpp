@@ -9,12 +9,13 @@ import type { Section9ScenarioEvidence } from "./section9-scenarios.ts";
 type ReviewReadiness = "ready-for-review" | "incomplete" | "failed";
 
 function reviewReadiness(failed: boolean, incomplete: boolean): ReviewReadiness {
-  if (failed) { return "failed"; }
+  if (failed) {
+    return "failed";
+  }
   return incomplete ? "incomplete" : "ready-for-review";
 }
 
 export interface GovernanceReview {
-  readonly status: ReviewReadiness;
   readonly byRole: readonly {
     readonly role: Role;
     readonly status: ReviewReadiness;
@@ -24,6 +25,8 @@ export interface GovernanceReview {
     readonly pendingAssertions: number;
     readonly failedAssertions: number;
   }[];
+  readonly status: ReviewReadiness;
+  readonly targetIdentity: "pinned" | "unpinned";
 }
 
 /** Combine the three evidence inventories after their role-specific findings have been assessed. */
@@ -32,29 +35,36 @@ export function assessGovernanceReview(
   requirements: readonly RequirementResult[],
   section9Scenarios: readonly Section9ScenarioEvidence[],
   registeredCases: readonly { readonly caseId: string }[] | undefined,
-  casesById: ReadonlyMap<string, CaseResult>
+  casesById: ReadonlyMap<string, CaseResult>,
+  targetPinned: boolean
 ): GovernanceReview {
   const governanceByRole = evidenceReadiness.map(({ role, failed: failedClauses, pending: pendingClauses }) => {
-    const assertions = section9Scenarios.flatMap((scenario) => scenario.assertions.flatMap((row) =>
-      row.evidenceByRole.filter((entry) => entry.role === role)));
+    const assertions = section9Scenarios.flatMap((scenario) =>
+      scenario.assertions.flatMap((row) => row.evidenceByRole.filter((entry) => entry.role === role))
+    );
     const pendingAssertions = assertions.filter(({ outcome }) => outcome === "pending").length;
     const failedAssertions = assertions.filter(({ outcome }) => outcome === "failed").length;
-    const numberedMusts = requirements.filter(({ requirement }) =>
-      requirement.role === role && requirement.level === "must" && !requirement.retired);
-    const pendingNumberedMusts = numberedMusts.filter(({ outcome, cases }) =>
-      outcome !== "fail" && ((outcome !== "pass" && outcome !== "advisory") ||
-        cases.some((entry) => entry.outcome === "unsupported"))
-    ).map(({ requirement }) => requirement.id);
-    const missingRegisteredCases = registeredCases?.filter(({ caseId }) =>
-      caseRole(caseId) === role && !casesById.has(caseId)).length ?? null;
+    const numberedMusts = requirements.filter(
+      ({ requirement }) => requirement.role === role && requirement.level === "must" && !requirement.retired
+    );
+    const pendingNumberedMusts = numberedMusts
+      .filter(({ outcome, caseOutcome }) => outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "advisory")
+      .map(({ requirement }) => requirement.id);
+    const missingRegisteredCases =
+      registeredCases?.filter(({ caseId }) => caseRole(caseId) === role && !casesById.has(caseId)).length ?? null;
     const status = reviewReadiness(
       failedClauses > 0 || failedAssertions > 0 || numberedMusts.some(({ outcome }) => outcome === "fail"),
-      missingRegisteredCases !== 0 || pendingClauses > 0 || pendingAssertions > 0 || pendingNumberedMusts.length > 0
+      !targetPinned ||
+        missingRegisteredCases !== 0 ||
+        pendingClauses > 0 ||
+        pendingAssertions > 0 ||
+        pendingNumberedMusts.length > 0
     );
     return { role, status, missingRegisteredCases, pendingNumberedMusts, pendingAssertions, failedAssertions };
   });
   return {
     byRole: governanceByRole,
+    targetIdentity: targetPinned ? "pinned" : "unpinned",
     status: reviewReadiness(
       governanceByRole.some(({ status }) => status === "failed"),
       governanceByRole.length === 0 || governanceByRole.some(({ status }) => status === "incomplete")

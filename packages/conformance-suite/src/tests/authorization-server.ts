@@ -613,11 +613,14 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The adapter has no authorization server URL for observing the permission advertisement.");
       }
       const metadata = await fetchAsMetadata(adapter.authorizationServerUrl);
-      if (metadata.status !== 200 || typeof metadata.json !== "object" || metadata.json === null) {
+      if (metadata.status !== 200 || typeof metadata.json !== "object" || metadata.json === null || Array.isArray(metadata.json)) {
         return skip("The authorization server's metadata document is unobserved.");
       }
       const permissions = (metadata.json as { pdpp_processing_permissions_supported?: unknown })
         .pdpp_processing_permissions_supported;
+      if (permissions !== undefined && !Array.isArray(permissions)) {
+        return skip("The malformed permission advertisement cannot establish absence of the reserved permission.");
+      }
       if (Array.isArray(permissions) && permissions.includes(AI_TRAINING_PERMISSION)) {
         return fail("Metadata advertised AI training before its defining profile was published and registered.", [
           metadata.evidence,

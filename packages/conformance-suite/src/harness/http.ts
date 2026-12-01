@@ -67,16 +67,10 @@ export interface RequestOptions {
   readonly token?: string;
 }
 
-/**
- * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
- * Ordinary Core RS operations use requestCore() so their evidence is scoped.
- *
- * `path` is appended to the target base URL. Query values are encoded here so a
- * case can pass a raw parameter name like `filter[status]` without escaping it
- * by hand — several negative oracles depend on sending exactly the parameter
- * form the spec names.
- */
-export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+async function readExchange(baseUrl: string, path: string, options: RequestOptions) {
   const url = new URL(path, baseUrl);
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) {
@@ -90,13 +84,49 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   }
 
   const method = options.method ?? "GET";
-  const response = await fetch(url, {
-    method,
-    headers,
-    ...(options.redirect && { redirect: options.redirect }),
-    ...(options.body !== undefined && { body: options.body }),
-  });
-  const text = await response.text();
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      method,
+      headers,
+      ...(options.redirect && { redirect: options.redirect }),
+      ...(options.body !== undefined && { body: options.body }),
+    });
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (response.body) {
+      for await (const chunk of response.body) {
+        size += chunk.byteLength;
+        if (size > MAX_RESPONSE_BYTES) {
+          throw new PreconditionFailed("The response exceeded the runner's 16 MiB observation limit.");
+        }
+        chunks.push(chunk);
+      }
+    }
+    return { url, headers, method, response, body: Buffer.concat(chunks, size) };
+  } catch (cause) {
+    if (cause instanceof PreconditionFailed) {
+      throw cause;
+    }
+    throw new PreconditionFailed("The runner could not finish the HTTP exchange within its observation limits.", {
+      cause,
+    });
+  }
+}
+
+/**
+ * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
+ * Ordinary Core RS operations use requestCore() so their evidence is scoped.
+ *
+ * `path` is appended to the target base URL. Query values are encoded here so a
+ * case can pass a raw parameter name like `filter[status]` without escaping it
+ * by hand — several negative oracles depend on sending exactly the parameter
+ * form the spec names.
+ */
+export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  const { url, headers, method, response, body } = await readExchange(baseUrl, path, options);
+  const text = new TextDecoder().decode(body);
 
   let json: unknown;
   try {
@@ -139,27 +169,10 @@ export async function requestBytes(
   path: string,
   options: RequestOptions = {}
 ): Promise<PdppBytesResponse> {
-  const url = new URL(path, baseUrl);
-  for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined) {
-      url.searchParams.set(key, value);
-    }
-  }
-
-  const headers: Record<string, string> = { ...options.headers };
-  if (options.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-
-  const method = options.method ?? "GET";
-  const response = await fetch(url, {
-    method,
-    headers,
+  const { url, headers, method, response, body } = await readExchange(baseUrl, path, {
+    ...options,
     redirect: "manual",
-    ...(options.body !== undefined && { body: options.body }),
   });
-  const body = new Uint8Array(await response.arrayBuffer());
-
   return {
     status: response.status,
     headers: response.headers,
@@ -181,7 +194,9 @@ export class CoreContractUnavailable extends PreconditionFailed {
 
   constructor(response: Pick<PdppResponse, "status" | "headers" | "evidence">) {
     const selected = response.headers.get(PDPP_VERSION_HEADER);
-    super(`Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version-negotiation cases assess the contract separately.`);
+    super(
+      `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version-negotiation cases assess the contract separately.`
+    );
     this.name = "CoreContractUnavailable";
     this.evidence = response.evidence;
   }

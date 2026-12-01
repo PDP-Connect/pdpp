@@ -60,6 +60,10 @@ Each record request sends `PDPP-Version: 0.1`. Every HTTP 200 record page must c
 
 The stream validator applies the JSON Schema 2020-12 validation vocabulary, where `format` is an annotation. It separately checks Core's primary-key rules and each non-null consent-time value against its declared RFC 3339 format. The declaration validator checks the structure of localized display text. It reports incomplete evidence when the consent-time field type can only be established through schema composition or references. Translation equivalence, descriptions of what data means, and whether period records need `consent_time_content_may_exceed` require review. Custom provenance classes and schemas the validator cannot evaluate leave the run incomplete.
 
-The register records status after its own admissions process. Publisher identity, accountable party, profile claims, and Verified Source review remain governance decisions. See [Governance §5.5 and Appendix A](../../GOVERNANCE.md#55-sources).
+The Source run observes the published declaration and full served records. To observe an authorization server accepting or refusing a declaration, implement `submitDeclarationDocument` on its role adapter and submit each document through the target's admission path under an accepted authority. A publication check cannot establish that admission decision.
+
+`declaration_evidence` links the pinned declaration checks to Core clause IDs. The separate cursor and consent-time members establish only the declaration's structure. Whether a period record can include data outside its own date needs review of the source's records and meaning. These Source observations are outside the AS, RS and client verdicts.
+
+The register records status after its own admissions process. Publisher identity, accountable party, profile claims, and Verified Source review remain governance decisions. Preserve the exact declaration and its digest, the deployment or publisher revision that served it, and evidence of the publication and control checks for the register. The Core AS, RS, and client review packet format covers those roles. See [Governance §5.5 and Appendix A](../../GOVERNANCE.md#55-sources).
 
 The package's [source suite test](test/source-suite.test.ts) starts a loopback fixture with a pinned declaration, two streams, paginated full records and controlled failures.

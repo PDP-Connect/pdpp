@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
+import { shareableReport } from "../src/index.ts";
 import { assessGovernanceReview } from "../src/report/governance-review.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { caseRole } from "../src/report/requirements.ts";
@@ -16,7 +17,6 @@ import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { ReviewEvidenceError } from "../src/report/review-evidence.ts";
 import type { ProcessingSupportEvidence } from "../src/report/section9-scenarios.ts";
 import { SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
-import { shareableReport } from "../src/report/shareable.ts";
 import type { Role } from "../src/requirements/catalog.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
@@ -27,6 +27,10 @@ const as = "authorization-server";
 const c4 = "C4.received-report-clock";
 const c7 = "C7.each-supported-profile";
 const privateText = "synthetic-private";
+const reviewIdentity = {
+  deploymentSha256: createHash("sha256").update("deployed image and immutable configuration").digest("hex"),
+  adapterFixtureSha256: createHash("sha256").update("adapter revision and synthetic fixtures").digest("hex"),
+};
 const artifact = {
   path: `${privateText}.txt`,
   description: privateText,
@@ -37,7 +41,7 @@ function fixture(t: TestContext, roles: readonly Role[]) {
   const directory = mkdtempSync(join(tmpdir(), "pdpp-procedure-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, artifact.path), privateText);
-  const target = { id: privateText, version: "revision", baseUrl: "https://example.invalid", roles };
+  const target = { id: privateText, version: "revision", baseUrl: "https://example.invalid", roles, reviewIdentity };
   const packet = {
     target,
     specSha256: SPEC_SOURCE.sha256,
@@ -50,11 +54,12 @@ function fixture(t: TestContext, roles: readonly Role[]) {
   const build = (
     packets: readonly unknown[],
     cases: readonly CaseResult[] = [],
-    processing?: ProcessingSupportEvidence
+    processing?: ProcessingSupportEvidence,
+    runTarget: Parameters<typeof buildReport>[0]["target"] = target
   ) =>
     buildReport({
       suite: SUITE,
-      target,
+      target: runTarget,
       run: { startedAt: "", finishedAt: "", timestampsFixed: true },
       cases,
       registeredCases: ALL_CASES,
@@ -98,7 +103,19 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   assert.deepEqual(report.evidenceReadiness, build([], [observed]).evidenceReadiness);
   const shared = shareableReport(report);
   assert.deepEqual(shared.reviewEvidence, [
-    { procedureId: c4, role: as, outcome: "pass", specSha256: SPEC_SOURCE.sha256, artifactSha256: [artifact.sha256] },
+    {
+      procedureId: c4,
+      role: as,
+      outcome: "pass",
+      specSha256: SPEC_SOURCE.sha256,
+      artifactSha256: [artifact.sha256],
+      target: {
+        id: shared.target.id,
+        version: shared.target.version,
+        baseUrl: shared.target.baseUrl,
+        reviewIdentity,
+      },
+    },
   ]);
   assert.ok(JSON.stringify(report).includes(privateText));
   assert.ok(!JSON.stringify(shared).includes(privateText));
@@ -110,6 +127,28 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   assert.equal(assertion(failure, c4).verdict, "UNVERIFIED");
   assert.equal(failure.governanceReview.status, "failed");
   assert.equal(exitCodeFor(failure), 1);
+});
+
+test("review findings cannot be replayed across new deployments or fixtures that reuse target labels", (t) => {
+  const { packet, build } = fixture(t, [as]);
+  const finding = { ...packet, procedureId: c4, role: as };
+  assert.equal(build([finding]).governanceReview.targetIdentity, "pinned");
+  for (const key of ["deploymentSha256", "adapterFixtureSha256"] as const) {
+    const nextIdentity = { ...reviewIdentity, [key]: createHash("sha256").update(key).digest("hex") };
+    const nextTarget = { ...packet.target, reviewIdentity: nextIdentity };
+    assert.throws(() => build([finding], [], undefined, nextTarget), ReviewEvidenceError);
+    assert.equal(build([{ ...finding, target: nextTarget }], [], undefined, nextTarget).reviewEvidence.length, 1);
+  }
+  const { id, version, baseUrl, roles } = packet.target;
+  const unpinned = { id, version, baseUrl, roles };
+  assert.throws(() => build([finding], [], undefined, unpinned), ReviewEvidenceError);
+  assert.throws(() => build([{ ...finding, target: unpinned }]), ReviewEvidenceError);
+
+  const diagnostic = build([], [], undefined, unpinned);
+  assert.equal(diagnostic.governanceReview.targetIdentity, "unpinned");
+  const summary = { ...diagnostic.summary, allApplicableMustsTestedAndPassed: true };
+  assert.equal(exitCodeFor({ ...diagnostic, summary }), 2);
+  assert.equal(exitCodeFor({ ...diagnostic, target: packet.target, summary }), 0);
 });
 
 test("only a conditional static procedure and its bound role can receive a justified N/A", (t) => {
@@ -237,21 +276,44 @@ test("review can complete the synthetic scenario dossier while uncovered executa
     complete.requirements,
     complete.section9Scenarios,
     ALL_CASES,
-    observed
+    observed,
+    true
   );
   assert.equal(ready.status, "ready-for-review");
   assert.equal(ready.byRole[0]?.status, "ready-for-review");
   assert.equal(
-    assessGovernanceReview(resolvedClauses, complete.requirements, complete.section9Scenarios, undefined, observed)
-      .status,
+    assessGovernanceReview(
+      resolvedClauses,
+      complete.requirements,
+      complete.section9Scenarios,
+      undefined,
+      observed,
+      true
+    ).status,
     "incomplete"
   );
+  const unpinned = assessGovernanceReview(
+    resolvedClauses,
+    complete.requirements,
+    complete.section9Scenarios,
+    ALL_CASES,
+    observed,
+    false
+  );
+  assert.equal(unpinned.status, "incomplete");
+  assert.equal(unpinned.byRole[0]?.status, "incomplete");
   const [first] = cases;
   assert.ok(first);
   observed.delete(first.caseId);
   assert.equal(
-    assessGovernanceReview(resolvedClauses, complete.requirements, complete.section9Scenarios, ALL_CASES, observed)
-      .status,
+    assessGovernanceReview(
+      resolvedClauses,
+      complete.requirements,
+      complete.section9Scenarios,
+      ALL_CASES,
+      observed,
+      true
+    ).status,
     "incomplete"
   );
   const partial = build(all, cases.slice(1));

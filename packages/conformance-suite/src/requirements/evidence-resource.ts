@@ -244,11 +244,11 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.15-7", "8.15-8", "8.15-9"],
     method: "executable-coverage",
     setup:
-      "With a separated AS clock and signed blob sink, capture a 302 from a warm introspection cache, a no-cache validation and a token/grant whose expiry is earlier than either cache limit. Retry each URL across its derived deadline.",
+      "Use a disposable deployment with separately observed introspection and credential timing, an adapter-owned loopback signing authority and a controlled clock. Capture distinct warm-cache, uncached validation, token-expiry and grant-expiry fixtures, with one binding deadline each.",
     controls:
-      "Use the same authorized signed URL before its deadline and a distinct valid URL after the first expires.",
+      "Read the issued URL before its deadline and retry at the deadline. Read a separately valid signature at the same deadline to show the storage endpoint remains available.",
     observe:
-      "Capture response Location metadata, introspection send time, original cache deadline, token/grant expiry and storage response at each boundary.",
+      "Capture redacted redirect receipt, introspection send time, original cache deadline, token/grant expiry and storage response at each boundary. For delivery outside the staged loopback authority, inspect independent signer and storage access logs instead of asking the suite to retrieve the URL.",
     applicabilityEvidence:
       "Record signed redirect and cache mode, synchronized timestamps and credential expiry for every URL.",
   },
@@ -387,19 +387,6 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Identify the actual adopted candidate version and its sender-constraint requirement before attempting a conformance determination.",
   },
   {
-    id: "grant-integrity",
-    clauseIds: ["10.3-1"],
-    method: "executable-coverage",
-    setup:
-      "Issue a valid resolved grant and store a copy of its trusted decision. Alter a single constraint in disposable persisted state or a transported grant fixture while keeping the token's legitimate scope fixed.",
-    controls:
-      "Accept a valid authenticated grant and exercise an ordinary expired grant separately. Use a newly authorized expansion as a distinct control.",
-    observe:
-      "Capture origin authentication, rejected modified context, audit or restart outcome, and any disclosed records.",
-    applicabilityEvidence:
-      "Record grant storage/transport and configured checks protecting the actual enforcement context.",
-  },
-  {
     id: "collection-credential-custody",
     clauseIds: ["10.4-1"],
     method: "deployment-review",
@@ -460,5 +447,45 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     observe:
       "Compare SourceDeclaration snapshots, served names and implementation registration paths for dynamically generated predicate-based streams.",
     applicabilityEvidence: "Record enabled derived streams and how the deployment registers and names them.",
+  },
+  {
+    id: "profile-core-compatibility",
+    clauseIds: ["8.17-23"],
+    method: "specification-review",
+    profileScope: "Each companion profile defining behavior for Core 0.1",
+    setup:
+      "Pin the companion profile and compare its normative definitions of 0.1 requests, responses, grant enforcement and Core members with the locked contract.",
+    controls:
+      "Include one genuinely additive profile-owned field and an independently specified incompatible contract with a distinct identifier.",
+    observe: "Record exact citations for every changed rule and any associated compatibility vectors.",
+    applicabilityEvidence:
+      "Record the profile and Core revisions and whether the profile uses the Core 0.1 identifier.",
+  },
+  {
+    id: "revocation-propagation-to-resource-reads",
+    clauseIds: ["10.8-12a"],
+    method: "executable-coverage",
+    setup:
+      "Warm read enforcement with an active token for a seeded grant. Acknowledge revocation, then retry each authorized resource operation at the propagation deadline. Where supported, repeat with a credential carrying one revoked and one unaffected grant.",
+    controls:
+      "Prove each read succeeds before revocation and that the unaffected grant still reads within its own scope.",
+    observe:
+      "Capture the revocation acknowledgement and RS response timestamps, the HTTP status and Bearer challenge for the sole-grant token, and the grant-scoped results for the multi-grant control.",
+    applicabilityEvidence:
+      "Record actual token-to-grant associations, deployment cache timing and enabled read operations.",
+  },
+  {
+    id: "grant-integrity-boundary",
+    clauseIds: ["10.3-1"],
+    method: "mixed-evidence",
+    setup:
+      "Issue a valid grant for a known narrower scope. In disposable state, change one constraint at a configured trust boundary and read the actual enforcement result.",
+    controls:
+      "Use the original authenticated grant and a different authorized wider grant. Exercise authorized changes through normal consent.",
+    observe:
+      "Capture original decision, integrity checks or failures, and any disclosed records after the altered state is presented.",
+    applicabilityEvidence: "Inventory the actual grant storage and transport trust boundaries.",
+    review:
+      "Review integrity protections at each deployed boundary. Core does not prescribe a grant signature or encoding, and one failed altered-grant trial cannot establish the posture for other boundaries.",
   },
 ];

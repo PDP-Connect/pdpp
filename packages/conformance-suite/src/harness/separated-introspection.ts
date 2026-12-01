@@ -89,7 +89,7 @@ export const INTROSPECTION_TIME_VECTORS = {
     until: "2026-01-01T00:00:00.123456791Z",
     values: {
       before: "2026-01-01T00:00:00.123456788Z",
-      atSince: "2026-01-01T00:00:00.123456789Z",
+      atSince: "2026-01-01t00:00:00.123456789z",
       inside: "2025-12-31T19:00:00.123456790-05:00",
       atUntil: "2026-01-01t00:00:00.123456791z",
       invalid: "2026-02-30T00:00:00Z",
@@ -108,7 +108,7 @@ export interface TimeReadEvidence {
     readonly since: string;
     readonly until: string;
   };
-  /** A normal unbounded grant over the same synthetic stream and records. */
+  /** A normal unbounded grant over the same synthetic records, read as one complete page. */
   readonly control: IntrospectedRead;
   /** Fixture IDs assigned before either read, including inclusive/exclusive edges and missing or invalid values. */
   readonly records: {

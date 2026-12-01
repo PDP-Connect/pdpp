@@ -19,8 +19,10 @@ import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import type { ConsentTimeFormat } from "../source/consent-time.ts";
+import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import { object, rows } from "./record-wire.ts";
-import { resolvedFieldAllowlist } from "./resolved-grant.ts";
+import { observedFrozenWindow, resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 interface ListBody {
   data?: { id?: string; instance_id?: string; data?: Record<string, unknown>; deleted?: boolean }[];
@@ -267,10 +269,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
-        token: got.grant.accessToken,
-        query: { limit: "500" },
-      });
+      const response = await requestCore(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(got.stream.name)}/records`),
+        {
+          token: got.grant.accessToken,
+          query: { limit: "500" },
+        }
+      );
       if (response.status !== 200) {
         return fail(
           `Expected 200 with a clamped page for limit=500, got ${response.status}. Section 8 makes an oversized limit non-fatal: "the RS returns the bounded page and a limit_clamped warning rather than silently dropping the excess or returning an error".`,
@@ -310,12 +316,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
-        token: got.grant.accessToken,
-        // Not a token this server could have minted, and not valid base64url
-        // of any cursor shape.
-        query: { cursor: "pdpp-conformance-not-a-cursor" },
-      });
+      const response = await requestCore(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(got.stream.name)}/records`),
+        {
+          token: got.grant.accessToken,
+          // Not a token this server could have minted, and not valid base64url
+          // of any cursor shape.
+          query: { cursor: "pdpp-conformance-not-a-cursor" },
+        }
+      );
       if (response.status === 200) {
         return fail(
           "A malformed cursor was accepted and a page served. Section 8 defines invalid_cursor (400) for a cursor that is malformed or unrecognized; silently ignoring it can return the wrong page.",
@@ -838,7 +848,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const token = got.grant.accessToken;
-      const response = await requestCore(adapter.baseUrl, recordsPath, { token, query: { changes_since: "beginning" } });
+      const response = await requestCore(adapter.baseUrl, recordsPath, {
+        token,
+        query: { changes_since: "beginning" },
+      });
       const evidence = [response.evidence];
       if (response.status !== 200) {
         return fail(
@@ -879,10 +892,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if ("skip" in got) {
         return skip(got.skip);
       }
-      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(got.stream.name)}/records`), {
-        token: got.grant.accessToken,
-        query: { changes_since: "beginning", limit: "1" },
-      });
+      const response = await requestCore(
+        adapter.baseUrl,
+        path(`/streams/${encodeURIComponent(got.stream.name)}/records`),
+        {
+          token: got.grant.accessToken,
+          query: { changes_since: "beginning", limit: "1" },
+        }
+      );
       const body = asList(response.json);
       if (response.status !== 200 || !body || typeof body.has_more !== "boolean" || !Array.isArray(body.data)) {
         return fail("Opening the synchronization session did not return a valid list page.", [response.evidence]);
@@ -1112,10 +1129,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((entry) => entry.consentTimeField && entry.consentTimeFieldFormat);
       const field = stream?.consentTimeField;
-      if (!(stream && field)) {
+      const format = stream?.consentTimeFieldFormat;
+      if (!(stream && field && format)) {
         return skip("No seeded stream declares a consent_time_field with a known temporal format.");
       }
-      const bound = stream.consentTimeFieldFormat === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
+      const bound = format === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
       const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const control = await adapter.issueGrant(requested);
       if (!control) {
@@ -1127,16 +1145,22 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (
         before.status !== 200 ||
         !visible.some((record) => {
-          const value = record.data?.[field];
-          return typeof value === "string" && Date.parse(value) >= Date.parse(bound);
+          const order = compareConsentTimes(record.data?.[field], bound, format);
+          return order !== undefined && order >= 0;
         })
       ) {
         return skip("The unrestricted read showed no record at or after the exclusive time bound.");
       }
 
-      const grant = await adapter.issueGrant({ ...requested, timeConstraint: { field, to: bound } });
+      const timeConstraint = { field, to: bound };
+      const grant = await adapter.issueGrant({ ...requested, timeConstraint });
       if (!grant) {
         return skip("The target could not issue a grant with the requested frozen time constraint.");
+      }
+      if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
+        return skip(
+          "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
+        );
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       const evidence = [before.evidence, response.evidence];
@@ -1149,8 +1173,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       if (
         records.some((record) => {
-          const value = record.data?.[field];
-          return typeof value !== "string" || !(Date.parse(value) < Date.parse(bound));
+          const order = compareConsentTimes(record.data?.[field], bound, format);
+          return order === undefined || order >= 0;
         })
       ) {
         return fail(`A record was returned with no valid ${field} before the exclusive bound ${bound}.`, evidence);
@@ -1370,24 +1394,28 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   },
 ];
 
-function recordsStraddlingWindow(records: readonly Record<string, unknown>[], field: string) {
+function recordsStraddlingWindow(
+  records: readonly Record<string, unknown>[],
+  field: string,
+  format: ConsentTimeFormat
+) {
   const timed = records
     .flatMap((row) => {
       const value = object(row.data)?.[field];
-      if (typeof row.id !== "string" || typeof row.instance_id !== "string" || typeof value !== "string") {
+      if (!(typeof row.id === "string" && typeof row.instance_id === "string" && isConsentTimeValue(value, format))) {
         return [];
       }
-      const time = Date.parse(value);
-      return Number.isFinite(time) ? [{ id: row.id, instance: row.instance_id, time }] : [];
+      return [{ id: row.id, instance: row.instance_id, value }];
     })
-    .sort((left, right) => left.time - right.time);
+    .sort((left, right) => compareConsentTimes(left.value, right.value, format) ?? 0);
   const [outside] = timed;
   if (!outside) {
     return;
   }
-  const inside = timed.find(
-    (row) => row.instance === outside.instance && row.time > outside.time && row.id !== outside.id
-  );
+  const inside = timed.find((row) => {
+    const order = compareConsentTimes(row.value, outside.value, format);
+    return row.instance === outside.instance && row.id !== outside.id && order !== undefined && order > 0;
+  });
   return inside ? { outside, inside } : undefined;
 }
 
@@ -1492,9 +1520,10 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
           entry.consentTimeField && entry.consentTimeFieldFormat && (entry.disposableOwnerRecords?.length ?? 0) >= 2
       );
       const field = stream?.consentTimeField;
+      const format = stream?.consentTimeFieldFormat;
       const owner = await adapter.ownerToken();
       const disposable = stream?.disposableOwnerRecords;
-      if (!(stream && field && owner && disposable)) {
+      if (!(stream && field && format && owner && disposable)) {
         return skip(
           "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
         );
@@ -1511,18 +1540,23 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const seededRows = rows(inventory.json)?.filter((row) =>
         disposable.some((record) => row.id === record.id && row.instance_id === record.instanceId)
       );
-      const pair = recordsStraddlingWindow(seededRows ?? [], field);
+      const pair = recordsStraddlingWindow(seededRows ?? [], field, format);
       if (!pair) {
         return skip("Requires two records in one instance with different valid consent-time values.");
       }
       const { outside, inside } = pair;
-      const start = new Date(inside.time).toISOString();
+      const timeConstraint = { field, from: inside.value };
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: stream.fields }],
-        timeConstraint: { field, from: stream.consentTimeFieldFormat === "date" ? start.slice(0, 10) : start },
+        timeConstraint,
       });
       if (!grant) {
         return skip("The adapter could not issue a disposable grant starting between the two seeded record times.");
+      }
+      if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
+        return skip(
+          "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
+        );
       }
       const read = (changesSince: string) =>
         requestCore(adapter.baseUrl, endpoint, {

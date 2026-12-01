@@ -6,6 +6,8 @@ import suitePackage from "../../package.json" with { type: "json" };
 import { SPEC_SOURCE } from "../requirements/catalog.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { isConsentTimeValue } from "./consent-time.ts";
+import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
+import { declarationEvidence } from "./declaration-evidence.ts";
 import type { DeclarationCheck, Issue } from "./declaration.ts";
 import { checkDeclaration, isObject } from "./declaration.ts";
 import type { SourceTarget } from "./target.ts";
@@ -29,6 +31,7 @@ interface SourceReport {
   data: SourceTarget["data"];
   declaration: Check & { source_id?: string; declaration_version?: string; issues?: Issue[] };
   declaration_sha256: string;
+  declaration_evidence: readonly SourceDeclarationEvidence[];
   deployment_revision: string;
   endpoint_inventory: Check & { probes: Array<Check & { index: number }> };
   governance: "review-and-registration-external";
@@ -269,6 +272,7 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
     target_sha256: sha256(JSON.stringify(target)),
     data: target.data,
     declaration,
+    declaration_evidence: declarationEvidence(declaration),
     endpoint_inventory,
     records,
     governance: "review-and-registration-external",

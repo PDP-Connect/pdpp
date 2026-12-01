@@ -3,6 +3,8 @@
 
 import type { DeploymentObservation } from "../report/result.ts";
 
+import type { ProcessingProfilePin, ProcessingProfileProbe } from "./processing-profile.ts";
+
 export interface LifecycleGrantFixture {
   readonly accessToken: string;
   readonly clientId: string;
@@ -22,6 +24,8 @@ export interface LifecycleGrantFixture {
   }>;
   readonly refreshToken?: string;
   readonly tokenExpiresAt: number;
+  /** Unmodified first token response, used locally by the suite. */
+  readonly tokenResponseBody?: unknown;
 }
 
 export interface LifecycleOwnerView {
@@ -44,6 +48,40 @@ export interface LifecycleOwnerView {
   }[];
 }
 
+/** Normalized fields read from the actual owner surface or the durable instruction record. */
+export interface LifecycleErasureEvidence {
+  /** Independent storage configuration plus statements read from the actual owner surface. */
+  durabilityNotice?: () => Promise<{
+    readonly historyDisks: number;
+    readonly testedUndetectedPath: string;
+    readonly disclosedUndetectedPaths: readonly string[];
+    readonly disclosedPossibleEffects: readonly string[];
+    readonly claimsSurvivalOfHistoryDiskLoss: boolean;
+    readonly propagationBoundMs: number;
+    readonly honorsOriginalCacheLifetime: boolean;
+    readonly honorsOriginalReadDeadline: boolean;
+  } | null>;
+  instruction: (grantId: string) => Promise<{
+    readonly acceptedAt: number;
+    readonly firstReturnedAt?: number;
+    readonly receiptAt?: number;
+    readonly completedAt?: number;
+    readonly exceptions: NonNullable<LifecycleOwnerView["grants"][number]["retainedHistory"]>;
+  } | null>;
+  ownerNotice?: (grantId: string) => Promise<{
+    readonly grantId: string;
+    readonly coveredFields: readonly string[];
+    readonly exceptions: readonly string[];
+    readonly learnsAfter: string;
+    readonly attemptIntervalMs: number;
+    readonly attemptsWhile: string;
+    readonly attemptCountsAsDelivery: boolean;
+    readonly maximumDeliveryDelayMs: number | null;
+    readonly onPermanentOutage: string;
+    readonly retentionCeilingDays: number | null;
+  } | null>;
+}
+
 export type LifecycleDisposition = "keep" | "delete";
 export type IssuancePath = "authorization-code" | "device-code" | "token-redelivery";
 export type IssuanceAttempt = () => Promise<{ readonly status: number; readonly body: unknown }>;
@@ -61,6 +99,39 @@ export interface LifecyclePackageFixture {
   readonly tokenResponseBody?: unknown;
 }
 
+export interface RecoveryReview {
+  readonly grants: readonly {
+    readonly grantId: string;
+    readonly clientId: string;
+    readonly sourceId: string;
+    readonly purpose: string;
+    readonly issuedAt: string;
+  }[];
+  /** Operations stated on the actual review surface, when it exposes structured terms. */
+  readonly operations?: readonly string[];
+}
+
+export interface LifecycleRecoveryProbe {
+  /** Inspect actual data-grant identifiers for the synthetic owner/client. */
+  inventory?: (ownerId: string, clientId: string) => Promise<readonly string[]>;
+  /** Stage an ordinary request in a synthetic owner's session (null means signed out). */
+  stage: (
+    clientId: string,
+    ownerId: string | null,
+    details: readonly Readonly<Record<string, unknown>>[]
+  ) => Promise<{
+    readonly status: number;
+    readonly body: unknown;
+    readonly review?: RecoveryReview;
+    readonly approve?: () => Promise<{
+      readonly status: number;
+      readonly body: unknown;
+      readonly approved?: { readonly clientId: string; readonly grantIds: readonly string[] };
+      readonly retained?: { readonly clientId: string; readonly grantIds: readonly string[] };
+    }>;
+  }>;
+}
+
 export interface LifecycleIntrospectionProbe {
   /** Observe the positive result's original request timestamp and local cache lifetime. */
   cached?: (token: string) => Promise<{ readonly requestedAt: number; readonly lifetimeMs: number } | null>;
@@ -76,6 +147,27 @@ export interface LifecycleIntrospectionProbe {
   ) => Promise<{ readonly status: number; readonly authorized: boolean }>;
 }
 
+export interface PersistedAuthorizationInput {
+  readonly grantId: string;
+  readonly grantShape: "object" | "other";
+  readonly hasClientBinding: boolean;
+  readonly version: string;
+}
+
+export interface PersistedReaderObservation {
+  /** Counters at reader entry and at authorized continuation in introspection or route handling. */
+  counts: (
+    grantId: string,
+    surface: "introspection" | "records"
+  ) => Promise<{
+    readonly loads: number;
+    readonly continuations: number;
+  } | null>;
+  /** Independently read from the input to the actual authorization-state reader. */
+  readonly inputs: readonly PersistedAuthorizationInput[];
+  readonly supportedVersions: readonly string[];
+}
+
 export interface LifecycleFixture {
   advanceTo: (time: number) => Promise<void>;
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
@@ -89,9 +181,12 @@ export interface LifecycleFixture {
    */
   captureMain?: () => Promise<string>;
   close: () => Promise<void>;
+  /** Drive the deployment's normal lifecycle-history compaction at the current fixture time. */
+  compactLifecycleHistory?: () => Promise<void>;
   /** Arm one failure immediately after durable retention and before the normal revocation request completes. */
   crashAfterRetainingRevocation?: () => Promise<void>;
   disableToken?: (token: string) => Promise<void>;
+  readonly erasureEvidence?: LifecycleErasureEvidence;
   exchangeRefresh?: (token: string) => Promise<{
     readonly status: number;
     readonly accessToken?: string;
@@ -100,6 +195,15 @@ export interface LifecycleFixture {
   }>;
   /** The write must fail before durable recording of this child exactly once. */
   failNextChildWrite?: (grantId: string) => Promise<void>;
+  /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
+  failNextTerminalEvidenceWrite?: () => Promise<void>;
+  /** Freeze a disposable replica at its current history without changing the authoritative service. */
+  freezeLifecycleReplica?: () => Promise<{ readonly endpoint: string }>;
+  /** Pause the next real lifecycle request after arrival and before its authority decision. */
+  holdLifecycleRequest?: (operation: "query" | "write") => Promise<{
+    readonly started: Promise<boolean>;
+    readonly release: () => Promise<void>;
+  }>;
   introspect?: (accessToken: string) => Promise<unknown>;
   readonly introspectionProbe?: LifecycleIntrospectionProbe;
   issue: (grant: {
@@ -108,22 +212,39 @@ export interface LifecycleFixture {
     readonly accessMode?: "continuous" | "single_use";
     readonly expiresAt?: number;
     readonly fields?: readonly string[];
+    readonly ownerId?: string;
+    readonly retentionDays?: number;
     readonly tokenExpiresAt?: number;
     readonly refresh?: boolean;
   }) => Promise<LifecycleGrantFixture | null>;
+  /** Issue through the disposable old writer, using its linked or legacy unlinked storage contract. */
+  issueLegacyFamily?: (linkage: "linked" | "unlinked") => Promise<LifecycleGrantFixture | null>;
   issuePackage?: () => Promise<LifecyclePackageFixture | null>;
   /** Remove the actual terminal-event history through a declared detected failure path. */
   loseHistory?: () => Promise<void>;
   /** RFC 8414 metadata of the isolated, consenting fixture's authorization server. */
   readonly metadataUrl: string;
   readonly narrowingFixture?: { readonly wider: readonly string[]; readonly narrower: readonly string[] };
+  /** Open disposable records with the current reader, without any applicable migration for the invalid example. */
+  openPersistedAuthorization?: (
+    control: string,
+    candidate: string,
+    example: "unknown-version" | "unsupported-shape" | "missing-binding"
+  ) => Promise<PersistedReaderObservation | null>;
   /** A complete ordinary selection bound to this synthetic owner's permitted source. */
   readonly ordinaryDetail?: Readonly<Record<string, unknown>>;
   ownerEnd: (
     grants: readonly string[],
     dispositions: Readonly<Record<string, LifecycleDisposition>>
   ) => Promise<{ readonly acknowledged: boolean; readonly status: number }>;
-  ownerErase: (grantId: string, timing: "now" | "at-end") => Promise<{ readonly acknowledged: boolean }>;
+  ownerErase: (
+    grantId: string,
+    timing: "now" | "at-end"
+  ) => Promise<{
+    readonly acknowledged: boolean;
+    /** Original instruction identity and acceptance observed in the owner's operation, if exposed. */
+    readonly instruction?: { readonly id: string; readonly acceptedAt: number };
+  }>;
   /** Exercise the ordinary owner flow to revoke the old grant and approve the narrower one. */
   ownerNarrow?: (
     grantId: string,
@@ -134,6 +255,7 @@ export interface LifecycleFixture {
     action: "disconnect" | "decommission" | "narrow" | "security" | "erasure",
     grantIds: readonly string[]
   ) => Promise<LifecycleOwnerView>;
+  readonly processingProfile?: (pin: ProcessingProfilePin) => Promise<ProcessingProfileProbe | null>;
   /** Read through the deployment's normal RS endpoint. Pin 0.1 and require its confirmation on a success. */
   read?: (accessToken: string, clientId?: string) => Promise<number>;
   /** Confirm Core 0.1 on a success and include the enforced grant/client identity and IDs actually disclosed. */
@@ -154,10 +276,15 @@ export interface LifecycleFixture {
     grants: readonly string[],
     options?: { readonly mixed: boolean }
   ) => Promise<{ readonly status: number; readonly body: unknown }>;
+  readonly recoveryProbe?: LifecycleRecoveryProbe;
   restartAfterRevocationCrash?: () => Promise<void>;
+  /** Stop the disposable service, discard volatile state, and reopen the latest durable history. */
+  restartFromDurableHistory?: () => Promise<void>;
   /** Re-establish ordered history through the declared recovery mechanism. */
   restoreAuthoritativeHistory?: () => Promise<void>;
   restoreMain?: (snapshot: string) => Promise<void>;
+  /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
+  readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */
   revokeToken?: (
     token: string,
@@ -169,6 +296,12 @@ export interface LifecycleFixture {
   stageIssuance?: (path: IssuancePath, grant: LifecycleGrantFixture) => Promise<IssuanceAttempt | null>;
   /** Approve a fresh single-use authorization without exchanging its code. */
   stageSingleUseCode?: () => Promise<IssuanceAttempt | null>;
+  /** Reopen the old writer's actual records with the current reader. Observations describe the input to that reader. */
+  upgradeFamilies?: () => Promise<{
+    readonly writerVersion: string;
+    readonly readerVersion: string;
+    readonly families: readonly { readonly grantId: string; readonly persistedBearerLink: boolean }[];
+  } | null>;
 }
 
 export interface LifecycleDeployment extends DeploymentObservation {

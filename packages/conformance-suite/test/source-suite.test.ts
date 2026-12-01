@@ -6,11 +6,16 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { caseRole } from "../src/report/requirements.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { checkDeclaration } from "../src/source/declaration.ts";
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
 import { runSourceCli } from "../src/source-cli.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DECLARATION_ADMISSION_CASES } from "../src/tests/declaration-admission.ts";
 import {
   booksRecord,
   CURSOR,
@@ -350,6 +355,153 @@ test("Core declaration checks catch reference-schema drift and disallow actual r
   });
   assert.equal(malformed.status, "fail");
   assert.ok("issues" in malformed && malformed.issues.some(({ code }) => code === "invalid-stream-metaschema"));
+});
+
+test("exact AS admission cases distinguish each invalid declaration from valid submissions and unavailable evidence", async (t) => {
+  for (const admissionCase of DECLARATION_ADMISSION_CASES) {
+    // biome-ignore lint/performance/noAwaitInLoops: Keep each row's proof and assertions together.
+    await t.test(admissionCase.caseId, async () => {
+      assert.equal(caseRole(admissionCase.caseId), "authorization-server");
+      const adapter = new ReferenceTargetAdapter();
+      const submit = adapter.submitDeclarationDocument.bind(adapter);
+      const context = makeContext(adapter, []);
+      let negativeDecisions = 0;
+      adapter.submitDeclarationDocument = async (document) => {
+        const decision = await submit(document);
+        if (decision?.accepted === false) {
+          negativeDecisions += 1;
+        }
+        return decision;
+      };
+      const nominal = await runCase(admissionCase, context);
+      assert.equal(nominal.outcome, "pass", nominal.detail ?? "");
+      assert.ok(negativeDecisions > 0);
+
+      for (let defect = 1; defect <= negativeDecisions; defect += 1) {
+        let rejected = 0;
+        adapter.submitDeclarationDocument = async (document) => {
+          const decision = await submit(document);
+          if (decision?.accepted === false) {
+            rejected += 1;
+            if (rejected === defect) {
+              return { accepted: true, status: 200 };
+            }
+          }
+          return decision;
+        };
+        // biome-ignore lint/performance/noAwaitInLoops: The selected defect is installed on the serial fixture.
+        const result = await runCase(admissionCase, context);
+        assert.equal(result.outcome, "fail");
+        assert.ok(result.detail?.includes("accepted the declaration"));
+      }
+
+      adapter.submitDeclarationDocument = async () => Promise.resolve({ accepted: false, status: 503 });
+      assert.equal((await runCase(admissionCase, context)).outcome, "skip");
+      const { adapter: _, ...otherContext } = context;
+      const withoutDocumentHook = Object.create(adapter, { submitDeclarationDocument: { value: undefined } });
+      assert.equal((await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome, "skip");
+    });
+  }
+});
+
+test("Source declaration checks both simple and compound key components and duplicate stream names", () => {
+  const declaration = sourceDeclaration();
+  const [books, loans] = declaration.streams;
+  assert.ok(books && loans);
+  assert.equal(checkDeclaration(declaration).status, "pass");
+  for (const [streams, expected] of [
+    [[books, loans, { ...books, semantics: "append_only" }], "source.declaration.duplicate_stream_name"],
+    [[{ ...books, primary_key: ["unlisted"] }, loans], "source.declaration.unknown_schema_field"],
+    [[{ ...books, schema: { ...books.schema, required: ["title"] } }, loans], "primary-key-must-be-required-string"],
+    [
+      [
+        books,
+        {
+          ...loans,
+          schema: { ...loans.schema, properties: { ...loans.schema.properties, copy_id: { type: ["string"] } } },
+        },
+      ],
+      "primary-key-must-be-required-string",
+    ],
+  ] as const) {
+    const result = checkDeclaration({ ...declaration, streams });
+    assert.equal(result.status, "fail");
+    assert.ok("issues" in result && result.issues.some(({ code }) => code === expected), expected);
+  }
+});
+
+test("Source full-record scans enforce canonical keys and nested JSON Schema requirements", async (t) => {
+  const declaration = sourceDeclaration();
+  const [books, loans] = declaration.streams;
+  assert.ok(books && loans);
+  const withNestedSchema = {
+    ...declaration,
+    streams: [
+      books,
+      {
+        ...loans,
+        schema: {
+          ...loans.schema,
+          properties: {
+            ...loans.schema.properties,
+            copy: { type: "object", properties: { label: { type: "string" } }, required: ["label"] },
+          },
+          required: [...loans.schema.required, "copy"],
+        },
+      },
+    ],
+  };
+  const data = { id: "貸出-A", copy_id: "copy 1", days: 4, copy: { label: "Paperback" } };
+  const id = '["貸出-A","copy 1"]';
+  const variants = [
+    { label: "canonical key and complete nested data", data, id, code: undefined },
+    { label: "changed key case", data, id: '["貸出-a","copy 1"]', code: "invalid-record-primary-key" },
+    { label: "noncanonical key spacing", data, id: '["貸出-A", "copy 1"]', code: "invalid-record-primary-key" },
+    {
+      label: "empty key component",
+      data: { ...data, copy_id: "" },
+      id: '["貸出-A",""]',
+      code: "invalid-record-primary-key",
+    },
+    { label: "nested required field missing", data: { ...data, copy: {} }, id, code: "record-data-schema-mismatch" },
+  ];
+  for (const variant of variants) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequence loopback fixtures and their test output.
+    await t.test(variant.label, async (context) => {
+      const fixture = await sourceFixture(context, {
+        declaration: withNestedSchema,
+        serve(_request, response, url) {
+          if (url.pathname !== "/core/streams/loans/records") {
+            return false;
+          }
+          json(response, page([{ ...booksRecord(variant.data), stream: "loans", id: variant.id }]));
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      assert.equal(report.declaration.status, "pass");
+      assert.equal(report.records.streams[0]?.status, "pass");
+      assert.equal(report.records.streams[1]?.code, variant.code);
+      assert.equal(report.status, variant.code ? "fail" : "pass");
+    });
+  }
+});
+
+test("Core consent-time comparisons preserve fractional seconds, offsets, and actual leap seconds", () => {
+  assert.equal(
+    compareConsentTimes("2026-04-03T12:30:00.0010001-03:30", "2026-04-03T16:00:00.0010002Z", "date-time"),
+    -1
+  );
+  assert.equal(
+    compareConsentTimes("2026-04-03T12:30:00.0010001-03:30", "2026-04-03T16:00:00.00100010Z", "date-time"),
+    0
+  );
+  assert.equal(
+    Math.sign(compareConsentTimes("2017-01-01T00:59:60+01:00", "2017-01-01T00:00:00Z", "date-time") ?? 0),
+    -1
+  );
+  assert.equal(compareConsentTimes("2026-04-03T16:00:00", "2026-04-03T16:00:00Z", "date-time"), undefined);
+  assert.equal(compareConsentTimes("2024-02-29", "2024-03-01", "date"), -1);
 });
 
 test("CLI requires an explicit read opt-in and produces a JSON report for a loopback fixture", async (t) => {

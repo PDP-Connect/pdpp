@@ -15,9 +15,12 @@
 // response the resource server itself enforces from. When neither is
 // observable the allowlist is unknown, and the caller must `skip`.
 
-import type { IssuedGrant, TargetAdapter } from "../harness/adapter.ts";
+import type { GrantRequest, IssuedGrant, TargetAdapter } from "../harness/adapter.ts";
+import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { arrange } from "../harness/runner.ts";
+import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { introspectByAnyRoute } from "./authorization-server.ts";
+import { object } from "./record-wire.ts";
 
 interface StreamRow {
   readonly fields?: unknown;
@@ -56,4 +59,36 @@ export async function resolvedFieldAllowlist(
     ? details.find((entry) => entry?.type === "https://pdpp.dev/data-access" && entry.grant?.grant_id === grant.grantId)
     : undefined;
   return fieldsOf(detail?.grant?.streams, streamName);
+}
+
+/** A time case must establish the issued constraint before using any RS result. */
+export async function observedFrozenWindow(
+  adapter: TargetAdapter,
+  grant: IssuedGrant,
+  streamName: string,
+  format: ConsentTimeFormat,
+  expected: NonNullable<GrantRequest["timeConstraint"]>
+): Promise<boolean> {
+  if (grant.rawGrant !== undefined) {
+    return frozenWindowMatches(grant.rawGrant, grant.grantId, streamName, format, expected);
+  }
+  const introspected = await arrange("introspection (frozen time constraint)", () =>
+    introspectByAnyRoute(adapter, grant.accessToken)
+  );
+  const body = object(introspected?.json);
+  const details = body?.authorization_details;
+  if (
+    introspected?.status !== 200 ||
+    body?.active !== true ||
+    body.pdpp_token_kind !== "client" ||
+    !Array.isArray(details)
+  ) {
+    return false;
+  }
+  const grants = details.flatMap((value: unknown) => {
+    const detail = object(value);
+    const issued = object(detail?.grant);
+    return detail?.type === "https://pdpp.dev/data-access" && issued?.grant_id === grant.grantId ? [issued] : [];
+  });
+  return grants.length === 1 && frozenWindowMatches(grants[0], grant.grantId, streamName, format, expected);
 }

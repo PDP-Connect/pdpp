@@ -8,12 +8,19 @@
 // internal file paths that are free to move.
 
 export type {
+  ConsumedGrantIssuance,
+  FieldReadEvent,
+  FieldRefusalFixture,
   GrantRequest,
   IssuedGrant,
   ResourceReferenceFixture,
   SeededStream,
+  SignedBlobDeadline,
+  SignedBlobExpiryFixture,
+  SparseProjectionFixture,
   TargetAdapter,
   TargetCapabilities,
+  TargetReviewIdentity,
 } from "./harness/adapter.ts";
 export type {
   ClientActionResult,
@@ -51,6 +58,28 @@ export type {
   LifecyclePackageFixture,
   RevocationOptions,
 } from "./harness/lifecycle-deployment.ts";
+export type { OperatorHttpFixture } from "./harness/operator-http.ts";
+export type {
+  ProcessingProfilePin,
+  ProcessingProfileProbe,
+  ProcessingTrial,
+  ProcessingTrialReceipt,
+} from "./harness/processing-profile.ts";
+export type {
+  OpenProviderAction,
+  ProviderActionFixture,
+  StampEvent,
+  StampPermissions,
+  StampResult,
+} from "./harness/provider-action.ts";
+export type {
+  EnvelopeConsentFixture,
+  EvidenceDisclosureFixture,
+  FixtureRecordWrite,
+  FixtureSemantics,
+  ProjectionMeaningFixture,
+  RecordOperatorFixture,
+} from "./harness/record-operator-fixture.ts";
 export type {
   CaseContext,
   CaseVerdict,
@@ -85,6 +114,8 @@ export type {
 } from "./report/result.ts";
 export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
+export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
+export { shareableReport } from "./report/shareable.ts";
 export type { NormativeLevel, Requirement, Role } from "./requirements/catalog.ts";
 export {
   REQUIREMENTS,

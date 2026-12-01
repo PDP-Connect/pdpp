@@ -17,23 +17,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isCoreRole, requirementById, type Role, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { Role } from "../requirements/catalog.ts";
+import { isCoreRole, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import {
   EVIDENCE_DECISIONS,
   EVIDENCE_PROCEDURES,
   evidenceGapNote,
   evidenceProcedureFor,
-  type EvidenceProcedure,
 } from "../requirements/evidence-plans.ts";
-import {
-  CLAUSE_MATRIX,
-  clauseById,
-  type ClauseEntry,
-  type ClauseRole,
-  type ExternalClauseActor,
-  type Observable,
-} from "../requirements/matrix.ts";
+import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
+import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
 import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
 
@@ -69,25 +65,29 @@ export interface RequirementEntry {
   readonly externalActorEvidence?: {
     readonly actors: readonly ExternalClauseActor[];
     readonly evidenceProcedureId: string;
+    readonly sourceCheckId?: string;
   };
   /** What the matrix says this clause's evidence does NOT establish; present even on a pass. */
   readonly gapNote?: string;
   readonly level: "must" | "should";
+  readonly observable: Observable;
   /** Why the result is what it is: the gap note, or the detail of the deciding case. Absent for a plain pass. */
   readonly reason?: string;
   readonly result: ClauseResult;
   readonly role: readonly ClauseRole[];
-  readonly observable: Observable;
-  readonly specAnchor: string;
   /** Section number of spec-core.md ("A" for Appendix A). */
   readonly section: string;
   readonly sectionNineItems: readonly string[];
+  readonly specAnchor: string;
   /** 1-indexed line of spec-core.md the clause text starts on. */
   readonly specLine: number;
   readonly text: string;
 }
 
 export interface RequirementsReport {
+  readonly evidenceDecisions: typeof EVIDENCE_DECISIONS;
+  /** Procedures for unresolved claimed roles and obligations that bind external actors. */
+  readonly evidenceProcedures: readonly EvidenceProcedure[];
   readonly header: {
     readonly disclosure?: "shareable";
     readonly reportVersion: typeof REQUIREMENTS_REPORT_VERSION;
@@ -100,22 +100,20 @@ export interface RequirementsReport {
     readonly targetId: string;
     readonly targetVersion: string;
     readonly targetBaseUrl: string;
+    readonly targetReviewIdentity?: ConformanceReport["target"]["reviewIdentity"];
     readonly targetRoles: ConformanceReport["target"]["roles"];
   };
+  /** One entry per v0.1 MUST clause. */
+  readonly must: readonly RequirementEntry[];
+  /** Scoped human findings stay separate from case outcomes. */
+  readonly reviewEvidence: ReportView["reviewEvidence"];
+  /** One entry per v0.1 SHOULD clause. A SHOULD result never counts toward conformance. */
+  readonly should: readonly RequirementEntry[];
   /** MUST clauses and SHOULD clauses counted per result value, kept apart. */
   readonly summary: {
     readonly must: Readonly<Record<ClauseResult, number>>;
     readonly should: Readonly<Record<ClauseResult, number>>;
   };
-  /** Scoped human findings stay separate from case outcomes. */
-  readonly reviewEvidence: ReportView["reviewEvidence"];
-  /** Procedures for unresolved claimed roles and obligations that bind external actors. */
-  readonly evidenceProcedures: readonly EvidenceProcedure[];
-  readonly evidenceDecisions: typeof EVIDENCE_DECISIONS;
-  /** One entry per v0.1 MUST clause. */
-  readonly must: readonly RequirementEntry[];
-  /** One entry per v0.1 SHOULD clause. A SHOULD result never counts toward conformance. */
-  readonly should: readonly RequirementEntry[];
 }
 
 export const CLAUSE_RESULTS: readonly ClauseResult[] = [
@@ -181,21 +179,28 @@ interface ClauseAssessment extends ClauseRollUp {
 }
 
 const RESULT_PRECEDENCE: readonly ClauseResult[] = [
-  "fail", "skip", "not-tested", "untestable", "partial", "advisory", "pass", "not-applicable",
+  "fail",
+  "skip",
+  "not-tested",
+  "untestable",
+  "partial",
+  "advisory",
+  "pass",
+  "not-applicable",
 ];
 
 type CaseFinding = Pick<CaseResult, "detail" | "httpStatuses" | "observation" | "outcome">;
 
 export function caseRole(caseId: string): Role | undefined {
   const scope = caseId.split("/")[0] ?? "";
-  const role = requirementById(scope)?.role ?? clauseById(scope)?.role[0];
-  return isCoreRole(role) ? role : undefined;
+  const roles = clauseById(scope)?.role.filter(isCoreRole);
+  return requirementById(scope)?.role ?? (roles?.length === 1 ? roles[0] : undefined);
 }
 
 export function assessClause(
   clause: ClauseEntry,
   results: ReadonlyMap<string, CaseFinding>,
-  scopedRoles: ReadonlySet<Role>,
+  scopedRoles: ReadonlySet<Role>
 ): ClauseAssessment {
   const roles = clause.role.filter((role): role is Role => isCoreRole(role) && scopedRoles.has(role));
   const gapNote = evidenceGapNote(clause);
@@ -204,7 +209,7 @@ export function assessClause(
     const result = results.get(caseId);
     return {
       caseId,
-      outcome: role && !scopedRoles.has(role) ? "not-run" : result?.outcome ?? "not-tested",
+      outcome: role && !scopedRoles.has(role) ? "not-run" : (result?.outcome ?? "not-tested"),
       ...(result?.httpStatuses ? { httpStatuses: result.httpStatuses } : {}),
       ...(result?.observation ? { observation: result.observation } : {}),
     };
@@ -252,7 +257,7 @@ const DECIDING_OUTCOMES: Partial<Record<ClauseResult, readonly ClauseCaseOutcome
 function decidingDetail(
   result: ClauseResult,
   cases: readonly ClauseCaseEntry[],
-  results: ReadonlyMap<string, CaseFinding>,
+  results: ReadonlyMap<string, CaseFinding>
 ): string | undefined {
   const wanted = DECIDING_OUTCOMES[result];
   for (const { caseId, outcome } of cases) {
@@ -268,7 +273,7 @@ function entryFor(
   clause: ClauseEntry,
   locate: ReturnType<typeof makeSpecLocator>,
   results: ReadonlyMap<string, CaseFinding>,
-  scopedRoles: ReadonlySet<Role>,
+  scopedRoles: ReadonlySet<Role>
 ): RequirementEntry {
   const section = sectionOf(clause);
   const specLine = locate(clause.text, section);
@@ -278,6 +283,7 @@ function entryFor(
   const assessment = assessClause(clause, results, scopedRoles);
   const procedure = evidenceProcedureFor(clause);
   const externalActors = clause.role.filter((role): role is ExternalClauseActor => !isCoreRole(role));
+  const sourceCheckId = externalActors.includes("source-declaration") ? sourceDeclarationCheckId(clause.clauseId) : undefined;
   const gapNote = evidenceGapNote(clause);
   return {
     clauseId: clause.clauseId,
@@ -292,7 +298,7 @@ function entryFor(
     sectionNineItems: clause.requirementIds,
     ...assessment,
     ...(procedure && externalActors.length > 0
-      ? { externalActorEvidence: { actors: externalActors, evidenceProcedureId: procedure.id } }
+      ? { externalActorEvidence: { actors: externalActors, evidenceProcedureId: procedure.id, ...(sourceCheckId && { sourceCheckId }) } }
       : {}),
     applicableByRole: assessment.applicableByRole.map((entry) =>
       procedure && entry.result !== "pass" && entry.result !== "fail"
@@ -345,6 +351,7 @@ export function buildRequirementsReport(
       targetId: report.target.id,
       targetVersion: report.target.version,
       targetBaseUrl: report.target.baseUrl,
+      ...(report.target.reviewIdentity && { targetReviewIdentity: report.target.reviewIdentity }),
       targetRoles: report.target.roles,
       runAt: report.run.startedAt,
     },

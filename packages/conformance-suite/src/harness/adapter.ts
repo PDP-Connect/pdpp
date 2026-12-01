@@ -18,12 +18,22 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
+import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { OperatorHttpFixture } from "./operator-http.ts";
+import type { OpenProviderAction } from "./provider-action.ts";
+import type {
+  EnvelopeConsentFixture,
+  EvidenceDisclosureFixture,
+  FixtureSemantics,
+  ProjectionMeaningFixture,
+  RecordOperatorFixture,
+} from "./record-operator-fixture.ts";
 import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 
@@ -338,16 +348,60 @@ export interface FieldRefusalFixture {
   readonly recordId: string;
   /**
    * Publish a current schema that adds or removes the first denied field only.
-   * Return property names read back from the current serving declaration.
+   * Preserve the original grant, record, and client. Return property names
+   * read back from the current serving declaration.
    */
   readonly stageSchema: (present: boolean) => Promise<readonly string[] | null>;
   readonly stream: string;
 }
 
+export type SignedBlobDeadline = "cache" | "introspection" | "token" | "grant";
+
+/** An independently controlled clock and signed storage sink owned by a disposable deployment adapter. */
+export interface SignedBlobExpiryFixture {
+  readonly advanceClock: (timeMs: number) => Promise<boolean>;
+  /** Exact loopback origin and path for the fixture's preconfigured signed storage endpoint. */
+  readonly authorityOrigin: string;
+  readonly authorityPath: string;
+  readonly blobId: string;
+  /** An unrelated still-valid signature for the same fixture bytes after the clock changes. */
+  readonly controlUrl: () => Promise<string>;
+  readonly grant: IssuedGrant;
+  readonly instanceId: string;
+  readonly sha256: string;
+  /** Boundaries independently observed from the AS, RS and fixture clock after issuing the redirect. */
+  readonly timing: () => Promise<{
+    readonly now: number;
+    readonly introspectionSentAt: number;
+    readonly cacheExpiresAt?: number;
+    readonly tokenExpiresAt?: number;
+    readonly grantExpiresAt?: number;
+  } | null>;
+}
+
 /** Ordinary grants over the same seeded referring record, with one target constraint varied. */
 export interface ResourceReferenceFixture {
   readonly allowed: { readonly grant: IssuedGrant; readonly referringInstanceId: string };
+  /**
+   * Optional isolated lookup fixture. Both streams share the same source, client, subject and instance.
+   * Seed exactly one target. Provide a target-only grant plus the stream- and time-restricted legs below.
+   * The former grants only the referring stream, the latter excludes the target by its frozen time window.
+   * The target-only grant ends at 2026-04-04T00:00:01Z. The time-restricted grant moves only the
+   * target row's until to 2026-04-04T00:00:00Z. The target's stored value is
+   * 2026-04-03T19:00:00-05:00, the same instant on the preceding calendar date in that offset.
+   * Each rawGrant must contain the actually issued grant. expectedData is read from the seed and approved field set.
+   */
+  readonly independentLookup?: {
+    readonly targetOnly: IssuedGrant;
+    readonly expectedData: Readonly<Record<string, unknown>>;
+  };
   readonly referring: { readonly stream: string; readonly id: string; readonly field: string };
+  /** Two ordinary owner scopes keep the referring record visible while differing in target access. */
+  readonly ownerLookup?: {
+    readonly allowed: { readonly accessToken: string; readonly referringInstanceId: string };
+    readonly restricted: { readonly accessToken: string; readonly referringInstanceId: string };
+    readonly targetInstanceId: string;
+  };
   /**
    * Each restricted grant still discloses the referring record and field.
    * The adapter establishes why the existing target cannot be resolved.
@@ -364,6 +418,8 @@ export interface ResourceReferenceFixture {
   readonly sync?: {
     readonly deleteTarget: () => Promise<boolean>;
     readonly restoreTarget: () => Promise<boolean>;
+    /** Stage only the loss of target/dependency/redaction history needed by this already issued checkpoint. */
+    readonly removeDependencyHistory?: (checkpoint: string) => Promise<boolean>;
   };
   readonly target: {
     readonly sourceId: string;
@@ -815,6 +871,18 @@ export interface MultiInstanceFixture {
   readonly stream: string;
 }
 
+export interface TargetReviewIdentity {
+  /** SHA-256 of a credential-free manifest binding the adapter and the fixture used by the run. */
+  readonly adapterFixtureSha256: string;
+  /** SHA-256 of the deployed artifact, or an immutable deployment manifest that binds its build and configuration. */
+  readonly deploymentSha256: string;
+}
+
+export type ConsumedGrantIssuance =
+  | { readonly kind: "issued"; readonly grantId: string; readonly accessToken: string; readonly evidence: Evidence }
+  | { readonly kind: "refused"; readonly grantId: string; readonly evidence: Evidence }
+  | { readonly kind: "inconclusive"; readonly detail: string; readonly evidence?: Evidence };
+
 /**
  * What a target must provide to be testable. Implemented once per target; the
  * in-repo reference target under `src/targets/` is one implementation and
@@ -868,6 +936,9 @@ export interface TargetAdapter {
    * AS-9 reports `skip` (missing evidence), not `fail`.
    */
   coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | null>;
+  /** Provision a fresh target for one accessor case, including its private credential and application state. */
+  readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
+
 
   /**
    * The views this deployment's AS defines, per stream, as the ADAPTER's own
@@ -898,6 +969,9 @@ export interface TargetAdapter {
       readonly fields: readonly string[];
     }[]
   >;
+  /** Start ordinary authenticated owner review for a projection whose envelope still exposes an identifier. */
+  envelopeConsentFixture?: () => Promise<EnvelopeConsentFixture | null>;
+  evidenceDisclosureFixture?: () => Promise<EvidenceDisclosureFixture | null>;
   /**
    * Configured issuer inventory for this resource. Null denotes a
    * non-enumerable set. Omit when the deployment cannot attest the inventory
@@ -905,12 +979,8 @@ export interface TargetAdapter {
    */
   readonly expectedAuthorizationServers?: readonly string[] | null;
 
-  /**
-   * An access token whose bound grant has expired.  /**
-   * An access token whose bound grant has expired. Exercised by the
-   * expired-grant oracle. Optional: not every target can fabricate one.
-   */
-  expiredGrantToken?: () => Promise<string | null>;
+  /** A separately arranged expired-grant token whose grant covers the named seeded stream. */
+  expiredGrantToken?: (stream: string) => Promise<string | null>;
 
   /**
    * Expire a `changes_since` token this target issued, for clause 4.3-2.
@@ -1055,6 +1125,10 @@ export interface TargetAdapter {
    * violation.
    */
   offerUrlHostedClientIdentity?: (offer: UrlHostedClientOffer) => Promise<UrlHostedClientOutcome | null>;
+  readonly openProviderAction?: OpenProviderAction;
+
+  /** Read independently configured facts and ordinary captures from a disposable HTTP fixture. */
+  operatorHttpFixture?: () => Promise<OperatorHttpFixture | null>;
 
   /**
    * Query parameters this deployment requires on owner-token reads.
@@ -1071,6 +1145,7 @@ export interface TargetAdapter {
   /** An owner token for the seeded subject, when the target issues them. */
   ownerToken: () => Promise<string | null>;
   readonly processingSupport?: ProcessingSupportEvidence;
+  projectionMeaningFixture?: () => Promise<ProjectionMeaningFixture | null>;
 
   /** Independently established resource identifier for a provider-native declaration control. */
   readonly providerNativeResourceId?: string;
@@ -1086,20 +1161,18 @@ export interface TargetAdapter {
    * spec. Defaults to "/v1" when a target does not say otherwise.
    */
   readonly queryBase?: string | undefined;
+  /** Provision the approved disposable owner instance through the deployment's ordinary write interface. */
+  recordOperatorFixture?: (semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>;
 
   /**
-   * Attempt to issue a client access token against a SPECIFIC already-consumed
-   * `single_use` grant, identified by `grantId`. Returns the token if the
-   * target (incorrectly) issued one, or null if it refused.
-   *
-   * This exists because issuing a second, DIFFERENT grant proves nothing about
-   * whether the first one can be reused: only an attempt to reissue against the
-   * exact consumed `grantId` isolates AS-10's atomic-consumption requirement.
-   * Optional: a target whose issuance path cannot be redirected at a specific
-   * grant id reports the case `skip` naming this hook rather than passing on no
-   * evidence.
+   * Attempt actual access-token issuance for this exact consumed single_use
+   * grant, outside the permitted refresh-family successor path. "Refused"
+   * attests that the issuance path rejected the request because the grant was
+   * consumed. Consent replay, code replay, and results whose cause or grant
+   * binding cannot be established are inconclusive. Evidence must omit tokens
+   * and any other credential.
    */
-  reissueAgainstConsumedGrant?: (grantId: string) => Promise<IssuedGrant | null>;
+  reissueAgainstConsumedGrant?: (grantId: string) => Promise<ConsumedGrantIssuance>;
 
   /**
    * Render a normal authorization with this synthetic declaration label and
@@ -1125,6 +1198,8 @@ export interface TargetAdapter {
   reviewedStreams?: (
     handle: string
   ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
+  /** Deployment and fixture pins supplied by the operator for governance review. */
+  readonly reviewIdentity?: TargetReviewIdentity;
 
   /**
    * Revoke a previously issued grant, for the revocation negative oracles.
@@ -1152,6 +1227,7 @@ export interface TargetAdapter {
 
   /** Bring the target to a known state and seed records. Called once per run. */
   setup: () => Promise<{ readonly streams: readonly SeededStream[] }>;
+  signedBlobExpiryFixture?: (deadline: SignedBlobDeadline) => Promise<SignedBlobExpiryFixture | null>;
 
   /**
    * Prepare a synthetic record and real grant for list and single-record sparse reads.
@@ -1216,6 +1292,13 @@ export interface TargetAdapter {
    * naming this hook.
    */
   submitDeclaration?: (declaration: SourceDeclarationSubmission) => Promise<DeclarationOutcome | null>;
+  /**
+   * Submit the exact Core declaration through the target's ordinary admission
+   * path under an already accepted declaration authority. Preserve every
+   * member, including the one under test. A refusal must be a declaration
+   * validity decision. Return null for setup or transport that cannot establish it.
+   */
+  submitDeclarationDocument?: (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
   /** Submit an actual selection carrying the supplied raw retention duration. */
   submitRetentionSelection?: (request: SelectionRequest, maxDuration: unknown) => Promise<SelectionOutcome | null>;
 

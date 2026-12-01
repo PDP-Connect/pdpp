@@ -16,13 +16,11 @@
 //
 // The plausible defect is a case gating on `appliesWhen: (adapter) =>
 // adapter.capabilities.separatedDeployment`, which the runner turns into
-// `unsupported` and removes from `coverage.applicable` (result.ts:189,
-// `applicable = total - unsupported`). That undercounts the denominator: it
-// reports a co-located target as exempt from AS-3/AS-8/AS-9 rather than
-// reporting that this suite version has no evidence for them there. AS-18 is
-// the genuine counterexample and must keep behaving the old way: its own
-// spec text ("For a separated AS and RS...") scopes the requirement itself to
-// separated deployments, so `unsupported` is correct for AS-18.
+// `unsupported`. Previously that result also took the requirement out of the
+// applicable denominator. The numbered report now keeps each live item in
+// scope, and a topology gate would still misrepresent case evidence. AS-18 is
+// scoped to separated deployments. Its separated-topology cases may be
+// unsupported, leaving the live item incomplete without applicable proof.
 //
 // A cheaper test (e.g. asserting catalog.ts's `applicability` field alone)
 // would miss this: the catalogue was already correct, and the defect lived
@@ -117,7 +115,7 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     }
   });
 
-  it("keeps AS-18 unsupported on a co-located target: its requirement text is genuinely separated-only", async () => {
+  it("keeps AS-18's separated-topology cases unsupported and the live item incomplete", async () => {
     const requirement = REQUIREMENTS.find((r) => r.id === "AS-18");
     assert.equal(
       requirement?.applicability,
@@ -137,10 +135,7 @@ describe("co-located topology does not exempt always-applicable AS requirements"
 
     const report = await runSuite(new ReferenceTargetAdapter());
     const result = report.requirements.find((r) => r.requirement.id === "AS-18");
-    assert.equal(
-      result?.outcome,
-      "unsupported",
-      "AS-18 against a co-located target must remain unsupported: the requirement does not apply here."
-    );
+    assert.equal(result?.caseOutcome, "unsupported");
+    assert.ok(result.outcome === "skip" || result.outcome === "not-tested");
   });
 });

@@ -4,8 +4,13 @@
 import type { ClientActionResult, SyncRecord } from "./client-adapter.ts";
 
 export interface ClientRecordOutput extends ClientActionResult {
+  /** Actual application decision for the configured job after reading the response. */
+  readonly jobReady?: boolean;
   /** Records actually released to the application's caller, including their projected data. */
   readonly records?: readonly SyncRecord[];
+  /** Caller-visible conclusions for this operation, including an explicit false when no such claim was made.
+   * Omit when the application output cannot be observed. A terminal page concerns this query only. */
+  readonly sourceClaims?: { readonly recordAbsent: boolean; readonly collectionComplete: boolean };
   /** IDs of evidence the application relied on as verified for the single record read. */
   readonly verifiedEvidenceIds?: readonly string[];
 }
@@ -32,6 +37,7 @@ export interface IsolatedRecordReader {
   }>;
   /** Invoke a new ordinary application read, also after refusal or a previous HTTP error. */
   readPage: (stream: string) => Promise<ClientRecordOutput>;
+  readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientRecordOutput>;
 }
 
 /**
@@ -43,6 +49,8 @@ export interface IsolatedRecordReader {
  * Grant refusals are observable through readPage, including refusals at ingestion.
  */
 export type OpenRecordReader = (setup: {
+  /** Configure the job to require at least one row with a nonempty title. Omit jobReady if unsupported. */
+  readonly requireTitleForJob?: boolean;
   readonly fixtureUrl: string;
   readonly fullSchema?: Readonly<Record<string, unknown>>;
   readonly allowSourceKinds?: readonly string[];

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import type { ClauseCaseOutcome, ClauseResult } from "../src/report/requirements.ts";
-import { buildRequirementsReport, readSpecText, rollUpClauseResult } from "../src/report/requirements.ts";
+import { assessClause, buildRequirementsReport, readSpecText, rollUpClauseResult } from "../src/report/requirements.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
@@ -113,7 +113,11 @@ const target = {
 };
 const run = { startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z", timestampsFixed: false };
 
-function reportWith(outcomeOf: (caseId: string) => CaseResult["outcome"]) {
+function reportWith(
+  outcomeOf: (caseId: string) => CaseResult["outcome"],
+  extraCases: readonly CaseResult[] = [],
+  omittedCases: readonly { readonly caseId: string }[] = []
+) {
   const cases: CaseResult[] = ALL_CASES.map((c) => ({
     caseId: c.caseId,
     ...(c.requirementId === undefined ? { clauseId: c.clauseId } : { requirementId: c.requirementId }),
@@ -121,20 +125,92 @@ function reportWith(outcomeOf: (caseId: string) => CaseResult["outcome"]) {
     assertion: c.assertion,
     ...(outcomeOf(c.caseId) === "fail" ? { detail: "synthetic failure" } : {}),
   }));
-  return buildReport({ suite: SUITE, target: { ...target, roles: [...target.roles] }, run, cases });
+  return buildReport({
+    suite: SUITE,
+    target: { ...target, roles: [...target.roles] },
+    run,
+    cases: [...cases, ...extraCases],
+    registeredCases: [...ALL_CASES, ...extraCases, ...omittedCases],
+  });
 }
 
 test("headline: every case passing still exits 2 while a MUST clause is partial, skipped or untested", () => {
   const report = reportWith(() => "pass");
-  // Every Section 9 requirement that has a case passes...
-  assert.ok(
-    report.requirements.every((r) => r.outcome === "pass" || r.outcome === "not-tested" || r.requirement.retired)
-  );
-  // ...yet clause-level evidence is incomplete, so the headline must not claim completion.
+  assert.ok(report.requirements.every((r) => r.caseOutcome === "pass" || r.caseOutcome === "not-tested"));
   const incomplete = report.summary.incompleteMustClauses.map((c) => c.clauseId);
   assert.ok(incomplete.includes("8.15-5"), "8.15-5 is acknowledged-partial and must block completion");
   assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(exitCodeFor(report), 2);
+});
+
+const REGISTERED_SINGLE_USE_CASES = ALL_CASES.filter(({ requirementId }) => requirementId === "AS-10").map(
+  ({ caseId }) => [caseId, "pass"]
+);
+
+test("numbered result stays incomplete when passing and advisory cases have an unsupported sibling", () => {
+  const report = reportWith(
+    () => "pass",
+    [
+      {
+        requirementId: "AS-10",
+        caseId: "AS-10/fixture-unsupported",
+        outcome: "unsupported",
+        assertion: "Requires an unavailable fixture.",
+      },
+      {
+        requirementId: "AS-10",
+        caseId: "AS-10/fixture-advisory",
+        outcome: "advisory",
+        assertion: "The fixture records a SHOULD observation.",
+      },
+    ]
+  );
+  const result = report.requirements.find(({ requirement }) => requirement.id === "AS-10");
+  assert.equal(result?.caseOutcome, "unsupported");
+  assert.equal(result?.outcome, "skip");
+  assert.deepEqual(
+    result.cases.map(({ caseId, outcome }) => [caseId, outcome]),
+    [
+      ...REGISTERED_SINGLE_USE_CASES,
+      ["AS-10/fixture-unsupported", "unsupported"],
+      ["AS-10/fixture-advisory", "advisory"],
+    ]
+  );
+});
+
+test("numbered result shows a registered case omitted from a passing run", () => {
+  const caseId = "AS-10/fixture-omitted";
+  const report = reportWith(() => "pass", [], [{ caseId }]);
+  const result = report.requirements.find(({ requirement }) => requirement.id === "AS-10");
+  assert.equal(result?.caseOutcome, "not-tested");
+  assert.equal(result?.outcome, "not-tested");
+  assert.deepEqual(result.missingCaseIds, [caseId]);
+  assert.deepEqual(
+    result.cases.map(({ caseId: id, outcome }) => [id, outcome]),
+    REGISTERED_SINGLE_USE_CASES
+  );
+  assert.ok(renderMarkdown(report).includes(`Missing cases: \`${caseId}\``));
+});
+
+test("numbered result requires complete in-role MUST evidence even when all its cases pass", () => {
+  const report = reportWith(() => "pass");
+  const result = report.requirements.find(({ requirement }) => requirement.id === "AS-4");
+  assert.equal(result?.caseOutcome, "pass");
+  assert.equal(result?.outcome, "skip");
+  assert.ok(result.clauseIds.includes("7.2-6"));
+  assert.equal(report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "7.2-6")?.result, "partial");
+});
+
+test("a failed case dominates an omitted registered sibling in a numbered result", () => {
+  const report = reportWith(
+    (caseId) => (caseId === "AS-10/single-use-grant-consumed" ? "fail" : "pass"),
+    [],
+    [{ caseId: "AS-10/fixture-omitted" }]
+  );
+  const result = report.requirements.find(({ requirement }) => requirement.id === "AS-10");
+  assert.equal(result?.caseOutcome, "fail");
+  assert.equal(result?.outcome, "fail");
+  assert.equal(exitCodeFor(report), 1);
 });
 
 test("headline: a failing requirement exits 1 regardless of clause completion", () => {
@@ -192,7 +268,7 @@ test("Markdown states that no human review evidence is attached", () => {
   const reviewEvidence = markdown.indexOf("## Review evidence");
   assert.ok(reviewEvidence > markdown.indexOf("## Coverage"));
   const section = markdown.slice(reviewEvidence);
-  assert.ok(section.includes("Executable coverage counts cases only."));
+  assert.ok(section.includes("The governance review uses these findings."));
   assert.ok(section.includes("| — | — | — | No review evidence attached. | — | — | — |"));
 });
 
@@ -248,15 +324,12 @@ test("section citations disambiguate repeated text and reject quotations from an
 });
 
 test("an elided clause cannot quote a fragment from another section", () => {
-  const first = "Clients MUST keep the value.";
-  const second = "Servers MUST return a checkpoint.";
-  const [seed] = CLAUSE_MATRIX;
-  assert.ok(seed);
-  const clause = { ...seed, clauseId: "3.0-test", text: `${first} [...] ${second}`, level: "must" as const };
-  const report = reportWith(() => "pass");
-  const spec = `## 3. First\n${first}\n## 4. Second\n${second}`;
-  assert.throws(() => buildRequirementsReport(report, spec, [clause]), MISSING_CITATION);
-  assert.equal(buildRequirementsReport(report, `## 3. First\n${first}\n\n${second}`, [clause]).must[0]?.specLine, 2);
+  const fromSection4 = CLAUSE_MATRIX.find((clause) => clause.clauseId === "4.4-11");
+  const fromSection12 = CLAUSE_MATRIX.find((clause) => clause.clauseId === "12.4-1");
+  assert.ok(fromSection4 && fromSection12);
+  const crossSectionClause = { ...fromSection4, text: `${fromSection4.text} [...] ${fromSection12.text}` };
+  const report = buildReport({ suite: SUITE, target: { ...target, roles: [...target.roles] }, run, cases: [] });
+  assert.throws(() => buildRequirementsReport(report, SPEC, [crossSectionClause]), MISSING_CITATION);
 });
 
 test("the header names the spec file, its SHA-256, the suite version, the target and the run time", () => {
@@ -285,14 +358,21 @@ test("a failing case surfaces as a failing clause with the case detail", () => {
 });
 
 test("an uncovered, observable clause is not-tested and a review-only clause is untestable", () => {
-  const out = buildRequirementsReport(
-    reportWith(() => "pass"),
-    SPEC
-  );
+  const report = buildReport({ suite: SUITE, target, run, cases: [] });
+  const out = buildRequirementsReport(report, SPEC);
   const byId = new Map(out.must.map((e) => [e.clauseId, e]));
   assert.equal(byId.get("12.4-3")?.result, "not-tested");
-  assert.equal(byId.get("12.4-1")?.result, "untestable");
-  assert.ok(byId.get("12.4-1")?.reason);
+  assert.equal(byId.get("2.2-2")?.observable, "adapter-observed");
+  assert.equal(byId.get("2.2-2")?.result, "not-tested");
+  assert.equal(byId.get("10.3-1")?.result, "untestable");
+
+  const separated = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "8.3-8");
+  assert.ok(separated);
+  const capturedCases = new Map(separated.caseIds.map((caseId) => [caseId, { outcome: "pass" as const }]));
+  assert.equal(
+    assessClause(separated, capturedCases, new Set(["authorization-server", "resource-server"])).result,
+    "partial"
+  );
 });
 
 test("per-clause results distinguish an unclaimed role from missing proof within a claimed role", () => {
@@ -337,6 +417,33 @@ test("evidence procedures cover the locked MUST inventory and reject seeded omis
       message: `Evidence procedure lifecycle-sender-proof is missing ${field}.`,
     });
   }
+});
+
+test("the procedure audit rejects mismatched observability and eligible mixed-evidence passes", () => {
+  const wire = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "2.2-2");
+  const mixed = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "6.10-1");
+  const wirePlan = EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes("2.2-2"));
+  const mixedPlan = EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes("6.10-1"));
+  assert.ok(wire && wirePlan && mixed && mixedPlan);
+  assert.throws(
+    () =>
+      validateEvidenceProcedures(
+        [{ ...wire, observable: "review-only" }],
+        [{ ...wirePlan, clauseIds: [wire.clauseId] }]
+      ),
+    {
+      message:
+        "MUST clause 2.2-2 is review-only but procedure separated-introspection requires only executable evidence.",
+    }
+  );
+  assert.throws(
+    () => validateEvidenceProcedures([{ ...mixed, observable: "client-capture", partial: false }], [mixedPlan]),
+    { message: "MUST clause 6.10-1 must remain partial until its mixed evidence is complete." }
+  );
+  assert.throws(() => validateEvidenceProcedures([mixed], [{ ...mixedPlan, review: "" }]), {
+    message: "Mixed evidence procedure training-description-meaning must describe the review.",
+  });
+  assert.equal(roll(["pass"], "client-capture", undefined, true).result, "partial");
 });
 
 test("unresolved role results reference a concrete procedure and the locked clause as the oracle", () => {

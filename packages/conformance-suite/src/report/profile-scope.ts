@@ -3,11 +3,13 @@
 
 import { createHash } from "node:crypto";
 
+import type { ProcessingProfilePin } from "../harness/processing-profile.ts";
+
 /** Additional processing contracts claimed by this deployment. Claims do not score a profile. */
 export interface ProcessingSupportEvidence {
-  readonly source: string;
   /** Existing adapters can still supply identifiers. A versioned claim also identifies the defining bytes. */
-  readonly profiles: readonly (string | { readonly id: string; readonly version: string; readonly sha256: string })[];
+  readonly profiles: readonly (string | ProcessingProfilePin)[];
+  readonly source: string;
 }
 
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -25,11 +27,23 @@ export function profileClaimReceipt(support?: ProcessingSupportEvidence) {
     if (typeof profile === "string" && profile.trim()) {
       return { idSha256: digest(profile), status: "unpinned" as const };
     }
-    if (typeof profile !== "object" || !profile || typeof profile.id !== "string" || !profile.id.trim() ||
-        typeof profile.version !== "string" || !profile.version.trim() || !SHA256.test(profile.sha256)) {
+    if (
+      typeof profile !== "object" ||
+      !profile ||
+      typeof profile.id !== "string" ||
+      !profile.id.trim() ||
+      typeof profile.version !== "string" ||
+      !profile.version.trim() ||
+      !SHA256.test(profile.sha256)
+    ) {
       throw new Error("A pinned profile claim requires an identifier, a version and a lowercase SHA-256 digest.");
     }
-    return { idSha256: digest(profile.id), versionSha256: digest(profile.version), documentSha256: profile.sha256, status: "declared" as const };
+    return {
+      idSha256: digest(profile.id),
+      versionSha256: digest(profile.version),
+      documentSha256: profile.sha256,
+      status: "declared" as const,
+    };
   });
   return { status: "declared" as const, sourceSha256: digest(support.source), profiles };
 }

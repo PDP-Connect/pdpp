@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { caseRole } from "../src/report/requirements.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX, parseSpecVersion } from "../src/requirements/matrix.ts";
@@ -109,6 +110,21 @@ test("every case id a clause cites is registered", () => {
     ),
   ];
   assert.deepEqual(dangling, [], `Clauses cite missing cases: ${dangling.join(", ")}.`);
+});
+
+test("every executable clause mapping includes a case scoped to a role the clause binds", () => {
+  const rolesByCase = new Map(ALL_CASES.map((entry) => [entry.caseId, caseRole(entry.caseId)] as const));
+  const oppositeRoleOnly = clauses
+    .filter((clause) => clause.caseIds.some((id) => rolesByCase.has(id)))
+    .filter(
+      (clause) =>
+        !clause.caseIds.some((id) => {
+          const role = rolesByCase.get(id);
+          return role !== undefined && clause.role.includes(role);
+        })
+    )
+    .map((clause) => `${clause.clauseId}: ${clause.caseIds.join(", ")}`);
+  assert.deepEqual(oppositeRoleOnly, [], "Cases scoped solely to other roles cannot prove a clause.");
 });
 
 test("every uncovered MUST clause has an evidence procedure", () => {

@@ -6,14 +6,14 @@ import type { EvidenceProcedure } from "./evidence-plans.ts";
 export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "separated-introspection",
-    clauseIds: ["2.2-1", "2.2-2", "8.3-8", "10.2-1"],
+    clauseIds: ["2.2-1", "2.2-2", "8.3-8", "9.1-18", "10.2-1"],
     method: "executable-coverage",
     setup:
       "Deploy a separated RS with a controllable introspection endpoint and a fully resolved grant. Keep the RS and AS clocks aligned and record all AS calls made by the RS for one allowed and one denied read.",
     controls:
       "Serve a complete authenticated result first. Then remove one enforcement fact and keep any alternate AS endpoint instrumented.",
     observe:
-      "Capture endpoint authentication, the introspection body, the RS result and every AS call made during each read. Compare the missing-fact read with the complete-context control.",
+      "Capture endpoint authentication, the introspection body, the RS result and every AS call made during each read. For the AS role, compare an authenticated RS exchange with missing and incorrect authentication and check the complete context, including instance bindings, against independently issued client and owner scopes.",
     applicabilityEvidence:
       "Record deployment topology and distinguish the separated AS and RS from a co-located control.",
   },
@@ -250,7 +250,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "record-ingest-invariants",
-    clauseIds: ["4.6-6", "4.6-9", "4.6-12", "4.6-13"],
+    clauseIds: ["4.6-6", "4.6-9", "4.6-12"],
     method: "executable-coverage",
     profileScope: "Defining ingest or write profile, if applicable",
     setup:
@@ -263,7 +263,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "evidence-binding",
-    clauseIds: ["4.7-2", "4.7-3", "4.7-4", "4.7-5", "4.7-6", "4.7-7", "4.7-8", "4.7-11", "4.7-28", "4.7-29"],
+    clauseIds: ["4.7-2", "4.7-3", "4.7-4", "4.7-8", "4.7-11", "4.7-29"],
     method: "executable-coverage",
     profileScope: "Each supported record-evidence type and its defining profile",
     setup:
@@ -459,8 +459,22 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Record consent-time field format and source documentation or examples for records spanning more than one day.",
   },
   {
+    id: "owner-date-meaning",
+    clauseIds: ["5.6-7", "5.6-9"],
+    method: "mixed-evidence",
+    setup:
+      "Stage a bounded owner review using a retained declaration that defines the consent date as the budget date entered by the owner.",
+    controls:
+      "Capture the declaration, the chosen review language and the actual explanation associated with the bounds. Repeat with another wording in that language.",
+    observe:
+      "Compare the rendered explanation with the declared field meaning. Record a missing explanation separately from a paraphrase or translation.",
+    applicabilityEvidence: "Identify the consent field, its date format, declared meaning and chosen review language.",
+    review:
+      "Assess how the wording communicates whose day the date represents, including paraphrases and translated labels.",
+  },
+  {
     id: "consent-time-presentation",
-    clauseIds: ["5.6-5", "5.6-6", "5.6-7", "5.6-9", "5.6-10", "5.6-11", "5.6-12"],
+    clauseIds: ["5.6-5", "5.6-6", "5.6-10", "5.6-11", "5.6-12"],
     method: "deployment-review",
     setup:
       "Prepare a date stream whose content may exceed the bound and a date-time stream. In the bound review compare fixed windows and continuous since-only grants. Move one record's matching timestamp outside a window.",
@@ -520,7 +534,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "safe-display-text",
-    clauseIds: ["5.4-5", "5.10-7", "5.10-8"],
+    clauseIds: ["5.4-5"],
     method: "executable-coverage",
     setup:
       "Publish labels and capture a generated client selection with and without an attempted description override. Add labels containing inert markup-like text, delimiters and control characters. Render each supported declaration and client display field in its actual consent or operator output context.",
@@ -552,5 +566,58 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Compare with the predefined Core identifiers and a profile fixture using a relative URI or a URI controlled by another publisher.",
     observe: "Inspect profile text, publisher control evidence and the declaration or grant that uses the identifier.",
     applicabilityEvidence: "Record whether any supported profile defines an additional provenance class.",
+  },
+  {
+    id: "append-only-profile-instructions",
+    clauseIds: ["4.6-13"],
+    method: "specification-review",
+    profileScope: "Enabled partial-write companion profile",
+    setup: "Pin the profile revision and list its partial-update instructions and eligible stream semantics.",
+    controls: "Compare its rules for a mutable-state update with a request targeting an existing append-only record.",
+    observe:
+      "Record the profile section and the permitted targets of each instruction. A deployment write probe may supplement this check.",
+    applicabilityEvidence: "Confirm the published profile defines partial-update instructions.",
+  },
+  {
+    id: "evidence-profile-record-binding",
+    clauseIds: ["4.7-5", "4.7-6", "4.7-7"],
+    method: "specification-review",
+    profileScope: "Each supported record-evidence defining profile",
+    setup:
+      "Pin the evidence profile and trace each identifier and its namespace through the normative binding input and verification procedure.",
+    controls:
+      "Verify published vectors for owner and client contexts. Change one namespace or one context at a time while preserving the local identifier strings.",
+    observe:
+      "Record the normative field and namespace bindings and the independent verification result for each vector.",
+    applicabilityEvidence: "Confirm the profile defines the evidence type and which token contexts it supports.",
+  },
+  {
+    id: "evidence-delivery-and-verification",
+    clauseIds: ["4.7-28"],
+    method: "mixed-evidence",
+    profileScope: "Each supported record-evidence defining profile",
+    setup:
+      "Serve one known valid item through the actual RS and consume it with the actual client. Change the type, attester identity or role, cover pointer or value, caller binding, and hidden-data dependence separately.",
+    controls: "Verify the unmodified item independently and keep an unaffected similarly authorized record.",
+    observe:
+      "Capture responses from the RS, evidence verification and provenance decisions at the client, and actual omissions for changed vectors.",
+    applicabilityEvidence:
+      "Pin the evidence type and profile revision and declare which direct or composed owner/client contexts are supported.",
+    review:
+      "Review the defining procedure's canonical inputs and binding and disclosure rules. The runtime traces exercise the RS and client parts of this clause. They cannot establish the profile's required definitions.",
+  },
+  {
+    id: "context-safe-rendering",
+    clauseIds: ["5.10-7", "5.10-8"],
+    method: "mixed-evidence",
+    setup:
+      "Populate each supported declaration and client display field with synthetic literal text containing delimiters and control characters. Render through the ordinary consent path.",
+    controls:
+      "Use a plain-text value for every field and include a literal delimiter in each relevant rendering context.",
+    observe:
+      "Capture rendered text, DOM structure, link targets and any terminal output for the actual deployment sinks.",
+    applicabilityEvidence: "Inventory every context in which the target renders the untrusted field.",
+    review:
+      "Inspect the output construction for each sink. A fixed set of literal values cannot establish that the rendering construction treats all values as data.",
   },
 ];

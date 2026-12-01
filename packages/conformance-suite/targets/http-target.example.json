@@ -2,6 +2,7 @@
   "_comment": [
     "Generic example target config. Replace the loopback URL, tokens, stream declarations,",
     "and grant endpoints with values supplied by the target operator.",
+    "For review, add reviewIdentity with deploymentSha256 and adapterFixtureSha256 as documented in REVIEW.md.",
     "Run: pdpp-conformance --target targets/http-target.example.json"
   ],
   "targetId": "example-http-target",
@@ -36,12 +37,12 @@
       "recordCount": 1
     }
   ],
-  "ownerToken": "REPLACE_WITH_OWNER_TOKEN",
-  "foreignSubjectOwnerToken": "REPLACE_WITH_SECOND_SUBJECT_OWNER_TOKEN",
+  "ownerToken": "${PDPP_OWNER_TOKEN}",
+  "foreignSubjectOwnerToken": "${PDPP_FOREIGN_SUBJECT_OWNER_TOKEN}",
   "grants": {
     "preprovisioned": [],
     "issueEndpoint": "/pdpp/test/grants",
     "revokeEndpoint": "/pdpp/test/grants/revoke",
-    "adminToken": "REPLACE_WITH_ADMIN_TOKEN"
+    "adminToken": "${PDPP_ADMIN_TOKEN}"
   }
 }

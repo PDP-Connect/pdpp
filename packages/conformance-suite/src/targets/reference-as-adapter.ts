@@ -37,8 +37,10 @@ import type {
   StagedApproval,
   TargetAdapter,
   TargetCapabilities,
+  TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { describeRefusedStep, PreconditionFailed } from "../harness/adapter.ts";
+import { frozenWindowMatches, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { requestCore } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 
@@ -60,6 +62,7 @@ export interface ReferenceAsConfig {
   readonly introspectionCredentials?: { readonly clientId: string; readonly clientSecret: string };
   /** Query parameters this deployment requires on owner-token reads. */
   readonly ownerReadParams?: Readonly<Record<string, string>>;
+  readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
   /** Resource server base URL, e.g. "http://127.0.0.1:4402". */
   readonly rsUrl: string;
@@ -194,14 +197,13 @@ export class ReferenceAsAdapter implements TargetAdapter {
   readonly targetVersion: string;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
+  readonly reviewIdentity?: TargetReviewIdentity;
   private readonly config: ReferenceAsConfig;
   private clientId: string | null = null;
   /** One device-flow client per subject: the AS binds a dynamic client to its first owner subject. */
   private readonly ownerClients = new Map<string, Promise<string>>();
   /** Streams each staged request resolved to, keyed by the handle `stageApproval` returned. */
   private readonly reviewedByHandle = new Map<string, unknown[]>();
-  /** The approval each JSON-route grant came from, so a consumed grant can be approved a second time. */
-  private readonly approvalsByGrant = new Map<string, { requestUri: string; revision: string | undefined }>();
   private ownerBearer: Promise<string> | null = null;
   private blobFixtureOnce: Promise<BlobFixture> | null = null;
   private multiInstanceOnce: Promise<MultiInstanceFixture> | null = null;
@@ -212,6 +214,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
     this.targetVersion = config.targetVersion;
     this.roles = config.roles;
     this.capabilities = config.capabilities;
+    if (config.reviewIdentity !== undefined) {
+      this.reviewIdentity = config.reviewIdentity;
+    }
   }
 
   /** Cases query the resource server; the AS is reached only by this adapter. */
@@ -703,26 +708,28 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (!(approval.token && approval.grant_id)) {
       throw new PreconditionFailed("consent approval returned no token/grant_id");
     }
-    this.approvalsByGrant.set(approval.grant_id, { requestUri, revision });
 
     // Report the fields the AS actually resolved, not the ones requested. A case
     // checking for projection leakage must compare against what was granted, or
     // it would measure its own request and never detect over-granting.
-    const resolved = approval.grant?.streams ?? [];
-    if (wanted.timeConstraint && !resolved.some((r) => r.name === stream.name && r.time_constraint)) {
-      // Never hand back an unconstrained grant for a time-bound request: the case
-      // would read the records the constraint was meant to hide as an RS defect.
+    const format = this.config.streams.find(({ name }) => name === stream.name)?.consentTimeFieldFormat;
+    if (
+      wanted.timeConstraint &&
+      format &&
+      approval.grant !== undefined &&
+      !frozenWindowMatches(approval.grant, approval.grant_id, stream.name, format, wanted.timeConstraint)
+    ) {
       throw new PreconditionFailed(
-        `consent approval resolved the grant for "${stream.name}" without the requested time_constraint, so frozen-window enforcement cannot be isolated`
+        "Consent approval resolved the grant without the requested time_constraint field, type and bounds."
       );
     }
     return {
       grantId: approval.grant_id,
       accessToken: approval.token,
-      streams: wanted.streams.map((s) => {
-        const got = resolved.find((r) => r.name === s.name);
-        return { name: s.name, fields: got?.fields ? [...got.fields] : [...s.fields] };
-      }),
+      streams:
+        approval.grant === undefined
+          ? wanted.streams.map(({ name, fields }) => ({ name, fields }))
+          : (returnedGrantStreams(approval.grant, approval.grant_id) ?? []),
       // Passed through only when the approval response carried a grant body.
       ...(approval.grant === undefined ? {} : { rawGrant: approval.grant }),
       ...(isPlainRequest(wanted) ? await this.tokenEndpointObservation(wanted) : {}),
@@ -891,39 +898,13 @@ export class ReferenceAsAdapter implements TargetAdapter {
     };
   }
 
-  /**
-   * Approve the pending consent a consumed single_use grant came from, a second
-   * time. Null is the conformant answer (the AS refused); a grant is returned
-   * only if the AS issued one. A transport failure or a 5xx throws instead, so
-   * a broken run is never read as a refusal.
-   */
-  async reissueAgainstConsumedGrant(grantId: string): Promise<IssuedGrant | null> {
-    const approval = this.approvalsByGrant.get(grantId);
-    if (!approval) {
-      throw new PreconditionFailed(
-        `grant ${grantId} was not issued by this adapter, so its consent cannot be repeated`
-      );
-    }
-    let response: Response;
-    try {
-      response = await postJson(`${this.config.asUrl}/consent/approve`, {
-        request_uri: approval.requestUri,
-        ...(approval.revision ? { approval_review_revision: approval.revision } : {}),
-      });
-    } catch (error) {
-      throw new PreconditionFailed(
-        `repeating the approval could not reach the target: ${error instanceof Error ? error.message : error}`,
-        { cause: error }
-      );
-    }
-    if (response.status >= 500) {
-      throw new PreconditionFailed(await describeRefusedStep(`repeated approval of grant ${grantId}`, response));
-    }
-    const body = parseJson(await response.text());
-    if (response.ok && typeof body?.token === "string" && typeof body.grant_id === "string") {
-      return { grantId: body.grant_id, accessToken: body.token, streams: [] };
-    }
-    return null;
+  reissueAgainstConsumedGrant(): ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>> {
+    // The pinned deployment tests consumption inside issueToken. Its consent
+    // HTTP API replays the approval transaction, which may stop before issuance.
+    return Promise.resolve({
+      kind: "inconclusive",
+      detail: "The pinned reference HTTP API cannot isolate another access-token issuance against an existing grant.",
+    });
   }
 
   /**

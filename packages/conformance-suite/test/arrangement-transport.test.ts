@@ -9,11 +9,14 @@
 // precondition never existed.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { arrange, makeContext, pass, runCase } from "../src/harness/runner.ts";
+import type { HttpTargetConfig, PreprovisionedGrant } from "../src/targets/http-target.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -52,6 +55,88 @@ const httpTarget = () =>
   });
 
 const transportError = () => new TypeError("fetch failed");
+
+const testConfig: HttpTargetConfig = {
+  targetId: "synthetic-grant-provisioning",
+  targetVersion: "1",
+  baseUrl: UNREACHABLE,
+  roles: ["resource-server"],
+  capabilities: CAPABILITIES,
+  streams: [],
+};
+
+it("preprovisioned grants match the requested scope and never substitute a plain grant for scoped requests", async () => {
+  const fields = ["id", "title"];
+  const streams = [{ name: "books", fields }];
+  const timeConstraint = { field: "recorded_at", to: "2026-04-03T12:30:00.0010001-03:30" };
+  const rawGrant = {
+    grant_id: "window",
+    streams: [
+      { ...streams[0], time_constraint: { field: timeConstraint.field, type: "date-time", until: timeConstraint.to } },
+    ],
+  };
+  const preprovisioned: PreprovisionedGrant[] = [
+    { streams, accessToken: "plain-token", grantId: "plain" },
+    { streams: [{ name: "books", fields, view: "summary" }], accessToken: "view-token", grantId: "view" },
+    {
+      streams,
+      timeConstraint,
+      rawGrant: { ...rawGrant, grant_id: "unexpected" },
+      accessToken: "wrong-window",
+      grantId: "wrong-window",
+    },
+    { streams, rawGrant, accessToken: "window-token", grantId: "window" },
+  ];
+  const adapter = new HttpTargetAdapter({ ...testConfig, grants: { preprovisioned } });
+  const plain = await adapter.issueGrant({ streams: [{ name: "books", fields: [...fields].reverse() }] });
+  assert.equal(plain?.grantId, "plain");
+  assert.equal(plain.rawGrant, undefined);
+  const window = await adapter.issueGrant({ streams, timeConstraint });
+  assert.equal(window?.grantId, "window");
+  assert.equal(window.rawGrant, rawGrant);
+  assert.equal((await adapter.issueGrant({ streams: [{ name: "books", fields, view: "summary" }] }))?.grantId, "view");
+  const wrongRequests: GrantRequest[] = [
+    { streams, timeConstraint: { ...timeConstraint, to: "2026-04-03T16:00:00.0010001Z" } },
+    { streams, accessMode: "single_use" },
+    { streams, retention: { maxDuration: "P30D", onExpiry: "delete" } },
+    { streams, purposeCode: "urn:pdpp:example:experiments" },
+    { streams, clientClaims: { commitments: ["Only used for reading"] } },
+    { streams: [{ name: "books", fields, view: "details" }] },
+    { streams: [{ name: "books", fields: ["id"] }] },
+  ];
+  for (const request of wrongRequests) {
+    // biome-ignore lint/performance/noAwaitInLoops: Compare each independent request to the same preprovisioned inventory.
+    assert.equal(await adapter.issueGrant(request), null);
+  }
+});
+
+it("the issue endpoint exposes the actual grant and its resolved fields, while token-only responses still work", async (t) => {
+  const rawGrant = { grant_id: "actual", streams: [{ name: "books", fields: ["title", "id"] }] };
+  const server = createServer((req, res) => {
+    req.resume();
+    const extra = req.url === "/issue" ? { grant: rawGrant } : {};
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ grant_id: "actual", access_token: "fixture-token", ...extra }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const config = {
+    ...testConfig,
+    baseUrl: `http://127.0.0.1:${address.port}`,
+  };
+  const adapter = new HttpTargetAdapter({ ...config, grants: { issueEndpoint: "/issue" } });
+  const streams = [{ name: "books", fields: ["title"] }];
+  const observed = await adapter.issueGrant({ streams });
+  assert.deepEqual(observed?.rawGrant, rawGrant);
+  assert.deepEqual(observed.streams, rawGrant.streams);
+  const legacyAdapter = new HttpTargetAdapter({ ...config, grants: { issueEndpoint: "/legacy" } });
+  const legacy = await legacyAdapter.issueGrant({ streams });
+  assert.equal(legacy?.rawGrant, undefined);
+  assert.deepEqual(legacy?.streams, streams);
+});
 
 /** An adapter whose arrangement hook and oracle hook both throw a bare transport error. */
 const throwingAdapter = {

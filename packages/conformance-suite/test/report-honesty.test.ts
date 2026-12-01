@@ -57,6 +57,8 @@ const REVIEW_SCOPE_ROLE = /a claimed role/u;
 const REVIEW_MISSING_OUTCOME = /explicit outcome/u;
 const REVIEW_ARTIFACT_DIGEST = /different SHA-256/u;
 const REVIEW_ARTIFACT_OUTSIDE = /regular file under/u;
+const REPORT_RUN_MISMATCH = /identify different runs/u;
+const REPORT_MANIFEST_MISMATCH = /does not match the deployment and adapter fixture manifests/u;
 const MISSING_ROLES = /at least one known PDPP Core role/u;
 
 describe("the report cannot present a partial run as complete", () => {
@@ -78,20 +80,30 @@ describe("the report cannot present a partial run as complete", () => {
       revokeGrant: () => Promise.reject(new Error("The client target cannot revoke a grant.")),
     };
     let serverCaseRan = false;
-    const report = await runSuite(adapter, [
-      clientCase,
-      {
-        caseId: "RS-1/outside-scope",
-        requirementId: "RS-1",
-        assertion: "The resource server role was never claimed.",
-        run() {
-          serverCaseRan = true;
-          return Promise.reject(new Error("The server case ran against a client."));
+    const report = await runSuite(
+      adapter,
+      [
+        clientCase,
+        {
+          caseId: "RS-1/outside-scope",
+          requirementId: "RS-1",
+          assertion: "The resource server role was never claimed.",
+          run() {
+            serverCaseRan = true;
+            return Promise.reject(new Error("The server case ran against a client."));
+          },
         },
-      },
-    ]);
+      ],
+      {
+        createClientTarget: async () => {
+          const fresh = await createPdppClientUnderTest();
+          return { ...adapter, clientUnderTest: fresh, teardown: fresh.fixture.close };
+        },
+      }
+    );
     assert.equal(serverCaseRan, false);
     assert.equal(report.clauseCases.find((c) => c.caseId === clientCase.caseId)?.outcome, "pass");
+    assert.equal(report.governanceReview.targetIdentity, "unpinned");
     await assert.rejects(runSuite({ ...adapter, roles: [] }, []), MISSING_ROLES);
   });
 
@@ -106,6 +118,10 @@ describe("the report cannot present a partial run as complete", () => {
       id: "t",
       version: "0",
       baseUrl: "http://127.0.0.1:1",
+      reviewIdentity: {
+        deploymentSha256: createHash("sha256").update("synthetic deployment").digest("hex"),
+        adapterFixtureSha256: createHash("sha256").update("synthetic adapter and fixture").digest("hex"),
+      },
       roles: ["authorization-server"] as const,
     };
     const artifact = {
@@ -114,11 +130,11 @@ describe("the report cannot present a partial run as complete", () => {
       sha256: createHash("sha256").update(contents).digest("hex"),
     };
     const packet = {
-      clauseId: "6.3-1",
+      clauseId: "7.18-29",
       role: "authorization-server",
       target,
       specSha256: SPEC_SOURCE.sha256,
-      claim: "Claims are visually separated. <img src=hidden> |",
+      claim: "The review describes client duties without asserting remote deletion. <img src=hidden> |",
       evidenceFiles: [artifact],
       reviewedBy: "reviewer",
       reviewedOn: "2026-09-18",
@@ -138,8 +154,8 @@ describe("the report cannot present a partial run as complete", () => {
     writeFileSync(artifactPath, contents);
     const report = build(packet);
     assert.equal(report.reviewEvidence.length, 1);
-    assert.ok(report.summary.untestableMustClauses.includes("6.3-1"));
-    assert.ok(report.summary.notTestedRequirements.includes("AS-7"));
+    assert.ok(report.summary.untestableMustClauses.includes("7.18-29"));
+    assert.ok(report.summary.notTestedRequirements.includes("AS-43"));
     assert.equal(report.coverage[0]?.tested, 0);
     assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
     assert.equal(exitCodeFor(report), 2);
@@ -149,8 +165,13 @@ describe("the report cannot present a partial run as complete", () => {
     assert.equal(executableGap.evidenceReadiness[0]?.reviewed, 0);
     assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.12-30"));
     assert.equal(exitCodeFor(executableGap), 2);
+    const mixedGap = build({ ...packet, clauseId: "6.6-3" });
+    assert.equal(mixedGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(mixedGap.evidenceReadiness[0]?.reviewed, 0);
+    assert.ok(mixedGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
+    assert.equal(exitCodeFor(mixedGap), 2);
     const markdown = renderMarkdown(report);
-    assert.ok(markdown.includes("Executable coverage counts cases only."));
+    assert.ok(markdown.includes("The governance review uses these findings."));
     assert.ok(markdown.includes("&lt;img src=hidden&gt;"));
     assert.ok(!(markdown.includes(contents) || JSON.stringify(report).includes(contents)));
     assert.throws(() => build({ ...packet, target: { ...target, version: "later" } }), REVIEW_SCOPE_MISMATCH);
@@ -372,15 +393,41 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
       id: digest(SENTINELS.targetId),
       version: digest(SENTINELS.targetVersion),
       baseUrl: digest(diagnostic.target.baseUrl),
+      reviewIdentity: diagnostic.target.reviewIdentity,
       roles: ["resource-server"],
     });
     assert.equal(requirements.header.targetId, published.target.id);
     assert.equal(requirements.header.targetVersion, published.target.version);
     assert.equal(requirements.header.targetBaseUrl, published.target.baseUrl);
+    assert.deepEqual(requirements.header.targetReviewIdentity, published.target.reviewIdentity);
     assert.ok(published.summary.failedRequirements.includes("RS-16"));
     assert.deepEqual(published.reviewEvidence[0]?.artifactSha256, [
       diagnostic.reviewEvidence[0]?.evidenceFiles[0]?.sha256,
     ]);
+    const { roles: _roles, ...publicScope } = published.target;
+    assert.deepEqual(published.reviewEvidence[0]?.target, publicScope);
+
+    const checker = path.join(here, "..", "scripts", "check-expectations.ts");
+    const expected = path.join(scratch, "expected.json");
+    const compare = (...options: string[]) =>
+      execFileAsync(process.execPath, ["--import", "tsx", checker, scratch, expected, ...options]);
+    await compare("--update");
+    await compare();
+    const compact = readFileSync(path.join(scratch, "results.json"), "utf8");
+    const { identity } = JSON.parse(compact);
+    assert.equal(identity.deploymentSha256, published.target.reviewIdentity.deploymentSha256);
+    assert.equal(identity.adapterFixtureSha256, published.target.reviewIdentity.adapterFixtureSha256);
+    assert.ok(Object.values(SENTINELS).every((sentinel) => !compact.includes(sentinel)));
+
+    const targetReviewIdentity = { ...published.target.reviewIdentity, deploymentSha256: "0".repeat(64) };
+    writeFileSync(
+      requirementsJson,
+      JSON.stringify({ ...requirements, header: { ...requirements.header, targetReviewIdentity } })
+    );
+    await assert.rejects(compare(), REPORT_RUN_MISMATCH);
+    writeFileSync(requirementsJson, JSON.stringify(requirements));
+    writeFileSync(path.join(scratch, "adapter-fixture-manifest.json"), "different configuration");
+    await assert.rejects(compare("--update"), REPORT_MANIFEST_MISMATCH);
   });
 
   it("exits 2 and writes private reports when executable coverage is incomplete", async (t) => {
@@ -428,7 +475,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
   //
   // The oracle: an advisory case must keep its requirement out of the failed set
   // while still appearing in the summary, and must not block the all-MUSTs gate.
-  it("counts an advisory case as passing its MUSTs but still surfaces it", () => {
+  it("surfaces an advisory without satisfying a numbered item's untested MUSTs", () => {
     const report = buildReport({
       suite: { name: "t", version: "0" },
       target: {
@@ -464,11 +511,14 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
 
     const coverage = report.coverage.find((c) => c.role === "authorization-server");
     assert.equal(coverage?.failed, 0, "An advisory must not increment the failed count.");
-    assert.equal(coverage?.advisory, 1, "An advisory must be counted as such.");
+    const result = report.requirements.find(({ requirement }) => requirement.id === "AS-8");
+    assert.equal(result?.caseOutcome, "advisory");
+    assert.equal(result?.outcome, "not-tested");
+    assert.equal(coverage?.advisory, 0);
   });
 
   it("keeps an advisory visible when a sibling case on the same requirement passes", () => {
-    // The roll-up for AS-8 here is `pass`, so a summary built from roll-ups alone
+    // The requirement result for AS-8 is incomplete, so a summary built from roll-ups alone
     // would lose the observation entirely.
     const report = buildReport({
       suite: { name: "t", version: "0" },

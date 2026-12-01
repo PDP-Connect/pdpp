@@ -10,16 +10,25 @@
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
+import { DECLARATION_ADMISSION_CASES } from "../../src/tests/declaration-admission.ts";
 import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
+import { HELD_DATA_CLOCK_CASES } from "../../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../../src/tests/held-data-reconciliation.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../../src/tests/independent-recipient.ts";
 import { LIFECYCLE_CACHE_CASES } from "../../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "../../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_ORDERING_CASES } from "../../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
+import { OPERATOR_HTTP_CASES } from "../../src/tests/operator-http.ts";
+import { PROCESSING_PROFILE_CASES } from "../../src/tests/processing-profiles.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../../src/tests/selection-resolution.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "../../src/tests/separated-introspection.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../../src/tests/token-lifecycle.ts";
 import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
 import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
@@ -145,7 +154,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-16/401-carries-resource-metadata-challenge",
     defect: "weak-401-challenge",
   },
-  { caseId: "AS-8/revoked-grant-refused", defect: "ignore-revocation" },
+  { caseId: "RS-19/revoked-grant-refused", defect: "ignore-revocation" },
   // Added after independent review: these three are negative-shaped oracles
   // (they exist to catch a cross-subject leak, a fake self-export declaration,
   // and syntax-derived token kind) and previously had only a passes-clean
@@ -549,7 +558,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "invalid-access-mode-in-authorization-details",
   },
   { caseId: "AS-15/approval-requires-the-issued-revision", defect: "accept-forged-review-revision" },
-  { caseId: "AS-8/expired-grant-refused", defect: "serve-expired-grant" },
+  { caseId: "RS-19/expired-grant-refused", defect: "serve-expired-grant" },
   { caseId: "AS-2/declared-field-accepted", defect: "refuse-field-selection" },
   { caseId: "RS-6/cursor-not-accepted-as-changes-since", defect: "accept-page-cursor-as-changes-since" },
   { caseId: "RS-1/single-record-read", defect: "serve-unknown-record-id" },
@@ -572,6 +581,7 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-32/pins-http-version-on-record-read", defect: "omit-http-version" },
   { caseId: "CL-32/rejects-unconfirmed-http-version-on-record-read", defect: "accept-unconfirmed-version" },
   { caseId: "CL-32/refuses-data-from-unconfirmed-http-version", defect: "accept-unconfirmed-version" },
+  { caseId: "CL-27/custom-purpose-request-includes-owner-description", defect: "omit-purpose-description" },
   { caseId: "5.4-5/client-does-not-override-display-descriptions", defect: "add-selection-display" },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
@@ -581,6 +591,11 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
 ];
 
 export const CLIENT_RECORD_PROOFS = [
+  { caseId: "6.15-15/job-sufficiency-depends-on-returned-records", defects: ["grant-means-ready"] },
+  {
+    caseId: "CL-11/empty-results-and-record-misses-stay-query-local",
+    defects: ["miss-means-source-absent", "empty-means-complete"],
+  },
   { caseId: "CL-14/accepts-projected-record-against-full-schema", defects: ["require-full-schema"] },
   {
     caseId: "4.11-3/accepts-redacted-reference-in-place",
@@ -602,11 +617,116 @@ export const CLIENT_RECORD_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
-  { caseId: "RS-31/mixed-fieldset-refuses-the-whole-read", proof: "oracle-discrimination.test.ts: serves a mixed read and names an allowed field in separate fixtures" },
-  { caseId: "RS-32/staged-current-schema-does-not-affect-denial", proof: "oracle-discrimination.test.ts: changes the denial after publishing a staged field" },
-  { caseId: "RS-32/field-denial-precedes-source-schema-and-record-reads", proof: "oracle-discrimination.test.ts: independently traces schema and record lookups and premature comparison" },
-  { caseId: "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields", proof: "oracle-discrimination.test.ts: emits a hidden edit, ignores a granted omitted edit and widens the projection" },
-  { caseId: "RS-23/redacted-reference-redelivered-after-target-deletion", proof: "oracle-discrimination.test.ts: retains the stale reference, omits target-only changes and forgets the redaction" },
+  {
+    caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
+    proof: "oracle-discrimination.test.ts: silently resets a checkpoint with removed reference dependency history",
+  },
+  {
+    caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
+    proof: "oracle-discrimination.test.ts: over-redacts an allowed owner reference or resolves a restricted one",
+  },
+  {
+    caseId: "4.2-1/append-only-retry-preserves-record-and-history",
+    proof: "oracle-discrimination.test.ts: restamps the retry and separately changes durable history",
+  },
+  {
+    caseId: "4.2-2/conflicting-append-only-write-reports-producer-conflict",
+    proof: "oracle-discrimination.test.ts: returns duplicate for a differing producer record",
+  },
+  {
+    caseId: "4.6-6/invalid-producer-key-cannot-enter-storage",
+    proof: "oracle-discrimination.test.ts: accepts an invalid producer key",
+  },
+  {
+    caseId: "RS-20/append_only-delta-compares-horizons-in-key-order",
+    proof: "oracle-discrimination.test.ts: emits a transient record tombstone",
+  },
+  {
+    caseId: "RS-20/mutable_state-delta-compares-horizons-in-key-order",
+    proof: "oracle-discrimination.test.ts: reverses delta order or rejects an ordinary key-only delete",
+  },
+  {
+    caseId: "4.4-7/unavailable-history-refuses-the-original-checkpoint",
+    proof: "oracle-discrimination.test.ts: silently resets an unavailable horizon",
+  },
+  {
+    caseId: "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key",
+    proof: "oracle-discrimination.test.ts: merges an omitted optional member into the replacement",
+  },
+  {
+    caseId: "4.3-5/owner-review-explains-envelope-identity-outside-fields",
+    proof: "oracle-discrimination.test.ts: omits the owner warning about identifiers outside the projection",
+  },
+  {
+    caseId: "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
+    proof: "oracle-discrimination.test.ts: issues optional and required declined streams in independent runs",
+  },
+  {
+    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+    proof: "oracle-discrimination.test.ts: strips or discloses a unit essential to the amount",
+  },
+  {
+    caseId: "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
+    proof:
+      "oracle-discrimination.test.ts: exposes a withheld identifier or changes claim type or count after a hidden edit",
+  },
+  ...OPERATOR_HTTP_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "operator-http.test.ts: independent setup and observed response fault fixtures",
+  })),
+  {
+    caseId: "RS-27/independent-read-and-action-rights",
+    proof: "provider-action.test.ts: read/action substitution, canceled read, widened fields and derived facts",
+  },
+  {
+    caseId: "RS-27/action-only-receipt",
+    proof: "provider-action.test.ts: source lookup using a receipt, private status and receipt extensions",
+  },
+  {
+    caseId: "RS-27/disclosure-failure-order",
+    proof: "provider-action.test.ts: late redaction, refusal after effect and disclosure on recovery",
+  },
+  {
+    caseId: "RS-2/lookup-under-independent-stream-grants",
+    proof:
+      "oracle-discrimination.test.ts: pooled grants, disclosed reference, unprojected target and incorrect empty/missing results",
+  },
+  ...["cache", "introspection", "token", "grant"].map((kind) => ({
+    caseId: `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
+    proof:
+      "oracle-discrimination.test.ts: original and too-long valid HMACs against an independent clocked storage authority",
+  })),
+  ...DECLARATION_ADMISSION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "source-suite.test.ts: accepts each declared invalid mutation independently, no exact hook, and transport failure",
+  })),
+  ...SEPARATED_INTROSPECTION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "separated-introspection.test.ts: independent observations and mutated target outcomes",
+  })),
+  {
+    caseId: "RS-31/mixed-fieldset-refuses-the-whole-read",
+    proof: "oracle-discrimination.test.ts: serves a mixed read and names an allowed field in separate fixtures",
+  },
+  {
+    caseId: "RS-32/staged-current-schema-does-not-affect-denial",
+    proof: "oracle-discrimination.test.ts: changes the denial after publishing a staged field",
+  },
+  {
+    caseId: "RS-32/field-denial-precedes-source-schema-and-record-reads",
+    proof: "oracle-discrimination.test.ts: independently traces schema and record lookups and premature comparison",
+  },
+  {
+    caseId: "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    proof:
+      "oracle-discrimination.test.ts: emits a hidden edit, ignores a granted omitted edit and widens the projection",
+  },
+  {
+    caseId: "RS-23/redacted-reference-redelivered-after-target-deletion",
+    proof:
+      "oracle-discrimination.test.ts: retains the stale reference, omits target-only changes and forgets the redaction",
+  },
   {
     caseId: "AS-32/refresh-result-preserves-immutable-grant",
     proof: "grant-delivery-retention.test.ts: omits the grant or rewrites it identically in refresh and introspection",
@@ -630,6 +750,14 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "CL-23/invalid-retention-duration-is-already-due",
     proof: "grant-delivery-retention.test.ts: substitutes a valid retention period for a malformed value",
+  },
+  ...PROCESSING_PROFILE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "processing-profiles.test.ts: case-oracle-only observations, isolated contradictions and registration gate",
+  })),
+  {
+    caseId: "AS-14/malformed-permissions-no-fallback",
+    proof: "processing-profiles.test.ts: null permission falls back to ordinary issuance",
   },
   ...CLIENT_RECORD_PROOFS.map(({ caseId, defects }) => ({
     caseId,
@@ -666,7 +794,12 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId: "AS-32/client-result-contains-only-approved-inventory",
     proof: "adapter-hook-proofs.test.ts: seeds unapproved inventory outside the grant",
   },
-  ...[...HELD_DATA_CASES, ...HELD_DATA_RECONCILIATION_CASES, ...INDEPENDENT_RECIPIENT_CASES].flatMap(({ caseId }) =>
+  ...[
+    ...HELD_DATA_CASES,
+    ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECONCILIATION_CASES,
+    ...INDEPENDENT_RECIPIENT_CASES,
+  ].flatMap(({ caseId }) =>
     HELD_DATA_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
       caseId,
       proof: `held-data-conformance.test.ts: ${defect}`,
@@ -676,8 +809,12 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     ...LIFECYCLE_DURABILITY_CASES,
     ...LIFECYCLE_CACHE_CASES,
     ...LIFECYCLE_ISSUANCE_CASES,
+    ...TOKEN_LIFECYCLE_CASES,
     ...LIFECYCLE_REVOCATION_CASES,
     ...LIFECYCLE_RETENTION_REPORT_CASES,
+    ...LIFECYCLE_ELECTION_CASES,
+    ...LIFECYCLE_ORDERING_CASES,
+    ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ].flatMap(({ caseId }) =>
     LIFECYCLE_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
       caseId,
@@ -715,7 +852,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "AS-10/single-use-grant-consumed",
-    proof: "oracle-discrimination.test.ts: AS-10 cannot be satisfied by an unrelated new grant",
+    proof: "oracle-discrimination.test.ts: AS-10 observes the issuance decision for the same consumed grant",
   },
   {
     caseId: "AS-19/authorization-code-redemption-is-not-replayable",

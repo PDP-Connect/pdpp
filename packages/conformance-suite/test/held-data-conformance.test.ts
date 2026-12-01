@@ -9,6 +9,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildSection9ScenarioEvidence, SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
 import { runSuite } from "../src/suite.ts";
 import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
+import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
@@ -45,7 +46,12 @@ const target: TargetAdapter = {
 // Core §9 requires observing stores and sinks: response and report assertions
 // cannot detect an undeleted copy, transient restored read, or outbound leak.
 describe("held data and independent-recipient deployment probes", () => {
-  for (const scenario of [...HELD_DATA_CASES, ...HELD_DATA_RECONCILIATION_CASES, ...INDEPENDENT_RECIPIENT_CASES]) {
+  for (const scenario of [
+    ...HELD_DATA_CASES,
+    ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECONCILIATION_CASES,
+    ...INDEPENDENT_RECIPIENT_CASES,
+  ]) {
     const probes = HELD_DATA_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     it(`${scenario.caseId} distinguishes observed conformance from its targeted defect`, async () => {
       assert.ok(probes.length, "missing targeted defect");

@@ -5,7 +5,7 @@ export type ConsentTimeFormat = "date" | "date-time";
 
 const fullDate = /^\d{4}-\d{2}-\d{2}$/u;
 const dateTime =
-  /^(?<date>\d{4}-\d{2}-\d{2})[Tt](?<time>(?:[01]\d|2[0-3]):[0-5]\d):(?<second>[0-5]\d|60)(?:\.\d+)?(?<zone>[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+  /^(?<date>\d{4}-\d{2}-\d{2})[Tt](?<time>(?:[01]\d|2[0-3]):[0-5]\d):(?<second>[0-5]\d|60)(?:\.(?<fraction>\d+))?(?<zone>[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
 
 // UTC days with an actual positive leap second. IERS Bulletin C 72 announces none for December 2026.
 // https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat
@@ -44,25 +44,62 @@ function validDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function isConsentTimeValue(value: unknown, format: ConsentTimeFormat): boolean {
-  if (typeof value !== "string") {
-    return false;
-  }
-  if (format === "date") {
-    return value.length === 10 && fullDate.test(value) && validDate(value);
-  }
+function instant(value: string) {
   const match = dateTime.exec(value);
   if (!match?.groups || match[0] !== value) {
-    return false;
+    return;
   }
-  const { date, time, second, zone } = match.groups;
+  const { date, time, second, zone, fraction = "" } = match.groups;
   if (!(date && time && second && zone && validDate(date))) {
-    return false;
+    return;
   }
-  if (second !== "60") {
-    return true;
+  const leap = second === "60";
+  // Date cannot parse :60. Its preceding second supplies the UTC day and order key.
+  const utc = new Date(`${date}T${time}:${leap ? "59" : second}${zone.toUpperCase()}`);
+  if (leap) {
+    const iso = utc.toISOString();
+    if (iso.slice(11, 19) !== "23:59:59" || !leapSecondDays.has(iso.slice(0, 10))) {
+      return;
+    }
   }
-  // Date cannot parse :60. Convert the preceding second to UTC to locate the leap day.
-  const utc = new Date(`${date}T${time}:59${zone.toUpperCase()}`).toISOString();
-  return utc.slice(11, 19) === "23:59:59" && leapSecondDays.has(utc.slice(0, 10));
+  return { unixMillis: utc.getTime(), leap, fraction };
+}
+
+export function isConsentTimeValue(value: unknown, format: ConsentTimeFormat): value is string {
+  return (
+    typeof value === "string" &&
+    (format === "date" ? value.length === 10 && fullDate.test(value) && validDate(value) : instant(value) !== undefined)
+  );
+}
+
+function compareText(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+}
+
+export function compareConsentTimes(left: unknown, right: unknown, format: ConsentTimeFormat): number | undefined {
+  if (!(typeof left === "string" && typeof right === "string")) {
+    return;
+  }
+  if (format === "date") {
+    if (!(isConsentTimeValue(left, format) && isConsentTimeValue(right, format))) {
+      return;
+    }
+    return compareText(left, right);
+  }
+  const first = instant(left);
+  const second = instant(right);
+  if (!(first && second)) {
+    return;
+  }
+  const order = first.unixMillis - second.unixMillis || Number(first.leap) - Number(second.leap);
+  if (order !== 0) {
+    return order;
+  }
+  const width = Math.max(first.fraction.length, second.fraction.length);
+  const a = first.fraction.padEnd(width, "0");
+  const b = second.fraction.padEnd(width, "0");
+  return compareText(a, b);
 }

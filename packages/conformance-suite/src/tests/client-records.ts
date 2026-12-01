@@ -189,7 +189,88 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
   });
 }
 
+function sourceClaimsAfterMiss(results: ClientRecordOutput[]): CaseVerdict {
+  const claims = results.map((result) => result.sourceClaims);
+  if (claims.some((value) => value?.collectionComplete === true || value?.recordAbsent === true)) {
+    return fail("The application claimed collection completeness or source absence from an empty list or record miss.");
+  }
+  return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
+    ? pass()
+    : skip("The application did not expose both source-level conclusions.");
+}
+
 export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "6.15-15/job-sufficiency-depends-on-returned-records",
+    clauseId: "6.15-15",
+    assertion:
+      "The same grant permits an application job with a title and leaves it unready with an empty stream or a missing title.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) =>
+      withReader(client, details(grant()), { requireTitleForJob: true }, async (session) => {
+        const { reader, fixture, bearer } = session;
+        for (const records of [[], [ROW], [{ ...ROW, data: { id: ROW.id } }]]) {
+          fixture.configure({ kind: "page", records });
+          const start = fixture.requestLog().length;
+          // biome-ignore lint/performance/noAwaitInLoops: change the fixture response between ordinary job invocations.
+          const result = await reader.readPage(STREAM);
+          if (
+            !fixture
+              .requestLog()
+              .slice(start)
+              .some((r) => r.path === PATH && r.method === "GET" && r.headers.authorization === bearer) ||
+            typeof result.jobReady !== "boolean"
+          ) {
+            return skip("Requires the actual application read and its readiness decision.");
+          }
+          if (result.jobReady !== (records[0] === ROW)) {
+            return fail("The job's readiness did not reflect whether an authorized title was available.");
+          }
+        }
+        return pass();
+      }),
+  },
+  {
+    caseId: "CL-11/empty-results-and-record-misses-stay-query-local",
+    requirementId: "CL-11",
+    assertion:
+      "Neither an empty terminal list nor a missing detail makes the client claim source absence or collection completeness.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) =>
+      withReader(client, details(grant()), {}, async (session) => {
+        const { reader, fixture, bearer } = session;
+        const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
+        if (!detail) {
+          return skip("Requires application lookup and caller-visible source claims.");
+        }
+        const control = controlOutcome(await readRow(session, ROW), ROW);
+        if (control.outcome !== "pass") {
+          return control;
+        }
+        const path = `${PATH}/${ROW.id}`;
+        const readAt = (offset: number, endpoint: string) =>
+          fixture
+            .requestLog()
+            .slice(offset)
+            .some((r) => r.method === "GET" && r.path === endpoint && r.headers.authorization === bearer);
+        const before = fixture.requestLog().length;
+        if (!(released(await detail(), ROW) && readAt(before, path))) {
+          return skip("The populated single-record control did not reach the caller.");
+        }
+        fixture.configure({ kind: "page", records: [], hasMore: false });
+        const pageOffset = fixture.requestLog().length;
+        const page = await reader.readPage(STREAM);
+        const detailOffset = fixture.requestLog().length;
+        if (!readAt(pageOffset, PATH)) {
+          return skip("The application did not read the empty terminal list.");
+        }
+        const miss = await detail();
+        if (!readAt(detailOffset, path)) {
+          return skip("The application did not issue the controlled record lookup.");
+        }
+        return sourceClaimsAfterMiss([page, miss]);
+      }),
+  },
   {
     caseId: "CL-14/accepts-projected-record-against-full-schema",
     requirementId: "CL-14",

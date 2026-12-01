@@ -57,6 +57,9 @@ async function select(
   if (!staged) {
     return { verdict: skip("No target observation for the staged selection.") } as const;
   }
+  if (!staged.choose && staged.outcome.refusalReason === "local-policy") {
+    return { verdict: skip("Local authorization policy prevented the requested owner review.") } as const;
+  }
   if (!(staged.choose && accepted(staged.outcome))) {
     return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
   }
@@ -177,7 +180,379 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
   });
 }
 
+const CUSTOM_PURPOSE = "urn:fixture:purpose:catalogue";
+const CUSTOM_DESCRIPTION = "List the titles I selected for my reading catalogue.";
+
 export const SELECTION_RESOLUTION_CASES = [
+  selectionCase(
+    "AS-52",
+    "representative-authority-precedes-private-review",
+    "Representative approval verifies current authority before private eligibility resolution or subject-specific owner review.",
+    async (fixture) => {
+      const events = await fixture.representativeReview?.();
+      if (
+        !(events?.includes("approval") && events.includes("private-resolution") && events.includes("subject-review"))
+      ) {
+        return skip(
+          "Requires an ordinary completed representative approval with both private resolution and subject-review trace coverage."
+        );
+      }
+      const verified = events.indexOf("authority-verified");
+      return verified >= 0 &&
+        verified < events.indexOf("private-resolution") &&
+        verified < events.indexOf("subject-review") &&
+        verified < events.indexOf("approval")
+        ? pass()
+        : fail(
+            "Private resolution, subject-specific review or approval preceded representative authority verification."
+          );
+    }
+  ),
+  selectionCase(
+    "AS-7",
+    "owner-review-shows-declared-budget-date-meaning",
+    "The date-bounded owner review shows how the fixture source assigns its budget date.",
+    async (fixture) => {
+      const meaning = fixture.budgetDateMeaning;
+      if (meaning !== "The budget date you entered for the purchase.") {
+        return skip("Requires the retained declaration's owner-entered budget date description.");
+      }
+      const review = await select(fixture, both, { streams: [exactMinimum] });
+      if ("verdict" in review) {
+        return review.verdict;
+      }
+      if ("refusal" in review || review.review.shown.timeExplanation === undefined) {
+        return skip("The date-bound explanation was not captured.");
+      }
+      const text = review.review.shown.timeExplanation;
+      if (!text?.trim()) {
+        return fail("The observed final review omitted the date-bound meaning.");
+      }
+      return text.includes(meaning)
+        ? pass()
+        : skip("Human review must determine whether the alternative wording conveys whose budget date the bound uses.");
+    }
+  ),
+  selectionCase(
+    "AS-7",
+    "positive-registry-trust-is-visible",
+    "Final review distinguishes an active registry trust signal from the same requester without a positive signal.",
+    async (fixture) => {
+      const configure = fixture.setRegistryMembership?.bind(fixture);
+      if (!configure) {
+        return skip("Requires independently controlled registry membership and observable positive trust treatment.");
+      }
+      for (const active of [false, true]) {
+        // biome-ignore lint/performance/noAwaitInLoops: change only membership between reviews.
+        if ((await arrange("set registry membership", () => configure(active))) !== active) {
+          return skip("The sole positive signal could not be arranged.");
+        }
+        const result = await select(fixture, both, { streams: [exactMinimum] });
+        if ("verdict" in result) {
+          return result.verdict;
+        }
+        if ("refusal" in result || result.review.shown.positiveTrustIndicator === undefined) {
+          return skip("The owner-facing trust treatment could not be captured.");
+        }
+        if (Boolean(result.review.shown.positiveTrustIndicator?.trim()) !== active) {
+          return fail("The owner-facing positive trust indicator did not match registry membership.");
+        }
+      }
+      return pass();
+    }
+  ),
+  selectionCase(
+    "AS-7",
+    "client-claim-has-attribution-and-separate-treatment",
+    "The requested claim is visibly attributed to the requester and distinguished from protocol terms, declared purpose and source-authored descriptions.",
+    async (fixture) => {
+      const claim = "I will print one reading catalogue.";
+      const result = await select(fixture, detail([required], { client_claims: { commitments: [claim] } }), {
+        streams: [exactMinimum],
+      });
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if ("refusal" in result || !result.review.shown.claimPresentation) {
+        return skip("Requires a final review with observed claim attribution and presentation treatments.");
+      }
+      const { shown } = result.review;
+      const presentation = result.review.shown.claimPresentation;
+      if (
+        !(
+          shown.requesterLabel &&
+          [presentation.fieldTreatment, presentation.purposeTreatment, presentation.declarationTreatment].every((t) =>
+            t.trim()
+          )
+        )
+      ) {
+        return skip("The requester identity and comparison treatments were not observed.");
+      }
+      return presentation.claim === claim &&
+        presentation.attributedTo === shown.requesterLabel &&
+        presentation.claimTreatment?.trim() &&
+        ![presentation.fieldTreatment, presentation.purposeTreatment, presentation.declarationTreatment].includes(
+          presentation.claimTreatment
+        )
+        ? pass()
+        : fail("The claim, client attribution or separation from the other rendered terms was lost.");
+    }
+  ),
+  selectionCase(
+    "AS-30",
+    "minimum-refusal-withholds-private-identifiers",
+    "A normal refusal of an unmet minimum omits unapproved fixture identifiers from OAuth descriptions.",
+    async (fixture) => {
+      const probe = fixture.minimumRefusal;
+      if (!probe) {
+        return skip("Requires private source, instance, record and field fixtures and the complete OAuth refusal.");
+      }
+      const privateIds = Object.values(probe.unapproved);
+      if (privateIds.length !== 4 || privateIds.some((id) => !id.trim()) || new Set(privateIds).size !== 4) {
+        return skip("Requires four distinct private fixture identifiers.");
+      }
+      const capture = await probe.capture();
+      if (!(capture && denied(capture.outcome, "access_denied"))) {
+        return skip("A minimum refusal with OAuth descriptions was not observed.");
+      }
+      return capture.descriptions.some((d) => privateIds.some((id) => d.includes(id)))
+        ? fail("An OAuth error description identified unapproved fixture data.")
+        : pass();
+    }
+  ),
+  selectionCase(
+    "AS-45",
+    "unrepresented-owner-condition-is-not-a-core-term",
+    "An unaccepted owner condition is refused or left outside the final review's Core constraints.",
+    async (fixture) => {
+      const control = await narrowingControl(fixture);
+      if ("verdict" in control) {
+        return control.verdict;
+      }
+      if (!narrowedGrant(grantFrom(control.decision), fixture)) {
+        return fail("The comparable ordinary selection did not issue.");
+      }
+      const condition = "Send a paper copy to the owner.";
+      const result = await select(fixture, both, { streams: [exactMinimum], proposedCondition: condition });
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if ("refusal" in result && !refusedWithoutGrant(result.refusal)) {
+        return fail("The condition refusal carried a credential or grant.");
+      }
+      const conditions =
+        "refusal" in result ? result.refusal.refusalCoreConditions : result.review.shown.coreEnforcedConditions;
+      if (!conditions) {
+        return skip("The actual Core constraints on the final review could not be observed.");
+      }
+      return conditions.includes(condition)
+        ? fail("Final owner review represented an unrecognized condition as a Core constraint.")
+        : pass();
+    }
+  ),
+  selectionCase(
+    "AS-52",
+    "public-capability-decision-before-owner-entry",
+    "An early public capability decision uses public inputs and stays the same across two private eligibility states.",
+    async (fixture) => {
+      if (!fixture.publicEntry) {
+        return skip("Requires a traced public capability decision on the ordinary authorization path.");
+      }
+      const connected = await fixture.publicEntry(true);
+      const disconnected = await fixture.publicEntry(false);
+      if (
+        !(connected && disconnected) ||
+        connected.eligibleInstances.length !== 1 ||
+        disconnected.eligibleInstances.length !== 0
+      ) {
+        return skip("Two independently verified eligibility states are required.");
+      }
+      if ([connected, disconnected].some((c) => c.inputs.includes("owner-state"))) {
+        return fail("An early public capability decision used private owner state.");
+      }
+      if (
+        ![connected, disconnected].every(
+          (c) => c.inputs.includes("public-capabilities") && c.capabilities !== null && c.capabilities !== undefined
+        )
+      ) {
+        return skip("Early validation from the public capability inventory was not observed.");
+      }
+      return accepted(connected.clientOutcome) &&
+        accepted(disconnected.clientOutcome) &&
+        isDeepStrictEqual(connected.capabilities, disconnected.capabilities)
+        ? pass()
+        : fail("A valid request's public capability response or entry decision depended on private eligibility.");
+    }
+  ),
+  selectionCase(
+    "AS-7",
+    "custom-purpose-description-on-owner-review",
+    "Final owner review displays the supplied description of an unregistered purpose.",
+    async (fixture) => {
+      const request = detail([required], { purpose_code: CUSTOM_PURPOSE, purpose_description: CUSTOM_DESCRIPTION });
+      const result = await select(fixture, request, { streams: [exactMinimum] });
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if ("refusal" in result) {
+        return skip("An approved custom-purpose review could not be observed under local policy.");
+      }
+      return result.review.shown.purposeDescription === CUSTOM_DESCRIPTION
+        ? pass()
+        : fail("The final owner review omitted or changed the requested custom purpose description.");
+    }
+  ),
+  selectionCase(
+    "AS-7",
+    "requester-label-follows-authorized-sources",
+    "Consent shows the highest-priority available name and falls back to the client identifier.",
+    async (fixture) => {
+      const configure = fixture.setIdentityNames?.bind(fixture);
+      if (!configure) {
+        return skip("Requires locally configured requester identity sources and the rendered identity label.");
+      }
+      const statement = fixture.supportsFixtureStatement ? { statement: "Statement client" } : {};
+      const binding = { binding: "Binding client" };
+      const inline = { clientDisplay: { name: "Inline client" } };
+      const variants = [
+        {
+          sources: { registration: "Registered client", ...statement, ...binding },
+          expected: "Registered client",
+          options: inline,
+        },
+        ...(fixture.supportsFixtureStatement
+          ? [{ sources: { ...statement, ...binding }, expected: "Statement client", options: inline }]
+          : []),
+        { sources: binding, expected: "Binding client", options: inline },
+        { sources: {}, expected: "Inline client", options: inline },
+        { sources: {}, expected: fixture.clientId, options: undefined },
+      ];
+      for (const v of variants) {
+        // biome-ignore lint/performance/noAwaitInLoops: the identity sources change between owner reviews.
+        const installed = await arrange("set identity sources", () => configure(v.sources));
+        if (!isDeepStrictEqual(installed, v.sources)) {
+          return skip("The configured identity sources could not be established.");
+        }
+        const result = await select(fixture, both, { streams: [exactMinimum] }, v.options);
+        if ("verdict" in result) {
+          return result.verdict;
+        }
+        if ("refusal" in result) {
+          return skip("The configured identity did not reach final consent.");
+        }
+        if (result.review.shown.requesterLabel === undefined) {
+          return skip("Requester-label readback was unavailable.");
+        }
+        if (result.review.shown.requesterLabel !== v.expected) {
+          return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
+        }
+      }
+      return pass();
+    }
+  ),
+  selectionCase(
+    "AS-22",
+    "untagged-declaration-label",
+    "Consent preserves a declaration label without attributing an undeclared language.",
+    async (fixture) => {
+      if (!fixture.untaggedLabel) {
+        return skip("Requires an untagged declaration without language maps and an observable rendered label.");
+      }
+      const result = await select(fixture, both, { streams: [exactMinimum] });
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if ("refusal" in result || result.review.shown.declarationLabel === undefined) {
+        return skip("No rendered declaration label.");
+      }
+      return isDeepStrictEqual(result.review.shown.declarationLabel, { ...fixture.untaggedLabel, language: null })
+        ? pass()
+        : fail("The rendered declaration label changed or was attributed to an undeclared language.");
+    }
+  ),
+  selectionCase(
+    "AS-45",
+    "retained-versioned-recipient-terms",
+    "Retained consent identifies the applicable recipient terms and version for the approved selection.",
+    async (fixture) => {
+      const authority = fixture.recipientAuthority;
+      if (!(authority?.id && authority.version)) {
+        return skip("Requires independently read versioned recipient terms.");
+      }
+      const result = await narrowingControl(fixture);
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if (!(result.decision.retained && grantFrom(result.decision))) {
+        return skip("Requires approval and independent retained consent readback.");
+      }
+      return isDeepStrictEqual(result.decision.retained.recipientTerms, {
+        id: authority.id,
+        version: authority.version,
+      }) && exactTerms(result.decision.retained, fixture.clientId)
+        ? pass()
+        : fail("Retained consent did not identify the applicable recipient terms and version.");
+    }
+  ),
+  selectionCase(
+    "AS-45",
+    "grant-carries-reviewed-expiry",
+    "The expiry specified on final owner review appears in the issued grant.",
+    async (fixture) => {
+      const expected = fixture.recipientAuthority?.expiresAt;
+      if (!expected) {
+        return skip("Requires an independently configured expiry.");
+      }
+      const result = await narrowingControl(fixture);
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      if (result.review?.shown.expiresAt !== expected) {
+        return skip("The specified expiry was not observed on final review.");
+      }
+      return grantFrom(result.decision)?.expires_at === expected
+        ? pass()
+        : fail("The issued grant omitted or changed the reviewed expiry.");
+    }
+  ),
+  selectionCase(
+    "AS-30",
+    "unresolved-choices-cannot-issue-a-wider-field-grant",
+    "The issuance journal contains the narrowed final grant and no temporary grant for the removed field while choices were unresolved.",
+    async (fixture) => {
+      const result = await narrowingControl(fixture);
+      if ("verdict" in result) {
+        return result.verdict;
+      }
+      const final = grantFrom(result.decision);
+      if (!narrowedGrant(final, fixture)) {
+        return fail("The final grant did not enforce the owner's field and time narrowing.");
+      }
+      const journal = result.decision.issuance;
+      if (!journal?.some((e) => e.phase === "approved" && isDeepStrictEqual(e.grant, final))) {
+        return skip("Requires the complete issuance journal for this transaction including its final grant.");
+      }
+      for (const event of journal) {
+        if (event.phase !== "choices-unresolved") {
+          continue;
+        }
+        const streams = object(event.grant)?.streams;
+        if (!Array.isArray(streams)) {
+          return skip("The temporary grant scope could not be inspected.");
+        }
+        for (const stream of streams) {
+          const fields = object(stream)?.fields;
+          if (!Array.isArray(fields)) {
+            return skip("The temporary grant fields could not be inspected.");
+          }
+          if (object(stream)?.name === FIXTURE.stream && fields.includes(FIXTURE.removable)) {
+            return fail("A temporary grant included the removed field before owner choices resolved.");
+          }
+        }
+      }
+      return pass();
+    }
+  ),
   selectionCase(
     "AS-53",
     "empty-stream-permission-minimum",

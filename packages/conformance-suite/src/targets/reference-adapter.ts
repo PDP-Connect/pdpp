@@ -15,6 +15,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this in-process target answers from memory.
 
+import { isDeepStrictEqual } from "node:util";
 import type {
   DeclarationOutcome,
   GrantRequest,
@@ -34,6 +35,7 @@ import type {
 } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { checkDeclaration } from "../source/declaration.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
 import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
 
@@ -364,7 +366,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
   readonly roles = ROLES;
-  readonly capabilities = CAPABILITIES;
+  readonly capabilities: TargetCapabilities;
   /** This target's grant schema version (clause 7.4-2's positive control). */
   /** Hosts this target fetches URL-hosted client documents from (6.1-2, 6.1-4). */
   readonly urlHostedClientHosts = URL_HOSTED_TRUSTED_HOSTS;
@@ -381,8 +383,14 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * refused equivocation left the previous content in place.
    */
   private readonly acceptedDeclarations = new Map<string, readonly SourceDeclarationStream[]>();
+  private readonly acceptedDeclarationDocuments = new Map<string, Readonly<Record<string, unknown>>>();
 
-  constructor(fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES, defects: ReadonlySet<Defect> = new Set()) {
+  constructor(
+    fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES,
+    defects: ReadonlySet<Defect> = new Set(),
+    options: { readonly singleUseGrants?: boolean } = {}
+  ) {
+    this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is
     // one whose definitions are already bad before any request arrives. The
     // defect therefore rewrites the fixtures the server is built from, adding a
@@ -470,6 +478,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   }
 
   async teardown(): Promise<void> {
+    this.acceptedDeclarationDocuments.clear();
     await this.server.stop();
   }
 
@@ -590,6 +599,23 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
     this.acceptedDeclarations.set(key, declaration.streams);
     return { accepted: true, status: 200, retainedContent: declaration.streams };
+  }
+
+  async submitDeclarationDocument(document: Readonly<Record<string, unknown>>): Promise<DeclarationOutcome | null> {
+    const checked = checkDeclaration(document);
+    if (checked.status !== "pass") {
+      // This fixture implements only the two Core provenance classes.
+      return checked.status === "fail" || checked.issues.every(({ code }) => code === "unsupported-source-kind")
+        ? { accepted: false, status: 400, errorCode: "invalid_declaration", body: { issues: checked.issues } }
+        : null;
+    }
+    const key = JSON.stringify([checked.sourceId, checked.declarationVersion]);
+    const held = this.acceptedDeclarationDocuments.get(key);
+    if (held !== undefined && !isDeepStrictEqual(held, document)) {
+      return { accepted: false, status: 400, errorCode: "declaration_equivocation" };
+    }
+    this.acceptedDeclarationDocuments.set(key, structuredClone(document));
+    return { accepted: true, status: 200 };
   }
 
   /**
@@ -844,8 +870,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   }
 
   async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
-    if (request.accessMode === "single_use") {
-      // Not supported; declared absent in capabilities, so AS-10 is unsupported.
+    if (request.accessMode === "single_use" && !this.capabilities.singleUseGrants) {
       return null;
     }
     const resolved = this.resolveStreams(request);
@@ -1398,11 +1423,35 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return wrap(issued.accessToken, refreshToken);
   }
 
-  async expiredGrantToken(): Promise<string | null> {
-    const issued = this.server.issueGrant(
-      this.fixtures.map((f) => ({ name: f.name, fields: [...f.fields] })),
-      { expired: true }
+  reissueAgainstConsumedGrant(grantId: string): ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>> {
+    const outcome = this.server.issueAccessTokenForGrant(grantId);
+    if (outcome.kind === "unavailable") {
+      return Promise.resolve({ kind: "inconclusive", detail: "The synthetic grant was unavailable for issuance." });
+    }
+    const evidence = {
+      request: { method: "ISSUE", url: "synthetic same-grant access-token issuance", headers: {} },
+      response: {
+        status: outcome.kind === "issued" ? 200 : 403,
+        headers: {},
+        body: JSON.stringify({
+          grant_id: grantId,
+          result: outcome.kind === "issued" ? "access_token_issued" : outcome.code,
+        }),
+      },
+    };
+    return Promise.resolve(
+      outcome.kind === "issued"
+        ? { kind: "issued", grantId, accessToken: outcome.accessToken, evidence }
+        : { kind: "refused", grantId, evidence }
     );
+  }
+
+  async expiredGrantToken(streamName: string): Promise<string | null> {
+    const fixture = this.fixtures.find((stream) => stream.name === streamName);
+    if (!fixture) {
+      return null;
+    }
+    const issued = this.server.issueGrant([{ name: fixture.name, fields: [...fixture.fields] }], { expired: true });
     return issued?.accessToken ?? null;
   }
 }

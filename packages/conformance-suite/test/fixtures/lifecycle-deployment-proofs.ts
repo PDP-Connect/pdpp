@@ -4,6 +4,15 @@
 import type { LifecycleDefect } from "./lifecycle-deployment.ts";
 
 export const LIFECYCLE_PROOFS = [
+  ["persisted-reader-rejects-unknown-version", "continue-on-unvalidated-record"],
+  ["persisted-reader-rejects-unsupported-shape", "continue-on-unvalidated-record"],
+  ["persisted-reader-rejects-missing-binding", "continue-on-unvalidated-record"],
+  ["first-single-use-token-has-bounded-expiry", "omit-single-use-expiry"],
+  ["first-single-use-read-window-closes-at-expiry", "single-use-readable-after-window"],
+  ["single-use-only-response-omits-refresh-token", "single-use-refresh"],
+  ["advertises-supported-revocation-endpoint", "omit-revocation-discovery"],
+  ["revocation-validates-disposition", "accept-unknown-disposition"],
+  ["upgrade-requires-fresh-consent-for-unlinked-family", "infer-missing-family-link"],
   ["P1-owner-withdrawal-requires-each-disposition", "preselect-disposition"],
   ["P1-withdrawal-records-each-owner-disposition", "one-disposition-overrides-other"],
   ["C1a-admits-lifecycle-query-per-retry-interval", "rate-limit-too-long"],
@@ -49,4 +58,16 @@ export const LIFECYCLE_PROOFS = [
   ["D1a-restored-cache-honors-original-read-deadline", "restore-ignores-read-deadline"],
   ["D1a-late-positive-introspection-cannot-authorize-records", "honor-late-positive-introspection"],
   ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "honor-late-positive-introspection"],
+  ["advertises-lifecycle-recovery-authorization-detail", "omit-recovery-discovery"],
+  ["rejects-malformed-and-unapproved-recovery-details", "leak-recovery-grant"],
+  ["recovery-review-and-retained-approval-bind-exact-scope", "recovery-retains-different-grants"],
+  ["recovery-does-not-create-or-reopen-data-grant", "recovery-creates-data-grant"],
+  ["advance-election-survives-declared-restore-until-original-ending", "lose-advance-election-on-restore"],
+  ["immediate-erasure-preserves-advance-election-and-cannot-be-postponed", "reaccept-advance-election"],
+  ["assessment-computation-uses-latest-acknowledged-event", "decide-from-arrival-state"],
+  ["pending-lifecycle-write-rechecks-ordered-authority", "decide-from-arrival-state"],
+  ["D1-stale-replica-never-promotes-obsolete-advance-election", "stale-replica-promotes-election"],
+  ["acknowledged-instruction-survives-disposable-service-reopen", "forget-acknowledged-instruction-on-reopen"],
+  ["terminal-currency-evidence-failure-prevents-acknowledgement", "ack-without-currency-evidence"],
+  ["compaction-preserves-unresolved-erasure-and-recovery-bindings", "compaction-drops-legally-retained-history"],
 ] as const satisfies readonly (readonly [string, LifecycleDefect])[];

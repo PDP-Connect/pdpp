@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -22,7 +23,8 @@ export type LifecycleClient = (
 export type LifecycleScenario = (
   fixture: LifecycleFixture,
   lifecycle: LifecycleClient,
-  deployment: LifecycleDeployment
+  deployment: LifecycleDeployment,
+  metadata: WireObject
 ) => Promise<CaseVerdict>;
 
 export function capabilityAbsent(
@@ -41,6 +43,31 @@ export function lifecycleCase(
   assertion: string,
   kind: "protocol-visible" | "adapter-observed",
   run: LifecycleScenario
+): ConformanceCase {
+  return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment) => {
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const endpoint = object(metadata.json).pdpp_grant_lifecycle_endpoint;
+    if (metadata.status !== 200 || typeof endpoint !== "string") {
+      return fail("The AS did not publish a lifecycle endpoint in RFC 8414 metadata.");
+    }
+    const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
+      const auth = await grant.lifecycleAuthentication?.(new URL(endpoint, fixture.metadataUrl).href, token);
+      return request(fixture.metadataUrl, endpoint, {
+        method: "POST",
+        headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
+      });
+    };
+    return run(fixture, lifecycle, deployment, object(metadata.json));
+  });
+}
+
+export function deploymentCase(
+  requirementId: string,
+  suffix: string,
+  assertion: string,
+  kind: "protocol-visible" | "adapter-observed",
+  run: (fixture: LifecycleFixture, deployment: LifecycleDeployment, adapter: TargetAdapter) => Promise<CaseVerdict>
 ): ConformanceCase {
   const caseId = `${requirementId}/${suffix}`;
   return {
@@ -74,20 +101,7 @@ export function lifecycleCase(
         return { ...unverified("The adapter could not arrange an isolated lifecycle fixture."), observation };
       }
       try {
-        const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-        const endpoint = object(metadata.json).pdpp_grant_lifecycle_endpoint;
-        if (metadata.status !== 200 || typeof endpoint !== "string") {
-          return { ...fail("The AS did not publish a lifecycle endpoint in RFC 8414 metadata."), observation };
-        }
-        const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
-          const auth = await grant.lifecycleAuthentication?.(new URL(endpoint, fixture.metadataUrl).href, token);
-          return request(fixture.metadataUrl, endpoint, {
-            method: "POST",
-            headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
-          });
-        };
-        const verdict = await run(fixture, lifecycle, deployment);
+        const verdict = await run(fixture, deployment, adapter);
         const missing =
           !(operationSurfaces.length && failureDomains.length) ||
           gaps?.length ||

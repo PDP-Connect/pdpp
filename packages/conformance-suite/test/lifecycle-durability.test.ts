@@ -7,9 +7,13 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
@@ -46,8 +50,12 @@ for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
   ...LIFECYCLE_ISSUANCE_CASES,
+  ...TOKEN_LIFECYCLE_CASES,
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
+  ...LIFECYCLE_ELECTION_CASES,
+  ...LIFECYCLE_ORDERING_CASES,
+  ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
 ]) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
@@ -60,3 +68,42 @@ for (const scenario of [
     assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
   });
 }
+
+it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
+  for (const [suffix, variant] of [
+    ["first-single-use-read-window-closes-at-expiry", "single-use-token-ends-with-grant"],
+    ["upgrade-requires-fresh-consent-for-unlinked-family", "require-fresh-consent-for-all-families"],
+  ] as const) {
+    const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(scenario);
+    // biome-ignore lint/performance/noAwaitInLoops: Each adapter opens and closes a separate test service.
+    const result = await runCase(scenario, makeContext(createTarget(variant), []));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  }
+});
+
+it("leaves an unwitnessed version upgrade unverified even when both legacy families are usable", async () => {
+  const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.includes("upgrade-requires-fresh-consent"));
+  assert.ok(scenario);
+  const adapter = createTarget();
+  const deployment = adapter.lifecycleDeployment;
+  assert.ok(deployment);
+  const result = await runCase(
+    scenario,
+    makeContext(
+      {
+        ...adapter,
+        lifecycleDeployment: {
+          ...deployment,
+          open: async (time) => {
+            const fixture = await deployment.open(time);
+            return fixture && { ...fixture, upgradeFamilies: () => Promise.resolve(null) };
+          },
+        },
+      },
+      []
+    )
+  );
+  assert.equal(result.outcome, "skip");
+  assert.ok(result.detail?.startsWith("UNVERIFIED"));
+});

@@ -6,12 +6,14 @@
 // client sends to it. The fixture is deliberately part of the contract: a
 // client case must say which server response made its next request meaningful.
 
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { createFixtureAuthorization } from "./client-oauth.ts";
 import type { OpenRecordReader } from "./client-record-reader.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 
-const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
+const RECORDS_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records(?:\/(?<id>[^/]+))?$/u;
 
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
@@ -64,8 +66,13 @@ export type ClientFixtureResponse =
     };
 
 export interface ClientFixture {
+  readonly accessToken?: string;
   close: () => Promise<void>;
   readonly configure: (response: ClientFixtureResponse) => void;
+  readonly issuedAuthorizations?: () => readonly {
+    readonly selection: ClientSelection;
+    readonly accessToken: string;
+  }[];
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
 }
@@ -98,6 +105,7 @@ export interface ClientUnderTest {
 }
 
 type ClientDefect =
+  | "omit-purpose-description"
   | "add-selection-display"
   | "assume-source-kind"
   | "construct-cursor"
@@ -139,7 +147,7 @@ type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
  * independent of that package's release surface.
  */
 class SyntheticRsClient {
-  private readonly accessToken = "client-fixture-access-token";
+  accessToken = "client-fixture-access-token";
   private readonly providerUrl: string;
   private readonly defects: ReadonlySet<ClientDefect>;
 
@@ -148,41 +156,23 @@ class SyntheticRsClient {
     this.defects = defects;
   }
 
-  getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
-    return this.request("GET", path, undefined, query);
-  }
-
-  postJson<Body = unknown>(path: string, body: unknown): Promise<RsResponse<Body>> {
-    return this.request("POST", path, body);
-  }
-
-  private async request<Body>(
-    method: string,
-    path: string,
-    body?: unknown,
-    query: Readonly<Record<string, string>> = {}
-  ): Promise<RsResponse<Body>> {
+  async getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
     const url = new URL(path, `${this.providerUrl}/`);
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
     }
     const response = await fetch(url, {
-      method,
+      method: "GET",
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${this.accessToken}`,
         "User-Agent": "@pdpp/mcp-server",
-        ...(method === "GET" &&
-        !this.defects.has("omit-http-version") &&
-        !(query.cursor && this.defects.has("omit-version-on-continuation"))
-          ? { "PDPP-Version": "0.1" }
-          : {}),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(this.defects.has("omit-http-version") || (query.cursor && this.defects.has("omit-version-on-continuation"))
+          ? {}
+          : { "PDPP-Version": "0.1" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (
-      method === "GET" &&
       response.ok &&
       response.headers.get("pdpp-version") !== "0.1" &&
       !this.defects.has("accept-unconfirmed-version")
@@ -278,11 +268,19 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
  * that this package constructs needs. An external client process may need the fixture URL before it starts, so the fixture
  * can also be started as a separate step.
  */
-export async function startClientFixture(tokenResponse?: Readonly<Record<string, unknown>>): Promise<ClientFixture> {
-  return await startFixture(tokenResponse);
+export async function startClientFixture(
+  tokenResponse?: Readonly<Record<string, unknown>>,
+  registration?: { clientId: string; redirectUri?: string }
+): Promise<ClientFixture> {
+  return await startFixture(tokenResponse, registration);
 }
 
-async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): Promise<ClientFixture> {
+async function startFixture(
+  tokenResponse?: Readonly<Record<string, unknown>>,
+  registration?: { clientId: string; redirectUri?: string }
+): Promise<ClientFixture> {
+  const accessToken = registration ? randomBytes(24).toString("base64url") : "client-fixture-access-token";
+  const authorize = createFixtureAuthorization(registration);
   const requests: ClientRequest[] = [];
   let respondedWithExpiry = false;
   let tokenIssued = false;
@@ -313,7 +311,12 @@ async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): 
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://fixture.invalid");
+    const origin = `http://127.0.0.1:${request.socket.localPort}`;
+    const url = new URL(request.url ?? "/", origin);
+    if (url.origin !== origin) {
+      writeJson(response, 400, { error: "invalid_request" });
+      return;
+    }
     const body = await readBody(request);
     requests.push({
       ...(body === undefined ? {} : { body }),
@@ -335,15 +338,20 @@ async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): 
       return;
     }
 
-    if (request.method === "POST" && url.pathname === "/authorize") {
-      writeJson(response, 200, {
-        access_token: "client-fixture-access-token",
-        grant: { source: { id: "https://fixture.invalid/source", kind: "connector" } },
-      });
+    if (
+      request.method === "POST" &&
+      ["/authorize", "/par", "/token"].includes(url.pathname) &&
+      request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded"
+    ) {
+      writeJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (authorize.handle(request.method ?? "GET", url, body, response)) {
       return;
     }
 
-    if (request.method !== "GET" || !RECORDS_PATH.test(url.pathname)) {
+    const recordPath = RECORDS_PATH.exec(url.pathname);
+    if (request.method !== "GET" || !recordPath) {
       writeJson(response, 404, { error: { code: "not_found", type: "not_found_error" } });
       return;
     }
@@ -381,6 +389,27 @@ async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): 
         typeof page.version === "string" ? page.version : [...(page.version ?? ["0.1"])]
       );
     }
+    const detailId = recordPath.groups?.id;
+    if (detailId) {
+      const row = page.records?.find(
+        (r) =>
+          encodeURIComponent(r.id) === detailId &&
+          (!url.searchParams.has("instance_id") || r.instance_id === url.searchParams.get("instance_id"))
+      );
+      if (row) {
+        writeJson(response, 200, { object: "record", stream: recordPath.groups?.stream, ...row });
+      } else {
+        writeJson(response, 404, {
+          error: {
+            type: "not_found_error",
+            code: "not_found",
+            message: "Record not visible.",
+            request_id: `fixture-read-${requests.length}`,
+          },
+        });
+      }
+      return;
+    }
     writeJson(response, 200, {
       url: url.pathname,
       ...page.extraMembers,
@@ -407,6 +436,8 @@ async function startFixture(tokenResponse?: Readonly<Record<string, unknown>>): 
       configuredResponse = response;
       respondedWithExpiry = false;
     },
+    accessToken,
+    issuedAuthorizations: authorize.issuedAuthorizations,
     requestLog: () => requests.slice(),
     url: `http://127.0.0.1:${address.port}`,
   };
@@ -514,29 +545,53 @@ export async function createPdppClientUnderTest(
 
   return {
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this adapter deliberately keeps the client defect switches beside the action they mutate so each receipt names one behavior change.
     authorize: async (selection) => {
       const requestSelection = {
         ...selection,
+        ...(defectSet.has("omit-purpose-description") ? { purpose_description: " " } : {}),
         ...(defectSet.has("add-selection-display") ? { display: "client supplied" } : {}),
-        ...(defectSet.has("assume-source-kind") ? { source: { kind: "provider_native" } } : {}),
+        ...(defectSet.has("assume-source-kind")
+          ? { source: { ...(selection.source as object), kind: "provider_native" } }
+          : {}),
       };
-      const response = await client.postJson("/authorize", { authorization_details: [requestSelection] });
-      if (response.ok) {
-        const grant =
-          response.body && typeof response.body === "object"
-            ? (response.body as Record<string, unknown>).grant
-            : undefined;
-        const source = grant && typeof grant === "object" ? (grant as Record<string, unknown>).source : undefined;
-        grantSourceKind =
-          source && typeof source === "object" && typeof (source as Record<string, unknown>).kind === "string"
-            ? ((source as Record<string, unknown>).kind as string)
-            : undefined;
+      const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
+        authorization_endpoint: string;
+        token_endpoint: string;
+      };
+      const verifier = randomBytes(32).toString("base64url");
+      const redirect = `${fixture.url}/callback`;
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: "fixture-client",
+        redirect_uri: redirect,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        authorization_details: JSON.stringify([requestSelection]),
+      });
+      const approval = await fetch(`${metadata.authorization_endpoint}?${params}`, { redirect: "manual" });
+      const location = approval.headers.get("location");
+      if (!location) {
+        return { ok: false, status: approval.status };
       }
-      if (!response.ok && defectSet.has("throw-on-unknown-error")) {
-        throw new Error("authorization request failed");
+      const token = await fetch(metadata.token_endpoint, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: new URL(location).searchParams.get("code") ?? "",
+          client_id: "fixture-client",
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        }),
+      });
+      const result = (await token.json()) as {
+        access_token?: string;
+        authorization_details?: { grant: { source: { kind: string } } }[];
+      };
+      if (token.ok && result.access_token) {
+        client.accessToken = result.access_token;
       }
-      return actionResult(response, grantSourceKind);
+      grantSourceKind = result.authorization_details?.[0]?.grant.source.kind;
+      return { ok: token.ok, status: token.status };
     },
     fixture,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],

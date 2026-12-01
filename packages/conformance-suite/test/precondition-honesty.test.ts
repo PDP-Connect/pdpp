@@ -16,18 +16,20 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 
-import type { SeededStream } from "../src/harness/adapter.ts";
+import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
 import { makeContext, pass, runCase, runCases } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
-import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
+import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 
 const REVOKE_STEP = /revoke/iu;
 const STATUS_401 = /401/u;
 const BODY_EXCERPT = /revoke-denied-by-stub/u;
 const TIME_CONSTRAINT_STEP = /without the requested time_constraint/u;
 const PROBE_UNAVAILABLE_DETAIL = /appliesWhen.*capability probe unavailable/u;
+const WINDOW_NOT_CONFIRMED = /did not confirm the requested frozen field, type and time bounds/u;
 
 const STREAM: SeededStream = {
   cursorField: "updated_at",
@@ -89,7 +91,11 @@ function startStub(): Promise<{ server: Server; url: string }> {
       }
       if (url.pathname.startsWith("/v1/streams/")) {
         res.setHeader("PDPP-Version", "0.1");
-        return json(res, 200, { object: "list", data: [{ id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } }], has_more: false });
+        return json(res, 200, {
+          object: "list",
+          data: [{ id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } }],
+          has_more: false,
+        });
       }
       return json(res, 404, { error: "not_found" });
     });
@@ -136,10 +142,10 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
 
   const cases = [
     ...AUTHORIZATION_SERVER_CASES.filter((c) => c.caseId === "AS-8/revoked-token-introspects-inactive"),
-    ...GRANT_LIFECYCLE_CASES.filter((c) => c.caseId === "AS-8/revoked-grant-refused"),
+    ...GRANT_LIFECYCLE_CASES.filter((c) => c.caseId === "RS-19/revoked-grant-refused"),
   ];
 
-  it("finds both AS-8 revocation cases", () => {
+  it("finds the AS introspection and RS revocation cases", () => {
     assert.equal(cases.length, 2);
   });
 
@@ -157,7 +163,7 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     });
   }
 
-  for (const caseId of ["AS-8/revoked-token-introspects-inactive", "AS-8/revoked-grant-refused"]) {
+  for (const caseId of ["AS-8/revoked-token-introspects-inactive", "RS-19/revoked-grant-refused"]) {
     itSkipsWhenRevokeAnswers401(caseId);
   }
 
@@ -173,6 +179,82 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     assert.match(result.detail ?? "", TIME_CONSTRAINT_STEP);
   });
 });
+
+const windowCases = ["RS-2/time-constraint-enforced", "RS-20/time-window-tombstones-only-for-visible-records"];
+
+function frozenScope(window: NonNullable<GrantRequest["timeConstraint"]>) {
+  return { field: window.field, type: "date-time", since: window.from, until: window.to };
+}
+
+for (const caseId of windowCases) {
+  const conformanceCase = [...QUERY_SURFACE_CASES, ...SYNC_VISIBILITY_CASES].find((entry) => entry.caseId === caseId);
+  assert.ok(conformanceCase);
+  const variants = [
+    { label: "actual active introspection", scope: undefined, expected: "pass", noIntrospection: false },
+    { label: "no observed grant or introspection", scope: undefined, expected: "skip", noIntrospection: true },
+    { label: "matching returned grant", scope: frozenScope, expected: "pass" },
+    { label: "missing frozen constraint", scope: () => undefined, expected: "skip" },
+    {
+      label: "different field",
+      scope: (window: Parameters<typeof frozenScope>[0]) => ({ ...frozenScope(window), field: "title" }),
+      expected: "skip",
+    },
+    {
+      label: "different type",
+      scope: (window: Parameters<typeof frozenScope>[0]) => ({ ...frozenScope(window), type: "date" }),
+      expected: "skip",
+    },
+    {
+      label: "different literal bound",
+      scope: (window: Parameters<typeof frozenScope>[0]) => {
+        const { since, until, ...scope } = frozenScope(window);
+        return { ...scope, since: since?.replace("Z", "+00:00"), until: until?.replace("Z", "+00:00") };
+      },
+      expected: "skip",
+    },
+    {
+      label: "unexpected other bound",
+      scope: (window: Parameters<typeof frozenScope>[0]) => ({
+        ...frozenScope(window),
+        since: window.from ?? "1970-01-01T00:00:00Z",
+        until: window.to ?? "2080-01-01T00:00:00Z",
+      }),
+      expected: "skip",
+    },
+  ];
+  for (const { label, scope, expected, noIntrospection } of variants) {
+    it(`${caseId} with ${label}`, async () => {
+      const adapter = new ReferenceTargetAdapter();
+      const { streams } = await adapter.setup();
+      try {
+        if (noIntrospection) {
+          adapter.coLocatedIntrospect = () => Promise.resolve(null);
+        }
+        const issue = adapter.issueGrant.bind(adapter);
+        adapter.issueGrant = async (request) => {
+          const issued = await issue(request);
+          const name = request.streams[0]?.name;
+          return issued && scope && request.timeConstraint && name
+            ? {
+                ...issued,
+                rawGrant: {
+                  grant_id: issued.grantId,
+                  streams: [{ name, time_constraint: scope(request.timeConstraint) }],
+                },
+              }
+            : issued;
+        };
+        const result = await runCase(conformanceCase, makeContext(adapter, streams));
+        assert.equal(result.outcome, expected, result.detail ?? "");
+        if (expected === "skip") {
+          assert.match(result.detail ?? "", WINDOW_NOT_CONFIRMED);
+        }
+      } finally {
+        await adapter.teardown();
+      }
+    });
+  }
+}
 
 it("skips a throwing appliesWhen and runs the next case", async () => {
   const context = makeContext(stubAdapter("http://example.test"), [STREAM]);

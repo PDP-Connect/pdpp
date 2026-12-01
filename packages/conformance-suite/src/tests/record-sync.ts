@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { requestCore } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -28,6 +28,23 @@ function matches(row: Record<string, unknown>, id: string, instance: string): bo
   return row.id === id && row.instance_id === instance;
 }
 
+function hasIndependentSparseWitness(
+  fixture: SparseProjectionFixture,
+  frozen: readonly string[] | undefined,
+  hidden: string
+): boolean {
+  const { omittedField, requestedField, requiredFields, record } = fixture;
+  return (
+    !!frozen &&
+    frozen.includes(omittedField) &&
+    frozen.includes(requestedField) &&
+    !frozen.includes(hidden) &&
+    omittedField !== requestedField &&
+    !requiredFields.includes(omittedField) &&
+    [omittedField, requestedField, hidden].every((field) => Object.hasOwn(record.data, field))
+  );
+}
+
 async function checkSparseChange(context: CaseContext, fixture: SparseProjectionFixture) {
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
@@ -35,15 +52,7 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
     return skip("Requires an independent write and stored-value readback on the disposable sparse fixture.");
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
-  if (
-    !(frozen?.includes(omittedField) && frozen.includes(requestedField)) ||
-    frozen.includes(sync.hiddenField) ||
-    omittedField === requestedField ||
-    requiredFields.includes(omittedField) ||
-    !Object.hasOwn(record.data, omittedField) ||
-    !Object.hasOwn(record.data, requestedField) ||
-    !Object.hasOwn(record.data, sync.hiddenField)
-  ) {
+  if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
     return skip(
       "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
     );
@@ -72,7 +81,7 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
     [sync.hiddenField, false],
     [omittedField, true],
   ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: each write is followed by its own delta before the next write.
+    // biome-ignore lint/performance/noAwaitInLoops: the next read observes this committed mutation.
     const change = await arrange("write one field of the disposable fixture", () => sync.write(field));
     if (
       !(change && isDeepStrictEqual(change.before, record.data[field])) ||
@@ -80,7 +89,6 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
     ) {
       return skip(`The adapter did not verify the requested stored-value change to ${field}.`);
     }
-    // biome-ignore lint/performance/noAwaitInLoops: the checkpoint depends on the preceding committed update.
     const delta = await read(cursor);
     evidence.push(delta.evidence);
     const closed = terminal(delta);
@@ -101,7 +109,7 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   return pass(evidence);
 }
 
-async function checkReferenceChange(context: CaseContext, fixture: ResourceReferenceFixture) {
+async function checkReferenceChange(context: CaseContext, fixture: ResourceReferenceFixture, checkHistory = false) {
   const { adapter, path } = context;
   const { referring, target, allowed, sync } = fixture;
   if (!sync) {
@@ -138,6 +146,12 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     return skip(
       "The independent baseline did not establish two visible rows, a reachable target, and a resolved referring field."
     );
+  }
+  const unchanged = await list({ changes_since: baseline.checkpoint, limit: "2" });
+  evidence.push(unchanged.evidence);
+  const noChange = terminal(unchanged);
+  if (!noChange || noChange.data.some(identity)) {
+    return fail("The unchanged control session redelivered the referring row or failed to complete.", evidence);
   }
   const first = await list({ changes_since: "beginning", limit: "1" });
   evidence.push(first.evidence);
@@ -182,10 +196,35 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const restored = await targetRead();
   const replay = await list({ changes_since: later.checkpoint, limit: "2" });
   evidence.push(restored.evidence, replay.evidence);
-  return targetIdentity(restored) && isDeepStrictEqual(terminal(replay)?.data.find(identity)?.data, original)
+  const replayed = terminal(replay);
+  if (!(targetIdentity(restored) && replayed && isDeepStrictEqual(replayed.data.find(identity)?.data, original))) {
+    return fail(
+      "The next session did not redeliver the resolved row that its previous page served with a redaction.",
+      evidence
+    );
+  }
+  return checkHistory
+    ? await checkDependencyHistory(sync.removeDependencyHistory, list, later.checkpoint, replayed.checkpoint, evidence)
+    : pass(evidence);
+}
+
+async function checkDependencyHistory(
+  remove: NonNullable<ResourceReferenceFixture["sync"]>["removeDependencyHistory"],
+  list: (query: Record<string, string>) => Promise<PdppResponse>,
+  old: string,
+  fresh: string,
+  evidence: Evidence[]
+) {
+  if (!(remove && (await arrange("remove the original reference dependency history", () => remove(old))))) {
+    return skip("Requires independent evidence that the history for the original reference checkpoint is unavailable.");
+  }
+  const expired = await list({ changes_since: old, limit: "2" });
+  const control = await list({ changes_since: fresh, limit: "2" });
+  evidence.push(expired.evidence, control.evidence);
+  return expired.status === 410 && errorBody(expired)?.code === "cursor_expired" && terminal(control)
     ? pass(evidence)
     : fail(
-        "The next session did not redeliver the resolved row that its previous page served with a redaction.",
+        "Removing the reference dependency history did not expire the original checkpoint while preserving the fresh one.",
         evidence
       );
 }
@@ -208,6 +247,21 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const fixture = await context.adapter.resourceReferenceFixture?.();
       return fixture ? await checkReferenceChange(context, fixture) : skip("Requires resourceReferenceFixture.");
+    },
+  },
+  {
+    caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
+    requirementId: "RS-23",
+    observation: { kind: "adapter-observed" },
+    assertion:
+      "A checkpoint that previously replayed a redacted reference expires after losing just its dependency history.",
+    async run(context) {
+      const fixture = await context.adapter.resourceReferenceFixture?.();
+      return fixture?.sync?.removeDependencyHistory
+        ? await checkReferenceChange(context, fixture, true)
+        : skip(
+            "Requires resourceReferenceFixture with ordinary target changes and a controlled dependency-history removal."
+          );
     },
   },
 ];

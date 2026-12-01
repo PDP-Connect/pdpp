@@ -1,0 +1,131 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
+import { runSuite } from "../src/suite.ts";
+import { CLIENT_CASES } from "../src/tests/client.ts";
+
+const moduleUrl = new URL("../examples/accessor.mjs", import.meta.url);
+const example: (binding?: string) => TargetAdapter = (await import(moduleUrl.href)).default;
+function withClient(change: (client: ClientUnderTest) => ClientUnderTest) {
+  return () =>
+    new Proxy(example(), {
+      get(target, key) {
+        if (key !== "clientUnderTest") {
+          return Reflect.get(target, key);
+        }
+        const client = target.clientUnderTest;
+        assert.ok(client);
+        return change(client);
+      },
+    });
+}
+function named(id: string) {
+  const entry = CLIENT_CASES.find((c) => c.caseId === id);
+  assert.ok(entry);
+  return entry;
+}
+const selection = named("5.4-5/client-does-not-override-display-descriptions");
+const provenance = named("CL-8/reads-source-kind-from-grant");
+const denied = named("CL-2/grant-revocation-stops-further-requests");
+const nextRead = named("CL-32/pins-http-version-through-sync-pagination");
+
+for (const binding of ["query", "form", "par"]) {
+  it(`captures the redeemed selection after discovery using ${binding}`, async () => {
+    const make = () => example(binding);
+    const report = await runSuite(make(), [selection, provenance], { createClientTarget: make });
+    const observations = [...report.clauseCases, ...report.requirements.flatMap((r) => r.cases)];
+    assert.deepEqual(
+      observations.map((r) => r.outcome),
+      ["pass", "pass"]
+    );
+  });
+}
+
+it("a client that retires a rejected bearer can complete a paginated baseline in the next case with a fresh credential", async () => {
+  const make = () => example();
+  const report = await runSuite(make(), [denied, nextRead], { createClientTarget: make });
+  const outcomes = report.requirements.flatMap((r) => r.cases).map((r) => r.outcome);
+  assert.deepEqual(outcomes, ["pass", "pass"]);
+  const shared = make();
+  await shared.setup();
+  try {
+    const c = shared.clientUnderTest;
+    assert.ok(c);
+    c.fixture.configure({
+      kind: "error",
+      status: 401,
+      code: "grant_revoked",
+      challenge: 'Bearer error="invalid_token"',
+    });
+    await c.readPage("fixture_stream");
+    c.fixture.configure({ kind: "page" });
+    const offset = c.fixture.requestLog().length;
+    assert.equal((await c.readPage("fixture_stream")).ok, false);
+    assert.equal(c.fixture.requestLog().length, offset);
+  } finally {
+    await shared.teardown();
+  }
+  const missing = await runSuite(make(), [nextRead]);
+  assert.equal(missing.requirements.flatMap((r) => r.cases)[0]?.outcome, "skip");
+});
+
+it("a fresh accessor fixture must use the pinned client deployment and adapter configuration", async () => {
+  const reviewIdentity = { deploymentSha256: "1".repeat(64), adapterFixtureSha256: "2".repeat(64) };
+  const make = () => Object.assign(example(), { reviewIdentity });
+  const differentFixture = () =>
+    Object.assign(example(), { reviewIdentity: { ...reviewIdentity, adapterFixtureSha256: "3".repeat(64) } });
+  const [matching, mismatched, unpinned] = await Promise.all([
+    runSuite(make(), [selection], { createClientTarget: make }),
+    runSuite(make(), [selection], { createClientTarget: differentFixture }),
+    runSuite(make(), [selection], { createClientTarget: () => example() }),
+  ]);
+  assert.equal(matching.clauseCases[0]?.outcome, "pass");
+  assert.equal(mismatched.clauseCases[0]?.outcome, "skip");
+  assert.equal(unpinned.clauseCases[0]?.outcome, "skip");
+});
+
+it("an empty detail and a mismatched fixture selection cannot earn a pass", async () => {
+  for (const invalid of [{}, { type: "https://pdpp.dev/data-access", streams: [] }]) {
+    const factory = withClient((client) => ({
+      ...client,
+      authorize: async () => {
+        const parameters = new URLSearchParams({
+          client_id: "fixture-client",
+          redirect_uri: `${client.fixture.url}/callback`,
+          response_type: "code",
+          code_challenge_method: "S256",
+          code_challenge: "x".repeat(43),
+          authorization_details: JSON.stringify([invalid]),
+        });
+        const rejected = await fetch(`${client.fixture.url}/authorize?${parameters}`, { redirect: "manual" });
+        assert.equal(rejected.status, 400);
+        return { ok: true, status: 200 };
+      },
+    }));
+    // biome-ignore lint/performance/noAwaitInLoops: each mutation must use its own target and credential.
+    const report = await runSuite(example(), [selection], { createClientTarget: factory });
+    assert.equal(report.clauseCases[0]?.outcome, "skip");
+  }
+});
+
+it("a successful read on the bootstrap credential cannot prove use of the issued grant", async () => {
+  const factory = withClient((client) => ({
+    ...client,
+    async readPage(stream) {
+      const response = await fetch(`${client.fixture.url}/v1/streams/${encodeURIComponent(stream)}/records`, {
+        headers: {
+          Authorization: `Bearer ${client.fixture.accessToken}`,
+          "PDPP-Version": "0.1",
+        },
+      });
+      await response.body?.cancel();
+      return { ok: response.ok, status: response.status, sourceKindRead: "connector" };
+    },
+  }));
+  const report = await runSuite(example(), [provenance], { createClientTarget: factory });
+  assert.equal(report.requirements.flatMap((r) => r.cases)[0]?.outcome, "fail");
+});

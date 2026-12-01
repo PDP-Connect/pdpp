@@ -56,19 +56,21 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "client-claims-review",
     clauseIds: ["6.3-1", "6.4-1"],
-    method: "deployment-review",
+    method: "mixed-evidence",
     setup:
       "Request access with synthetic client claims and display values distinguishable from policy declarations and enforced constraints. Complete owner review and issue a grant.",
     controls:
       "Repeat without claims, then change an attributed claim or displayed string after review and attempt the old approval.",
     observe:
-      "Capture consent presentation, normalized claim and attribution in the artifact and retained evidence, review revision, issued grant and RS enforcement context.",
+      "Capture the claimant attribution and actual rendered presentation treatment for the client claim, a field limit, a purpose and a declaration-authored description.",
     applicabilityEvidence:
       "Record where claims are shown and which inputs originate from the client, declaration, policy and grant.",
+    review:
+      "Assess whether the rendered consent clearly distinguishes all four semantic classes. A captured difference in style and an attribution label alone establish only part of that distinction.",
   },
   {
     id: "purpose-authorization",
-    clauseIds: ["6.6-1", "6.6-2", "6.6-3", "A.0-1"],
+    clauseIds: ["6.6-2", "A.0-1"],
     method: "executable-coverage",
     setup:
       "Send a purpose from Appendix A and an unrecognized absolute URI. For the URI exercise a valid description, whitespace-only description and absent description. Capture the client's outbound selection when it generates the request.",
@@ -177,7 +179,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "training-description",
-    clauseIds: ["6.6-4", "6.10-1", "6.10-2"],
+    clauseIds: ["6.6-4", "6.10-2"],
     method: "executable-coverage",
     profileScope: "Registered AI Training Profile when published and approved",
     setup:
@@ -458,7 +460,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "grant-count",
-    clauseIds: ["7.0-1", "7.0-2", "7.0-3"],
+    clauseIds: ["7.0-1", "7.0-2"],
     method: "executable-coverage",
     profileScope: "Core and each supported companion binding expanding authorization details",
     setup:
@@ -578,5 +580,45 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     observe:
       "Capture actual AS and browser requests, rendered asset, client trust signal and whether the approved path used a proxied and cached asset.",
     applicabilityEvidence: "Record verification and asset approval independently for each render.",
+  },
+  {
+    id: "owner-understands-purpose",
+    clauseIds: ["6.6-1", "6.6-3"],
+    method: "mixed-evidence",
+    setup:
+      "Request an absolute URI outside Appendix A with a synthetic description and inspect the client submission and the owner's review.",
+    controls:
+      "Use a description that renders and identifies a concrete data use. Repeat with the description missing and with an Appendix A code.",
+    observe: "Capture the selection body and exact displayed words for the same request.",
+    applicabilityEvidence: "Record the purpose registry entry or absence and the synthetic owner's language.",
+    review:
+      "Assess whether the shown text lets the intended owner understand the requested data use. A nonempty string or exact wire equality alone does not establish meaning.",
+  },
+  {
+    id: "training-description-meaning",
+    clauseIds: ["6.10-1"],
+    method: "mixed-evidence",
+    profileScope: "Registered AI Training Profile when published and approved",
+    setup:
+      "Have the actual client generate a registered training request for a named model type, synthetic function and recipient.",
+    controls: "Generate an ordinary request and a training request with an independently supplied full description.",
+    observe: "Capture the original client authorization detail and the complete description as sent.",
+    applicabilityEvidence: "Record the adopted registry entry and the client's claimed training profile version.",
+    review:
+      "Check that the description identifies the model type, its functions, and the service or recipient. The presence of a nonempty field only establishes the wire part.",
+  },
+  {
+    id: "companion-detail-correlation",
+    clauseIds: ["7.0-3"],
+    method: "mixed-evidence",
+    profileScope: "Each companion binding expanding authorization details",
+    setup:
+      "Submit two identifiable requests to a companion expansion flow and arrange different outcomes for the resolved details.",
+    controls: "Use one accepted Core detail without companion expansion and one successful companion expansion.",
+    observe:
+      "Capture the original companion request IDs, expanded outcome records, and exact correlations, including a refused outcome.",
+    applicabilityEvidence: "Pin the binding version and credential that authorizes expansion.",
+    review:
+      "Inspect the binding's definitions of requested and resolved details and its mandatory correlation rules. A sample of correlated outcomes cannot substitute for a definition.",
   },
 ];

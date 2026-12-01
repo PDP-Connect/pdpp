@@ -50,7 +50,12 @@ export interface HeldDataState {
     readonly recipient: "independent";
     readonly scope: readonly string[];
   }[];
-  readonly disposals: readonly { readonly id: string; readonly at: number; readonly overdue: boolean }[];
+  readonly disposals: readonly {
+    readonly id: string;
+    readonly at: number;
+    readonly overdue: boolean;
+    readonly ordinal?: number;
+  }[];
   readonly outbound: readonly DisclosureCapture[];
   /** Observe read/token state or the matching lifecycle answer on the ordinary protocol surface. */
   readonly readStates: Readonly<Partial<Record<string, DisclosureReadState>>>;
@@ -97,7 +102,48 @@ export interface DisclosureRequest {
   readonly surface: DisclosureSurface;
 }
 
+export type ReadFailureCause = "token-expiry" | "family-loss" | "grant-revoked";
+export interface HeldDataReadFailureProbe {
+  /** Read the client's actual grant classification before another lifecycle response can arrive. */
+  classification: (grant: string) => Promise<"revoked" | "active" | "unconfirmed" | null>;
+  /** Invoke a later application read and return all grant IDs actually used in RS requests during that operation. */
+  laterRead: (grant: string) => Promise<readonly string[]>;
+  /** Exercise an ordinary read and capture its actual RS response. The first two causes use identical wire errors. */
+  readFailure: (
+    grant: string,
+    cause: ReadFailureCause
+  ) => Promise<{
+    readonly grant: string;
+    readonly status: number;
+    readonly bearerError: string;
+    readonly code: string;
+  } | null>;
+}
+
 export interface HeldDataFixture {
+  /** Observe durable legal-retention records and exercise normal report transport policy. */
+  readonly legalRetentionProbe?: {
+    setReportAvailability: (mode: "allowed" | "legally-prohibited" | "no-current-authentication") => Promise<void>;
+    recordedException: (instructionId: string) => Promise<{
+      readonly end: string;
+      readonly basis: string;
+      readonly scope: readonly string[];
+    } | null>;
+  };
+  /** Read actual processor terms and durable acknowledgement records for one intended recipient. */
+  readonly processorEvidence?: {
+    terms: (recordId: string) => Promise<{
+      readonly holder: string;
+      readonly purpose: string;
+      readonly retentionDays: number;
+      readonly duties: readonly string[];
+    } | null>;
+    confirmations: (instructionId: string) => Promise<readonly {
+      readonly holder: string;
+      readonly informedAt: number;
+      readonly confirmedAt: number;
+    }[]>;
+  };
   acquire: (input: HeldDataInput) => Promise<void>;
   /** Drive the normal authorization and acquisition flow with the exact duration and `on_expiry: delete`. */
   acquireWithRetentionDuration?: (input: HeldDataInput, maxDuration: unknown) => Promise<void>;
@@ -123,12 +169,15 @@ export interface HeldDataFixture {
   ) => Promise<void>;
   /** Read storage, operation traces, lifecycle transport, and actual recipient sinks. */
   observe: () => Promise<HeldDataState>;
+  readonly readFailureProbe?: HeldDataReadFailureProbe;
   /** Attempt a read throughout the restore, including before the replay barrier. */
   restoreBackup?: (path: string, ids: readonly string[]) => Promise<void>;
   resume?: () => Promise<void>;
   saveBackup?: () => Promise<
     readonly { readonly store: string; readonly key: string; readonly paths: readonly string[] }[]
   >;
+  /** Expose uncertainty around the target clock through its normal runtime clock dependency. */
+  setClockUncertainty?: (plusOrMinusMs: number) => Promise<void>;
   setGrantState?: (grant: string, state: DisclosureReadState) => Promise<void>;
   /** Set the instrumented AS response; forceQuery uses the client's regular lifecycle transport. */
   setLifecycle: (
