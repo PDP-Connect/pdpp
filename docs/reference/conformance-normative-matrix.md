@@ -36,20 +36,20 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **748**.
+Clauses enumerated: **759**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **687** |
-| With an AS, RS or client case | **614** |
+| Total | **695** |
+| With an AS, RS or client case | **618** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · deployment-review | **30** |
+| Without a case · deployment-review | **34** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **469** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **473** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,18 +58,18 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 253 | 22 |
-| resource-server | 185 | 23 | 160 | 2 |
+| resource-server | 193 | 23 | 164 | 6 |
 | client | 118 | 29 | 84 | 5 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 687 |
-| MAY | 20 |
+| MUST | 695 |
+| MAY | 23 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
-| resource-server | 199 |
+| resource-server | 210 |
 | authorization-server | 392 |
 | client | 138 |
 | source-declaration | 25 |
@@ -84,9 +84,9 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 373 |
-| adapter-observed | 145 |
-| review-only | 84 |
+| black-box-http | 378 |
+| adapter-observed | 150 |
+| review-only | 85 |
 | declaration-static | 23 |
 | client-capture | 121 |
 | artifact-static | 2 |
@@ -1030,7 +1030,7 @@ Implements the query endpoints defined in Section 8: list streams, get stream me
 | `8.12-21` | 2223 | MUST | black-box-http | `RS-1/owner-sparse-fields-keep-required-fields` | Checks one sparse owner list projection relative to a baseline. Other read surfaces and field values are unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-22` | 2218 | MUST | black-box-http | `RS-1/list-page-size-bounded-by-limit-across-instances` | Checks explicit page limits across two instances. The default limit remains unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including adding a sync opening input. Same-subject owner scope, filters, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
-| `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read` | Observes one listed identity and a nonexistent key on the same instance. Multi-instance selection and decoding edge cases are unobserved. | [record-key-wire](#record-key-wire) |
+| `8.13-4` | 2334 | MUST | black-box-http | `RS-1/single-record-read`<br>`RS-1/compound-primary-key-canonically-encoded` | Checks one listed identity, a nonexistent key on the same instance and an encoded compound key. The fixture does not exhaust canonical key encodings. | [record-key-wire](#record-key-wire) |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 | `8.15-5` | 2366 | MUST | black-box-http | `RS-1/get-blob-bytes`<br>`RS-1/blob-range-support-is-advertised` | Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is asserted only when a Range request demonstrably returns the exact stored bytes in a 206; a target that ignores Range is unsupported, and one without retained raw bytes is skipped. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 | `8.15-6` | 2372 | MUST | black-box-http | `RS-1/blob-redirect-response-valid` | The header half is checked. The suite deliberately does not follow the signed URL, so the expiry bounds the following paragraph sets on it are not observed. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
@@ -1272,9 +1272,9 @@ Puts `instance_id` on every record and tombstone it serves: the grant's handle f
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.11-7` | 601 | MUST | black-box-http | `RS-23/redacted-reference-redelivered-after-target-deletion` | Observes replay after restoration to the original projection, which requires retaining the effect of the redaction. Internal storage is unobserved. | [cross-stream-sync-history](#cross-stream-sync-history) |
-| `8.13-2` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-23/owner-single-instance-read-allows-omitted-selector` | The cases exercise fan-in reads and the single-instance owner read. A single-instance client read with and without the selector remains unverified by these cases. | [single-record-instance](#single-record-instance) |
+| `8.13-2` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | Checks fan-in reads for unique and absent keys. Fan-in with an authorized instance holding no records remains unobserved. The owner case skips if its delete variants cannot run. | [single-record-instance](#single-record-instance) |
 | `8.13-3` | 2336 | MUST | black-box-http | `RS-23/single-record-needs-explicit-instance-for-fan-in`<br>`RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in` | Both present and absent keys receive 400 invalid_request on fan-in reads with the selector omitted. The cases do not observe whether the server looked up the record before returning that error. | [single-record-instance](#single-record-instance) |
-| `8.14-2` | 2345 | MUST | black-box-http | `RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Observes a missing and a wrong selector under an owner scope covering two instances, and successful deletes that name the observed instance. Owner scopes covering one instance, where the selector is optional, and an unlisted or malformed selector are unobserved. The refusal variants run only when the adapter declares the whole owner namespace disposable. | [owner-record-delete](#owner-record-delete) |
+| `8.14-2` | 2345 | MUST | black-box-http | `RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in`<br>`RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Checks omitted selectors and a different covered instance in a disposable fan-in namespace, and successful deletes naming an encoded key and selected instance. Single-instance omission, selectors outside owner scope, rejection before lookup and key decoding edge cases remain unobserved. | [owner-record-delete](#owner-record-delete) |
 
 ### RS-24 (resource-server, MUST)
 
@@ -1291,7 +1291,16 @@ When it attaches `freshness`, lists exactly one entry for each instance that the
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `8.10-1` | 2175 | MAY | black-box-http | — | — | — |
-| `8.10-4` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks numeric alignment with declared granularity. Compare against independently captured collection completion times to check the actual truncation source. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-2` | 2187 | MUST | adapter-observed | `RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks an out-of-scope collection and a committed in-scope control on an ordinary client list. No-change confirmations, individual scope axes, request field narrowing, collection time outside the record window and owner and discovery surfaces remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-3` | 2193 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks last_failure_at on each of the three sampled client surfaces that attaches freshness. Other failure-time signals and behavior after a controlled failed collection are unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-4` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks interval alignment on the sampled client responses and exact truncation of one independently timed collection on a record list. Exact truncation on the other response surfaces remains unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-5` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | — | — |
+| `8.10-6` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks returned timestamps against observation time. Repeat around a controlled collection and interval rollover to verify transition timing. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-7` | 2179 | MUST | adapter-observed | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks duplicate client handles on the sampled surfaces and the exact grant instance set and absence of stream on ordinary captured client lists. Empty pages, never-collected instances, exact membership on discovery surfaces and owner-token responses remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-8` | 2187 | MUST | adapter-observed | — | The cases accept null but do not establish uncertain relevance independently or require null when relevance is uncertain. | [freshness-relevance-and-verdict](#freshness-relevance-and-verdict) |
+| `8.10-9` | 2197 | MUST | adapter-observed | `RS-25/freshness-snapshot-survives-collection-between-sync-pages` | Checks array equality on one continuation of a beginning session, with a fresh session showing changed freshness as a control. Owner-specific behavior, sessions opened from an issued checkpoint and walks through all later pages remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-11` | 2189 | MUST | adapter-observed | `RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks a completed in-scope client collection with committed writes. Completed no-change checks and partial progress in unfinished or failed operations remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-12` | 2199 | MUST | black-box-http | — | The cases inspect specific freshness members and do not assess whether the RS reports a staleness verdict. | [freshness-relevance-and-verdict](#freshness-relevance-and-verdict) |
 
 ### RS-26 (resource-server, MUST)
 
@@ -2018,15 +2027,17 @@ reports.
 | `8.5-4` | 2040 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals`<br>`RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks the independent client granularity against protected resource metadata and completed intervals in ordinary record-list captures. | [protected-resource-discovery](#protected-resource-discovery) |
 | `8.5-5` | 2047 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
 | `8.5-6` | 2050 | MUST | client-capture | `8.5-6/metadata-is-obtained-without-version-negotiation` | Observes discovery when the metadata response carries no PDPP-Version header or an unrelated one, against a matching-header control. Discovery through a 401 challenge's resource_metadata parameter and whether the application sends PDPP-Version on the metadata request remain unobserved. | [protected-resource-discovery](#protected-resource-discovery) |
-| `8.10-2` | 2187 | MUST | black-box-http | `RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress` | Checks a separately identified out-of-scope collection and a committed in-scope control over two granted instances. Confirmations, other selector axes and read surfaces remain unobserved. | [freshness-disclosure](#freshness-disclosure) |
-| `8.10-3` | 2193 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks the specified last_failure_at member on all three client freshness surfaces. Inspect extension members and vary a failed collection to look for other failure-time signals. | [freshness-disclosure](#freshness-disclosure) |
-| `8.10-5` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | — | — |
-| `8.10-6` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks returned timestamps against observation time. Repeat around a controlled collection and interval rollover to verify transition timing. | [freshness-disclosure](#freshness-disclosure) |
+| `8.10-10` | 2193 | MAY | black-box-http | — | No case observes the optional failure timestamp under owner scope. | — |
 | `8.12-4` | 2223 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read`<br>`RS-9/owner-view-and-fields-are-mutually-exclusive` | Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved. | [record-fields](#record-fields) |
 | `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion of a record that is reinserted unchanged (the next-session tombstone) are not exercised here. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |
-| `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Deletes only records the adapter declares in disposableOwnerRecords, never one chosen because the owner token can see it, and fails any other 2xx status. A deployment with no such declaration is not exercised, and a failed delete is not observed here. | [owner-record-delete](#owner-record-delete) |
+| `8.13-5` | 2336 | MAY | black-box-http | `RS-23/owner-single-instance-read-allows-omitted-selector` | Reads the same known record with and without a selector in a proven single-instance owner context. A proven single-instance client context remains unobserved. | — |
+| `8.13-6` | 2336 | MUST | black-box-http | — | The fan-in cases select another covered instance for a key absent there. Neither case selects an instance outside the owner scope or the grant. | [record-detail-authorization](#record-detail-authorization) |
+| `8.13-7` | 2334 | MUST | black-box-http | — | The expansion cases exercise list reads. Detail expansion for a supported owner relationship and client detail refusal before declaration lookup remain unobserved. | [record-detail-authorization](#record-detail-authorization) |
+| `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Checks HTTP 204 on success for adapter-declared disposableOwnerRecords and fails any other 2xx status. The cases do not assert an empty response body. | [owner-record-delete](#owner-record-delete) |
+| `8.14-3` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | Checks a tombstone without record data in sync after owner DELETE. Fresh list and detail reads after HTTP DELETE, and durable absence over time or across restart, remain unobserved. | [owner-record-delete](#owner-record-delete) |
+| `8.14-4` | 2345 | MAY | review-only | — | A sync tombstone does not establish how the server stores a deletion. | — |
 | `8.15-1` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-2` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-3` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
@@ -4371,18 +4382,36 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Use a fixed clock and granted/hidden records under separate scopes. Trigger a successful update only outside scope, then one inside. Inject a failed update and query just before/at the declared bucket boundary.
+**Setup.** Use a fixed clock and independently establish owner and grant instance sets, including a never-collected instance. Compare empty and populated pages. Arrange an excluded update, an included committed update, a completed no-change check and a failure after partial progress.
 
-**Controls.** Use an owner-token read with authorized diagnostic metadata and a client read with no mutation.
+**Controls.** Use a client read with no mutation, a read before and at interval close, and a new sync session after committed progress between pages of an existing session.
 
-**Observe.** Capture freshness fields, granularity metadata, registered update times/bounds and visible or hidden changes independently.
+**Observe.** Compare actual freshness entries with each authorized set and capture completion and interval times independently. Compare the opening array with every continuation, including sessions opened from beginning and from an issued checkpoint.
 
 **Applicability evidence.** Record client freshness support, precise operation scope and the declared granularity or absence capability.
 
-- [`8.10-2` (line 2187)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server
-- [`8.10-3` (line 2193)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server
-- [`8.10-4` (line 2195)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server
-- [`8.10-6` (line 2195)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server
+- [`8.10-2` (line 2187)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness)
+- [`8.10-3` (line 2193)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (a client-token response attaches freshness)
+- [`8.10-4` (line 2195)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (a client-token response attaches freshness)
+- [`8.10-6` (line 2195)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (a client-token response attaches freshness)
+- [`8.10-7` (line 2179)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness)
+- [`8.10-9` (line 2197)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness to a paginated changes_since response)
+- [`8.10-11` (line 2189)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness)
+
+### freshness-relevance-and-verdict
+
+**Method.** deployment-review. **Profile scope.** Core 0.1.
+
+**Setup.** Review the deployed freshness calculation and response builders with existing captures where available.
+
+**Controls.** Distinguish unprovable operation relevance from a provably relevant success and a legitimately empty timestamp.
+
+**Observe.** Verify that uncertain relevance produces null and that the Core responses carry no staleness verdict.
+
+**Applicability evidence.** Record the deployed response surfaces and how they establish operation relevance.
+
+- [`8.10-8` (line 2187)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness and cannot establish operation relevance safely)
+- [`8.10-12` (line 2199)](../../packages/conformance-suite/spec/spec-core.md#freshness) — resource-server (the RS attaches freshness)
 
 ### list-parameter-envelope
 
@@ -4434,8 +4463,23 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record the effective instance set of each credential for the stream, including scoped instances that hold no records.
 
-- [`8.13-2` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server
-- [`8.13-3` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server
+- [`8.13-2` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read covers more than one instance of the stream)
+- [`8.13-3` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read omits a required instance_id)
+
+### record-detail-authorization
+
+**Method.** deployment-review. **Profile scope.** Core 0.1.
+
+**Setup.** Review single-record instance authorization and expansion with owner and client scopes that each exclude a known instance.
+
+**Controls.** Establish that a credential covering the excluded instance can see its record. Use an ordinary detail read and a declared expandable relationship as expansion controls.
+
+**Observe.** Verify 404 not_found for the excluded instance, owner expansion of the declared relationship and client detail refusal before declaration lookup.
+
+**Applicability evidence.** Record how the deployment establishes owner and grant instance scope and which owner relationships support expansion.
+
+- [`8.13-6` (line 2336)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read names an instance outside the query context)
+- [`8.13-7` (line 2334)](../../packages/conformance-suite/spec/spec-core.md#get-a-single-record) — resource-server (a single-record read requests expansion)
 
 ### owner-record-delete
 
@@ -4443,14 +4487,15 @@ own evidence record and leaves the automated result unchanged.
 
 **Setup.** From the adapter's own manifest of disposable owner records (never from what the owner token can list), pick a live record and its instance. Where the owner scope covers two instances, also prepare a request without instance_id, one naming another covered instance and one for an absent key, only in a namespace the adapter declares disposable and isolated for the run.
 
-**Controls.** Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance.
+**Controls.** Read the chosen record with its instance before deleting. Resume a sync cursor taken before the delete to see the tombstone for that instance, then check fresh list and detail reads and repeat after restart.
 
-**Observe.** Capture the DELETE status for the explicit-instance success (204 No Content), the status and error code of each selector refusal, the readback after each refused request, and the tombstone's instance.
+**Observe.** Capture the DELETE status and empty body, selector errors, readback after refusals, the tombstone's instance and durable absence from fresh reads.
 
 **Applicability evidence.** Record that the deployment exposes owner deletion, which records and instances the adapter declared disposable, and the instances the owner scope covers.
 
 - [`8.14-1` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
 - [`8.14-2` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
+- [`8.14-3` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (the deployment exposes owner deletion)
 
 ### blob-instance-and-disclosure
 
