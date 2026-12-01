@@ -572,6 +572,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "require-owner-detail-instance-unconditionally",
   },
   {
+    caseId: "RS-23/client-single-instance-read-allows-omitted-selector",
+    defect: "require-client-detail-instance-for-single-grant-instance",
+  },
+  {
     caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
     defect: "allow-owner-fan-in-detail-without-instance",
   },

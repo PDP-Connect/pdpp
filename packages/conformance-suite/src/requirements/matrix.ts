@@ -9912,10 +9912,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "a single-record read covers one instance of the stream",
     observable: "black-box-http",
-    partial: true,
-    caseIds: ["RS-23/owner-single-instance-read-allows-omitted-selector"],
-    gapNote:
-      "Reads the same known record with and without a selector in a proven single-instance owner context. A proven single-instance client context remains unobserved.",
+    caseIds: [
+      "RS-23/owner-single-instance-read-allows-omitted-selector",
+      "RS-23/client-single-instance-read-allows-omitted-selector",
+    ],
   },
   {
     clauseId: "8.13-6",

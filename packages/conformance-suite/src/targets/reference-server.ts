@@ -373,6 +373,8 @@ export type Defect =
   | "allow-fan-in-detail-without-instance"
   /** Reads a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
   | "allow-owner-fan-in-detail-without-instance"
+  /** Requires instance_id on client detail reads under a grant covering one instance (RS-23, 8.13-5). */
+  | "require-client-detail-instance-for-single-grant-instance"
   /** Requires instance_id on owner detail reads even in a single-instance context (RS-23, 8.13-2). */
   | "require-owner-detail-instance-unconditionally"
   /** Deletes a record for an owner token covering several instances without the required instance_id (RS-23, 8.13-2). */
@@ -1047,13 +1049,12 @@ export class ReferenceServer {
    * tiebreak decides; and records with no cursor value at all, which Section 8
    * sorts after every present value.
    */
-  provisionMultiInstanceStream(): {
+  provisionMultiInstanceStream(name = "multi_instance_notes"): {
     readonly cursorField: string;
     readonly instanceIds: readonly string[];
     readonly records: readonly { readonly id: string; readonly instanceId: string; readonly cursor: string | null }[];
     readonly stream: string;
   } {
-    const name = "multi_instance_notes";
     const cursorField = "updated_at";
     const instanceIds = ["instance_a", "instance_b"] as const;
     const seeded: { id: string; instanceId: string; cursor: string | null }[] = [];
@@ -1809,6 +1810,15 @@ export class ReferenceServer {
     if (singleMatch) {
       const selectedInstance = parsed.searchParams.get("instance_id");
       const grantedInstances = grantedStream?.instanceIds;
+      if (
+        principal.kind === "client" &&
+        grantedInstances?.length === 1 &&
+        selectedInstance === null &&
+        this.has("require-client-detail-instance-for-single-grant-instance")
+      ) {
+        error(400, "invalid_request", "invalid_request_error", "instance_id is required by this fixture.");
+        return;
+      }
       if (
         fixture.multiInstance &&
         (grantedInstances?.length ?? 0) > 1 &&

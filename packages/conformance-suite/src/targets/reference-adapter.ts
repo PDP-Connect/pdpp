@@ -1208,6 +1208,31 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return "owner-seeded";
   }
 
+  async singleInstanceClientReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceClientReadFixture"]>> {
+    const seeded = this.server.provisionMultiInstanceStream("single_grant_instance_notes");
+    const { stream } = seeded;
+    const [record] = seeded.records;
+    if (!record) {
+      return null;
+    }
+    const { id, instanceId } = record;
+    const issued = this.server.issueGrant([{ name: stream, fields: ["id", "label"], instanceIds: [instanceId] }]);
+    if (!issued) {
+      return null;
+    }
+    const tokenResponse = await this.fetchTokenResponse(issued.grantId);
+    const body = tokenResponse?.body as { access_token?: unknown; authorization_details?: unknown } | undefined;
+    const details = body?.authorization_details;
+    if (body?.access_token !== issued.accessToken || !Array.isArray(details) || details.length !== 1) {
+      return null;
+    }
+    const [detail] = details;
+    if (detail?.type !== "https://pdpp.dev/data-access") {
+      return null;
+    }
+    return { stream, id, instanceId, grant: { ...issued, rawGrant: detail.grant } };
+  }
+
   async singleInstanceOwnerReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>> {
     const token = await this.ownerToken();
     if (!token) {

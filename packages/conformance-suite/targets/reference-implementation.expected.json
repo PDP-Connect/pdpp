@@ -519,6 +519,7 @@
     "RS-22/separated-date-window-uses-introspected-constraint": "skip",
     "RS-23/blob-fetch-url-selects-and-requires-instance": "skip",
     "RS-23/client-resource-ref-resolves-or-redacts-in-place": "skip",
+    "RS-23/client-single-instance-read-allows-omitted-selector": "skip",
     "RS-23/missing-reference-history-expires-the-original-checkpoint": "skip",
     "RS-23/owner-scope-controls-target-resolution-without-client-grant": "skip",
     "RS-23/owner-single-instance-read-allows-omitted-selector": "skip",

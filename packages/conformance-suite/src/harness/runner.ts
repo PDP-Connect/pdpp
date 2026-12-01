@@ -151,6 +151,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "recordOperatorFixture",
   "resourceReferenceFixture",
   "signedBlobExpiryFixture",
+  "singleInstanceClientReadFixture",
   "singleInstanceOwnerReadFixture",
   "selectionFixture",
   "separatedIntrospectionFixture",

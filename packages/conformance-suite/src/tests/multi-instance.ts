@@ -13,11 +13,13 @@
 // the hook.
 
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
+import { hasFrozenSingleInstance } from "../harness/grant-readback.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, arrange as prerequisite, skip } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { object } from "./record-wire.ts";
 
 interface ListBody {
   data?: { id?: string; instance_id?: string }[];
@@ -164,6 +166,57 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         ? pass(evidence)
         : fail(
             "Omitting instance_id in a single-instance owner context did not return the explicitly selected record.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/client-single-instance-read-allows-omitted-selector",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering exactly one instance, a client can read a known record with or without instance_id.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return skip("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+      }
+      const { grant, stream, id, instanceId } = fixture;
+      if (!(grant.accessToken && stream && id)) {
+        return skip("The client detail fixture does not provide a credential, stream, and seeded record key.");
+      }
+      if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
+        return skip("The frozen client grant does not establish exactly one handle matching the seeded record.");
+      }
+
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const token = grant.accessToken;
+      const readsFixtureRecord = (read: Awaited<ReturnType<typeof requestCore>>) => {
+        const record = object(read.json);
+        return (
+          read.status === 200 &&
+          record?.object === "record" &&
+          record.id === id &&
+          record.instance_id === instanceId &&
+          record.stream === stream &&
+          object(record.data) !== undefined
+        );
+      };
+      const explicit = await prerequisite("explicit client detail read", () =>
+        requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } })
+      );
+      if (!readsFixtureRecord(explicit)) {
+        return {
+          outcome: "skip",
+          detail: "The explicit selector did not return the known client fixture record.",
+          evidence: [explicit.evidence],
+        };
+      }
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token });
+      const evidence = [explicit.evidence, omitted.evidence];
+      return readsFixtureRecord(omitted)
+        ? pass(evidence)
+        : fail(
+            "Omitting instance_id under the single-instance client grant did not return the explicitly selected record.",
             evidence
           );
     },

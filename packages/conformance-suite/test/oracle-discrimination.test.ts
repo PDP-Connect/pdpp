@@ -1182,6 +1182,72 @@ describe("the single-instance owner read needs independent scope and a working e
   });
 });
 
+describe("the single-instance client read needs independent scope and a working explicit read", () => {
+  const caseId = "RS-23/client-single-instance-read-allows-omitted-selector";
+
+  it("skips without a fixture", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(null));
+    const result = await runCase(caseById(caseId), makeContext(adapter, []));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.ok(result.detail?.includes("singleInstanceClientReadFixture"));
+  });
+
+  it("sends no detail GET when the frozen grant cannot establish the seeded record's scope", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      const { grant, instanceId, stream } = fixture;
+      const member = { name: stream, instance_ids: [instanceId] };
+      const variants = [
+        undefined,
+        { grant_id: grant.grantId, streams: [{ ...member, instance_ids: [instanceId, "other-handle"] }] },
+        { grant_id: grant.grantId, streams: [{ ...member, instance_ids: ["other-handle"] }] },
+        { grant_id: grant.grantId, streams: [member, member] },
+        { grant_id: "other-grant", streams: [member] },
+      ];
+      let rawGrant: unknown;
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () =>
+        Promise.resolve({ ...fixture, grant: { ...grant, rawGrant } })
+      );
+      const fetchSpy = t.mock.method(globalThis, "fetch");
+      for (const variant of variants) {
+        rawGrant = variant;
+        // biome-ignore lint/performance/noAwaitInLoops: each leg uses the current grant readback.
+        const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+        assert.equal(result.outcome, "skip", result.detail ?? "");
+      }
+      assert.equal(fetchSpy.mock.callCount(), 0);
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("skips after one GET when the explicit selector cannot return the seeded record", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(fixture));
+      const fetchSpy = t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(Response.json({}, { status: 503, headers: { "PDPP-Version": "0.1" } }))
+      );
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(fetchSpy.mock.callCount(), 1);
+      const [exchange] = result.evidence ?? [];
+      assert.ok(exchange);
+      assert.equal(exchange.request.method, "GET");
+      assert.equal(new URL(exchange.request.url).searchParams.get("instance_id"), fixture.instanceId);
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
 describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
   const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
 

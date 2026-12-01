@@ -1364,6 +1364,18 @@ export interface TargetAdapter {
   signedBlobExpiryFixture?: (deadline: SignedBlobDeadline) => Promise<SignedBlobExpiryFixture | null>;
 
   /**
+   * A seeded record and its client grant. The grant's raw artifact must be
+   * read back from issuance and list exactly one handle for this stream.
+   * Supply the record's canonical key and handle from fixture setup.
+   */
+  singleInstanceClientReadFixture?: () => Promise<{
+    readonly grant: Pick<IssuedGrant, "accessToken" | "grantId" | "rawGrant">;
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+  } | null>;
+
+  /**
    * A known live record and owner token whose effective query context covers
    * exactly one instance of this stream with ownerReadParams and no instance_id.
    * Establish scope from the fixture's connection configuration or token
