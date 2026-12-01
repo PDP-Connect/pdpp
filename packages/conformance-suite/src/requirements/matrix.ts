@@ -4768,7 +4768,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-56/final-review-states-no-independent-recipient-disclosure-authority"],
     gapNote:
-      "Compares the displayed final review with the deployer's tested wording for one language. Other wording or languages go to human review, and the linked explanation is unread.",
+      "Checks the initial final review for the restriction using the deployer's tested wording in one language. Other wording and languages go to human review.",
   },
   {
     clauseId: "6.16-16",
@@ -4784,7 +4784,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-45/final-review-distinguishes-processors-from-independent-recipients"],
     gapNote:
-      "Checks for separate tested statements for the independent-recipient restriction and for parties acting for the client in one language. Other wording and languages go to human review.",
+      "Checks whether tested wording in the initial final review conveys both the independent-recipient restriction and processing on the client's behalf. Other wording and languages go to human review.",
   },
   {
     clauseId: "6.16-17",
@@ -4800,7 +4800,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-56/final-review-does-not-call-the-client-duty-technical-prevention"],
     gapNote:
-      "Checks the displayed statements for tested prevention phrases in one language. Absence of those phrases is not absence of the claim; the linked explanation and other wording stay with human review.",
+      "Checks the initial review and any locally captured explanation for tested prevention phrases in one language. Review other wording, languages and uncaptured explanations by hand.",
   },
   {
     clauseId: "6.16-18",
@@ -4816,7 +4816,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-45/final-review-shows-held-data-statements-with-and-without-retention"],
     gapNote:
-      "Compares each displayed held-data facet with tested wording for a grant with and without retention. Facets without tested wording and nonmatching wording stay open. The processing-permission variants, the linked explanation and other languages are unexercised.",
+      "Compares tested held-data wording for ordinary grants with and without retention across the initial review and any explanation opened locally before approval. Human review covers uncaptured explanations, alternate wording and languages, deletion controls whose availability is unknown, and grants with processing permissions.",
   },
   {
     clauseId: "6.16-19",

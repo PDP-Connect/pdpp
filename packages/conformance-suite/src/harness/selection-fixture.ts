@@ -157,7 +157,7 @@ export type DisclosureFacet =
   | "erasure-scope"
   | "offered-deletion-instruction";
 
-/** A statement actually rendered on final review. `facet` is the deployment's own message-catalog meaning. */
+/** A statement rendered during final review. `facet` is the deployment's own message-catalog meaning. */
 export interface DisclosureStatement {
   readonly facet?: DisclosureFacet;
   readonly language: string | null;
@@ -211,7 +211,7 @@ export interface SelectionReviewTerms {
   readonly coreEnforcedConditions?: readonly string[];
   /** Exact rendered declaration member and language attributed to the value by the AS (null for none). */
   readonly declarationLabel?: DeclarationLabel;
-  /** Statements rendered on this final review, as displayed. Omit when the display cannot be captured; never infer from the grant. */
+  /** Statements visible on this surface before opening any explanation. Omit when unobservable. */
   readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Declaration display values that retained consent evidence records from earlier consent steps. */
   readonly earlierDeclarationLabels?: readonly DeclarationLabel[];
@@ -261,6 +261,10 @@ export type OwnerSelectionResult =
         /** Declaration display values rendered on consent steps before final review, such as a stream picker.
          * `affectedChoice` is true when the value was on screen while the owner made a selection. */
         readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel }[];
+        /** Activate the explanation offered from this review before approval, on the disposable local fixture only.
+         * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
+         * offers no explanation, and omit the hook when its availability is unobservable. */
+        readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
         readonly shown: SelectionReviewTerms;
         readonly artifact?: SelectionReviewTerms;
         readonly revision?: SelectionReviewTerms;
@@ -279,6 +283,8 @@ export interface SelectionFixture {
    * meaning is "The budget date you entered for the purchase." */
   readonly budgetDateMeaning?: string;
   readonly clientId: string;
+  /** Whether the synthetic client offers deletion inside the client, when independently known. */
+  readonly clientOffersDeletion?: boolean;
   /** One real seed with a two-string key in the fixture's sole eligible instance, and its public declaration key. */
   readonly compoundResource?: {
     readonly stream: string;

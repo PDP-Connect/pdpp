@@ -1075,7 +1075,8 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   ),
   ...CONSENT_LANGUAGE_CASES.map(({ caseId }) => ({
     caseId,
-    proof: "consent-language-evidence.test.ts: conforming, omitted, inaccurate and unmatched displays",
+    proof:
+      "consent-language-evidence.test.ts: mutated renders, omitted inline disclosures, and missing or inaccurate explanation text",
   })),
   ...CONSENT_IDENTITY_CASES.map(({ caseId }) => ({
     caseId,

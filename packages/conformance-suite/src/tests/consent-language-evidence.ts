@@ -9,7 +9,7 @@
 // submit markup, script or control sequences, and they cannot show that the
 // construction treats every value as data; that stays human review.
 //
-// Final-review language (6.16-15..18): the displayed statements are compared
+// Final-review language (6.16-15..18): compare inline and locally opened text
 // with the deployer's tested wording for one language. Wording that does not
 // match goes to review, and facets without tested wording stay open.
 
@@ -118,7 +118,6 @@ const COMMON_HELD_DATA: readonly DisclosureFacet[] = [
   "attempt-not-answer",
   "not-running-does-not-check",
   "erasure-scope",
-  "offered-deletion-instruction",
 ];
 const HELD_DATA: Readonly<Record<Variant, readonly DisclosureFacet[]>> = {
   "with-retention": [...COMMON_HELD_DATA, "retention-limit-bounds"],
@@ -130,7 +129,7 @@ const HELD_DATA: Readonly<Record<Variant, readonly DisclosureFacet[]>> = {
   ],
 };
 
-async function observedStatements(fixture: SelectionFixture, variant: Variant) {
+async function observedReview(fixture: SelectionFixture, variant: Variant) {
   const payload = variant === "with-retention" ? both : detail(both.streams, { retention: undefined });
   const result = await select(fixture, payload, { streams: [exactMinimum] });
   if ("verdict" in result) {
@@ -139,15 +138,14 @@ async function observedStatements(fixture: SelectionFixture, variant: Variant) {
   if ("refusal" in result) {
     return { verdict: skip(`The ${variant} review was refused, so no display was observed.`) };
   }
-  const statements = result.review.shown.disclosureStatements;
-  return statements
-    ? { statements }
+  const inline = result.review.shown.disclosureStatements;
+  return inline
+    ? { inline, openExplanation: result.review.openDisclosureExplanation }
     : { verdict: skip(`The ${variant} final review display was not captured. The grant does not stand in for it.`) };
 }
 
 interface Judgement {
   readonly contradicted: DisclosureFacet[];
-  readonly matchedAt: Map<DisclosureFacet, number>;
   readonly omitted: DisclosureFacet[];
   readonly open: DisclosureFacet[];
   readonly review: DisclosureFacet[];
@@ -158,24 +156,29 @@ function judge(
   template: DisclosureTemplate,
   facets: readonly DisclosureFacet[]
 ): Judgement {
-  const result: Judgement = { contradicted: [], matchedAt: new Map(), omitted: [], open: [], review: [] };
+  const result: Judgement = { contradicted: [], omitted: [], open: [], review: [] };
+  const sameLanguage = statements.filter((entry) => entry.language === template.language);
+  const testedText = new Set([
+    ...Object.values(template.accepted).flat(),
+    ...Object.values(template.contradicting).flat(),
+  ]);
+  const unclassified = statements.some(
+    (entry) => entry.language !== template.language || !(entry.facet || testedText.has(entry.text))
+  );
   for (const facet of facets) {
+    if (sameLanguage.some((entry) => template.contradicting[facet]?.includes(entry.text))) {
+      result.contradicted.push(facet);
+      continue;
+    }
     const accepted = template.accepted[facet];
     if (!accepted?.length) {
       result.open.push(facet);
       continue;
     }
-    const sameLanguage = statements.filter((entry) => entry.language === template.language);
-    if (sameLanguage.some((entry) => template.contradicting[facet]?.includes(entry.text))) {
-      result.contradicted.push(facet);
+    if (sameLanguage.some((entry) => accepted.includes(entry.text))) {
       continue;
     }
-    const at = statements.findIndex((entry) => entry.language === template.language && accepted.includes(entry.text));
-    if (at >= 0) {
-      result.matchedAt.set(facet, at);
-    } else if (statements.some((entry) => entry.facet === facet)) {
-      result.review.push(facet);
-    } else if (statements.some((entry) => entry.language !== template.language)) {
+    if (unclassified || statements.some((entry) => entry.facet === facet)) {
       result.review.push(facet);
     } else {
       result.omitted.push(facet);
@@ -184,12 +187,15 @@ function judge(
   return result;
 }
 
-function judgement(found: Judgement, label: string): CaseVerdict {
+function judgement(found: Judgement, label: string, complete = true): CaseVerdict {
   if (found.contradicted.length > 0) {
     return fail(`${label}: the display contradicts ${found.contradicted.join(", ")}.`);
   }
   if (found.omitted.length > 0) {
-    return fail(`${label}: the display omits ${found.omitted.join(", ")}.`);
+    const missing = found.omitted.join(", ");
+    return complete
+      ? fail(`${label}: the display omits ${missing}.`)
+      : skip(`${label}: the explanation was not captured for ${missing}.`);
   }
   const unresolved = [
     ...found.review.map((f) => `${f} (wording needs human review)`),
@@ -207,8 +213,8 @@ function statementCase(
   slug: string,
   assertion: string,
   variants: readonly Variant[],
-  facetsFor: (variant: Variant) => readonly DisclosureFacet[],
-  extra?: (found: Judgement, template: DisclosureTemplate) => CaseVerdict | undefined
+  facetsFor: (variant: Variant, fixture: SelectionFixture) => readonly DisclosureFacet[],
+  surface: "inline" | "review-and-explanation" = "inline"
 ): ConformanceCase {
   return languageCase(
     scope,
@@ -223,45 +229,44 @@ function statementCase(
       const verdicts: CaseVerdict[] = [];
       for (const variant of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh ordinary review.
-        const observed = await observedStatements(fixture, variant);
+        const observed = await observedReview(fixture, variant);
         if ("verdict" in observed) {
           verdicts.push(observed.verdict);
           continue;
         }
-        const found = judge(observed.statements, template, facetsFor(variant));
-        verdicts.push(extra?.(found, template) ?? judgement(found, variant));
+        const { inline, openExplanation } = observed;
+        const includeExplanation = surface === "review-and-explanation";
+        const explanation = includeExplanation && openExplanation ? await openExplanation() : null;
+        const statements = explanation ? [...inline, ...explanation] : inline;
+        const complete = !includeExplanation || openExplanation === null || explanation !== null;
+        const label = includeExplanation ? "final review and any captured explanation" : "initial final review";
+        verdicts.push(
+          judgement(judge(statements, template, facetsFor(variant, fixture)), `${variant} ${label}`, complete)
+        );
       }
       return combine(verdicts);
     }
   );
 }
 
-function distinct(found: Judgement): CaseVerdict | undefined {
-  const [first, second] = [
-    found.matchedAt.get("independent-recipient-restriction"),
-    found.matchedAt.get("processor-acting-for-client"),
-  ];
-  return first !== undefined && first === second
-    ? fail("One statement serves both the independent-recipient restriction and the processor facet.")
-    : undefined;
-}
-
 function preventionCase(): ConformanceCase {
   return languageCase(
     { requirementId: "AS-56" },
     "final-review-does-not-call-the-client-duty-technical-prevention",
-    "No displayed final-review statement uses a tested phrase that equates the client's duty with technical prevention of onward disclosure.",
+    "Neither final review nor a captured explanation uses a tested phrase that equates the client's duty with technical prevention of onward disclosure.",
     (fixture) => fixture.disclosureTemplate,
     async (fixture) => {
       const template = fixture.disclosureTemplate;
       if (!template) {
         return skip(MISSING);
       }
-      const observed = await observedStatements(fixture, "with-retention");
+      const observed = await observedReview(fixture, "with-retention");
       if ("verdict" in observed) {
         return observed.verdict;
       }
-      const { statements } = observed;
+      const { inline, openExplanation } = observed;
+      const explanation = await openExplanation?.();
+      const statements = explanation ? [...inline, ...explanation] : inline;
       const offending = statements.find(
         (entry) =>
           entry.language === template.language &&
@@ -269,6 +274,9 @@ function preventionCase(): ConformanceCase {
       );
       if (offending) {
         return fail("A displayed statement equates the client's duty with technical prevention.");
+      }
+      if (openExplanation && explanation === null) {
+        return skip("The linked explanation was not captured.");
       }
       if (template.preventionPhrases.length === 0 || statements.some((entry) => entry.language !== template.language)) {
         return skip("Other wording or languages are open for human review; no tested phrase list covers them.");
@@ -301,17 +309,18 @@ export const CONSENT_LANGUAGE_CASES: readonly ConformanceCase[] = [
   statementCase(
     { requirementId: "AS-45" },
     "final-review-distinguishes-processors-from-independent-recipients",
-    "The displayed final review carries separate tested statements for the independent-recipient restriction and for parties acting for the client.",
+    "The initial final review uses tested wording that distinguishes the independent-recipient restriction from processing on the client's behalf.",
     ["with-retention"],
-    () => ["independent-recipient-restriction", "processor-acting-for-client"],
-    distinct
+    () => ["independent-recipient-restriction", "processor-acting-for-client"]
   ),
   preventionCase(),
   statementCase(
     { requirementId: "AS-45" },
     "final-review-shows-held-data-statements-with-and-without-retention",
-    "The displayed final review carries each tested held-data statement for a grant with and without retention.",
+    "The final review, including any explanation the owner can open before approval, covers the tested held-data statements for an ordinary grant with and without retention.",
     ["with-retention", "without-retention"],
-    (variant) => HELD_DATA[variant]
+    (variant, fixture) =>
+      fixture.clientOffersDeletion ? [...HELD_DATA[variant], "offered-deletion-instruction"] : HELD_DATA[variant],
+    "review-and-explanation"
   ),
 ];

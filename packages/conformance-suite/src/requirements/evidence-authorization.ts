@@ -479,9 +479,9 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     setup:
       "Render final owner review for ordinary and processing grants, with and without retention. Walk the explanation through grant end, running and stopped clients, failed/absent lifecycle answers, local deletion and a processor-held or backup copy.",
     controls:
-      "Use identical field selection to isolate the effect of the permission or retention. Include distinct independent-recipient and processor examples.",
+      "Use identical field selection to isolate the effect of the permission or retention. Include distinct independent-recipient and processor examples. Record whether the client offers deletion inside the client.",
     observe:
-      "Preserve the exact text for disclosure restrictions, post-end use, clocks, delivery and erasure scope. Compare each listed disclosure statement in the locked clause.",
+      "Capture the initial final review and any explanation opened from that review before approval. Check the onward-disclosure restriction and processor distinction in the initial review. Across the review, compare the exact text for each applicable held-data statement with the locked clause.",
     applicabilityEvidence:
       "Capture approved purpose, retention, distinct recipient/processor role and profile cessation limits where relevant.",
   },
