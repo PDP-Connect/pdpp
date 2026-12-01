@@ -77,12 +77,13 @@ describe("readiness of the owned target", () => {
 
 describe("process identity: a recycled PID is never signalled", () => {
   it("does not signal a bystander that holds the PID of a server that exited early", () => {
-    // The 'server' exits immediately; its recorded start time then belongs to a
-    // dead process. The bystander stands in for an unrelated process that was
-    // handed the number afterwards (simulated by pointing SERVER_PID at it).
+    // Let the fixture exit only after its identity is recorded. The short
+    // delay then places the bystander in a later kernel clock tick.
     const result = sh(`
-      sleep 0.2 & SERVER_PID=$!
+      coproc { read -r _ && sleep 0.2; }
+      SERVER_PID=$COPROC_PID
       SERVER_START=$(proc_start_time "$SERVER_PID")
+      echo exit >&"\${COPROC[1]}"
       wait "$SERVER_PID"
       sleep 30 & bystander=$!
       SERVER_PID=$bystander
