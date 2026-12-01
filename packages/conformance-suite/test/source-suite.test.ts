@@ -190,7 +190,11 @@ test("every successful source record page confirms the exact Core HTTP contract"
   }
 });
 
-function declarationWithConsentTime(property: Record<string, unknown>, definitions: Record<string, unknown> = {}) {
+function declarationWithConsentTime(
+  property: Record<string, unknown>,
+  definitions: Record<string, unknown> = {},
+  schemaId?: string
+) {
   const declaration = sourceDeclaration();
   const [books, loans] = declaration.streams;
   assert.ok(books && loans);
@@ -201,6 +205,7 @@ function declarationWithConsentTime(property: Record<string, unknown>, definitio
         ...books,
         schema: {
           ...books.schema,
+          ...(schemaId === undefined ? {} : { $id: schemaId }),
           $defs: { ...books.schema.$defs, ...definitions },
           properties: {
             ...books.schema.properties,
@@ -255,15 +260,18 @@ test("Source receipts distinguish each invalid static declaration constraint", a
 });
 
 test("source consent-time declaration requires evidence that the field is string or nullable string", () => {
-  for (const property of [{ format: "date" }, { format: "date", allOf: [{ type: "string" }] }]) {
+  for (const [property, code] of [
+    [{ format: "date" }, "unverified-consent-time-type"],
+    [{ format: "date", allOf: [{ type: "string" }] }, "unverified-consent-time-schema"],
+  ] as const) {
     assert.deepEqual(checkDeclaration(declarationWithConsentTime(property)), {
       status: "not-tested",
-      issues: [{ path: "/streams/0/consent_time_field", code: "unverified-consent-time-type" }],
+      issues: [{ path: "/streams/0/consent_time_field", code }],
     });
   }
   assert.deepEqual(checkDeclaration(declarationWithConsentTime({ type: "integer", format: "date" })), {
     status: "fail",
-    issues: [{ path: "/streams/0/consent_time_field", code: "invalid-consent-time-field" }],
+    issues: [{ path: "/streams/0/consent_time_field", code: "invalid-consent-time-field", clauses: ["5.6-2"] }],
   });
 });
 
@@ -275,6 +283,15 @@ test("Core §5.6 accepts a consent-time format declared through a local schema r
   for (const [label, declaration] of [
     ["inline control", inline],
     ["local reference", referenced],
+    [
+      "local anchor",
+      declarationWithConsentTime(
+        { $ref: "#date" },
+        { temporal: { ...temporal, $anchor: "date" } },
+        "https://example.test/books-schema"
+      ),
+    ],
+    ["escaped pointer", declarationWithConsentTime({ $ref: "#/$defs/date~1local" }, { "date/local": temporal })],
   ] as const) {
     const checked = checkDeclaration(declaration);
     assert.equal(checked.status, "pass", label);
@@ -287,6 +304,72 @@ test("Core §5.6 accepts a consent-time format declared through a local schema r
   const checked = checkDeclaration(wrongFormat);
   assert.equal(checked.status, "fail");
   assert.equal(declarationEvidence(checked).find(({ clause_id }) => clause_id === "5.6-2")?.result, "fail");
+});
+
+test("Source checks both sides of a local consent-time reference", () => {
+  const reference = { $ref: "#/$defs/temporal" };
+  const temporal = { type: "string", format: "date" };
+  const rows = [
+    {
+      name: "a sibling type cannot override the referenced type",
+      property: { ...reference, ...temporal },
+      definitions: { temporal: { type: "integer" } },
+      status: "fail",
+    },
+    {
+      name: "compatible types narrow to string",
+      property: { ...reference, type: ["string", "integer"] },
+      definitions: { temporal },
+      status: "pass",
+    },
+    {
+      name: "number and integer overlap alongside string",
+      property: { ...reference, type: ["string", "number"] },
+      definitions: { temporal: { ...temporal, type: ["string", "integer"] } },
+      status: "fail",
+    },
+    {
+      name: "different format annotations leave the consent format ambiguous",
+      property: { ...reference, format: "date-time" },
+      definitions: { temporal },
+      status: "not-tested",
+    },
+    {
+      name: "a sibling applicator can rule out all values",
+      property: { ...reference, not: {} },
+      definitions: { temporal },
+      status: "not-tested",
+    },
+    {
+      name: "a referenced applicator can narrow the sibling type to string",
+      property: { ...reference, type: ["string", "integer"], format: "date" },
+      definitions: { temporal: { allOf: [{ type: "string" }] } },
+      status: "not-tested",
+    },
+    {
+      name: "an intermediate reference can carry its own format annotation",
+      property: reference,
+      definitions: { temporal: { $ref: "#/$defs/base", format: "date-time" }, base: temporal },
+      status: "not-tested",
+    },
+    {
+      name: "a chain without sibling annotations is still outside the single-hop check",
+      property: reference,
+      definitions: { temporal: { $ref: "#/$defs/base" }, base: temporal },
+      status: "not-tested",
+    },
+    {
+      name: "unresolved reference with complete inline keywords",
+      property: { $ref: "#/$defs/missing", ...temporal },
+      definitions: {},
+      status: "not-tested",
+    },
+  ];
+  for (const { name, property, definitions, status } of rows) {
+    const checked = checkDeclaration(declarationWithConsentTime(property, definitions));
+    assert.equal(checked.status, status, name);
+    assert.equal(declarationEvidence(checked).find(({ clause_id }) => clause_id === "5.6-2")?.result, status, name);
+  }
 });
 
 test("source validates each stored consent time using the declared RFC 3339 format", async (t) => {

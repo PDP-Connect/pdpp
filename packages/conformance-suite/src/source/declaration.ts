@@ -218,6 +218,25 @@ function streamIssues(member: Stream, index: number, language: string | undefine
   }
 }
 
+// These keywords either declare the consent-time type/format or leave the
+// field's possible values unchanged. Other constraints need more evidence.
+const simpleConsentTimeKeywords = new Set([
+  "type",
+  "format",
+  "$anchor",
+  "$comment",
+  "$defs",
+  "$id",
+  "definitions",
+  "title",
+  "description",
+  "default",
+  "deprecated",
+  "examples",
+  "readOnly",
+  "writeOnly",
+]);
+
 function checkConsentTime(
   { consent_time_field: field, schema: { properties } }: Stream,
   path: string,
@@ -227,31 +246,55 @@ function checkConsentTime(
     return { status: "pass", consentTime: undefined } as const;
   }
   const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
-  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field" } } as const;
-  const invalidFormat = { ...invalid, issue: { ...invalid.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
+  const invalidType = {
+    status: "fail",
+    issue: { path, code: "invalid-consent-time-field", clauses: ["5.6-2"] },
+  } as const;
+  const invalidFormat = { ...invalidType, issue: { ...invalidType.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
   if (!isObject(property)) {
     return invalidFormat;
   }
-  // A root property without its own $id resolves fragments against the stream schema.
-  const referenced =
-    typeof property.$ref === "string" && property.$id === undefined ? resolveReference?.(property.$ref) : undefined;
-  const referencedSchema = isObject(referenced) ? referenced : undefined;
-  const format = property.format ?? referencedSchema?.format;
-  if (format === undefined && (property.$ref !== undefined || property.$dynamicRef !== undefined)) {
+  const unverified = { status: "not-tested", issue: { path, code: "unverified-consent-time-schema" } } as const;
+  const { $ref, ...siblings } = property;
+  let referenced: Record<string, unknown> | undefined;
+  if ($ref !== undefined) {
+    // A root property without its own $id resolves fragments against the stream schema.
+    const target = typeof $ref === "string" && siblings.$id === undefined ? resolveReference?.($ref) : undefined;
+    if (!isObject(target)) {
+      return unverified;
+    }
+    referenced = target;
+  }
+  const schemas = referenced === undefined ? [siblings] : [siblings, referenced];
+  if (schemas.some((schema) => Object.keys(schema).some((key) => !simpleConsentTimeKeywords.has(key)))) {
+    return unverified;
+  }
+
+  // Draft 2020-12 applies $ref alongside its siblings. Format annotations do
+  // not override one another, and Core requires one format for the time bound.
+  const formats = new Set(schemas.map((schema) => schema.format).filter((value) => value !== undefined));
+  if (formats.size > 1) {
+    return unverified;
+  }
+  const [format] = formats;
+  if (format === undefined && referenced !== undefined) {
     return { status: "not-tested", issue: { path, code: "unverified-consent-time-format" } } as const;
   }
   if (format !== "date" && format !== "date-time") {
     return invalidFormat;
   }
-  const declaredType = property.type ?? referencedSchema?.type;
-  if (declaredType === undefined) {
-    // A reference or applicator may establish the type. A format annotation alone cannot.
+  const typeSets = schemas
+    .map((schema) => schema.type)
+    .filter((type) => type !== undefined)
+    .map((type): unknown[] => (Array.isArray(type) ? type : [type]));
+  if (typeSets.length === 0) {
     return { status: "not-tested", issue: { path, code: "unverified-consent-time-type" } } as const;
   }
-  const types: unknown[] = Array.isArray(declaredType) ? declaredType : [declaredType];
-  return types.includes("string") && types.every((type) => type === "string" || type === "null")
+  const admits = (type: unknown) =>
+    typeSets.every((types) => types.includes(type) || (type === "integer" && types.includes("number")));
+  return admits("string") && !typeSets.flat().some((type) => type !== "string" && type !== "null" && admits(type))
     ? ({ status: "pass", consentTime: { field, format } } as const)
-    : invalid;
+    : invalidType;
 }
 
 // Visit schema-valued keywords. A property called "$ref", or a literal
@@ -318,7 +361,24 @@ function checkRecordSchema(schema: Record<string, unknown>, path: string) {
     const baseId = id.endsWith("#") ? id.slice(0, -1) : id;
     const resolveReference = (reference: string): unknown => {
       try {
-        return ajv.getSchema(baseId + reference)?.schema;
+        const fragment = decodeURIComponent(reference.slice(1));
+        const resolved = ajv.getSchema(baseId + reference)?.schema;
+        // Ajv can follow a reference-only target through to another schema.
+        // Inspect the immediate target so intermediate annotations stay visible.
+        if (!fragment.startsWith("/")) {
+          const anchors = [...schemaObjects(schema)].filter((node) => node.$anchor === fragment);
+          return anchors.length === 1 && anchors[0] === resolved ? resolved : undefined;
+        }
+        let target: unknown = schema;
+        for (const part of fragment.slice(1).split("/")) {
+          const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+          if (typeof target === "object" && target !== null && Object.hasOwn(target, key)) {
+            target = (target as Record<string, unknown>)[key];
+          } else {
+            return undefined;
+          }
+        }
+        return target === resolved && [...schemaObjects(schema)].some((node) => node === target) ? target : undefined;
       } catch {
         return undefined;
       }
