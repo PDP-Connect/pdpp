@@ -16,6 +16,7 @@ export type FilterFixtureDefect =
   | "current-declaration"
   | "reveal-unknown-field"
   | "order-sensitive-cursor"
+  | "ascending-by-default"
   | "drop-tombstone";
 
 // The adjacent integers deliberately straddle a JavaScript Number rounding
@@ -191,6 +192,7 @@ function grantArtifact(version: "0.1.0" | "0.2.0") {
 
 export async function startClientFilterFixture(defects: FixtureDefects = new Set()) {
   const rows = fixtureRows();
+  const defaultOrder = defects.has("ascending-by-default") ? "asc" : "desc";
   const grants = new Map<string, "0.1.0" | "0.2.0">();
   const contexts = new Map<string, string>();
   let declarationChanged = false;
@@ -218,7 +220,8 @@ export async function startClientFilterFixture(defects: FixtureDefects = new Set
     const sorted = defects.has("order-sensitive-cursor")
       ? filters
       : [...filters].sort(([left], [right]) => left.localeCompare(right));
-    const context = JSON.stringify([token, sorted]);
+    const order = params.get("order") ?? defaultOrder;
+    const context = JSON.stringify([token, sorted, order]);
     const cursor = params.get("cursor");
     const since = params.get("changes_since");
     const continuation = cursor ?? (since === "beginning" ? null : since);
@@ -230,21 +233,29 @@ export async function startClientFilterFixture(defects: FixtureDefects = new Set
     const matching = defects.has("ignore-filters")
       ? visible
       : visible.filter((row) => predicates.every((match) => match(row)));
+    const descending = order === "desc";
+    if (descending) {
+      matching.reverse();
+    }
     const limit = Number(params.get("limit") ?? 25);
     if (continuation && since && membershipChanged) {
-      return { status: 200, body: syncChanges(matching, fields) };
+      return { status: 200, body: syncChanges(matching, fields, descending) };
     }
     return { status: 200, body: page(cursor ? matching.slice(1) : matching, limit, since, context, fields) };
   }
 
-  function syncChanges(matching: readonly Row[], fields: string | null) {
+  function syncChanges(matching: readonly Row[], fields: string | null, descending: boolean) {
     const tombstone = { object: "record", id: "a", instance_id: INSTANCE, stream: "orders", deleted: true };
     const entrant = matching.filter(({ id }) => id === "c").map((row) => wireRecord(row, fields));
+    const data = defects.has("drop-tombstone") ? entrant : [tombstone, ...entrant];
+    if (descending) {
+      data.reverse();
+    }
     return {
       object: "list",
       has_more: false,
       next_changes_since: "sync-next",
-      data: defects.has("drop-tombstone") ? entrant : [tombstone, ...entrant],
+      data,
     };
   }
 

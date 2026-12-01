@@ -40,6 +40,7 @@ const defects: readonly [FilterFixtureDefect, string][] = [
   ["current-declaration", "rs/frozen-after-declaration-change"],
   ["reveal-unknown-field", "rs/frozen-after-declaration-change"],
   ["order-sensitive-cursor", "rs/cursor-context"],
+  ["ascending-by-default", "rs/change-feed-context-and-membership"],
   ["drop-tombstone", "rs/change-feed-context-and-membership"],
 ];
 

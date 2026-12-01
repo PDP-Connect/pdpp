@@ -269,11 +269,14 @@ export async function runClientFilterCandidate(target: ClientFilterCandidateTarg
   });
 
   await runCandidate("rs/change-feed-context-and-membership", async (list) => {
-    const first = expectList(await list([LABEL, AMOUNT, DATE, ["changes_since", "beginning"]]), MATCHES);
+    const beginning = [LABEL, AMOUNT, DATE, ["changes_since", "beginning"]] as const;
+    expectList(await list(beginning), ["d", "a"]);
+    const first = expectList(await list([ASC, ...beginning]), MATCHES);
     const since = ["changes_since", opaqueToken(first.body.next_changes_since)] as const;
-    expectError(await list([LABEL, [AMOUNT[0], "9007199254740993e0"], DATE, since]), 400, "invalid_cursor");
+    expectError(await list([LABEL, AMOUNT, DATE, since]), 400, "invalid_cursor");
+    expectError(await list([ASC, LABEL, [AMOUNT[0], "9007199254740993e0"], DATE, since]), 400, "invalid_cursor");
     await target.changeFilterMembership();
-    const { body, rows } = expectList(await list([DATE, AMOUNT, LABEL, since]), ["a", "c"]);
+    const { body, rows } = expectList(await list([ASC, DATE, AMOUNT, LABEL, since]), ["a", "c"]);
     assert.deepEqual(rows[0], {
       deleted: true,
       id: "a",
