@@ -103,8 +103,9 @@ function expectation(
     copies,
     state.disposals.filter(({ at }) => at >= receivedAt && at <= now)
   );
-  const lastDisposalAt = last(completions?.map(({ at }) => at) ?? []);
+  const lastDisposalAt = last(completions.map(({ at }) => at));
   if (
+    completions.length !== copies.length ||
     cessations.length < 2 ||
     cessations.some((value) => value === undefined) ||
     lastCessationAt === undefined ||

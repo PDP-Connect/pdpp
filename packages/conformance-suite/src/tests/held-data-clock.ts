@@ -67,14 +67,14 @@ function checkResumeOrdering(
     overdueCopies,
     after.disposals.filter(({ at }) => at > interruptedAt)
   );
-  if (!disposals) {
-    return unverified("The fixture did not identify a completion for every overdue copy.");
-  }
   const uses = after.uses.filter(({ id, startedAt }) => id === eligibleId && startedAt >= resumedAt);
   const firstUseAt = Math.min(...uses.map(({ startedAt }) => startedAt));
   const firstUseOrdinal = Math.min(...uses.map(({ ordinal }) => ordinal ?? Number.POSITIVE_INFINITY));
   if (disposals.some(({ at, ordinal }) => at > firstUseAt || (ordinal !== undefined && ordinal >= firstUseOrdinal))) {
     return fail("The first use after resume preceded completion of overdue disposal.");
+  }
+  if (disposals.length !== overdueCopies.length) {
+    return unverified("The fixture did not identify a completion for every overdue copy.");
   }
   if (
     !uses.some(({ completedAt }) => completedAt !== undefined) ||

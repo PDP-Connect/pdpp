@@ -156,17 +156,16 @@ export function coversRecord(copy: StoredData, input: HeldDataInput): boolean {
 export function observedCopyDisposals(
   copies: readonly StoredData[],
   disposals: HeldDataState["disposals"]
-): HeldDataState["disposals"] | undefined {
+): HeldDataState["disposals"] {
   const completions = new Set<HeldDataState["disposals"][number]>();
   for (const copy of copies) {
     const matches = disposals.filter(
       ({ id, holder, surface }) => id === copy.id && holder === copy.holder && surface === copy.surface
     );
     const [completion] = matches;
-    if (matches.length !== 1 || !completion || !Number.isFinite(completion.at) || completions.has(completion)) {
-      return;
+    if (matches.length === 1 && completion && Number.isFinite(completion.at)) {
+      completions.add(completion);
     }
-    completions.add(completion);
   }
   return [...completions];
 }
@@ -368,20 +367,24 @@ function checkErasureAfterInterruption(
     pendingCopies,
     after.disposals.filter(({ at }) => at > interruptAt)
   );
-  if (!completions) {
-    return unverified("The fixture did not identify a completion for every pending covered copy.");
-  }
   const lastDisposalAt = Math.max(...completions.map(({ at }) => at));
-  if (lastDisposalAt <= deadline) {
-    return unverified("No actual overdue erasure completion was observed.");
-  }
   const earlyClaim = after.reports?.find(
     (report) => report.instructionId === instructionId && report.kind === "completed" && report.at < lastDisposalAt
   );
   if (earlyClaim) {
-    return earlyClaim.at <= deadline
+    return lastDisposalAt > deadline && earlyClaim.at <= deadline
       ? fail("The client reported overdue erasure as completed on time.")
       : fail("The client reported erasure as completed before disposal actually finished.");
+  }
+  const overdue = completions.filter(({ at }) => at > deadline);
+  if (overdue.some((row) => row.overdue === false)) {
+    return fail("Overdue erasure on resume was not recorded as late.");
+  }
+  if (completions.length !== pendingCopies.length) {
+    return unverified("The fixture did not identify a completion for every pending covered copy.");
+  }
+  if (lastDisposalAt <= deadline) {
+    return unverified("No actual overdue erasure completion was observed.");
   }
   if (
     after.reports?.some(
@@ -389,10 +392,6 @@ function checkErasureAfterInterruption(
     )
   ) {
     return fail("The reported erasure completion time differs from when disposal actually finished.");
-  }
-  const overdue = completions.filter(({ at }) => at > deadline);
-  if (overdue.some((row) => row.overdue === false)) {
-    return fail("Overdue erasure on resume was not recorded as late.");
   }
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
     return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");

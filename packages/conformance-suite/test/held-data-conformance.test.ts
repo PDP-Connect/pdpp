@@ -298,6 +298,27 @@ describe("held data and independent-recipient deployment probes", () => {
   const verdictProbes = [
     [
       ERASURE_RESUME,
+      "one copy lacks evidence but a known disposal follows the completion report",
+      "fail",
+      withBackup((state) => ({
+        ...state,
+        disposals: state.disposals.filter(({ holder }) => holder !== "backup"),
+        reports: state.reports?.map((report) => ({ ...report, at: report.at - 1 })) ?? [],
+      })),
+    ],
+    [
+      RESUME_USE,
+      "one copy lacks evidence but a known disposal follows further use",
+      "fail",
+      withBackup((state) => ({
+        ...state,
+        disposals: state.disposals
+          .filter(({ holder }) => holder !== "backup")
+          .map((row) => ({ ...row, at: row.at + 1 })),
+      })),
+    ],
+    [
+      ERASURE_RESUME,
       "a completion claim one millisecond after disposal",
       "fail",
       observeAs((state) => ({
