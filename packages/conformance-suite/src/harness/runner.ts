@@ -132,6 +132,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "blobFixture",
   "declaredViews",
   "envelopeConsentFixture",
+  "evidenceBindingFixture",
   "evidenceDisclosureFixture",
   "expireSyncCursor",
   "fieldRefusalFixture",
@@ -153,6 +154,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "stageApproval",
   "sparseProjectionFixture",
   "tokenWithIntrospectedKind",
+  "unrecognizedSemanticsFixture",
   "widenView",
   "writeRecordField",
 ]);

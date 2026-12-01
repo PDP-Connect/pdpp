@@ -16,6 +16,7 @@ import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "./tests/consent-artifact.ts";
+import { CONSENT_IDENTITY_CASES } from "./tests/consent-identity-evidence.ts";
 import { CROSS_STREAM_LOOKUP } from "./tests/cross-stream-lookup.ts";
 import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
@@ -27,21 +28,26 @@ import { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 import { HELD_DATA_CASES } from "./tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "./tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "./tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "./tests/independent-recipient.ts";
 import { LIFECYCLE_CACHE_CASES } from "./tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "./tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "./tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "./tests/lifecycle-issuance.ts";
 import { LIFECYCLE_ORDERING_CASES } from "./tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "./tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "./tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "./tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "./tests/lifecycle-revocation.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
 import { MULTI_INSTANCE_CASES } from "./tests/multi-instance.ts";
 import { OPERATOR_HTTP_CASES } from "./tests/operator-http.ts";
 import { PROCESSING_PROFILE_CASES } from "./tests/processing-profiles.ts";
 import { PROCESSING_REFUSAL } from "./tests/processing-refusal.ts";
 import { PROVIDER_ACTION_CASES } from "./tests/provider-action.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surface.ts";
+import { RECORD_CONTINUATION_CASES } from "./tests/record-continuation.ts";
 import { RECORD_DISCLOSURE_CASES } from "./tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "./tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "./tests/record-sync.ts";
@@ -74,6 +80,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...RECORD_WIRE_CASES,
   ...RECORD_DISCLOSURE_CASES,
   ...RECORD_OPERATOR_CASES,
+  ...RECORD_CONTINUATION_CASES,
   ...RECORD_SYNC_CASES,
   ...FIELD_REFUSAL_CASES,
   ...SIGNED_BLOB_EXPIRY_CASES,
@@ -89,8 +96,11 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
   ...LIFECYCLE_ELECTION_CASES,
+  ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+  ...LIFECYCLE_RECORDED_EVENT_CASES,
+  ...LIFECYCLE_WIRE_OBSERVATION_CASES,
   ...GRANT_INTEGRITY_CASES,
   ...GRANT_DELIVERY_CASES,
   ...RETENTION_FORMAT_CASES,
@@ -98,6 +108,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...SEPARATED_INTROSPECTION_CASES,
   ...SELECTION_REQUEST_SHAPE_CASES,
   ...SELECTION_RESOLUTION_CASES,
+  ...CONSENT_IDENTITY_CASES,
   ...VIEW_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
@@ -110,6 +121,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...CLIENT_CASES,
   ...HELD_DATA_CASES,
   ...HELD_DATA_CLOCK_CASES,
+  ...HELD_DATA_RECORD_CASES,
   ...HELD_DATA_RECONCILIATION_CASES,
   ...INDEPENDENT_RECIPIENT_CASES,
 ];

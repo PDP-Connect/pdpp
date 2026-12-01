@@ -62,6 +62,76 @@ export interface EvidenceDisclosureFixture {
   readonly withheldMarkers: readonly string[];
 }
 
+/**
+ * A record-evidence profile, named by the immutable revision of its defining document.
+ * The suite hashes the document bytes the fixture supplies against `sha256` before it
+ * credits anything, so a verifier for another revision or profile earns nothing.
+ */
+export interface EvidenceProfilePin {
+  /** Revision label exactly as the profile publisher names it. */
+  readonly revision: string;
+  /** Lowercase hex SHA-256 of the defining document at that revision. */
+  readonly sha256: string;
+  /** Absolute URI of the evidence type whose items carry the composed binding (the mapping type). */
+  readonly type: string;
+  /** Where the publisher serves the document. Never fetched by the suite. */
+  readonly uri: string;
+}
+
+/** What one offline verification of a served record found. */
+export type EvidenceVerdict =
+  /** The whole chain verifies for this caller's record context. */
+  | "valid"
+  /** The mapping item's proof failed while every item it references still verifies on its own. */
+  | "mapping-rejected"
+  /** Any other failure, such as a referenced item's own proof, an unsupported type or a missing item. */
+  | "other-rejected";
+
+export type EvidenceBindingEdit = "attester-record-identifier" | "referenced-item";
+
+/**
+ * A client-token record whose composed evidence binds one pinned profile, with the
+ * profile's own offline verifier. The suite reads the record from the target, so a
+ * fixture cannot supply the proof it grades. The verifier runs without the target and
+ * takes the record context (issuer, source, client and subject identifiers) from the
+ * fixture's own grant, never from the record under test. A verifier built from the
+ * target's code is not independent and credits nothing.
+ */
+export interface EvidenceBindingFixture {
+  readonly accessToken: string;
+  /** Unmodified bytes of the defining document at the pinned revision. */
+  readonly document: Uint8Array;
+  /**
+   * Edit one profile-defined part of a complete served record and return the whole edited copy.
+   * `referenced-item` substitutes a different item that the same attester issued, that still
+   * verifies on its own and that keeps its `id`; the mapping item stays as served.
+   * `attester-record-identifier` changes only the identifier as the profile encodes it, and only
+   * inside `proof` members. Both leave `data` as served. Return null when the profile cannot
+   * express the edit. The suite rejects an edit that breaks these limits.
+   */
+  readonly edit: (
+    served: Readonly<Record<string, unknown>>,
+    change: EvidenceBindingEdit
+  ) => Promise<Record<string, unknown> | null>;
+  readonly instanceId: string;
+  readonly profile: EvidenceProfilePin;
+  readonly recordId: string;
+  readonly stream: string;
+  /** The verifier's name and exact version, recorded with the pin. */
+  readonly verifier: { readonly name: string; readonly version: string };
+  readonly verify: (record: Readonly<Record<string, unknown>>) => Promise<EvidenceVerdict>;
+}
+
+/**
+ * An empty disposable stream with the {@link RecordOperatorFixture} contract whose stored
+ * semantics value the resource server cannot recognize. Arrange it through the deployed
+ * stream registration path or metadata injection, never by a declaration the AS accepts.
+ */
+export interface UnrecognizedSemanticsFixture extends RecordOperatorFixture {
+  /** The value the deployment holds for this stream. Neither `append_only` nor `mutable_state`. */
+  readonly semantics: string;
+}
+
 /** The adopted meaning of amount depends on its unit, which one grant withholds. */
 export interface ProjectionMeaningFixture {
   readonly recordId: string;

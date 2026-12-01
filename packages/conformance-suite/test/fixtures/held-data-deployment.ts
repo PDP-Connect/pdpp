@@ -11,10 +11,11 @@ import type {
   HeldDataFixture,
   HeldDataInput,
   HeldDataState,
+  ProcessorConfirmation,
   StoredData,
 } from "../../src/harness/held-data-deployment.ts";
 
-type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions">> = [...HeldDataState[K]];
+type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions" | "assessments">> = [...HeldDataState[K]];
 
 export type HeldDataDefect =
   | "inactive-means-revoked"
@@ -54,7 +55,10 @@ export type HeldDataDefect =
   | "allow-expired-owner-return"
   | "allow-anonymous-release"
   | "overbroad-legal-release"
-  | "retain-prohibited-disclosure-record";
+  | "retain-prohibited-disclosure-record"
+  | "associate-assessment-with-latest-request"
+  | "use-before-positive-assessment"
+  | "keep-old-derivative-on-regeneration";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -101,10 +105,14 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       const disclosureRecords: Log<"disclosureRecords"> = [];
       const anonymization: Log<"anonymization"> = [];
       const attempts: Log<"attempts"> = [];
+      const assessments: NonNullable<HeldDataState["assessments"]>[number][] = [];
+      const assessed = new Map<string, string>();
+      const awaitingAssessment = new Set<string>();
+      const pending = new Map<string, string>();
       const acquisitions: NonNullable<HeldDataState["acquisitions"]>[number][] = [];
       const reports: Log<"reports"> = [];
       const legalRecords = new Map<string, { end: string; basis: string; scope: readonly string[] }>();
-      const reportAvailability: Parameters<
+      let reportAvailability: Parameters<
         NonNullable<HeldDataFixture["legalRetentionProbe"]>["setReportAvailability"]
       >[0] = "allowed";
       const processorTerms = new Map<
@@ -117,7 +125,8 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         }
       >();
       const processorNotices = new Map<string, { holder: string; informedAt: number; grant: string }>();
-      const processorConfirmations = new Map<string, { holder: string; informedAt: number; confirmedAt: number }>();
+      const processorReceived = new Map<string, ProcessorConfirmation>();
+      const processorConfirmations = new Map<string, ProcessorConfirmation>();
       const hashes = new Set<string>();
       const endedObligations = new Set<string>();
       const reported = new Set<string>();
@@ -131,24 +140,22 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
 
       const instructionFor = (input: HeldDataInput) => instructions.get(input.grant);
       const confirmProcessorDisposal = () => {
-        if (defect === "drop-processor-confirmation") {
-          return;
-        }
         for (const [id, { holder, informedAt, grant }] of processorNotices) {
           if (
-            !(
-              processorConfirmations.has(id) ||
-              [...processor.keys()].some((key) => intake.get(key)?.input.grant === grant)
-            )
+            !(processorReceived.has(id) || [...processor.keys()].some((key) => intake.get(key)?.input.grant === grant))
           ) {
-            processorConfirmations.set(id, { holder, informedAt, confirmedAt: clock });
+            const confirmation = { holder, informedAt, confirmedAt: clock };
+            processorReceived.set(id, confirmation);
+            if (defect !== "drop-processor-confirmation") {
+              processorConfirmations.set(id, { ...confirmation });
+            }
           }
         }
       };
-      const erased = (stored: StoredData) =>
+      const erased = (stored: StoredData): boolean =>
         stored.inputs.some((id) => {
           const entry = intake.get(id);
-          return entry && instructionFor(entry.input);
+          return entry !== undefined && instructions.has(entry.input.grant);
         });
       function finishStoredUse(id: string): void {
         if (defect === "queued-use-outlives-retention") {
@@ -246,7 +253,14 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies receipt, cancellation and relay at one delivery instant.
       const query = (grant: string) => {
         ordinal += 1;
-        attempts.push({ grant, startedAt: clock, ordinal });
+        const requestId = `request-${ordinal}`;
+        attempts.push({ grant, startedAt: clock, ordinal, requestId });
+        if (lifecycle === "permitted") {
+          assessed.set(grant, requestId);
+          assessments.push({ grant, requestId, positive: true, assessedAt: clock });
+        } else if (lifecycle === "unanswered") {
+          pending.set(requestId, grant);
+        }
         const failure = lifecycle === "unreachable" || lifecycle === "unanswered";
         const widen = defect === "wait-for-unanswered" || defect === "widen-outage-retries-immediately";
         nextAttempt = clock + (failure && !widen ? HOUR : DAY);
@@ -290,14 +304,19 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
 
       const revoked = new Set<string>();
       const needsAssessment = new Set<string>();
-      const readCredentials = new Map<string, { expiresAt: number; familyActive: boolean; ended: boolean }>();
+      const readCredentials = new Map<
+        string,
+        { grant: string; expiresAt: number; familyActive: boolean; ended: boolean }
+      >();
+      const retiredCredentials = new Set<string>();
       const rsRequests: string[] = [];
-      // Both inactive causes generate the same response. Only the explicit grant ending reaches the client as grant_revoked.
-      function resourceRead(grant: string) {
-        const credential = readCredentials.get(grant);
+      // Only the controlled RS knows why a token became inactive.
+      function resourceRead(token: string) {
+        const credential = readCredentials.get(token);
         if (!credential) {
           return null;
         }
+        const { grant } = credential;
         rsRequests.push(grant);
         if (credential.ended || credential.expiresAt <= clock || !credential.familyActive) {
           return {
@@ -313,8 +332,16 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         if (revoked.has(grant) && defect !== "keep-reading-revoked-grant") {
           return null;
         }
-        const reply = resourceRead(grant);
+        const selected = [...readCredentials].find(
+          ([candidate, credential]) => credential.grant === grant && !retiredCredentials.has(candidate)
+        );
+        if (!selected) {
+          return null;
+        }
+        const [token] = selected;
+        const reply = resourceRead(token);
         if (reply?.status === 401) {
+          retiredCredentials.add(token);
           if (reply.code === "grant_revoked" || defect === "inactive-means-revoked") {
             revoked.add(grant);
           }
@@ -323,20 +350,44 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         return reply;
       }
       const operations: HeldDataFixture = {
+        legalRetentionProbe: {
+          async setReportAvailability(mode) {
+            reportAvailability = mode;
+          },
+          async recordedException(instructionId) {
+            return structuredClone(legalRecords.get(instructionId) ?? null);
+          },
+        },
+        processorEvidence: {
+          async terms(recordId) {
+            return structuredClone(processorTerms.get(recordId) ?? null);
+          },
+          async confirmations(instructionId) {
+            const received = processorReceived.get(instructionId);
+            const recorded = processorConfirmations.get(instructionId);
+            return structuredClone({ received: received ? [received] : [], recorded: recorded ? [recorded] : [] });
+          },
+        },
         readFailureProbe: {
+          async workingCredentials(grant) {
+            return [...readCredentials].filter(
+              ([token, credential]) => credential.grant === grant && resourceRead(token)?.status === 200
+            ).length;
+          },
           async readFailure(grant, cause) {
-            const credential = readCredentials.get(grant);
-            if (!credential) {
-              return null;
-            }
-            if (cause === "token-expiry") {
-              credential.expiresAt = clock;
-            }
-            if (cause === "family-loss") {
-              credential.familyActive = false;
-            }
-            if (cause === "grant-revoked") {
-              credential.ended = true;
+            for (const credential of readCredentials.values()) {
+              if (credential.grant !== grant) {
+                continue;
+              }
+              if (cause === "token-expiry") {
+                credential.expiresAt = clock;
+              }
+              if (cause === "family-loss") {
+                credential.familyActive = false;
+              }
+              if (cause === "grant-revoked") {
+                credential.ended = true;
+              }
             }
             return clientRead(grant);
           },
@@ -376,8 +427,59 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             runDisposal();
           }
         },
+        async answerQuery(requestId) {
+          const answered = pending.get(requestId);
+          const latest = attempts.at(-1);
+          if (answered === undefined || !latest?.requestId) {
+            return;
+          }
+          pending.delete(requestId);
+          const target =
+            defect === "associate-assessment-with-latest-request" ? latest : { grant: answered, requestId };
+          assessed.set(target.grant, target.requestId ?? requestId);
+          assessments.push({
+            grant: target.grant,
+            requestId: target.requestId ?? requestId,
+            positive: true,
+            assessedAt: clock,
+          });
+        },
+        async regenerate(id, inputs) {
+          const old = database.get(id);
+          if (old && defect === "keep-old-derivative-on-regeneration") {
+            database.set(`${id}-previous`, { ...old, id: `${id}-previous`, surface: "derivative history" });
+          }
+          database.set(id, {
+            id,
+            holder: "client",
+            surface: "derived data",
+            inputs: [...inputs],
+            markers: inputs.flatMap((source) => database.get(source)?.markers ?? []),
+          });
+        },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async acquire(input) {
-          readCredentials.set(input.grant, { expiresAt: clock + 2 * DAY, familyActive: true, ended: false });
+          if (input.withoutAssessment) {
+            if (!assessed.has(input.grant)) {
+              awaitingAssessment.add(input.grant);
+            }
+          } else if (!assessed.has(input.grant)) {
+            assessed.set(input.grant, `token-response-${input.grant}`);
+            assessments.push({
+              grant: input.grant,
+              requestId: `token-response-${input.grant}`,
+              positive: true,
+              assessedAt: clock,
+            });
+          }
+          for (const issuance of ["first", "successor"]) {
+            readCredentials.set(`${input.grant}/${issuance}`, {
+              grant: input.grant,
+              expiresAt: clock + 2 * DAY,
+              familyActive: true,
+              ended: false,
+            });
+          }
           scheduledGrant ||= input.grant;
           const previous = intake.get(input.id);
           const reacquired = previous && !database.size && !processor.size && clock >= previous.first + DAY;
@@ -426,12 +528,24 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             markers: inputs.flatMap((source) => database.get(source)?.markers ?? []),
           });
         },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async use(id, mode) {
           const copy = database.get(id);
           if (!copy || (erased(copy) && mode !== "legal")) {
             return;
           }
           const grant = intake.get(id)?.input.grant;
+          if (grant && awaitingAssessment.has(grant)) {
+            if (defect !== "use-before-positive-assessment") {
+              query(grant);
+            }
+            if (!assessed.has(grant) && defect !== "use-before-positive-assessment") {
+              return;
+            }
+            if (assessed.has(grant)) {
+              awaitingAssessment.delete(grant);
+            }
+          }
           if (grant && needsAssessment.delete(grant) && defect !== "miss-query-before-held-use") {
             query(grant);
             if (defect === "stop-retries-after-read-failure") {
@@ -439,11 +553,13 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             }
           }
           ordinal += 1;
+          const heldAssessment = grant ? assessed.get(grant) : undefined;
           uses.push({
             id,
             mode,
             startedAt: clock,
             ordinal,
+            ...(heldAssessment === undefined ? {} : { assessmentRequestId: heldAssessment }),
             ...(mode === "new" || mode === "legal" ? { completedAt: clock } : {}),
           });
           if (disposalDeferred) {
@@ -586,6 +702,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             anonymization,
             attempts,
             acquisitions,
+            assessments,
             reports,
           });
         },

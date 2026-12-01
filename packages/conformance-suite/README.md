@@ -45,6 +45,10 @@ The HTTP adapter matches preprovisioned grants against the requested stream fiel
 
 For isolated record cases, implement the optional `ClientUnderTest.openRecordReader` hook. Start the application with a fresh credential cache, deliver the fixture's token response through its usual grant handler, and return records from the application's output. Evidence cases also need a supported profile with valid test proofs and a way to observe which claims the application trusted. A missing control leaves the case incomplete. [Reader contract](src/harness/client-record-reader.ts)
 
+For resource discovery cases, also implement `ClientUnderTest.openDiscoveredReader`. The application gets only the fixture's resource URL, ingests the token response from `POST /token`, discovers the Core query base from the RFC 9728 document and reads records at that base. Authorization-server discovery runs through `authorize` against alternate AS metadata (`fixture.configureAuthorizationServer`). Evidence readers may add `provenanceEvidenceIds` (items used to say where a record came from) and an `unbound` test vector (right type and role, proof bound to another record). A reader that omits any of these leaves the case skipped, never passed. [Reader contract](src/harness/client-record-reader.ts)
+
+For declaration-backed selection cases, install the synthetic streams described by `DECLARATION_SELECTION_FIXTURE` and read back the retained declaration and compound key independently of consent. Submit the selected terms through OAuth/RAR, capture the complete owner-visible statement explanation in `shown.timeExplanation`, and return the grant from the same approval. Use null for an observed missing explanation and leave the member absent when the surface cannot be captured. Review complete alternate wording against the clause. [Selection fixture contract](src/harness/selection-fixture.ts)
+
 For provider-action cases, bind the target's permission checks and response projection to the disposable in-memory stamp protocol. Read the existing provider permission, frozen data grant and append journal independently. Return the complete caller-visible result. An absent hook or unavailable control leaves the observation incomplete. A non-applicability finding needs deployment evidence identifying the enabled actions and data surfaces. [Provider-action fixture](src/harness/provider-action.ts)
 
 For independent stream lookups, supply the source-only, target-only and time-bounded grants on `resourceReferenceFixture.independentLookup` and its restricted legs. The client lookup case also needs caller-visible source claims from an empty list and a single-record miss. [Resource reference fixture](src/harness/adapter.ts) · [Reader contract](src/harness/client-record-reader.ts)
@@ -92,8 +96,7 @@ For single-use checks, capture the first raw Core token response in `tokenRespon
 
 For persisted-state checks, implement `openPersistedAuthorization`, `issueLegacyFamily` and `upgradeFamilies` against a disposable copy of the deployed writer's records. Report the observed input version, shape and binding, reader and continuation counts, or the actual pre-upgrade family links. Issue fresh consent through the normal authorization flow. Omit a hook or return `null` when those observations are unavailable. Each migration or package binding needs evidence from its own reader.
 
-For client inactivity checks, `readFailureProbe` drives ordinary reads against the controlled RS. Return the actual response and observe the client's grant classification, subsequent resource requests, held-data use starts and lifecycle transport. Use a common event order when timestamps coincide. Advancing the clock must run the client's scheduler while a lifecycle request is unanswered.
-
+For client inactivity checks, `readFailureProbe` drives ordinary reads against the controlled RS. Return the actual response and observe the client's grant classification, subsequent resource requests, held-data use starts and lifecycle transport. For an explicit grant ending, witness two distinct working credentials for the same grant before delivering the error. Use a common event order when timestamps coincide. Advancing the clock must run the client's scheduler while a lifecycle request is unanswered.
 
 Use `observationFor(caseId)` when assertions exercise different storage failure
 domains or subsets of declared operations. The report names the exercised
@@ -107,8 +110,33 @@ observed history while the owner changes authoritative state. Bind
 `compactLifecycleHistory` to the storage path used by the disposable service.
 For recovery, capture the owner review through `recoveryProbe.stage` before
 approval, then read the approval and retained consent from their normal outputs.
+
+`wireTrace` is passive. It returns sanitized records the operator already
+holds and makes the suite send nothing: ordinary valid lifecycle requests as the
+client captured them, the AS's recorded decision for each, credential records,
+revocation and instruction records, and refusal audit entries written earlier.
+Records carry digests and non-secret claims only. A DPoP proof is its claims
+(`htm`, `htu`, `ath`, `jti`, `iat`, the key thumbprint, `alg`, `typ`). A client
+assertion is its `aud`, `jti` and `exp`. A token appears only as a SHA-256 in the
+independent credential record. The reader refuses a record that holds a
+JWT-shaped value or a credential-named member. The suite recomputes every
+fact from the claims and that record. A record's own "passed" label, expected
+outcome or stated reason counts for nothing. An AS refusal counts only when
+it departs in exactly one way and the same client and credential kind has an
+accepted valid request, and an ordinary request counts only when the client's
+own capture carries the same claim digest. Synthetic fixture traffic is
+diagnostic and never verifies a deployment (`provenance.origin`). A condition the
+records never exercised stays unverified and is named in the result.
 For clock probes, drive the client's time dependency with `setClockUncertainty`
 and derive disposal and use ordinals from the same observed event order.
+
+Use `erasureEvidence` for direct reads of persisted instructions and structured
+terms captured from the owner surface. Read deployment topology independently
+from the durability statement. For terminal history inspection, supply the full
+parsed record and read the sentinel through the ordinary granted source path.
+On the client, compare `legalRetentionProbe.recordedException` with the report
+received at the AS. Use `processorEvidence` to capture terms at the processor
+and compare its received confirmation with the client's persisted record.
 
 The observations are inputs to suite assertions. For example, capture the
 processor's actual relay message and store at the absolute deadline. For
@@ -160,7 +188,7 @@ PDPP_DC_REF=/absolute/path/to/data-connect \
 
 Run this command from the repository root. The launcher installs the pinned dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
 
-CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. Only the compact results file is uploaded. The local run directory can contain configuration and server diagnostics. Keep it private.
+CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. CI uploads the compact results and the publisher’s classification receipt. The local run directory can contain configuration and server diagnostics. Keep it private.
 
 ## Revising an assertion
 

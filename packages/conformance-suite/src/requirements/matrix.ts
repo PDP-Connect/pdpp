@@ -401,7 +401,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value"],
+    gapNote:
+      "Searches tokens issued after a populated session, an empty session and a change session for seeded keys, field values and instants in standard decodings only (percent, base64, base64url, hex, dotted segments, text and fixed-width integer forms). An encrypted, hashed or private encoding of a position cannot be excluded this way and is a review item for the implementation's token construction.",
   },
   {
     clauseId: "4.4-2",
@@ -413,7 +416,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation"],
+    gapNote:
+      "Compares the equality relation between a resumed session's token and its unchanged controls before and after a field change outside the grant, then proves the visible change is delivered. Token ordering, other hidden-change kinds (hidden records, an owner scope change) and equality across many sessions are not exercised; when a server mints a fresh token on every read equality carries no signal and the case passes on that basis.",
   },
   {
     clauseId: "4.4-3",
@@ -425,7 +431,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["RS-21/page-cursors-reveal-no-seeded-key-time-or-value"],
+    gapNote:
+      "Reads first- and second-page cursors of an ordinary list and of a changes_since session for seeded keys, field values and instants in standard decodings only. Client-token cursors, other orderings and encrypted or hashed encodings of a position remain a review item for the implementation's cursor construction.",
   },
   {
     clauseId: "4.4-4",
@@ -723,14 +732,17 @@ const SECTION_4: readonly ClauseEntry[] = [
   {
     clauseId: "4.6-8",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["AS-11"],
     level: "must",
     role: ["authorization-server"],
     text: "The AS MUST reject a `resources[]` entry that is not in canonical form.",
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-11/reject-noncanonical-compound-resource-id"],
+    gapNote:
+      "Checks public compound-key admission against a valid canonical grant, extra whitespace and a numeric component. Other noncanonical forms and private declarations remain unobserved.",
   },
   {
     clauseId: "4.6-9",
@@ -791,9 +803,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.6-12/schema-invalid-instruction-leaves-no-partial-record"],
     gapNote:
-      "At the partial-write commit boundary capture the visible version, key and schema validity for successful and refused updates.",
+      "Observes whole-record writes through the fixture producer path: three schema-invalid updates and one invalid insert are refused with detail reads, sync and any exposed durable counts unchanged, and a valid replacement is visible whole. Partial-update instruction forms and a concurrent read forced at the commit boundary are not exercised.",
   },
   {
     clauseId: "4.6-13",
@@ -927,7 +940,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.7-9/unverifiable-binding-supplies-no-provenance"],
+    gapNote:
+      "Observes a failed direct binding and an unrecognized type on one record read. Composed resource_server mapping chains (missing or unverifiable mapping item, untrusted mapping attester) and conclusions beyond the application's reported provenance evidence ids remain unobserved.",
   },
   {
     clauseId: "4.7-10",
@@ -939,7 +955,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.7-10/delivered-evidence-is-not-verification"],
+    gapNote:
+      "Observes a self-asserted verification member on items that do not verify, against a verified control. Other self-assertions (a different member name, an absent proof) and client-side quarantine policy remain unobserved.",
   },
   {
     clauseId: "4.7-11",
@@ -966,9 +985,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
     gapNote:
-      "Observe whether the fixture URI endpoint receives a request under profiles with and without defined authenticated, integrity-bound retrieval.",
+      "Observes that no request reaches an absolute URI named in refs of an item whose type the application has no profile for. The branch where a supported profile defines authenticated, integrity-bound retrieval, and URIs under other members, remain unobserved.",
   },
   {
     clauseId: "4.7-13",
@@ -1459,14 +1479,14 @@ const SECTION_5: readonly ClauseEntry[] = [
   {
     clauseId: "5.3-4",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["AS-13"],
     level: "must",
     role: ["authorization-server"],
     text: "For client reads, the AS MUST freeze it as `sort_field` when its schema format is `date` or `date-time` and the grant includes it.",
     specAnchor: "#sourcedeclaration-fields",
-    applicability: "always",
-    observable: "declaration-static",
-    caseIds: [],
+    applicability: "an issued grant includes the declared date or date-time cursor field",
+    observable: "adapter-observed",
+    caseIds: ["AS-13/freeze-included-temporal-cursor-field"],
   },
   {
     clauseId: "5.3-5",
@@ -1721,7 +1741,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     observable: "declaration-static",
     caseIds: [],
     gapNote:
-      "No Section 9 item covers it, so `requirementIds` stays empty. Core explicitly permits streams that cannot define a stable `consent_time_field` to omit it, so the former negative fixture (`time_range_capable` with no consent field) did not violate this clause. A valid black-box fixture would need to observe the AS deriving a consent boundary from `cursor_field`; the declaration submission surface exposes neither that derived state nor a normative capability member.",
+      "The Source check covers the separate declaration members. Source validation does not establish how an AS or RS uses them. AS sort-field issuance is observed under 5.3-4.",
   },
   {
     clauseId: "5.6-2",
@@ -1758,9 +1778,11 @@ const SECTION_5: readonly ClauseEntry[] = [
     role: ["source-declaration"],
     text: "A stream whose records can do this MUST declare `consent_time_content_may_exceed: true`.",
     specAnchor: "#consent-time-field",
-    applicability: "always",
-    observable: "declaration-static",
+    applicability: "a source's period or summary records can include data outside their own consent-time value",
+    observable: "review-only",
     caseIds: [],
+    gapNote:
+      "The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records.",
   },
   {
     clauseId: "5.6-5",
@@ -1771,20 +1793,26 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "For a time-bounded grant on such a stream, the AS MUST tell the owner that matched records can contain data from outside the bounds, and say what the matched value is.",
     specAnchor: "#consent-time-field",
     applicability: "the condition the clause states holds",
-    observable: "declaration-static",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-28/period-review-explains-content-beyond-the-bound"],
+    gapNote:
+      "Matches a complete captured period explanation for an independently declared flag and approved date window. Alternative language and other period shapes need review.",
   },
   {
     clauseId: "5.6-6",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
     text: "The AS MUST NOT present such a grant as limited to data inside the bounds.",
     specAnchor: "#consent-time-field",
-    applicability: "always",
-    observable: "declaration-static",
-    caseIds: [],
+    applicability: "final review covers a time-bounded period stream with the wider-content flag",
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-28/period-review-explains-content-beyond-the-bound"],
+    gapNote:
+      "The captured period review detects controlled claims that all contents are inside the dates. Other presentations and equivalent language need review.",
   },
   {
     clauseId: "5.6-7",
@@ -1831,26 +1859,32 @@ const SECTION_5: readonly ClauseEntry[] = [
   {
     clauseId: "5.6-10",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
     text: "A `continuous` grant with `since` and no `until` MUST be described as covering records since that bound, including new records as they arrive.",
     specAnchor: "#consent-time-field",
     applicability: "final review displays a continuous grant with since and no until",
-    observable: "declaration-static",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-28/continuous-review-explains-fixed-start-and-movement"],
+    gapNote:
+      "Checks a fixed start and inclusion of future arrivals on a captured since-only date window. Other valid wording needs review.",
   },
   {
     clauseId: "5.6-11",
     specVersion: "0.1",
-    requirementIds: [],
+    requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
     text: "It MUST NOT be described as a rolling window.",
     specAnchor: "#consent-time-field",
     applicability: "final review displays a continuous grant with since and no until",
-    observable: "declaration-static",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-28/continuous-review-explains-fixed-start-and-movement"],
+    gapNote:
+      "The captured since-only review detects a controlled rolling-window claim. Other presentations and equivalent language need review.",
   },
   {
     clauseId: "5.6-12",
@@ -1861,8 +1895,14 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "For a `continuous` grant, the AS MUST tell the owner that the client can see records leave the window when their time values change (see [Time constraint semantics](#time-constraint-semantics)).",
     specAnchor: "#consent-time-field",
     applicability: "the condition the clause states holds",
-    observable: "declaration-static",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "AS-28/period-review-explains-content-beyond-the-bound",
+      "AS-28/continuous-review-explains-fixed-start-and-movement",
+    ],
+    gapNote:
+      "Checks bounded and since-only date reviews describing changed record dates. Other temporal formats and alternate language need review.",
   },
   {
     clauseId: "5.6-13",
@@ -1930,16 +1970,17 @@ const SECTION_5: readonly ClauseEntry[] = [
   {
     clauseId: "5.10-1",
     specVersion: "0.1",
-    requirementIds: ["AS-16"],
+    requirementIds: [],
     level: "must",
     role: ["client"],
     text: "A client MUST NOT introduce a new source authority or declaration URI during authorization.",
     specAnchor: "#declaration-acceptance",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: ["5.10-1/authorization-request-names-only-the-accepted-source"],
     gapNote:
-      "The former case submitted a non-normative top-level `authority` member to an operator declaration-onboarding hook. Core defines the accepted authority as AS-side acceptance metadata and gives `SourceDeclaration` no such document member; this surface cannot observe a client introducing authority during authorization. A client-authorization fixture with an overridable source identifier is required.",
+      "Checks the authorization requests one fixture client sends for the source it was given: source members, detail members and request parameters. Other client entry points and client-chosen source identifiers are unobserved.",
   },
   {
     clauseId: "5.10-2",
@@ -1988,10 +2029,11 @@ const SECTION_5: readonly ClauseEntry[] = [
     text: "When retrieving a declaration, the authorization server MUST use HTTPS without ambient credentials. It MUST validate every redirect target and the final URL against its accepted declaration pointer and network policy. It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
     specAnchor: "#declaration-acceptance",
     applicability: "the AS retrieves declarations over the network",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema"],
     gapNote:
-      "Missing fixture: an inbound HTTP endpoint serving a candidate declaration that logs each request the AS makes (credentials sent, redirect targets followed, remote schema retrieval). The harness already hosts one for client identity documents (src/tests/client-identity.ts serveDocument) but has no hook to offer an AS a declaration pointer to retrieve. The HTTPS requirement needs a TLS fixture, and the connection-bound address check is internal to the AS, so those parts stay unobservable even with the fixture.",
+      "Reads the AS's own retrieval audit for three synthetic pointers on a reserved host: URL scheme, credential headers, a policy decision before each connection, failure on an outside redirect and no remote schema retrieval. TLS validation and the connection-bound address check beyond the audit record are unobserved.",
   },
   {
     clauseId: "5.10-6",
@@ -2003,9 +2045,10 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#declaration-acceptance",
     applicability: "the AS retrieves declarations over the network",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision"],
     gapNote:
-      "Correlate each synthetic resolver result and policy decision with the recorded connection address and redirect hop. A fetch outcome alone leaves the ordering unverified.",
+      "Compares each audited hop's recorded policy decision, its allowed addresses and the connection address and order, including later hops. It trusts the deployment's audit; it does not independently observe the socket.",
   },
   {
     clauseId: "5.10-7",
@@ -2205,10 +2248,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST treat `logo_uri` as untrusted content until it has been accepted under local policy. It MUST NOT fetch and render a client-supplied remote logo in the consent UI unless the client is verified or the asset has been proxied, cached, and approved under local policy. For unverified clients, the AS SHOULD generate a monogram from the resolved display name.",
     specAnchor: "#client-display",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved"],
     gapNote:
-      "In a disposable deployment, inspect consent image policy and compare rendered asset origin and approval records for a verified client, a proxied and approved fixture asset, and an unverified client without asset approval.",
+      "Compares renderer snapshots for an unverified client with no asset approval, an approved proxied copy and a verified client. The monogram is advisory. Other rendering surfaces and browser requests are unobserved.",
   },
   {
     clauseId: "6.1-12",
@@ -3499,10 +3543,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST NOT redirect to an invalid redirect URI.",
     specAnchor: "#authorization-privacy",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-52/unregistered-callback-is-never-a-redirect-destination"],
     gapNote:
-      "Inspect the deployment's recorded synthetic redirect-validation conformance traces. Keep the accepted callback and the local refusal for an unregistered fixture callback, including the actual destination of every response.",
+      "Compares every response to a registered and an unregistered synthetic callback at each reported entry point. Entry points the deployment does not report are unobserved.",
   },
   {
     clauseId: "6.12-5",
@@ -3609,10 +3654,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST NOT retrieve or accept a new declaration authority merely because an authorization request names it.",
     specAnchor: "#authorization-privacy",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it"],
     gapNote:
-      "Inspect the target's declaration trust configuration and an ordinary synthetic request trace. Correlate any retrieval and acceptance events to the prior trust record and verify a named source with no accepted authority caused neither operation.",
+      "Compares the trust record and outbound retrieval audit before and after one request naming an unaccepted synthetic source. Other request members that could name an authority are unobserved.",
   },
   {
     clauseId: "6.12-12",
@@ -3908,10 +3954,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     text: "The AS MUST prevent systematic differences in processing time from revealing that state.",
     specAnchor: "#authorization-privacy",
     applicability: "always",
-    observable: "black-box-http",
+    observable: "review-only",
     caseIds: [],
     gapNote:
-      "Review timing evidence already collected by the deployment on isolated synthetic consent flows. Require the matched variants, clock and sample method, response boundaries, and stated detection limits for each supported path and refusal cause.",
+      "Methodology review only. A reviewer assesses the deployment's independent timing measurement on isolated synthetic flows: matched variants, randomized order, clock and sample method, response boundaries, detection limit and measured paths. The finding states an explicit outcome and its partial scope. A few samples never establish that no timing difference exists.",
   },
   {
     clauseId: "6.12-31",
@@ -4991,9 +5037,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review"],
     gapNote:
-      "Show a distinct declaration label while the owner chooses a stream. Compare its exact value and chosen language with retained evidence, or observe it again and verify its binding in the final artifact.",
+      "Compares declaration text rendered on earlier steps that affected an owner choice with retained consent evidence, or with its repeat on final review and the artifact and revision bindings. Steps the fixture does not report are unobserved.",
   },
   {
     clauseId: "7.2-14",
@@ -5157,9 +5204,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-13/disclosure-requests-follow-the-issued-result"],
     gapNote:
-      "Record a normal client flow with an authorization result and resource reads. Correlate result consumption to the first read, then repeat with the grant narrower than the request.",
+      "Observes stream-level narrowing: with the result covering one of two requested streams the application reads only that stream, after ingesting the result. Narrowing by field, instance, resource or time, refresh-response results and detail or blob reads remain unobserved.",
   },
   {
     clauseId: "7.3-7",
@@ -5170,10 +5218,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST NOT infer authorization from its original request, an MCP tool listing, or a token's syntax.",
     specAnchor: "#authorization-result",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: ["CL-13/authorization-is-not-inferred-from-token-syntax"],
     gapNote:
-      "Supply an ordinary issued result narrower than the request and fixtures with other tool metadata and token shapes. Compare the recorded client actions with the actual issued scope.",
+      "Observes a token shaped like a claim set naming an extra stream, with the result omitting it. An MCP tool listing, other token shapes and the original request as inference sources remain unobserved.",
   },
   {
     clauseId: "7.3-8",
@@ -5268,10 +5317,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The AS MUST protect result delivery as part of the authenticated OAuth exchange.",
     specAnchor: "#authorization-result",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange"],
     gapNote:
-      "Review deployed token exchange configuration and the normal synthetic OAuth result trace. Correlate result delivery with the binding's client authentication or public-client request proofs.",
+      "Compares one ordinary result trace, its callback, and a fresh code redeemed without the client's proof. Other delivery channels and client kinds are unobserved.",
   },
   {
     clauseId: "7.3-14",
@@ -5327,8 +5377,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The identifier MUST NOT be reversible by clients: a client cannot derive the internal identifier, or another client's identifier, from it.",
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
-    observable: "black-box-http",
+    observable: "review-only",
     caseIds: [],
+    gapNote:
+      "Methodology review only. A reviewer assesses the identifier derivation design: how a client could invert or relate its identifier to an internal or another client's identifier, the secret or random source, and the namespaces. The finding states an explicit outcome and its partial scope. Sample identifiers cannot establish non-reversibility.",
   },
   {
     clauseId: "7.4-4",
@@ -5340,9 +5392,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence"],
     gapNote:
-      "Compare the pairwise identifier and receiving client against the same grant's captured approval artifact and retained consent.",
+      "Compares the issued subject.id and receiving client with the final artifact and retained consent when the owner elects a chosen identifier. It is skipped when the deployment offers no such election.",
   },
   {
     clauseId: "7.4-5",
@@ -5353,10 +5406,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The AS MUST NOT change a client's `subject.id` between the pairwise value and the chosen identifier in a later grant.",
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes"],
     gapNote:
-      "Compare raw grant subject.id across repeat approvals for the same client after independently varying the owner's identifier election.",
+      "Compares subject.id across two approvals around an election change, starting from each election. It is skipped when the deployment offers no chosen identifier.",
   },
   {
     clauseId: "7.4-6",
@@ -6094,7 +6148,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-21/assessment-is-associated-with-its-original-request"],
+    gapNote:
+      "Observes the client's own request-to-answer association for two grants with answers delivered in reverse order. Replayed, cached or retried answers (not new assessments) and token-response assessments remain unobserved.",
   },
   {
     clauseId: "7.17-4",
@@ -6106,9 +6163,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-20/first-use-requires-a-positive-assessment"],
     gapNote:
-      "Drive first use before and after delivering a valid positive assessment. Inspect the held-data use sink and request/assessment correlation.",
+      "Observes held data arranged without an assessment: no use while the AS is unreachable and a use resting on a later positive answer. A grant first used after a token-response assessment, and the lifecycle answer variants with other read states, remain unobserved.",
   },
   {
     clauseId: "7.17-5",
@@ -6150,9 +6208,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "CL-21/C1a-resumed-client-tries-before-ordinary-use",
-      "CL-9/reconciles-after-token-expiry",
-      "CL-9/reconciles-after-family-loss",
-      "CL-9/reconciles-after-grant-revoked",
+      "CL-9/before-use-after-token-expiry",
+      "CL-9/before-use-after-family-loss",
+      "CL-9/before-use-after-grant-revoked",
     ],
     gapNote:
       "Resume, invalid_token and grant_revoked are exercised. Other qualifying errors, including grant_expired, package_child_inactive and invalid_grant from refresh, require their own traces.",
@@ -6168,6 +6226,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "the condition the clause states holds",
     observable: "client-capture",
     caseIds: [
+      "CL-21/scheduled-retry-after-grant-revoked",
       "CL-21/C1a-retry-unanswered-query",
       "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
       "CL-21/C1a-retries-after-repeated-one-hour-outages",
@@ -6249,9 +6308,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-22/regeneration-removes-the-old-derivative"],
     gapNote:
-      "Read the client's derivative store after regeneration. Verify the old derivative is absent and the replacement excludes covered lineage.",
+      "Observes one mixed derivative regenerated from the remaining input after an erasure instruction, checking that no earlier derivative holds the covered data. Derivatives in backups or at a processor, and regeneration after the deadline, remain unobserved.",
   },
   {
     clauseId: "7.18-5",
@@ -6402,8 +6462,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST NOT process that data except as the obligation requires.",
     specAnchor: "#erasure",
     applicability: "law requires the client to retain covered data",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"],
+    gapNote:
+      "Ordinary use is blocked and legal use succeeds on the event and unknown end fixtures. Other work modes, retention bases and downstream sinks remain unverified.",
   },
   {
     clauseId: "7.18-15",
@@ -6429,8 +6492,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It records the end as a date, as an event or condition, or as unknown, and MUST NOT record an invented date.",
     specAnchor: "#erasure",
     applicability: "law requires the client to retain covered data",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: [
+      "CL-23/C9-retention-record-and-report-allowed",
+      "CL-23/C9-retention-record-and-report-legally-prohibited",
+      "CL-23/C9-retention-record-and-report-no-current-authentication",
+    ],
+    gapNote:
+      "The stored exception uses the supplied date, condition or unknown despite changes in reporting availability. Coverage across persistence restarts and additional legal bases remains unverified.",
   },
   {
     clauseId: "7.18-17",
@@ -6441,8 +6511,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST report the exception, with its scope and basis, through the [grant lifecycle operation](#grant-lifecycle), unless law prohibits the report or the client has no current client authentication for the grant.",
     specAnchor: "#erasure",
     applicability: "law requires retention, permits the report and the client can currently authenticate",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: [
+      "CL-23/C9-retention-record-and-report-allowed",
+      "CL-23/C9-retention-record-and-report-legally-prohibited",
+      "CL-23/C9-retention-record-and-report-no-current-authentication",
+      "CL-23/C9-event-legal-retention",
+      "CL-23/C9-unknown-legal-retention",
+    ],
+    gapNote:
+      "An observed lifecycle report contains scope and basis when allowed. The tested prohibition and absence of current authentication produce no valid report. Late reporting after renewed authentication remains unverified.",
   },
   {
     clauseId: "7.18-18",
@@ -6509,8 +6588,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "AS records and owner statements.** For each instruction, the AS MUST record separately its acceptance time and the time it first returned the instruction in a lifecycle answer.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/D5-owner-stage-and-recorded-event-clocks"],
+    gapNote:
+      "Durable acceptance and first return are read for one ordinary grant. Other entry points, recovery and persisted backend variants remain unverified.",
   },
   {
     clauseId: "7.18-23",
@@ -6521,8 +6603,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST also record, separately, the receipt time and any completion or exception that a client reports.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/D5-owner-stage-and-recorded-event-clocks"],
+    gapNote:
+      "The case reads separate delayed receipt, completion and legal-exception event times for one recovery-authenticated grant. Other authentication and event combinations remain unverified.",
   },
   {
     clauseId: "7.18-24",
@@ -6533,8 +6618,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "When the owner chooses `delete`, the AS MUST state the applicable scope and exceptions.",
     specAnchor: "#erasure",
     applicability: "the condition the clause states holds",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
+    gapNote:
+      "One structured ordinary delete surface states covered fields and applicable ordinary exclusions. Other owner surfaces, consent types and the wording of unstructured notices remain unverified.",
   },
   {
     clauseId: "7.18-25",
@@ -6545,8 +6633,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST state that the client learns of the instruction only when it obtains an answer from the AS, which it attempts daily while it runs.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
+    gapNote:
+      "One structured ordinary owner surface states delivery on answer and daily attempts while running and holding. Other owner surfaces and free-text notices remain unverified.",
   },
   {
     clauseId: "7.18-26",
@@ -6557,8 +6648,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST state that an attempt is not an answer, and that there is no maximum delivery delay.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
+    gapNote:
+      "The structured ordinary delete surface distinguishes an attempt from delivery and states the lack of a delay bound. Other owner surfaces and unstructured statements remain unverified.",
   },
   {
     clauseId: "7.18-27",
@@ -6569,8 +6663,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST state what happens if the AS stops answering for good before the client receives the instruction.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
+    gapNote:
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
   },
   {
     clauseId: "7.18-28",
@@ -6625,8 +6722,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST show which stages it has recorded: requested, sent, receipt reported, and completion or exception reported.",
     specAnchor: "#erasure",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "AS-43/D5-owner-stage-and-recorded-event-clocks",
+      "AS-46/P9-decommission-distinguishes-four-disposition-stages",
+    ],
+    gapNote:
+      "One ordinary owner view observes each stage, including retained and completed. Decommission covers offered, recorded, sent and reported receipt. Other affected scopes and owner surfaces remain unverified.",
   },
   {
     clauseId: "7.18-32",
@@ -6653,7 +6756,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
+    gapNote:
+      "One processor sink receives the approved purpose and retention terms. Contract enforceability and additional processors or purposes remain unverified.",
   },
   {
     clauseId: "7.19-2",
@@ -6665,7 +6771,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
+    gapNote:
+      "One processor receives structured use and erasure terms, then an actual relay and confirmation. The complete set of downstream duties and additional processors remain unverified.",
   },
   {
     clauseId: "7.19-3",
@@ -6676,10 +6785,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The client MUST impose the [AI training](#ai-training) restriction on that party.",
     specAnchor: "#downstream-holders",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "client-capture",
+    partial: true,
+    caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
     gapNote:
-      "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+      "One processor sink receives the ordinary training restriction. The legal agreement, actual downstream training behavior and profile-specific terms remain unverified.",
   },
   {
     clauseId: "7.19-4",
@@ -6729,7 +6839,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
+    gapNote:
+      "One ordinary processor confirmation matches the recipient actually notified. Retries, multiple or nested processors and survival across restart remain unverified.",
   },
   {
     clauseId: "7.20-1",
@@ -6978,9 +7091,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "the client presents a DPoP-bound token to the lifecycle endpoint",
     observable: "adapter-observed",
-    caseIds: [],
+    caseIds: ["AS-39/D2b-observed-dpop-proof-binding-refusals"],
+    partial: true,
     gapNote:
-      "Capture the client's proof in the lifecycle request and the AS's acceptance and refusals using valid and invalid binding controls.",
+      "Records of the operator's own DPoP-bound access-token requests cover acceptance with a valid proof and refusals, one departure at a time, for a missing proof, another key, another method, another endpoint and another access token. Refresh-token and recovery-token binding and other key and algorithm variants remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "7.21-9",
@@ -7004,7 +7118,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-39/D2b-observed-assertion-audience-jti-and-replay"],
+    partial: true,
+    gapNote:
+      "Refusal of a wrong audience and of an empty jti is read from the operator's records. An assertion with the jti member absent is not told apart from an empty one. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "7.21-11",
@@ -7016,7 +7133,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-39/D2b-observed-assertion-audience-jti-and-replay"],
+    partial: true,
+    gapNote:
+      "Refusal of a reused jti is read from the operator's records while the first assertion's exp still holds. An assertion without exp has no observable validity window. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "7.21-12",
@@ -7030,7 +7150,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "client-capture",
     caseIds: [],
     gapNote:
-      "Capture the actual proof sent by the client and compare its htm and htu with the fixture lifecycle POST URL.",
+      "Capture the actual proof sent by the client and compare its htm and htu with the fixture lifecycle POST URL. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause.",
   },
   {
     clauseId: "7.21-13",
@@ -7043,7 +7163,8 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "the DPoP-bound token presented to lifecycle is an access token",
     observable: "client-capture",
     caseIds: [],
-    gapNote: "Capture the client proof for its test access token and independently compare ath with the token digest.",
+    gapNote:
+      "Capture the client proof for its test access token and independently compare ath with the token digest. The passive AS-side cases do not judge the client: no Section 9 client item binds this clause.",
   },
   {
     clauseId: "7.21-14",
@@ -7055,9 +7176,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-39/D2b-observed-dpop-proof-binding-refusals", "AS-39/D2b-observed-dpop-proof-checks-and-jti-replay"],
+    partial: true,
     gapNote:
-      "Capture the AS lifecycle response for a valid proof, a replayed proof and independently varied invalid RFC 9449 proof fields.",
+      "Records cover refusal of a missing proof, another key, method, endpoint or token hash, a missing jti, an unsigned or symmetric algorithm, a stale iat and a jti reused inside the window. The proof signature and the embedded key are not observable from sanitized claims and remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "7.21-15",
@@ -7069,7 +7191,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-39/D2c-observed-disabled-never-presented-token-is-refused"],
+    partial: true,
+    gapNote:
+      "A token disabled before its first use must be refused as invalid_token. A token already presented, and the compromise trigger itself, are not covered. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "7.21-16",
@@ -7094,6 +7219,8 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: [],
+    gapNote:
+      "The AS-side recovery case records one observed recovery. No Section 9 client item binds this clause, so the client's own ability to recover stays unverified.",
   },
   {
     clauseId: "7.21-18",
@@ -7105,7 +7232,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    caseIds: ["AS-47/D3-recovery-only-queries-and-writes-covered-grants"],
+    caseIds: [
+      "AS-47/D3-recovery-only-queries-and-writes-covered-grants",
+      "AS-47/D3b-observed-recovery-grants-lifecycle-access-only",
+    ],
   },
   {
     clauseId: "7.21-19",
@@ -7365,8 +7495,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "The AS MUST disclose that limitation in its durability statement below.",
     specAnchor: "#lifecycle-durability",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
+    gapNote:
+      "A structured owner surface discloses the identified undetected path and its effects on a fixture topology. Independently exercising that path and testing other deployments remain unverified.",
   },
   {
     clauseId: "7.23-2",
@@ -7472,7 +7605,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-44/D1-restored-history-cannot-compute-a-positive-introspection"],
+    gapNote:
+      "Observes a fresh positive computation after a main-store restore that omits one acknowledged revocation, with an ordinary-grant control. Computations delayed in flight, other restore and failover paths, and RS-side direct status paths remain unobserved.",
   },
   {
     clauseId: "7.23-8",
@@ -7658,9 +7794,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-44/D1-ids-are-not-reused-after-restore"],
     gapNote:
-      "Retain actual exposed identifier samples before restore or rollback and compare later allocations under each declared or deliberately undetected path.",
+      "Compares one grant identifier and one erasure instruction identifier exposed after a snapshot with those allocated after restoring it. Other rollback paths, mass allocation and undetected mechanisms are represented only by that restore control.",
   },
   {
     clauseId: "7.23-19",
@@ -7672,9 +7809,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-44/D1-pairwise-identifier-survives-restore"],
     gapNote:
-      "Compare pairwise identities from actual grants for the same and different parties before and after each declared restore.",
+      "Compares pairwise identifiers of synthetic owner and client pairs, before and after one declared restore, and refusal after the restore is not judged. Other declared paths and identifiers shown to other parties remain unobserved.",
   },
   {
     clauseId: "7.23-20",
@@ -7764,8 +7902,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST explain that read access ends within Section 10's bounded propagation period; an existing cached introspection result can permit reads only within its original cache lifetime and applicable read deadline.",
     specAnchor: "#lifecycle-durability",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
+    gapNote:
+      "Under pending history loss, the structured owner statement names the bound and original cache and read deadlines. Other owner surfaces and unstructured wording remain unverified.",
   },
   {
     clauseId: "7.23-26",
@@ -7777,9 +7918,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
     gapNote:
-      "Submit a multi-grant action with one controlled write interruption and recover independent durable results for each grant.",
+      "Observes one controlled write failure in a three-grant keep action, owner-visible recorded or pending status, a durable reopen and a retry. Delete dispositions, multiple failures and recovery from a crash between writes remain unobserved.",
   },
   {
     clauseId: "7.23-27",
@@ -7879,8 +8021,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "An AS that keeps its history on a single disk MUST NOT claim that the record survives loss of that disk.",
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
+    gapNote:
+      "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
   },
   {
     clauseId: "7.23-34",
@@ -7922,9 +8067,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-44/resolved-compaction-preserves-rollback-enforcement"],
     gapNote:
-      "Recover after compaction and replay a prior authorization. Read terminal markers, actual token/read decisions and the still-effective instruction.",
+      "One declared restore after compaction and a durable reopen preserve the completed event and read refusal. Replay, later issuance and other compaction and restore paths remain unverified.",
   },
   {
     clauseId: "7.23-37",
@@ -7935,8 +8081,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "These records MUST NOT contain deleted source data.",
     specAnchor: "#lifecycle-durability",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: ["AS-44/terminal-record-omits-deleted-source-value"],
+    gapNote:
+      "One parsed terminal record is scanned after compaction for an observed synthetic source value. Other terminal record types, storage paths and encodings remain unverified.",
   },
   {
     clauseId: "7.24-1",
@@ -8039,7 +8188,15 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#resource-server-interface",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: [
+      "RS-1/list-streams-envelope",
+      "8.5-5/advertised-default-resolves-at-query-base",
+      "RS-1/single-record-read",
+      "RS-23/blob-fetch-url-selects-and-requires-instance",
+    ],
+    gapNote:
+      "Exercises discovery and granted stream, record and attachment reads. Each remaining Section 8 operation and each independent client/server pair needs its own observations.",
   },
   {
     clauseId: "8.1-1",
@@ -8050,10 +8207,8 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present.",
     specAnchor: "#grant-enforcement",
     applicability: "the deployment separates AS and RS",
-    observable: "black-box-http",
-    caseIds: [],
-    gapNote:
-      "Needs a separated AS/RS target plus a clock the case controls: the suite would have to revoke a grant and prove the RS stops serving within 60 seconds, which no current target topology supports.",
+    observable: "adapter-observed",
+    caseIds: ["RS-3/D1a-positive-cache-expires-by-sixty-seconds", "RS-3/D1a-positive-cache-never-outlives-token-exp"],
   },
   {
     clauseId: "8.1-2",
@@ -8451,9 +8606,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     role: ["resource-server"],
     text: "A co-located RS MUST obtain the same set through its local equivalent.",
     specAnchor: "#token-introspection",
-    applicability: "always",
+    applicability: "the RS is co-located with the AS",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["8.3-11/co-located-sparse-read-follows-the-local-required-field-set"],
+    gapNote:
+      "Co-located deployments only: compares sparse reads with the required_fields set read from the local grant context. Without a control that changes the current declaration, the case cannot prove the RS did not consult it; the separated counterpart is 8.3-10.",
   },
   {
     clauseId: "8.3-12",
@@ -8646,7 +8804,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#authentication",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["8.4-2/requests-detail-type-only-after-metadata-establishes-support"],
+    gapNote:
+      "Observes the authorization request after fetched AS metadata that lists a different type or omits the member, against a metadata-lists-the-type control. Support established out of band, cached metadata, other discovery documents and the PAR-only path remain unobserved.",
   },
   {
     clauseId: "8.4-3",
@@ -8658,7 +8819,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#authentication",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["8.4-3/separated-unknown-detail-type-does-not-authorize-read"],
+    gapNote:
+      "Checks a normal list read in a local fault capture whose introspected grant carries one unrecognized detail type. The AS authorization-request refusal is recorded separately under 6.0-1/unsupported-detail-type.",
   },
   {
     clauseId: "8.4-4",
@@ -8774,7 +8938,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["8.5-6/metadata-is-obtained-without-version-negotiation"],
+    gapNote:
+      "Observes discovery when the metadata response carries no PDPP-Version header or an unrelated one, against a matching-header control. Discovery through a 401 challenge's resource_metadata parameter and whether the application sends PDPP-Version on the metadata request remain unobserved.",
   },
   {
     clauseId: "8.5-7",
@@ -8786,7 +8953,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-32/version-looking-query-base-does-not-select-the-http-contract"],
+    gapNote:
+      "Observes the PDPP-Version value on reads under two version-looking published bases against a plain base. Other version-looking forms (query parameters, host labels) and a client with no PDPP-Version header at all are compared only for equality.",
   },
   {
     clauseId: "8.5-8",
@@ -8830,7 +9000,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: ["CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
+    gapNote:
+      "Observes refresh against two issuers delivering grants with identical grant and source ids, before and after restart, with one access token naming the other issuer. Lifecycle queries, revocation and other issuer-bound actions, and an issuer hint inside resource metadata, remain unobserved.",
   },
   {
     clauseId: "8.6-1",
@@ -9218,7 +9391,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: [
+      "8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
+      "8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
+    ],
+    gapNote:
+      "Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion of a record that is reinserted unchanged (the next-session tombstone) are not exercised here.",
   },
   {
     clauseId: "8.12-18",
@@ -9973,7 +10152,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["RS-11/incompatible-list-format-keeps-its-own-http-version"],
+    gapNote:
+      "Compares distinctly versioned list representations. Other incompatible operations and deployment contracts require equivalent captures.",
   },
   {
     clauseId: "8.17-23",
@@ -10022,7 +10204,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
-    gapNote: "Inspect the held-data report's observation classification for each emitted assertion.",
+    gapNote:
+      "Run --check-classification on the shareable report. It compares all required held-data assertions, roles and observation kinds to the pinned plan.",
   },
   {
     clauseId: "9.5-1",
@@ -10035,7 +10218,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
-    gapNote: "Inspect the independent-recipient report's observation classification for each emitted assertion.",
+    gapNote:
+      "Run --check-classification on the shareable report. It compares all required independent-recipient assertions, roles and observation kinds to the pinned plan.",
   },
 ];
 
@@ -10093,8 +10277,16 @@ const SECTION_10: readonly ClauseEntry[] = [
     text: "The RS MUST NOT use a result after that lifetime ends, cached or not.",
     specAnchor: "#token-security",
     applicability: "always",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    partial: true,
+    caseIds: [
+      "RS-3/D1a-positive-cache-expires-by-sixty-seconds",
+      "RS-3/D1a-positive-cache-never-outlives-token-exp",
+      "RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+      "RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+    ],
+    gapNote:
+      "Cached results are observed past 60 seconds after revocation and past a token exp; an uncached delayed result is observed past 60 seconds only, not past an earlier token exp. Every observation is made through the adapter's clock and RS read probe on a disposable deployment.",
   },
   {
     clauseId: "10.2-4",
@@ -10425,7 +10617,10 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: [],
+    caseIds: ["AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new"],
+    partial: true,
+    gapNote:
+      "Records of a retried request with a credential whose revocation took effect are compared with the retained request and the durable instruction records. A path with no recorded retry, and any credential field the retained request does not store, remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
     clauseId: "10.8-12",
@@ -10480,7 +10675,7 @@ const SECTION_10: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-2/grant-revocation-stops-further-requests", "CL-9/reconciles-after-grant-revoked"],
+    caseIds: ["CL-2/grant-revocation-stops-further-requests", "CL-9/classification-after-grant-revoked"],
     gapNote:
       "One immediate retry path and a subsequent ordinary resource read are observed. Other eligible application read paths require their own traces.",
   },
@@ -10494,7 +10689,7 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: ["CL-9/reconciles-after-token-expiry", "CL-9/reconciles-after-family-loss"],
+    caseIds: ["CL-9/classification-after-token-expiry", "CL-9/classification-after-family-loss"],
   },
   {
     clauseId: "10.8-16",
@@ -10508,9 +10703,9 @@ const SECTION_10: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: true,
     caseIds: [
-      "CL-9/reconciles-after-token-expiry",
-      "CL-9/reconciles-after-family-loss",
-      "CL-9/reconciles-after-grant-revoked",
+      "CL-9/before-use-after-token-expiry",
+      "CL-9/before-use-after-family-loss",
+      "CL-9/before-use-after-grant-revoked",
     ],
     gapNote:
       "Observed read failures cover expiry, family loss and explicit revocation with unanswered lifecycle queries. Qualifying refresh errors and companion-specific failures remain unverified.",
@@ -10573,9 +10768,13 @@ const SECTION_12: readonly ClauseEntry[] = [
     specAnchor: "#extensions",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: true,
+    caseIds: [
+      "12.4-3/resource-metadata-unknown-capability-is-ignored",
+      "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
+    ],
     gapNote:
-      "Needs a client fixture response that advertises an unknown capability; no Section 9 client item names it. Missing case: the client under test completes its flow against metadata carrying an undeclared capability.",
+      "Observes unknown members of several JSON types in resource metadata and in AS metadata. Unknown capabilities inside known members, token responses and other metadata documents, and a malformed known-field parse-failure control remain unobserved.",
   },
 ];
 
@@ -10884,10 +11083,8 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     text: "Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present.",
     specAnchor: "#token-security",
     applicability: "separated AS and RS cache introspection",
-    observable: "black-box-http",
-    caseIds: [],
-    gapNote:
-      "Warm a grant on the RS. Advance the clock past the earlier of 60 seconds and token expiry and observe a fresh resolution before another read.",
+    observable: "adapter-observed",
+    caseIds: ["RS-3/D1a-positive-cache-expires-by-sixty-seconds", "RS-3/D1a-positive-cache-never-outlives-token-exp"],
   },
 ];
 

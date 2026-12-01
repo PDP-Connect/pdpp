@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
+import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object } from "./lifecycle-case.ts";
 
 const recordedStages = lifecycleCase(
@@ -12,25 +14,34 @@ const recordedStages = lifecycleCase(
   "The owner sees each recorded erasure stage and the persisted acceptance, first return, receipt, exception and completion times remain distinct.",
   "adapter-observed",
   async (fixture, query) => {
-    const evidence = fixture.erasureEvidence;
-    const review = fixture.ownerReview;
-    const recover = fixture.recover;
+    const { erasureEvidence: evidence, ownerReview: review, recover } = fixture;
     if (!(evidence && review && recover)) {
       return unverified("No independent instruction record, owner view and current recovery authentication.");
     }
     const grant = await fixture.issue({});
-    if (!grant || !(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+    if (!(grant && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
       return unverified("No owner-acknowledged erasure.");
     }
-    const ownerRow = async () => (await review("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+    const ownerRow = async () =>
+      (await review("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
     const recorded = await evidence.instruction(grant.grantId);
-    if (recorded?.acceptedAt !== T0 || recorded.firstReturnedAt !== undefined || (await ownerRow())?.stage !== "recorded") {
-      return fail("The original acceptance was missing or the owner saw delivery before the AS had returned an instruction.");
+    if (
+      recorded?.acceptedAt !== T0 ||
+      recorded.firstReturnedAt !== undefined ||
+      (await ownerRow())?.stage !== "recorded"
+    ) {
+      return fail(
+        "The original acceptance was missing or the owner saw delivery before the AS had returned an instruction."
+      );
     }
     await fixture.advanceTo(T0 + HOUR);
     const first = entry(await query(grant), grant);
     const instructionId = object(first.erasure).instruction_id;
-    if (!matches(first, "revoked", "erase", T0) || typeof instructionId !== "string" || (await ownerRow())?.stage !== "sent") {
+    if (
+      !matches(first, "revoked", "erase", T0) ||
+      typeof instructionId !== "string" ||
+      (await ownerRow())?.stage !== "sent"
+    ) {
       return fail("The first actual lifecycle answer did not produce the sent stage.");
     }
     const token = object((await recover(grant.clientId, [grant.grantId])).body).access_token;
@@ -46,18 +57,32 @@ const recordedStages = lifecycleCase(
     if (received.status !== 200 || (await ownerRow())?.stage !== "receipt-reported") {
       return fail("The owner saw no reported receipt after an authenticated, delayed receipt report.");
     }
-    const retained = await query(grant, { ...event("retained", exceptionAt), retained_until: "unknown",
-      retention_basis: "synthetic obligation", retention_scope: "invoice subset" }, token);
+    const retained = await query(
+      grant,
+      {
+        ...event("retained", exceptionAt),
+        retained_until: "unknown",
+        retention_basis: "synthetic obligation",
+        retention_scope: "invoice subset",
+      },
+      token
+    );
     if (retained.status !== 200 || (await ownerRow())?.stage !== "retained") {
       return fail("The owner saw no distinct legal-retention stage after the exception report.");
     }
     const complete = await query(grant, event("completed", completedAt), token);
     const after = await evidence.instruction(grant.grantId);
-    return complete.status === 200 && (await ownerRow())?.stage === "completed" && after?.acceptedAt === T0 &&
-      after.firstReturnedAt === T0 + HOUR && after.receiptAt === receiptAt && after.completedAt === completedAt &&
-      isDeepStrictEqual(after.exceptions, [{ retainedUntil: "unknown", reportedAt: exceptionAt,
-        basis: "synthetic obligation", scope: "invoice subset" }])
-      ? pass() : fail("The persisted instruction conflated distinct event times or lost the recorded exception.");
+    return complete.status === 200 &&
+      (await ownerRow())?.stage === "completed" &&
+      after?.acceptedAt === T0 &&
+      after.firstReturnedAt === T0 + HOUR &&
+      after.receiptAt === receiptAt &&
+      after.completedAt === completedAt &&
+      isDeepStrictEqual(after.exceptions, [
+        { retainedUntil: "unknown", reportedAt: exceptionAt, basis: "synthetic obligation", scope: "invoice subset" },
+      ])
+      ? pass()
+      : fail("The persisted instruction conflated distinct event times or lost the recorded exception.");
   }
 );
 
@@ -93,12 +118,14 @@ const erasureNotices = lifecycleCase(
       onPermanentOutage: "ordinary-purpose-use-until-retention-ceiling-or-indefinitely",
     };
     const normalize = ({ coveredFields, exceptions, ...terms }: typeof first) => ({
-      ...terms, coveredFields: [...coveredFields].sort((a, b) => a.localeCompare(b, "en")),
+      ...terms,
+      coveredFields: [...coveredFields].sort((a, b) => a.localeCompare(b, "en")),
       exceptions: [...exceptions].sort((a, b) => a.localeCompare(b, "en")),
     });
     return isDeepStrictEqual(normalize(first), { ...expected, grantId: finite.grantId, retentionCeilingDays: 7 }) &&
       isDeepStrictEqual(normalize(second), { ...expected, grantId: indefinite.grantId, retentionCeilingDays: null })
-      ? pass() : fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
+      ? pass()
+      : fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
   }
 );
 
@@ -119,16 +146,121 @@ const durabilityNotices = lifecycleCase(
     await fixture.loseHistory();
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const view = await notice();
-    if (!(pending.acknowledged && view?.historyDisks === 1 && view.testedUndetectedPath)) {
-      return unverified("No acknowledged pending owner action on a one-disk topology with an identified undetected path.");
+    if (!(pending.acknowledged && view?.historyDisks === 1 && view.knownUndetectedPath)) {
+      return unverified(
+        "No acknowledged pending owner action on a one-disk topology with an identified undetected path."
+      );
     }
-    const effects = ["revoked-grant", "recorded-deletion", "consumed-single-use", "redeemed-code", "superseded-refresh"];
-    return view.disclosedUndetectedPaths.includes(view.testedUndetectedPath) &&
+    const effects = [
+      "revoked-grant",
+      "recorded-deletion",
+      "consumed-single-use",
+      "redeemed-code",
+      "superseded-refresh",
+    ];
+    return view.disclosedUndetectedPaths.includes(view.knownUndetectedPath) &&
       effects.every((effect) => view.disclosedPossibleEffects.includes(effect)) &&
-      !view.claimsSurvivalOfHistoryDiskLoss && view.honorsOriginalCacheLifetime &&
-      view.honorsOriginalReadDeadline && view.propagationBoundMs > 0 && view.propagationBoundMs <= 60_000
-      ? pass() : fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
+      !view.claimsSurvivalOfHistoryDiskLoss &&
+      view.honorsOriginalCacheLifetime &&
+      view.honorsOriginalReadDeadline &&
+      view.propagationBoundMs > 0 &&
+      view.propagationBoundMs <= 60_000
+      ? pass()
+      : fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
   }
 );
 
-export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [recordedStages, erasureNotices, durabilityNotices] as const;
+async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClient, grant: LifecycleGrantFixture) {
+  if (!(fixture.recover && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
+    return false;
+  }
+  const erasure = object(entry(await query(grant), grant).erasure);
+  const token = object((await fixture.recover(grant.clientId, [grant.grantId])).body).access_token;
+  if (typeof erasure.instruction_id !== "string" || typeof token !== "string") {
+    return false;
+  }
+  const result = await query(
+    grant,
+    {
+      report: "completed",
+      instruction_id: erasure.instruction_id,
+      reported_at: iso(T0),
+    },
+    token
+  );
+  return result.status === 200 && matches(entry(result, grant), "revoked", "erase", T0);
+}
+
+const compactionRestore = lifecycleCase(
+  "AS-44",
+  "resolved-compaction-preserves-rollback-enforcement",
+  "After an erasure completes and history is compacted, a declared restore cannot reactivate ordinary reads or lose the erasure.",
+  "adapter-observed",
+  async (fixture, query) => {
+    if (
+      !(
+        fixture.captureMain &&
+        fixture.restoreMain &&
+        fixture.read &&
+        fixture.compactLifecycleHistory &&
+        fixture.restartFromDurableHistory &&
+        fixture.erasureEvidence
+      )
+    ) {
+      return unverified("No declared restore, normal compaction, durable reopen and terminal history readback.");
+    }
+    const grant = await fixture.issue({});
+    if (!grant || (await fixture.read(grant.accessToken)) !== 200) {
+      return unverified("No live read control before snapshot.");
+    }
+    const snapshot = await fixture.captureMain();
+    if (!(await reportCompletion(fixture, query, grant))) {
+      return unverified("No authenticated completed erasure.");
+    }
+    await fixture.advanceTo(T0 + HOUR);
+    await fixture.compactLifecycleHistory();
+    await fixture.restoreMain(snapshot);
+    if ((await fixture.read(grant.accessToken)) < 400) {
+      return fail("Restoring the older state after compaction revived ended read authority.");
+    }
+    await fixture.restartFromDurableHistory();
+    const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
+    return instruction?.completedAt === T0 && (await fixture.read(grant.accessToken)) >= 400
+      ? pass()
+      : fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
+  }
+);
+
+const terminalPayload = lifecycleCase(
+  "AS-44",
+  "terminal-record-omits-deleted-source-value",
+  "The parsed terminal record excludes an independently observed synthetic source value after the erasure completes.",
+  "adapter-observed",
+  async (fixture, query) => {
+    const evidence = fixture.erasureEvidence;
+    if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord && fixture.compactLifecycleHistory)) {
+      return unverified("No source read, complete terminal record and actual compaction probe.");
+    }
+    const grant = await fixture.issue({});
+    const sentinel = grant && (await evidence.readSourceSentinel(grant.accessToken));
+    if (!(grant && sentinel && sentinel.length >= 20)) {
+      return unverified("No distinctive encoding-safe synthetic source value was observed.");
+    }
+    if (!(await reportCompletion(fixture, query, grant))) {
+      return unverified("No authenticated completed erasure.");
+    }
+    await fixture.compactLifecycleHistory();
+    const terminal = await evidence.readTerminalRecord(grant.grantId);
+    return terminal && !JSON.stringify(terminal).includes(sentinel)
+      ? pass()
+      : fail("The terminal record was missing or contained the deleted source value.");
+  }
+);
+
+export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [
+  recordedStages,
+  erasureNotices,
+  durabilityNotices,
+  compactionRestore,
+  terminalPayload,
+] as const;

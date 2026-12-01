@@ -128,9 +128,9 @@ type Declaration = Omit<SourceDeclaration, "display" | "selection_presets" | "so
 };
 
 export interface Issue {
+  clauses?: readonly SourceDeclarationClause[];
   code: string;
   path: string;
-  clauses?: readonly SourceDeclarationClause[];
 }
 interface CheckedStream {
   consentTime: { field: string; format: ConsentTimeFormat } | undefined;
@@ -165,13 +165,15 @@ function checkDisplay(
     issues.push({ path, code: "duplicate-display-language", clauses: ["5.5-2"] });
   }
   if (language === undefined || !keys.includes(language)) {
-    issues.push({ path, code: "missing-default-display-language", clauses: language === undefined ? ["5.3-2", "5.5-6"] : ["5.5-6"] });
+    issues.push({
+      path,
+      code: "missing-default-display-language",
+      clauses: language === undefined ? ["5.3-2", "5.5-6"] : ["5.5-6"],
+    });
   }
 }
 
-function streamIssues(member: Stream, index: number, language: string | undefined, issues: Issue[]): void {
-  const path = `/streams/${index}`;
-  const properties = isObject(member.schema.properties) ? member.schema.properties : {};
+function keyFieldIssues(member: Stream, properties: Record<string, unknown>, path: string, issues: Issue[]): void {
   const required: unknown[] = Array.isArray(member.schema.required) ? member.schema.required : [];
   if (required.some((field) => typeof field === "string" && !Object.hasOwn(properties, field))) {
     issues.push({ path: `${path}/schema/required`, code: "required-field-not-declared" });
@@ -195,6 +197,12 @@ function streamIssues(member: Stream, index: number, language: string | undefine
   if (member.cursor_field !== undefined && !Object.hasOwn(properties, member.cursor_field)) {
     issues.push({ path: `${path}/cursor_field`, code: "undeclared-cursor-field", clauses: ["5.3-3"] });
   }
+}
+
+function streamIssues(member: Stream, index: number, language: string | undefined, issues: Issue[]): void {
+  const path = `/streams/${index}`;
+  const properties = isObject(member.schema.properties) ? member.schema.properties : {};
+  keyFieldIssues(member, properties, path, issues);
   checkDisplay(member.description, language, `${path}/description`, issues);
   checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
   checkDisplay(member.display?.detail, language, `${path}/display/detail`, issues);
@@ -215,9 +223,9 @@ function checkConsentTime({ consent_time_field: field, schema: { properties } }:
     return { status: "pass", consentTime: undefined } as const;
   }
   const property = isObject(properties) && Object.hasOwn(properties, field) ? properties[field] : undefined;
-  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field", clauses: ["5.3-5", "5.6-2"] } } as const;
+  const invalid = { status: "fail", issue: { path, code: "invalid-consent-time-field" } } as const;
   if (!isObject(property) || (property.format !== "date" && property.format !== "date-time")) {
-    return invalid;
+    return { ...invalid, issue: { ...invalid.issue, clauses: ["5.3-5", "5.6-2"] } } as const;
   }
   if (property.type === undefined) {
     // A reference or applicator may establish the type. A format annotation alone cannot.
@@ -342,9 +350,13 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
       issues: (validateShape.errors ?? []).map(({ instancePath, keyword, schemaPath }) => ({
         path: instancePath,
         code: keyword,
-        ...(keyword === "propertyNames" && schemaPath.includes("/anyOf/1/propertyNames") ? { clauses: ["5.5-1" as const] } : {}),
-        ...(schemaPath.includes("/anyOf/1/") && (keyword === "minProperties" || schemaPath.includes("/additionalProperties/"))
-          ? { clauses: ["5.5-3" as const] } : {}),
+        ...(keyword === "propertyNames" && schemaPath.includes("/anyOf/1/propertyNames")
+          ? { clauses: ["5.5-1" as const] }
+          : {}),
+        ...(schemaPath.includes("/anyOf/1/") &&
+        (keyword === "minProperties" || schemaPath.includes("/additionalProperties/"))
+          ? { clauses: ["5.5-3" as const] }
+          : {}),
       })),
     };
   }

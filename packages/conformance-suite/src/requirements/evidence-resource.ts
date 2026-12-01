@@ -420,7 +420,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     controls:
       "Revoke an equivalent fresh family without disposition and replay the exact successful disposition. Submit altered scope, disposition and report separately.",
     observe:
-      "Capture durable scope, credential binding and timestamps, instruction and revocation order, and decisions for exact versus changed replay.",
+      "Capture durable scope, credential binding and timestamps, instruction and revocation order, and decisions for exact versus changed replay. For 10.8-11 the passive case reads only the operator's own retained revocation, retry and instruction records; the suite never replays or alters a credential.",
     applicabilityEvidence:
       "Record RFC 7009 support, original scope and credential, and whether each recovery path actually exercises the incomplete write boundary.",
   },

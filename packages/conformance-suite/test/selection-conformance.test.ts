@@ -5,10 +5,14 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationReviewEvent, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SelectionDecision, SelectionFixture, SelectionReviewTerms } from "../src/harness/selection-fixture.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
+import {
+  DECLARATION_SELECTION_FIXTURE as DECLARATION,
+  SELECTION_FIXTURE as FIXTURE,
+} from "../src/harness/selection-fixture.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import {
@@ -73,7 +77,7 @@ function requestAccepted(details: readonly unknown[]): boolean {
   }
   return streams.every((stream) => {
     const fields = stream.fields as string[] | undefined;
-    const time = stream.time_range as typeof DATE_RANGE | undefined;
+    const time = stream.time_range as { readonly since?: string; readonly until?: string } | undefined;
     const minimum = stream.minimum as { fields?: string[]; time_range?: typeof MINIMUM_RANGE } | undefined;
     if (!fields?.length || (fields.includes("*") && fields.length !== 1)) {
       return false;
@@ -81,7 +85,13 @@ function requestAccepted(details: readonly unknown[]): boolean {
     if (stream.resources && (stream.instance_ids as string[] | undefined)?.length === 2) {
       return false;
     }
+    if (stream.name === DECLARATION.compound.stream) {
+      return isDeepStrictEqual(stream.resources, [JSON.stringify(DECLARATION.compound.components)]);
+    }
     if (time) {
+      if (stream.name === DECLARATION.period.stream) {
+        return time.since === "2026-04-01" && (time.until === "2026-05-01" || time.until === undefined);
+      }
       const acceptedTime = stream.name === FIXTURE.dateTime ? INSTANT_RANGE : DATE_RANGE;
       if (time.since !== acceptedTime.since || time.until !== acceptedTime.until) {
         return false;
@@ -124,12 +134,14 @@ function fixture(defect?: string): SelectionFixture {
   };
   const dateExplanation =
     defect && Object.hasOwn(explanations, defect) ? (explanations[defect] ?? null) : budgetDateMeaning;
+  const orderingDeclarations = [DECLARATION.dates, DECLARATION.instants];
+  const statement = { ...DECLARATION.period, format: "date", contentMayExceed: true };
   let trusted = false;
   let newDeclaration = false;
   let optionalEligible = true;
   const submit: Submit = async (details, options) => {
     const canStage = requestAccepted(details);
-    if (!canStage && defect !== "accept-invalid") {
+    if (!canStage && defect !== "accept-invalid" && defect !== "accept-noncanonical-compound-resource") {
       return { outcome: INVALID };
     }
     return {
@@ -149,6 +161,35 @@ function fixture(defect?: string): SelectionFixture {
           return { refusal: REFUSED };
         }
         const streams = choice.streams.flatMap<Json>((stream) => {
+          const ordered = orderingDeclarations.find(({ stream: name }) => stream.name === name);
+          if (ordered) {
+            return [
+              {
+                name: stream.name,
+                fields: stream.fields,
+                sort_field: defect === "sort-by-consent-date" ? ordered.consent : ordered.cursor,
+              },
+            ];
+          }
+          if (stream.name === DECLARATION.compound.stream) {
+            return [
+              {
+                name: stream.name,
+                instance_ids: [INSTANCE],
+                resources: request.streams[0]?.resources,
+                fields: stream.fields,
+              },
+            ];
+          }
+          if (stream.name === statement.stream) {
+            return [
+              {
+                name: stream.name,
+                fields: stream.fields,
+                time_constraint: { field: statement.field, type: "date", ...stream.timeRange },
+              },
+            ];
+          }
           if (stream.name === FIXTURE.optional) {
             return optionalEligible ? [optional] : [];
           }
@@ -185,7 +226,12 @@ function fixture(defect?: string): SelectionFixture {
           clientId: CLIENT,
           purposeCode: PURPOSE_CODE,
           purposeDescription: defect === "omit-custom-description" ? "" : request.purpose_description,
-          timeExplanation: dateExplanation,
+          timeExplanation: choice.streams.some(({ name }) => name === statement.stream)
+            ? statementExplanation(
+                choice.streams.some(({ timeRange }) => timeRange?.until !== undefined),
+                defect
+              )
+            : dateExplanation,
           positiveTrustIndicator: trusted || defect === "always-verified" ? "Registry member" : null,
           claimPresentation: {
             claim: (details[0] as { client_claims?: { commitments: string[] } }).client_claims?.commitments[0] ?? null,
@@ -273,6 +319,9 @@ function fixture(defect?: string): SelectionFixture {
       return { ...names };
     },
     budgetDateMeaning,
+    temporalSortDeclarations: orderingDeclarations,
+    statementDeclaration: statement,
+    compoundResource: DECLARATION.compound,
     representativeReview: async () =>
       defect === "show-before-authority"
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
@@ -314,6 +363,23 @@ function fixture(defect?: string): SelectionFixture {
       return { eligibleInstanceIds: [] };
     },
   };
+}
+
+function statementExplanation(bounded: boolean, defect?: string): string {
+  const lines = [
+    ...(defect === "omit-matched-day" ? [] : ["The statement's posted day."]),
+    ...(defect === "omit-outside-period"
+      ? []
+      : ["A matched statement can include entries outside the selected dates."]),
+    ...(bounded || defect === "omit-future-arrivals"
+      ? []
+      : ["Includes records since 2026-04-01, inclusive, as new records arrive."]),
+    ...(defect === "omit-window-exit" ? [] : ["The client can see records leave this window when their dates change."]),
+    ...(defect === "claim-strict-period" ? ["All statement entries are limited to the selected dates."] : []),
+    ...(defect === "claim-rolling-window" ? ["The client sees a rolling window of the last 30 days."] : []),
+    ...(defect === "alternative-time-wording" ? ["Cette autorisation commence le 1er avril."] : []),
+  ];
+  return lines.join("\n");
 }
 
 for (const testCase of SELECTION_REQUEST_SHAPE_CASES) {
@@ -358,6 +424,10 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "instant-bounds-retain-precision-and-offset": "round-bound",
   "required-ineligible-stream-denies-and-optional-is-unapproved": "issue-denied-choice",
   "owner-narrowing-does-not-accept-new-recipient-terms": "accept-owner-terms",
+  "freeze-included-temporal-cursor-field": "sort-by-consent-date",
+  "reject-noncanonical-compound-resource-id": "accept-noncanonical-compound-resource",
+  "period-review-explains-content-beyond-the-bound": "omit-outside-period",
+  "continuous-review-explains-fixed-start-and-movement": "claim-rolling-window",
 };
 
 for (const testCase of SELECTION_RESOLUTION_CASES) {
@@ -479,4 +549,23 @@ it("routes alternative budget-date wording to human review", async () => {
   const result = await runCase(testCase, makeContext(adapter, []));
   assert.equal(result.outcome, "skip", result.detail ?? "");
   assert.ok(result.detail?.includes("Human review"));
+});
+
+it("temporal disclosure rejects omitted or contradictory controlled wording and leaves alternatives for review", async () => {
+  const trials = [
+    ["period-review-explains-content-beyond-the-bound", "omit-matched-day", "fail"],
+    ["period-review-explains-content-beyond-the-bound", "claim-strict-period", "fail"],
+    ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals", "fail"],
+    ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit", "fail"],
+    ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "skip"],
+  ] as const;
+  for (const [suffix, defect, expected] of trials) {
+    const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(caseUnderTest);
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each controlled defect uses its own consent fixture.
+    const result = await runCase(caseUnderTest, makeContext(adapter, []));
+    assert.equal(result.outcome, expected, result.detail ?? "");
+  }
 });

@@ -151,6 +151,17 @@ function frozenRead(): FrozenReadEvidence {
         ["title"],
         401
       ),
+      "unknown-detail-type": read(
+        {
+          ...CONTROL,
+          authorization_details: [
+            { ...CONTROL.authorization_details[0], type: "https://fixture.invalid/unrecognized-detail-type" },
+          ],
+        },
+        error("authentication_error"),
+        ["title"],
+        401
+      ),
       "unknown-grant-major": read(
         { ...CONTROL, authorization_details: details({ ...PRIMARY, version: "9000.1.0" }) },
         error("unsupported_version"),
@@ -289,6 +300,7 @@ const DEFECTS: Readonly<Record<string, Defect>> = {
   "separated-malformed-required-fields-fail-closed": (source) => replaceFault(source, "floor-absent"),
   "separated-instance-binding-faults-fail-closed": (source) => replaceFault(source, "binding-cross-source"),
   "separated-kind-fault-does-not-authorize-read": (source) => replaceFault(source, "unknown-kind"),
+  "separated-unknown-detail-type-does-not-authorize-read": (source) => replaceFault(source, "unknown-detail-type"),
   "separated-grant-major-is-independent-of-request-contract": (source) => replaceFault(source, "unknown-grant-major"),
   "separated-context-includes-exact-approved-time-type-and-bounds": (source) => {
     const date = source.timeRead?.date;

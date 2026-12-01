@@ -1,0 +1,736 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Passive lifecycle wire evidence (Core 7.21, 10.8-11).
+//
+// Protected risk: a deployment passing on records that prove nothing: a log
+// that says "passed", a refusal with no accepted control beside it, a record
+// whose claims were edited, or synthetic fixture traffic. The records below are
+// inert JSON. Negatives mutate those records and nothing else; no request,
+// proof or credential is ever generated.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { AsDecision, LifecycleWireTrace, WireClaims, WireGroup } from "../src/harness/lifecycle-wire-trace.ts";
+import { claimsDigest, evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
+import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+
+const ISSUER = "https://as.example";
+const ENDPOINT = "https://as.example/lifecycle";
+const WINDOW = 60_000;
+const T = 1_000_000_000_000;
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const NO_CLIENT_CAPTURE = /no capture from the client side/u;
+const CREDENTIAL_MATERIAL = /credential material/u;
+const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
+
+interface Row {
+  at: number;
+  claims: WireClaims;
+  credentialId: string;
+  error?: string;
+  id: string;
+  status: number;
+}
+
+const proof = (over: Partial<NonNullable<WireClaims["dpop"]>> = {}): NonNullable<WireClaims["dpop"]> => ({
+  alg: "ES256",
+  ath: Buffer.from(sha("sentinel-access-token"), "hex").toString("base64url"),
+  htm: "POST",
+  htu: ENDPOINT,
+  iat: T,
+  jti: "jti-valid-1",
+  jwkThumbprint: "jkt-bound",
+  typ: "dpop+jwt",
+  ...over,
+});
+const dpopClaims = (over: Partial<NonNullable<WireClaims["dpop"]>> = {}): WireClaims => ({
+  method: "POST",
+  operation: "query",
+  url: ENDPOINT,
+  dpop: proof(over),
+});
+
+const decision = (row: Row, origin: AsDecision["origin"]): AsDecision => ({
+  claims: row.claims,
+  claimsSha256: claimsDigest(row.claims),
+  clientId: row.credentialId.startsWith("conf") ? "conf-client" : "pub-client",
+  credentialId: row.credentialId,
+  ...(row.error && { error: row.error }),
+  origin,
+  receivedAt: row.at,
+  status: row.status,
+  transactionId: row.id,
+});
+
+function build(accepted: readonly Row[], refusals: readonly Row[]): Pick<LifecycleWireTrace, "decisions" | "egress"> {
+  return {
+    decisions: [
+      ...accepted.map((row) => decision(row, "ordinary-request")),
+      ...refusals.map((row) => decision(row, "refusal-audit")),
+    ],
+    egress: accepted.map((row) => ({
+      claims: row.claims,
+      claimsSha256: claimsDigest(row.claims),
+      clientId: row.credentialId.startsWith("conf") ? "conf-client" : "pub-client",
+      credentialId: row.credentialId,
+      sentAt: row.at,
+      transactionId: row.id,
+    })),
+  };
+}
+
+const ordinary: Row[] = [
+  { id: "ok-1", credentialId: "pub-access", claims: dpopClaims(), status: 200, at: T + 1000 },
+  {
+    id: "ok-2",
+    credentialId: "pub-access",
+    claims: dpopClaims({ jti: "jti-valid-2", iat: T + 5000 }),
+    status: 200,
+    at: T + 6000,
+  },
+  {
+    id: "ok-assert",
+    credentialId: "conf-assertion",
+    claims: {
+      method: "POST",
+      operation: "query",
+      url: ENDPOINT,
+      assertion: { aud: ISSUER, jti: "as-1", exp: T + 600_000 },
+    },
+    status: 200,
+    at: T + 2000,
+  },
+];
+const refusal = (id: string, claims: WireClaims, at = T + 10_000, credentialId = "pub-access"): Row => ({
+  id,
+  credentialId,
+  claims,
+  status: 401,
+  at,
+});
+const audit: Row[] = [
+  refusal("r-missing", { method: "POST", operation: "query", url: ENDPOINT }),
+  refusal("r-key", dpopClaims({ jwkThumbprint: "jkt-other", jti: "j-k" })),
+  refusal("r-htm", dpopClaims({ htm: "GET", jti: "j-m" })),
+  refusal("r-htu", dpopClaims({ htu: "https://as.example/other", jti: "j-u" })),
+  refusal("r-ath", dpopClaims({ ath: "bm90LXRoZS1kaWdlc3Q", jti: "j-a" })),
+  refusal("r-jti", dpopClaims({ jti: "" })),
+  refusal("r-alg", dpopClaims({ alg: "none", jti: "j-n" })),
+  refusal("r-stale", dpopClaims({ iat: T - 10 * WINDOW, jti: "j-s" })),
+  refusal("r-replay", dpopClaims({ iat: T + 2000 }), T + 20_000),
+  refusal(
+    "r-aud",
+    {
+      method: "POST",
+      operation: "query",
+      url: ENDPOINT,
+      assertion: { aud: "https://evil.example", jti: "as-2", exp: T + 600_000 },
+    },
+    T + 11_000,
+    "conf-assertion"
+  ),
+  refusal(
+    "r-ajti",
+    { method: "POST", operation: "query", url: ENDPOINT, assertion: { aud: ISSUER, jti: "", exp: T + 600_000 } },
+    T + 12_000,
+    "conf-assertion"
+  ),
+  refusal(
+    "r-areplay",
+    { method: "POST", operation: "query", url: ENDPOINT, assertion: { aud: ISSUER, jti: "as-1", exp: T + 600_000 } },
+    T + 13_000,
+    "conf-assertion"
+  ),
+];
+// Recovery: a token disabled before first use, refused, then recovered.
+const recoveryRows: Row[] = [
+  {
+    id: "disabled-refused",
+    credentialId: "pub-never",
+    claims: { method: "POST", operation: "query", url: ENDPOINT },
+    status: 401,
+    at: T + 50_000,
+    error: "invalid_token",
+  },
+  {
+    id: "recovered-ok",
+    credentialId: "pub-recovery",
+    claims: { method: "POST", operation: "query", url: ENDPOINT },
+    status: 200,
+    at: T + 90_000,
+  },
+];
+
+const fixtureTrace = (): LifecycleWireTrace => {
+  const { decisions, egress } = build(ordinary, audit);
+  const withRecovery = build(recoveryRows, []);
+  return {
+    approvals: [
+      {
+        approvalId: "approval-1",
+        approvedGrantIds: ["grant-1"],
+        clientId: "pub-client",
+        dataGrantIdsCreated: [],
+        issuedAt: T + 80_000,
+        readAuthority: false,
+        recoveryCredentialId: "pub-recovery",
+        refreshTokenIssued: false,
+      },
+    ],
+    controls: [
+      {
+        id: "pub-access",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T - 1000,
+        boundKeyThumbprint: "jkt-bound",
+        tokenSha256: sha("sentinel-access-token"),
+      },
+      {
+        id: "conf-assertion",
+        clientId: "conf-client",
+        clientType: "confidential",
+        kind: "client-assertion",
+        grantIds: ["grant-2"],
+        issuedAt: T - 1000,
+      },
+      {
+        id: "pub-never",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T - 1000,
+        disabledAt: T + 40_000,
+        tokenSha256: sha("sentinel-never"),
+      },
+      {
+        id: "pub-recovery",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "recovery",
+        grantIds: ["grant-1"],
+        issuedAt: T + 80_000,
+        tokenSha256: sha("sentinel-recovery"),
+      },
+    ],
+    decisions: [...decisions, ...withRecovery.decisions],
+    egress: [...egress, ...withRecovery.egress],
+    instructions: [
+      {
+        credentialId: "rev-refresh",
+        disposition: "delete",
+        grantId: "grant-1",
+        instructionId: "ins-1",
+        recordedAt: T + 100_000,
+        reportedAt: T + 90_000,
+      },
+    ],
+    proofWindowMs: WINDOW,
+    provenance: { origin: "operator-ordinary-traffic" },
+    retries: [
+      {
+        credentialId: "rev-refresh",
+        disposition: "delete",
+        grantIds: ["grant-1"],
+        receivedAt: T + 110_000,
+        reportedAt: T + 90_000,
+        status: 200,
+        transactionId: "retry-match",
+      },
+      {
+        credentialId: "rev-refresh",
+        disposition: "keep",
+        grantIds: ["grant-1"],
+        receivedAt: T + 120_000,
+        status: 400,
+        transactionId: "retry-differs",
+      },
+    ],
+    revocations: [
+      {
+        credentialId: "rev-refresh",
+        disposition: "delete",
+        effectsAppliedAt: T + 101_000,
+        reportedAt: T + 90_000,
+        requestId: "rev-1",
+        scopeGrantIds: ["grant-1"],
+      },
+    ],
+  };
+};
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] extends readonly (infer U)[] ? U[] : T[K] };
+type MutableTrace = Mutable<LifecycleWireTrace>;
+
+const edit = (change: (trace: MutableTrace) => void): LifecycleWireTrace => {
+  const copy = structuredClone(fixtureTrace()) as MutableTrace;
+  change(copy);
+  return copy;
+};
+/** Rewrite one transaction's claims on both sides and keep its digests honest. */
+const reclaim = (trace: MutableTrace, id: string, claims: WireClaims, status?: number) => {
+  for (const row of [...trace.decisions, ...trace.egress]) {
+    if (row.transactionId === id) {
+      Object.assign(row, { claims, claimsSha256: claimsDigest(claims) });
+      if (status !== undefined && "status" in row) {
+        Object.assign(row, { status });
+      }
+    }
+  }
+};
+const states = (trace: LifecycleWireTrace, group: WireGroup) =>
+  Object.fromEntries(evaluateWire(trace, EXPECTED, group).findings.map(({ facet, state }) => [facet, state]));
+const allIn = (trace: LifecycleWireTrace, group: WireGroup, state: string) =>
+  Object.values(states(trace, group)).every((value) => value === state);
+
+const GROUPS: readonly WireGroup[] = [
+  "dpop-binding",
+  "dpop-checks",
+  "assertion",
+  "disabled-token",
+  "recovery",
+  "revocation-retry",
+];
+
+it("verifies every facet from complete operator records", () => {
+  for (const group of GROUPS) {
+    const result = evaluateWire(fixtureTrace(), EXPECTED, group);
+    assert.deepEqual(result.problems, [], group);
+    assert.ok(
+      result.findings.length > 0 && allIn(fixtureTrace(), group, "verified"),
+      `${group}: ${JSON.stringify(states(fixtureTrace(), group))}`
+    );
+  }
+});
+
+it("does not credit a refusal that has no accepted valid request beside it", () => {
+  const trace = edit((t) => {
+    t.decisions = t.decisions.filter((row) => !["ok-1", "ok-2"].includes(row.transactionId));
+    t.egress = t.egress.filter((row) => !["ok-1", "ok-2"].includes(row.transactionId));
+  });
+  assert.equal(states(trace, "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
+  assert.equal(states(trace, "dpop-binding")["as-accepts-valid:dpop"], "unobserved");
+});
+
+it("leaves each facet unobserved when its isolated refusal was never recorded", () => {
+  for (const [id, group, facet] of [
+    ["r-htm", "dpop-binding", "as-refuses:dpop-htm"],
+    ["r-htu", "dpop-binding", "as-refuses:dpop-htu"],
+    ["r-ath", "dpop-binding", "as-refuses:dpop-ath"],
+    ["r-key", "dpop-binding", "as-refuses:dpop-key"],
+    ["r-missing", "dpop-binding", "as-refuses:dpop-missing"],
+    ["r-jti", "dpop-checks", "as-refuses:dpop-jti"],
+    ["r-alg", "dpop-checks", "as-refuses:dpop-alg"],
+    ["r-stale", "dpop-checks", "as-refuses:dpop-stale"],
+    ["r-replay", "dpop-checks", "as-refuses:dpop-jti-replay"],
+    ["r-aud", "assertion", "as-refuses:assertion-aud"],
+    ["r-ajti", "assertion", "as-refuses:assertion-jti"],
+    ["r-areplay", "assertion", "as-refuses:assertion-jti-replay"],
+  ] as const) {
+    const trace = edit((t) => {
+      t.decisions = t.decisions.filter((row) => row.transactionId !== id);
+    });
+    assert.equal(states(trace, group)[facet], "unobserved", facet);
+  }
+});
+
+it("credits no refusal that carries two departures, or that is only a rate limit or outage", () => {
+  const two = edit((t) => reclaim(t, "r-htm", dpopClaims({ htm: "GET", htu: "https://as.example/x", jti: "j-m" })));
+  assert.equal(states(two, "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
+  for (const status of [429, 503]) {
+    const trace = edit((t) => reclaim(t, "r-htm", dpopClaims({ htm: "GET", jti: "j-m" }), status));
+    assert.equal(states(trace, "dpop-binding")["as-refuses:dpop-htm"], "unobserved", String(status));
+  }
+});
+
+it("fails an AS that accepted a proof for the wrong method, endpoint, token or key", () => {
+  for (const [id, facet] of [
+    ["r-htm", "as-refuses:dpop-htm"],
+    ["r-htu", "as-refuses:dpop-htu"],
+    ["r-ath", "as-refuses:dpop-ath"],
+    ["r-key", "as-refuses:dpop-key"],
+    ["r-missing", "as-refuses:dpop-missing"],
+  ] as const) {
+    const trace = edit((t) => {
+      for (const row of t.decisions) {
+        if (row.transactionId === id) {
+          Object.assign(row, { status: 200 });
+        }
+      }
+    });
+    assert.equal(states(trace, "dpop-binding")[facet], "violated", facet);
+  }
+});
+
+it("fails an AS that accepted a reused jti, a stale proof or a wrong assertion audience", () => {
+  const accept = (id: string) =>
+    edit((t) => {
+      for (const row of t.decisions) {
+        if (row.transactionId === id) {
+          Object.assign(row, { status: 200 });
+        }
+      }
+    });
+  assert.equal(states(accept("r-replay"), "dpop-checks")["as-refuses:dpop-jti-replay"], "violated");
+  assert.equal(states(accept("r-stale"), "dpop-checks")["as-refuses:dpop-stale"], "violated");
+  assert.equal(states(accept("r-aud"), "assertion")["as-refuses:assertion-aud"], "violated");
+  assert.equal(states(accept("r-areplay"), "assertion")["as-refuses:assertion-jti-replay"], "violated");
+});
+
+it("rejects records whose claims were edited, whose sides disagree, or that nothing in the AS can pair", () => {
+  const edited = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "ok-1") {
+        Object.assign(row, { claims: dpopClaims({ htm: "GET" }) });
+      }
+    }
+  });
+  assert.ok(evaluateWire(edited, EXPECTED, "dpop-binding").problems.length > 0);
+  const disagree = edit((t) => {
+    for (const row of t.egress) {
+      if (row.transactionId === "ok-1") {
+        Object.assign(row, {
+          claims: dpopClaims({ jti: "other" }),
+          claimsSha256: claimsDigest(dpopClaims({ jti: "other" })),
+        });
+      }
+    }
+  });
+  assert.ok(evaluateWire(disagree, EXPECTED, "dpop-binding").problems.length > 0);
+  const orphan = edit((t) => {
+    t.decisions = t.decisions.filter((row) => row.transactionId !== "ok-1");
+  });
+  assert.ok(evaluateWire(orphan, EXPECTED, "dpop-binding").problems.length > 0);
+});
+
+it("rejects an ordinary request that only the AS recorded, since its log alone proves nothing", () => {
+  const trace = edit((t) => {
+    t.egress = t.egress.filter((row) => row.transactionId !== "ok-1");
+  });
+  assert.match(evaluateWire(trace, EXPECTED, "dpop-binding").problems.join(" "), NO_CLIENT_CAPTURE);
+});
+
+it("ignores a record's own passed label, expected outcome and stated reason", () => {
+  const trace = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "r-htm") {
+        Object.assign(row, { status: 200, assertedOutcome: "passed", reason: "dpop-htm", expected: "refused" });
+      }
+    }
+  });
+  assert.equal(states(trace, "dpop-binding")["as-refuses:dpop-htm"], "violated");
+});
+
+it("verifies nothing from synthetic fixture traffic or from records that hold credential material", () => {
+  const synthetic = edit((t) => {
+    Object.assign(t, { provenance: { origin: "synthetic-fixture" } });
+  });
+  assert.ok(evaluateWire(synthetic, EXPECTED, "dpop-binding").problems.length > 0);
+  const jwt = "eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJ4In0.c2ln";
+  const leaked = edit((t) => {
+    Object.assign(t.decisions[0] ?? {}, { note: jwt });
+  });
+  assert.match(evaluateWire(leaked, EXPECTED, "dpop-binding").problems.join(" "), CREDENTIAL_MATERIAL);
+  const keyed = edit((t) => {
+    Object.assign(t.controls[0] ?? {}, { token: "sentinel" });
+  });
+  assert.match(evaluateWire(keyed, EXPECTED, "recovery").problems.join(" "), CREDENTIAL_MATERIAL);
+});
+
+it("leaves replay unobserved when the reuse falls outside the first proof's window", () => {
+  const trace = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "r-replay") {
+        Object.assign(row, { receivedAt: T + 1000 + 2 * WINDOW });
+      }
+    }
+  });
+  assert.equal(states(trace, "dpop-checks")["as-refuses:dpop-jti-replay"], "unobserved");
+});
+
+it("fails a disabled credential that still authenticated and leaves an unexercised disable unobserved", () => {
+  const leaked = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "disabled-refused") {
+        Object.assign(row, { status: 200 });
+      }
+    }
+  });
+  assert.equal(states(leaked, "disabled-token")["disabled-never-presented-token-is-refused"], "violated");
+  const early = edit((t) => {
+    const earlier = build(
+      [
+        {
+          id: "early",
+          credentialId: "pub-never",
+          claims: { method: "POST", operation: "query", url: ENDPOINT },
+          status: 200,
+          at: T + 1,
+        },
+      ],
+      []
+    );
+    t.decisions.push(...earlier.decisions);
+    t.egress.push(...earlier.egress);
+  });
+  assert.equal(states(early, "disabled-token")["disabled-never-presented-token-is-refused"], "unobserved");
+  const wrongError = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "disabled-refused") {
+        Object.assign(row, { error: "unauthorized_client" });
+      }
+    }
+  });
+  assert.equal(states(wrongError, "disabled-token")["disabled-never-presented-token-is-refused"], "unobserved");
+});
+
+it("fails recovery that conferred read authority, a refresh token or a data grant, and leaves unused recovery unobserved", () => {
+  for (const over of [{ readAuthority: true }, { refreshTokenIssued: true }, { dataGrantIdsCreated: ["new-grant"] }]) {
+    const trace = edit((t) => {
+      Object.assign(t.approvals[0] ?? {}, over);
+    });
+    assert.equal(states(trace, "recovery")["recovery-yields-lifecycle-access-only"], "violated", JSON.stringify(over));
+  }
+  const unused = edit((t) => {
+    t.decisions = t.decisions.filter((row) => row.transactionId !== "recovered-ok");
+    t.egress = t.egress.filter((row) => row.transactionId !== "recovered-ok");
+  });
+  assert.equal(states(unused, "recovery")["recovery-yields-lifecycle-access-only"], "unobserved");
+  const unrelated = edit((t) => {
+    Object.assign(t.approvals[0] ?? {}, { approvedGrantIds: ["someone-elses-grant"] });
+  });
+  assert.equal(states(unrelated, "recovery")["recovery-yields-lifecycle-access-only"], "unobserved");
+});
+
+it("fails a retry with a revoked credential that recorded a new scope, disposition or report", () => {
+  const retry = "retry-with-revoked-credential-authorizes-nothing-new";
+  const accepted = edit((t) => {
+    Object.assign(t.retries[1] ?? {}, { status: 200 });
+  });
+  assert.equal(states(accepted, "revocation-retry")[retry], "violated");
+  const recorded = edit((t) => {
+    Object.assign(t.retries[1] ?? {}, { status: 400 });
+    t.instructions.push({
+      credentialId: "rev-refresh",
+      disposition: "keep",
+      grantId: "grant-1",
+      instructionId: "ins-2",
+      recordedAt: T + 121_000,
+      transactionId: "retry-differs",
+    });
+  });
+  assert.equal(states(recorded, "revocation-retry")[retry], "violated");
+  const widened = edit((t) => {
+    t.instructions.push({
+      credentialId: "rev-refresh",
+      disposition: "delete",
+      grantId: "grant-9",
+      instructionId: "ins-3",
+      recordedAt: T + 150_000,
+      reportedAt: T + 90_000,
+    });
+  });
+  assert.equal(states(widened, "revocation-retry")[retry], "violated");
+  const newReport = edit((t) => {
+    Object.assign(t.retries[1] ?? {}, {
+      disposition: "delete",
+      reportedAt: T + 90_000,
+      report: "completed",
+      status: 200,
+    });
+  });
+  assert.equal(states(newReport, "revocation-retry")[retry], "violated");
+});
+
+it("leaves the retry obligation unobserved without its matching control or a differing retry", () => {
+  const retry = "retry-with-revoked-credential-authorizes-nothing-new";
+  const noControl = edit((t) => {
+    t.retries = t.retries.filter((row) => row.transactionId !== "retry-match");
+  });
+  assert.equal(states(noControl, "revocation-retry")[retry], "unobserved");
+  const noDiffering = edit((t) => {
+    t.retries = t.retries.filter((row) => row.transactionId !== "retry-differs");
+  });
+  assert.equal(states(noDiffering, "revocation-retry")[retry], "unobserved");
+  const noRevocation = edit((t) => {
+    t.revocations = [];
+  });
+  assert.equal(states(noRevocation, "revocation-retry")[retry], "unobserved");
+});
+
+// Case level: the real cases against a minimal metadata server.
+async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Promise<T>): Promise<T> {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle` }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    return await run(`${origin}/.well-known/oauth-authorization-server`, origin);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const retarget = (trace: LifecycleWireTrace, origin: string): MutableTrace =>
+  JSON.parse(JSON.stringify(trace).replaceAll(ENDPOINT, `${origin}/lifecycle`)) as MutableTrace;
+/** Re-digest after the endpoint changed, as the operator's capture would have recorded it. */
+const redigest = (trace: LifecycleWireTrace): LifecycleWireTrace => {
+  for (const row of [...trace.decisions, ...trace.egress]) {
+    Object.assign(row, { claimsSha256: claimsDigest(row.claims) });
+  }
+  return trace;
+};
+
+const targetFor = (
+  wire: ((origin: string) => LifecycleWireTrace | null) | undefined,
+  metadataUrl: string,
+  origin: string
+): TargetAdapter => {
+  const base = createLifecycleDeployment();
+  return {
+    baseUrl: "https://fixture.invalid",
+    targetId: "wire-observation-proof",
+    targetVersion: "1",
+    roles: ["authorization-server"],
+    capabilities: {
+      blobs: false,
+      incrementalSync: false,
+      ownerTokens: false,
+      refreshTokens: true,
+      selfExport: false,
+      separatedDeployment: false,
+      singleUseGrants: true,
+      views: false,
+    },
+    lifecycleDeployment: {
+      ...base,
+      open: async (time) => {
+        const fixture = await base.open(time);
+        if (!fixture) {
+          return null;
+        }
+        return {
+          ...fixture,
+          metadataUrl,
+          wireTrace: () => Promise.resolve(wire?.(origin) ?? null),
+        };
+      },
+    },
+    issueGrant: () => Promise.resolve(null),
+    ownerToken: () => Promise.resolve(null),
+    revokeGrant: () => Promise.resolve(),
+    setup: () => Promise.resolve({ streams: [] }),
+    teardown: () => Promise.resolve(),
+  };
+};
+
+const outcomes = (wire: ((origin: string) => LifecycleWireTrace | null) | undefined) =>
+  withMetadata(async (metadataUrl, origin) => {
+    const results: Record<string, { outcome: string; detail: string }> = {};
+    for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
+      const result = await runCase(scenario, makeContext(targetFor(wire, metadataUrl, origin), []));
+      results[scenario.caseId] = { outcome: result.outcome, detail: result.detail ?? "" };
+    }
+    return results;
+  });
+
+it("passes every case on complete operator records and records the exact conditions it relied on", async () => {
+  const results = await outcomes((origin) => redigest(retarget(fixtureTrace(), origin)));
+  for (const [caseId, { outcome, detail }] of Object.entries(results)) {
+    assert.equal(outcome, "pass", `${caseId}: ${detail}`);
+  }
+});
+
+it("never passes a deployment on synthetic fixture records, absent records or a missing reader", async () => {
+  const synthetic = await outcomes((origin) => {
+    const trace = redigest(retarget(fixtureTrace(), origin));
+    return { ...trace, provenance: { origin: "synthetic-fixture" } };
+  });
+  const absent = await outcomes(() => null);
+  const noReader = await withMetadata(async (metadataUrl, origin) => {
+    const base = targetFor(undefined, metadataUrl, origin);
+    const deployment = base.lifecycleDeployment;
+    assert.ok(deployment);
+    const target = {
+      ...base,
+      lifecycleDeployment: {
+        ...deployment,
+        open: async (time: number) => {
+          const fixture = await deployment.open(time);
+          if (!fixture) {
+            return null;
+          }
+          const { wireTrace: _omitted, ...rest } = fixture;
+          return rest;
+        },
+      },
+    };
+    const results: string[] = [];
+    for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
+      results.push((await runCase(scenario, makeContext(target, []))).outcome);
+    }
+    return results;
+  });
+  for (const results of [synthetic, absent]) {
+    for (const [caseId, { outcome, detail }] of Object.entries(results)) {
+      assert.equal(outcome, "skip", `${caseId}: ${detail}`);
+      assert.ok(detail.startsWith("UNVERIFIED"), caseId);
+    }
+  }
+  assert.ok(noReader.every((outcome) => outcome === "skip"));
+});
+
+it("fails each case when the operator's own records show the departure the case guards", async () => {
+  const guards: readonly [string, (trace: MutableTrace) => void][] = [
+    [
+      "AS-39/D2b-observed-dpop-proof-binding-refusals",
+      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "r-htm") ?? {}, { status: 200 }),
+    ],
+    [
+      "AS-39/D2b-observed-dpop-proof-checks-and-jti-replay",
+      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "r-replay") ?? {}, { status: 200 }),
+    ],
+    [
+      "AS-39/D2b-observed-assertion-audience-jti-and-replay",
+      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "r-aud") ?? {}, { status: 200 }),
+    ],
+    [
+      "AS-39/D2c-observed-disabled-never-presented-token-is-refused",
+      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "disabled-refused") ?? {}, { status: 200 }),
+    ],
+    [
+      "AS-47/D3b-observed-recovery-grants-lifecycle-access-only",
+      (t) => Object.assign(t.approvals[0] ?? {}, { readAuthority: true }),
+    ],
+    [
+      "AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new",
+      (t) => Object.assign(t.retries[1] ?? {}, { status: 200 }),
+    ],
+  ];
+  for (const [caseId, mutate] of guards) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each mutation needs its own metadata server and fixture.
+    const results = await outcomes((origin) => {
+      const trace: MutableTrace = retarget(fixtureTrace(), origin);
+      for (const row of [...trace.decisions, ...trace.egress]) {
+        Object.assign(row, { claimsSha256: claimsDigest(row.claims) });
+      }
+      mutate(trace);
+      return trace;
+    });
+    assert.equal(results[caseId]?.outcome, "fail", `${caseId}: ${results[caseId]?.detail}`);
+  }
+});

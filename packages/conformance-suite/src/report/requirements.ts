@@ -283,7 +283,9 @@ function entryFor(
   const assessment = assessClause(clause, results, scopedRoles);
   const procedure = evidenceProcedureFor(clause);
   const externalActors = clause.role.filter((role): role is ExternalClauseActor => !isCoreRole(role));
-  const sourceCheckId = externalActors.includes("source-declaration") ? sourceDeclarationCheckId(clause.clauseId) : undefined;
+  const sourceCheckId = externalActors.includes("source-declaration")
+    ? sourceDeclarationCheckId(clause.clauseId)
+    : undefined;
   const gapNote = evidenceGapNote(clause);
   return {
     clauseId: clause.clauseId,
@@ -298,7 +300,13 @@ function entryFor(
     sectionNineItems: clause.requirementIds,
     ...assessment,
     ...(procedure && externalActors.length > 0
-      ? { externalActorEvidence: { actors: externalActors, evidenceProcedureId: procedure.id, ...(sourceCheckId && { sourceCheckId }) } }
+      ? {
+          externalActorEvidence: {
+            actors: externalActors,
+            evidenceProcedureId: procedure.id,
+            ...(sourceCheckId && { sourceCheckId }),
+          },
+        }
       : {}),
     applicableByRole: assessment.applicableByRole.map((entry) =>
       procedure && entry.result !== "pass" && entry.result !== "fail"

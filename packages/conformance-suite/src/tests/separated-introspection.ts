@@ -617,6 +617,27 @@ export const SEPARATED_INTROSPECTION_CASES = [
       )
   ),
   capturedRead(
+    { clauseId: "8.4-3" },
+    "separated-unknown-detail-type-does-not-authorize-read",
+    "A normal read fails with an authorization error when its local captured context carries an unrecognized authorization detail type.",
+    (evidence) => {
+      const context = object(evidence.control.introspection.body);
+      const [entry] = Array.isArray(context?.authorization_details) ? context.authorization_details : [];
+      return faultOutcome(
+        evidence,
+        "unknown-detail-type",
+        {
+          ...context,
+          authorization_details: [{ ...object(entry), type: "https://fixture.invalid/unrecognized-detail-type" }],
+        },
+        (result) =>
+          (result.status === 401 || result.status === 403) &&
+          !!object(object(result.body)?.error) &&
+          !rows(result.body)?.length
+      );
+    }
+  ),
+  capturedRead(
     { requirementId: "RS-11" },
     "separated-grant-major-is-independent-of-request-contract",
     "An unsupported major version in captured introspection is rejected even when the same request sends a supported HTTP contract.",

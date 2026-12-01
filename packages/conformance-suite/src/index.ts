@@ -74,11 +74,16 @@ export type {
 } from "./harness/provider-action.ts";
 export type {
   EnvelopeConsentFixture,
+  EvidenceBindingEdit,
+  EvidenceBindingFixture,
   EvidenceDisclosureFixture,
+  EvidenceProfilePin,
+  EvidenceVerdict,
   FixtureRecordWrite,
   FixtureSemantics,
   ProjectionMeaningFixture,
   RecordOperatorFixture,
+  UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
 export type {
   CaseContext,

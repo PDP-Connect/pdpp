@@ -6,6 +6,12 @@ import type { ClientActionResult, SyncRecord } from "./client-adapter.ts";
 export interface ClientRecordOutput extends ClientActionResult {
   /** Actual application decision for the configured job after reading the response. */
   readonly jobReady?: boolean;
+  /**
+   * IDs of evidence items the application used to state where a record came from. Omit
+   * when the application cannot show this decision; an empty array means it drew no such
+   * conclusion from any delivered item.
+   */
+  readonly provenanceEvidenceIds?: readonly string[];
   /** Records actually released to the application's caller, including their projected data. */
   readonly records?: readonly SyncRecord[];
   /** Caller-visible conclusions for this operation, including an explicit false when no such claim was made.
@@ -20,6 +26,8 @@ export interface ClientEvidenceItem {
   readonly covers: readonly string[];
   readonly id: string;
   readonly proof: unknown;
+  /** Local item references or absolute URIs, when the vector carries them. */
+  readonly refs?: readonly string[];
   readonly type: string;
 }
 
@@ -34,6 +42,11 @@ export interface IsolatedRecordReader {
     readonly known: ClientEvidenceItem;
     readonly unknownRole: ClientEvidenceItem;
     readonly unknownType: ClientEvidenceItem;
+    /**
+     * Optional. The recognized type and role with the same covers, whose proof
+     * authenticates a different record binding, so verification fails for this record only.
+     */
+    readonly unbound?: ClientEvidenceItem;
   }>;
   /** Invoke a new ordinary application read, also after refusal or a previous HTTP error. */
   readPage: (stream: string) => Promise<ClientRecordOutput>;
@@ -55,3 +68,14 @@ export type OpenRecordReader = (setup: {
   readonly fullSchema?: Readonly<Record<string, unknown>>;
   readonly allowSourceKinds?: readonly string[];
 }) => Promise<IsolatedRecordReader>;
+
+/**
+ * Like OpenRecordReader, but the application is given only the resource's URL. It
+ * starts with empty credential and metadata caches, ingests the loopback POST
+ * `${resourceUrl}/token` response, discovers the Core query base from the RFC 9728
+ * document at the origin's well-known path, and sends every record read to that base.
+ * Throw PreconditionFailed when the application cannot be started this way. Because the
+ * reader is not told the base, a read that reaches the fixture's default `/v1` base
+ * without discovery cannot be mistaken for use of the metadata.
+ */
+export type OpenDiscoveredReader = (setup: { readonly resourceUrl: string }) => Promise<IsolatedRecordReader>;

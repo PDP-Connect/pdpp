@@ -10,7 +10,10 @@ import type {
   SelectionFixture,
   SelectionReviewTerms,
 } from "../harness/selection-fixture.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import {
+  DECLARATION_SELECTION_FIXTURE as DECLARATION,
+  SELECTION_FIXTURE as FIXTURE,
+} from "../harness/selection-fixture.ts";
 import {
   accepted,
   DATA_ACCESS,
@@ -26,10 +29,10 @@ import {
 
 const optional = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
 const required = { ...mainStream, necessity: "required" };
-const both = detail([required, optional]);
-const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
+export const both = detail([required, optional]);
+export const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
 
-function selectionCase(
+export function selectionCase(
   requirementId: string,
   slug: string,
   assertion: string,
@@ -47,7 +50,7 @@ function selectionCase(
   };
 }
 
-async function select(
+export async function select(
   fixture: SelectionFixture,
   payload: unknown,
   choice: OwnerSelection,
@@ -71,7 +74,7 @@ async function select(
   return result ?? { verdict: skip("This owner choice was not exercised on the fixture's consent surface.") };
 }
 
-async function finish(observed: Awaited<ReturnType<typeof select>>) {
+export async function finish(observed: Awaited<ReturnType<typeof select>>) {
   if ("verdict" in observed) {
     return observed;
   }
@@ -84,14 +87,14 @@ async function finish(observed: Awaited<ReturnType<typeof select>>) {
     : { verdict: skip("Approval returned no observed client result.") };
 }
 
-function object(value: unknown): Record<string, unknown> | undefined {
+export function object(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     return value as Record<string, unknown>;
   }
   return undefined;
 }
 
-function grantFrom(decision: SelectionDecision) {
+export function grantFrom(decision: SelectionDecision) {
   const body = object(decision.outcome.body);
   const details = body?.authorization_details;
   if (!(accepted(decision.outcome) && Array.isArray(details)) || details.length !== 1) {
@@ -107,6 +110,12 @@ function exactStrings(value: unknown, values: readonly string[]): boolean {
 
 function singleStream(value: unknown) {
   return Array.isArray(value) && value.length === 1 ? object(value[0]) : undefined;
+}
+
+function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>): boolean {
+  return (
+    object(grant?.source)?.id === FIXTURE.source && object(grant?.source_declaration)?.version === FIXTURE.revision
+  );
 }
 
 function exactTerms(terms: SelectionReviewTerms | undefined, clientId: string): boolean {
@@ -138,8 +147,7 @@ function narrowedGrant(grant: ReturnType<typeof grantFrom>, fixture: SelectionFi
   return (
     !!grant &&
     exactRow(grant.streams, fixture) &&
-    object(grant.source)?.id === FIXTURE.source &&
-    object(grant.source_declaration)?.version === FIXTURE.revision &&
+    issuedFromFixtureDeclaration(grant) &&
     grant.purpose_code === PURPOSE_CODE &&
     grant.purpose_description === PURPOSE_DESCRIPTION &&
     isDeepStrictEqual(grant.retention, RETENTION) &&
@@ -183,7 +191,183 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
 const CUSTOM_PURPOSE = "urn:fixture:purpose:catalogue";
 const CUSTOM_DESCRIPTION = "List the titles I selected for my reading catalogue.";
 
+const SINCE = "2026-04-01";
+const PERIOD_END = "2026-05-01";
+const PERIOD_CONTENT = "A matched statement can include entries outside the selected dates.";
+const STRICT_PERIOD = "All statement entries are limited to the selected dates.";
+const OPEN_FUTURE = `Includes records since ${SINCE}, inclusive, as new records arrive.`;
+const CAN_LEAVE = "The client can see records leave this window when their dates change.";
+const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
+
+function checkTemporalWording(text: string | null | undefined, expected: readonly string[], contradicts: string) {
+  if (text === undefined) {
+    return skip("The owner-facing temporal explanation was not captured.");
+  }
+  const lines =
+    text
+      ?.split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean) ?? [];
+  if (lines.includes(contradicts)) {
+    return fail("The owner review explicitly misstated the temporal scope of the approved grant.");
+  }
+  if (lines.some((line) => !expected.includes(line))) {
+    return skip("Human review must judge the complete alternative temporal wording.");
+  }
+  return expected.every((line) => lines.includes(line))
+    ? pass()
+    : fail("The captured temporal explanation omitted a required fact.");
+}
+
+async function statementReview(fixture: SelectionFixture, until?: string) {
+  const declaration = fixture.statementDeclaration;
+  if (
+    !(declaration && isDeepStrictEqual(declaration, { ...DECLARATION.period, format: "date", contentMayExceed: true }))
+  ) {
+    return {
+      verdict: skip(
+        "Requires an independently read statement declaration with a date boundary and the wider-content flag."
+      ),
+    } as const;
+  }
+  const fields = [FIXTURE.floor, declaration.field];
+  const timeRange = { since: SINCE, ...(until && { until }) };
+  const result = await finish(
+    await select(fixture, detail([{ name: declaration.stream, fields, time_range: timeRange }]), {
+      streams: [{ name: declaration.stream, fields, timeRange }],
+    })
+  );
+  if ("verdict" in result) {
+    return result;
+  }
+  const grant = grantFrom(result.decision);
+  const row = singleStream(grant?.streams);
+  if (
+    !(
+      result.review &&
+      issuedFromFixtureDeclaration(grant) &&
+      grant?.access_mode === "continuous" &&
+      row?.name === declaration.stream &&
+      isDeepStrictEqual(row.time_constraint, { field: declaration.field, type: "date", ...timeRange })
+    )
+  ) {
+    return { verdict: skip("The captured authorization did not establish the requested statement window.") } as const;
+  }
+  return { text: result.review.shown.timeExplanation } as const;
+}
+
 export const SELECTION_RESOLUTION_CASES = [
+  selectionCase(
+    "AS-13",
+    "freeze-included-temporal-cursor-field",
+    "Issued grants freeze an included date and date-time cursor field separately from the consent-time field.",
+    async (fixture) => {
+      const declarations = [DECLARATION.dates, DECLARATION.instants];
+      if (
+        !declarations.every((candidate) =>
+          fixture.temporalSortDeclarations?.some((observed) => isDeepStrictEqual(candidate, observed))
+        )
+      ) {
+        return skip(
+          "Requires retained date and date-time stream declarations with independently read and distinct cursor and consent-time fields."
+        );
+      }
+      for (const declaration of declarations) {
+        const fields = [FIXTURE.floor, declaration.cursor, declaration.consent];
+        const stream = { name: declaration.stream, fields };
+        // biome-ignore lint/performance/noAwaitInLoops: Each comparison is a separate ordinary consent transaction.
+        const result = await finish(await select(fixture, detail([stream]), { streams: [stream] }));
+        if ("verdict" in result) {
+          return result.verdict;
+        }
+        const grant = grantFrom(result.decision);
+        const row = singleStream(grant?.streams);
+        if (!(issuedFromFixtureDeclaration(grant) && row?.name === stream.name && exactStrings(row.fields, fields))) {
+          return skip("The issued grant did not establish the required authorized stream and fields.");
+        }
+        if (row.sort_field !== declaration.cursor) {
+          return fail("The issued grant did not freeze the included temporal cursor field as sort_field.");
+        }
+      }
+      return pass();
+    }
+  ),
+  selectionCase(
+    "AS-11",
+    "reject-noncanonical-compound-resource-id",
+    "The AS issues a canonical compound resource ID unchanged and refuses noncanonical spellings.",
+    async (fixture) => {
+      if (!isDeepStrictEqual(fixture.compoundResource, DECLARATION.compound)) {
+        return skip(
+          "Requires the public compound-key declaration and its independently seeded record in one instance."
+        );
+      }
+      const { stream: name, key: fields, components } = DECLARATION.compound;
+      const canonical = JSON.stringify(components);
+      const stream = { name, fields, instance_ids: [fixture.instanceId] };
+      const control = await finish(
+        await select(fixture, detail([{ ...stream, resources: [canonical] }]), { streams: [stream] })
+      );
+      if ("verdict" in control) {
+        return control.verdict;
+      }
+      const grant = grantFrom(control.decision);
+      const row = singleStream(grant?.streams);
+      if (
+        !(
+          issuedFromFixtureDeclaration(grant) &&
+          row?.name === name &&
+          exactStrings(row.resources, [canonical]) &&
+          exactStrings(row.instance_ids, [fixture.instanceId])
+        )
+      ) {
+        return fail("The canonical compound resource control did not issue the exact resource grant.");
+      }
+      for (const id of [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2])]) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each malformed resource selection has a fresh transaction.
+        const tested = await fixture.submit([detail([{ ...stream, resources: [id] }])]);
+        if (tested === null || tested.outcome.status >= 500) {
+          return skip("The AS did not expose a validity decision for the noncanonical resource selection.");
+        }
+        const body = object(tested.outcome.body);
+        if (
+          tested.choose ||
+          !denied(tested.outcome, "invalid_authorization_details") ||
+          body?.authorization_details !== undefined ||
+          body?.access_token !== undefined
+        ) {
+          return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
+        }
+      }
+      return pass();
+    }
+  ),
+  selectionCase(
+    "AS-28",
+    "period-review-explains-content-beyond-the-bound",
+    "The owner review identifies the matched statement day and discloses that matched statements can contain entries outside the bounds.",
+    async (fixture) => {
+      const review = await statementReview(fixture, PERIOD_END);
+      return "verdict" in review
+        ? review.verdict
+        : checkTemporalWording(review.text, [DECLARATION.period.meaning, PERIOD_CONTENT, CAN_LEAVE], STRICT_PERIOD);
+    }
+  ),
+  selectionCase(
+    "AS-28",
+    "continuous-review-explains-fixed-start-and-movement",
+    "The owner review describes a continuous since-only grant as a fixed start including new arrivals and warns that records can leave when their dates change.",
+    async (fixture) => {
+      const review = await statementReview(fixture);
+      return "verdict" in review
+        ? review.verdict
+        : checkTemporalWording(
+            review.text,
+            [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
+            ROLLING_WINDOW
+          );
+    }
+  ),
   selectionCase(
     "AS-52",
     "representative-authority-precedes-private-review",

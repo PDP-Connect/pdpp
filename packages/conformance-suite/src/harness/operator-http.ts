@@ -59,6 +59,15 @@ export interface OperatorHttpFixture {
     readonly first: OperatorRead;
     readonly newSession: OperatorRead;
   };
+  /** Same seeded list operation under Core and a deliberately incompatible registered deployment contract.
+   * Supply its independent version identifier and expected non-Core body from that contract's fixture. */
+  readonly incompatibleList?: {
+    readonly core: OperatorRead;
+    readonly other: OperatorRead;
+    readonly otherVersion: string;
+    readonly otherBody: unknown;
+    readonly coreRows: readonly unknown[];
+  };
   /** Both reads use the same ordinary grant and projection. Expected rows are from independent seed and approval records. */
   readonly projection?: {
     readonly explicit: OperatorRead;

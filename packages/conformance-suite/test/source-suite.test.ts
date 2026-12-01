@@ -37,6 +37,19 @@ test("source suite reads every stream and page without exporting owner credentia
   assert.equal(report.spec_sha256, SPEC_SOURCE.sha256);
   assert.equal(report.declaration.source_id, sourceDeclaration().source.id);
   assert.equal(report.declaration.declaration_version, "library-r7");
+  assert.deepEqual(
+    report.declaration_evidence.map(({ actor, clause_id, result }) => [actor, clause_id, result]),
+    [
+      ...["4.6-3", "4.6-4", "5.3-2", "5.3-3", "5.3-5", "5.5-1", "5.5-2", "5.5-3", "5.5-6"].map((clause) => [
+        "source-declaration",
+        clause,
+        "pass",
+      ]),
+      ["source-declaration", "5.6-1", "partial"],
+      ["source-declaration", "5.6-2", "pass"],
+      ["source-declaration", "5.6-4", "review-required"],
+    ]
+  );
   assert.deepEqual(report.endpoint_inventory.probes, [{ index: 0, status: "pass", http_status: 204 }]);
   assert.deepEqual(report.records.streams, [
     { stream: "books", status: "pass", pages_checked: 2, records_checked: 2 },
@@ -149,6 +162,46 @@ function declarationWithConsentTime(property: Record<string, unknown>) {
     ],
   };
 }
+
+test("Source receipts distinguish each invalid static declaration constraint", async (t) => {
+  const baseline = sourceDeclaration();
+  const [books, loans] = baseline.streams;
+  assert.ok(books && loans);
+  const book = (change: Record<string, unknown>) => ({ ...baseline, streams: [{ ...books, ...change }, loans] });
+  const display = (name: Record<string, unknown>, default_language?: string) => ({
+    ...baseline,
+    display: { name, default_language },
+  });
+  const rows = [
+    {
+      clauseId: "4.6-3",
+      declaration: book({
+        schema: { ...books.schema, properties: { ...books.schema.properties, id: { type: ["string", "null"] } } },
+      }),
+    },
+    { clauseId: "4.6-4", declaration: book({ schema: { ...books.schema, required: ["title"] } }) },
+    { clauseId: "5.3-2", declaration: display({ en: "Library" }) },
+    { clauseId: "5.3-3", declaration: book({ cursor_field: "unlisted" }) },
+    { clauseId: "5.3-5", declaration: book({ consent_time_field: "unlisted" }) },
+    { clauseId: "5.5-1", declaration: display({ en: "Library", es_MX: "Biblioteca" }, "en") },
+    { clauseId: "5.5-2", declaration: display({ en: "Library", EN: "Library" }, "en") },
+    { clauseId: "5.5-3", declaration: display({ en: "Library", es: "" }, "en") },
+    { clauseId: "5.5-6", declaration: display({ es: "Biblioteca" }, "en") },
+    { clauseId: "5.6-2", declaration: declarationWithConsentTime({ type: "string", format: "duration" }) },
+  ];
+  for (const { clauseId, declaration } of rows) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each clause check reads an independent pinned declaration.
+    await t.test(clauseId, async (context) => {
+      const fixture = await sourceFixture(context, { declaration });
+      const result = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      assert.equal(result.status, "fail");
+      assert.equal(result.declaration_evidence.find(({ clause_id }) => clauseId === clause_id)?.result, "fail");
+      assert.ok(
+        result.declaration_evidence.every(({ result: verdict }) => verdict === "fail" || verdict === "not-tested")
+      );
+    });
+  }
+});
 
 test("source consent-time declaration requires evidence that the field is string or nullable string", () => {
   for (const property of [{ format: "date" }, { format: "date", allOf: [{ type: "string" }] }]) {

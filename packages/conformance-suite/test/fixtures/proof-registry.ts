@@ -10,19 +10,24 @@
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
+import { CONSENT_IDENTITY_CASES } from "../../src/tests/consent-identity-evidence.ts";
 import { DECLARATION_ADMISSION_CASES } from "../../src/tests/declaration-admission.ts";
 import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "../../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../../src/tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "../../src/tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../../src/tests/independent-recipient.ts";
 import { LIFECYCLE_CACHE_CASES } from "../../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../../src/tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "../../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../../src/tests/lifecycle-wire-observation.ts";
 import { OPERATOR_HTTP_CASES } from "../../src/tests/operator-http.ts";
 import { PROCESSING_PROFILE_CASES } from "../../src/tests/processing-profiles.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../../src/tests/selection-request-shape.ts";
@@ -583,11 +588,20 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-32/refuses-data-from-unconfirmed-http-version", defect: "accept-unconfirmed-version" },
   { caseId: "CL-27/custom-purpose-request-includes-owner-description", defect: "omit-purpose-description" },
   { caseId: "5.4-5/client-does-not-override-display-descriptions", defect: "add-selection-display" },
+  {
+    caseId: "5.10-1/authorization-request-names-only-the-accepted-source",
+    defect: "introduce-declaration-authority",
+  },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },
   { caseId: "CL-7/unknown-error-identifiers-do-not-break-parser", defect: "parse-unknown-identifier" },
   { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
+  { caseId: "8.4-2/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
+  {
+    caseId: "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
+    defect: "reject-unknown-authorization-metadata",
+  },
 ];
 
 export const CLIENT_RECORD_PROOFS = [
@@ -609,6 +623,24 @@ export const CLIENT_RECORD_PROOFS = [
   },
   { caseId: "CL-9/later-read-stops-using-invalid-token", defects: ["reuse-invalid-token"] },
   { caseId: "CL-7/unknown-error-code-preserves-bearer-challenge", defects: ["body-overrides-challenge"] },
+  { caseId: "CL-13/disclosure-requests-follow-the-issued-result", defects: ["read-ungranted-stream"] },
+  { caseId: "CL-13/authorization-is-not-inferred-from-token-syntax", defects: ["trust-token-claims"] },
+  { caseId: "4.7-9/unverifiable-binding-supplies-no-provenance", defects: ["infer-provenance-from-unverified"] },
+  { caseId: "4.7-10/delivered-evidence-is-not-verification", defects: ["trust-verified-member"] },
+  { caseId: "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition", defects: ["retrieve-evidence-uri"] },
+] as const;
+
+export const CLIENT_DISCOVERY_PROOFS = [
+  {
+    caseId: "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+    defects: ["issuer-from-grant-id", "issuer-from-token-claim"],
+  },
+  { caseId: "8.5-6/metadata-is-obtained-without-version-negotiation", defects: ["require-metadata-version"] },
+  { caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract", defects: ["version-from-base"] },
+  {
+    caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",
+    defects: ["reject-unknown-metadata-member"],
+  },
 ] as const;
 
 /**
@@ -652,6 +684,34 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key",
     proof: "oracle-discrimination.test.ts: merges an omitted optional member into the replacement",
+  },
+  {
+    caseId: "4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value",
+    proof: "record-continuation.test.ts: issues sync tokens that carry a seeded key, an instant or an epoch integer",
+  },
+  {
+    caseId: "RS-21/page-cursors-reveal-no-seeded-key-time-or-value",
+    proof: "record-continuation.test.ts: issues page cursors that carry a seeded key or field value",
+  },
+  {
+    caseId: "4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation",
+    proof: "record-continuation.test.ts: derives the sync token from a field outside the grant",
+  },
+  {
+    caseId: "4.6-12/schema-invalid-instruction-leaves-no-partial-record",
+    proof: "record-continuation.test.ts: accepts an invalid update, or applies one and then refuses it",
+  },
+  {
+    caseId: "8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
+    proof: "record-continuation.test.ts: serves a frozen copy of a record deleted after page one",
+  },
+  {
+    caseId: "8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
+    proof: "record-continuation.test.ts: serves a frozen copy of a record deleted after page one",
+  },
+  {
+    caseId: "8.3-11/co-located-sparse-read-follows-the-local-required-field-set",
+    proof: "record-continuation.test.ts: drops the required fields or adds a later-declared field to a sparse read",
   },
   {
     caseId: "4.3-5/owner-review-explains-envelope-identity-outside-fields",
@@ -763,6 +823,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId,
     proof: `client-records.test.ts: ${defects.join(", ")}`,
   })),
+  ...CLIENT_DISCOVERY_PROOFS.map(({ caseId, defects }) => ({
+    caseId,
+    proof: `client-discovery.test.ts: ${defects.join(", ")}`,
+  })),
   {
     caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
     proof: "oracle-discrimination.test.ts: fabricates missing required data and drops stored null in separate runs",
@@ -786,6 +850,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   ...[...AUTHORIZATION_REVIEW_PRIVACY_CASES, ...SELECTION_REQUEST_SHAPE_CASES, ...SELECTION_RESOLUTION_CASES].map(
     ({ caseId }) => ({ caseId, proof: "selection-conformance.test.ts: conforming and mutated adapter observations" })
   ),
+  ...CONSENT_IDENTITY_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "consent-identity-evidence.test.ts: conforming and mutated audit, renderer and approval observations",
+  })),
   {
     caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
     proof: "adapter-hook-proofs.test.ts: seeds a private diagnostic in transaction state",
@@ -797,6 +865,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   ...[
     ...HELD_DATA_CASES,
     ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECORD_CASES,
     ...HELD_DATA_RECONCILIATION_CASES,
     ...INDEPENDENT_RECIPIENT_CASES,
   ].flatMap(({ caseId }) =>
@@ -813,14 +882,21 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     ...LIFECYCLE_REVOCATION_CASES,
     ...LIFECYCLE_RETENTION_REPORT_CASES,
     ...LIFECYCLE_ELECTION_CASES,
+    ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
     ...LIFECYCLE_ORDERING_CASES,
     ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+    ...LIFECYCLE_RECORDED_EVENT_CASES,
   ].flatMap(({ caseId }) =>
     LIFECYCLE_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
       caseId,
       proof: `lifecycle-durability.test.ts: ${defect}`,
     }))
   ),
+  ...LIFECYCLE_WIRE_OBSERVATION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "lifecycle-wire-observation.test.ts: fails each case when the operator's own records show the departure the case guards",
+  })),
   {
     caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
     proof: "adapter-hook-proofs.test.ts: drops only the single-record required field",

@@ -290,7 +290,8 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Configure a public DPoP-bound token and a confidential JWT-assertion client. Send valid proofs, then separately use incorrect issuer audience, method, endpoint, proof key, ath and absent/empty/replayed assertion or proof jti.",
     controls:
       "Use fresh valid jti values and the same endpoint in independent accepted requests. Keep grants and token validity otherwise fixed.",
-    observe: "Capture sanitized JWT/DPoP claims, exact acceptance/refusal and time-window/replay decisions.",
+    observe:
+      "Capture sanitized JWT/DPoP claims, exact acceptance/refusal and time-window/replay decisions. The passive cases read only claims, credential digests and refusal records the operator already holds, paired with the client's own capture of each ordinary request; the suite sends and replays nothing.",
     applicabilityEvidence:
       "Record configured authentication methods, endpoint, proof key relation and validity intervals.",
   },

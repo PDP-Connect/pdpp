@@ -3,6 +3,7 @@
 
 import type { DeploymentObservation } from "../report/result.ts";
 
+import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ProcessingProfilePin, ProcessingProfileProbe } from "./processing-profile.ts";
 
 export interface LifecycleGrantFixture {
@@ -53,7 +54,7 @@ export interface LifecycleErasureEvidence {
   /** Independent storage configuration plus statements read from the actual owner surface. */
   durabilityNotice?: () => Promise<{
     readonly historyDisks: number;
-    readonly testedUndetectedPath: string;
+    readonly knownUndetectedPath: string;
     readonly disclosedUndetectedPaths: readonly string[];
     readonly disclosedPossibleEffects: readonly string[];
     readonly claimsSurvivalOfHistoryDiskLoss: boolean;
@@ -80,6 +81,10 @@ export interface LifecycleErasureEvidence {
     readonly onPermanentOutage: string;
     readonly retentionCeilingDays: number | null;
   } | null>;
+  /** Read the synthetic source value through the ordinary granted RS lifecycle. */
+  readSourceSentinel?: (accessToken: string) => Promise<string | null>;
+  /** Read the full ordinary parsed terminal record. Do not project away payload fields. */
+  readTerminalRecord?: (grantId: string) => Promise<unknown>;
 }
 
 export type LifecycleDisposition = "keep" | "delete";
@@ -302,6 +307,12 @@ export interface LifecycleFixture {
     readonly readerVersion: string;
     readonly families: readonly { readonly grantId: string; readonly persistedBearerLink: boolean }[];
   } | null>;
+  /**
+   * Sanitized records the operator already holds: ordinary valid lifecycle
+   * requests, AS decisions, credential configuration, revocation records and
+   * earlier refusal audit entries. Reading them sends nothing. Digests only.
+   */
+  wireTrace?: () => Promise<LifecycleWireTrace | null>;
 }
 
 export interface LifecycleDeployment extends DeploymentObservation {

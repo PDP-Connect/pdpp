@@ -168,7 +168,7 @@ const recoveryResult = lifecycleCase(
     if (!(first && second && excluded) || new Set([first.grantId, second.grantId, excluded.grantId]).size !== 3) {
       return unverified("No distinct approved and excluded grants for the actual requesting client.");
     }
-    const scope = [first.grantId, second.grantId].sort();
+    const scope = [first.grantId, second.grantId];
     const result = await fixture.recover(first.clientId, scope);
     if (result.status !== 200) {
       return fail("The AS refused recovery for the owner-approved grants.");
@@ -185,7 +185,8 @@ const recoveryResult = lifecycleCase(
       body.access_token.length === 0 ||
       detail.type !== RECOVERY ||
       !Array.isArray(detail.grant_ids) ||
-      !isDeepStrictEqual([...detail.grant_ids].sort(), scope) ||
+      detail.grant_ids.length !== scope.length ||
+      !scope.every((id) => (detail.grant_ids as unknown[]).includes(id)) ||
       Object.keys(detail).length !== 2 ||
       ["grant", "grants", "refresh_token", "held_data", "assessed_at"].some((key) => body[key] !== undefined)
     ) {

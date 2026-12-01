@@ -11,6 +11,7 @@ import { runSuite } from "../src/suite.ts";
 import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
 import { HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
@@ -49,6 +50,7 @@ describe("held data and independent-recipient deployment probes", () => {
   for (const scenario of [
     ...HELD_DATA_CASES,
     ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECORD_CASES,
     ...HELD_DATA_RECONCILIATION_CASES,
     ...INDEPENDENT_RECIPIENT_CASES,
   ]) {
@@ -134,7 +136,7 @@ it("reports every case label from the locked Core Section 9 tables", async () =>
   );
 });
 
-it("explicitly reports omitted tests, missing deployment evidence, and evidenced processing inapplicability", async () => {
+it("explicitly reports omitted tests, missing deployment evidence, and unreviewed processing inventories", async () => {
   const role = new Set(["client"] as const);
   const unknown = buildSection9ScenarioEvidence([], role).find(({ id }) => id === "O9a");
   assert.equal(unknown?.assertions[0]?.verdict, "UNVERIFIED");
@@ -149,6 +151,6 @@ it("explicitly reports omitted tests, missing deployment evidence, and evidenced
   assert.equal(omitted?.assertions.length, 5);
   assert.ok(omitted.assertions.every(({ verdict }) => verdict === "UNVERIFIED"));
   const unsupported = report.section9Scenarios.find(({ id }) => id === "O9a");
-  assert.equal(unsupported?.assertions[0]?.verdict, "NOT APPLICABLE");
+  assert.equal(unsupported?.assertions[0]?.verdict, "UNVERIFIED");
   assert.match(unsupported.assertions[0].detail ?? "", PROCESSING_EVIDENCE);
 });

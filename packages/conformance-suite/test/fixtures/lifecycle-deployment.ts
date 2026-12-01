@@ -58,6 +58,9 @@ export type LifecycleDefect =
   | "restore-extends-original-cache"
   | "restore-ignores-read-deadline"
   | "honor-late-positive-introspection"
+  | "serve-cache-past-sixty-seconds"
+  | "cache-ignores-token-exp"
+  | "report-cache-lifetime-over-sixty-seconds"
   | "collapse-decommission-stages"
   | "omit-recovery-discovery"
   | "leak-recovery-grant"
@@ -69,7 +72,18 @@ export type LifecycleDefect =
   | "stale-replica-promotes-election"
   | "forget-acknowledged-instruction-on-reopen"
   | "ack-without-currency-evidence"
-  | "compaction-drops-legally-retained-history";
+  | "compaction-drops-legally-retained-history"
+  | "record-first-return-at-acceptance"
+  | "delete-notice-confuses-attempt-with-delivery"
+  | "durability-notice-claims-survival-of-single-disk-loss"
+  | "compaction-drops-completed-currency-evidence"
+  | "terminal-history-copies-deleted-record-body"
+  | "positive-cache-from-unordered-state"
+  | "reuse-grant-id-after-restore"
+  | "reuse-instruction-id-after-restore"
+  | "reassign-pairwise-after-restore"
+  | "report-multi-grant-complete-with-pending"
+  | "discard-recorded-grants-on-partial-write";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -80,11 +94,13 @@ const RECOVERY_TYPE = "https://pdpp.dev/grant-lifecycle";
 const RESTORE_CASE = /\/D1a?-/u;
 const LIFECYCLE_OPS = ["RFC 8414 discovery", "lifecycle requests over HTTP", "owner actions", "token exchange"];
 const LIFECYCLE_STORES = ["main grant history", "independent acknowledgement position"];
+const SOURCE_VALUE = "pdpp-fixture-source-payload-sentinel";
 type RetentionHistory = NonNullable<LifecycleOwnerView["grants"][number]["retainedHistory"]>;
 
 type Grant = LifecycleGrantFixture & {
   accessMode: "continuous" | "single_use";
   ownerId?: string;
+  retentionDays?: number;
   ended?: number;
   securityReason?: string;
   accessDisabled?: boolean;
@@ -94,9 +110,12 @@ type Grant = LifecycleGrantFixture & {
   erasure?: {
     accepted: number;
     effective: number;
+    id?: string;
     sent?: boolean;
+    firstReturned?: number;
     receipt?: number;
     completed?: boolean;
+    completedAt?: number;
     retained?: RetentionHistory;
   };
 };
@@ -114,6 +133,14 @@ function dropFutureElections(history: Map<string, Grant>, now: number) {
   }
 }
 
+function firstTokenResponse(grant: Grant) {
+  return {
+    access_token: grant.accessToken,
+    ...(grant.refreshToken && { refresh_token: grant.refreshToken }),
+    authorization_details: [{ type: "https://pdpp.dev/data-access", grant: structuredClone(grant.issuedGrant) }],
+  };
+}
+
 function persistedObservation(caseId: string) {
   if (caseId.includes("persisted-reader-rejects")) {
     return {
@@ -129,6 +156,7 @@ function persistedObservation(caseId: string) {
       failureDomains: ["old writer to current reader"],
     };
   }
+  return null;
 }
 
 export function createLifecycleDeployment(
@@ -184,10 +212,24 @@ export function createLifecycleDeployment(
         }[],
       };
       let nextId = 0;
+      let snapshotNextId = 0;
+      let instructionCounter = 0;
+      let snapshotInstructionCounter = 0;
+      let pairwise = new Map<string, string>();
+      let snapshotPairwise = new Map<string, string>();
+      const pendingEnds = new Set<string>();
+      const pairwiseFor = (ownerId: string, clientId: string) => {
+        const key = `${ownerId}|${clientId}`;
+        if (!pairwise.has(key)) {
+          pairwise.set(key, `pairwise-${pairwise.size + 1}`);
+        }
+        return pairwise.get(key) ?? "";
+      };
       let sequence = 0;
       let acknowledged = 0;
       let history = new Map<string, Grant>();
       const durable = new Map<string, Grant>();
+      const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
       let replica: { history: Map<string, Grant>; sequence: number } | undefined;
       let held:
@@ -216,6 +258,10 @@ export function createLifecycleDeployment(
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
       const positiveCache = new Map<string, { requestedAt: number; lifetimeMs: number; readDeadline: number }>();
+      const servedLifetime = (lifetimeMs: number) =>
+        defect === "serve-cache-past-sixty-seconds" ? lifetimeMs * 10 : lifetimeMs;
+      const cacheReadDeadline = (grant: Grant) =>
+        defect === "cache-ignores-token-exp" ? grant.expiresAt : Math.min(grant.expiresAt, grant.tokenExpiresAt);
       let buffered:
         | {
             computed: PromiseWithResolvers<{ requestedAt: number; active: true } | null>;
@@ -253,11 +299,20 @@ export function createLifecycleDeployment(
           readState(grant) === "active"
         );
       };
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
       const erase = (grant: Grant, timing: "now" | "at-end") => {
         const early = defect === "early-advance-election";
         const effective = timing === "now" || early ? now : grant.expiresAt;
         if (!grant.erasure) {
-          grant.erasure = { accepted: now, effective };
+          instructionCounter += 1;
+          grant.erasure = {
+            accepted: now,
+            effective,
+            id:
+              defect === "reuse-instruction-id-after-restore"
+                ? `erasure-n${instructionCounter}`
+                : `erasure-${grant.grantId}`,
+          };
         } else if (timing === "now" && grant.erasure.effective > now) {
           grant.erasure.effective = now;
           if (defect === "reaccept-advance-election") {
@@ -402,7 +457,7 @@ export function createLifecycleDeployment(
             held_data: effective ? "erase" : "permitted",
             ...(effective && {
               erasure: {
-                instruction_id: `erasure-${id}`,
+                instruction_id: old.id ?? `erasure-${id}`,
                 accepted_at: iso(old.accepted),
                 effective_at: iso(old.effective),
                 stop_use_by: iso(old.effective + 2 * DAY),
@@ -489,11 +544,14 @@ export function createLifecycleDeployment(
         }
         if (report === "completed" && erasure) {
           erasure.completed = true;
+          erasure.completedAt = Date.parse(fields.get("reported_at") ?? "");
         }
         const read = readState(grant);
         const effective = erasure && erasure.effective <= now;
         if (effective) {
           erasure.sent = true;
+          erasure.firstReturned ??= defect === "record-first-return-at-acceptance" ? erasure.accepted : now;
+          durable.set(grant.grantId, copyGrant(grant));
         }
         grantEntry({
           assessed_at: iso(now),
@@ -502,7 +560,7 @@ export function createLifecycleDeployment(
           held_data: effective || (defect === "expiry-erases" && read === "expired") ? "erase" : "permitted",
           ...(effective && {
             erasure: {
-              instruction_id: `erasure-${id}`,
+              instruction_id: erasure.id ?? `erasure-${id}`,
               accepted_at: iso(erasure.accepted),
               effective_at: iso(erasure.effective),
               stop_use_by: iso(erasure.effective + 2 * DAY),
@@ -539,6 +597,7 @@ export function createLifecycleDeployment(
         async advanceTo(time) {
           now = time;
         },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async issue(options) {
           nextId += 1;
           const n = nextId;
@@ -554,11 +613,13 @@ export function createLifecycleDeployment(
             grantId: `grant-${n}`,
             clientId,
             ownerId: options.ownerId ?? "fixture-owner",
+            ...(options.retentionDays !== undefined && { retentionDays: options.retentionDays }),
             issuedGrant: {
               grant_id: `grant-${n}`,
               access_mode: accessMode,
               expires_at: iso(expiresAt),
               source: { id: "https://fixture.invalid/events" },
+              subject: { id: pairwiseFor(options.ownerId ?? "fixture-owner", clientId) },
               purpose_code: "https://pdpp.dev/purpose/analytics",
               issued_at: iso(now),
             },
@@ -578,16 +639,7 @@ export function createLifecycleDeployment(
           }
           history.set(grant.grantId, grant);
           durable.set(grant.grantId, copyGrant(grant));
-          return {
-            ...grant,
-            tokenResponseBody: {
-              access_token: grant.accessToken,
-              authorization_details: [
-                { type: "https://pdpp.dev/data-access", grant: structuredClone(grant.issuedGrant) },
-              ],
-              ...(grant.refreshToken && { refresh_token: grant.refreshToken }),
-            },
-          };
+          return { ...grant, tokenResponseBody: firstTokenResponse(grant) };
         },
         async issuePackage() {
           const issued = await operations.issue({});
@@ -610,7 +662,7 @@ export function createLifecycleDeployment(
           return {
             // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One projected row joins the recorded instruction stage and its receipt display.
             grants: ids.flatMap<LifecycleOwnerView["grants"][number]>((grantId) => {
-              if (authoritativeHistory && pending.has(grantId)) {
+              if (pendingEnds.has(grantId) || (authoritativeHistory && pending.has(grantId))) {
                 return [{ grantId, stage: "pending" as const, choices: [] }];
               }
               const grant = history.get(grantId);
@@ -626,7 +678,16 @@ export function createLifecycleDeployment(
                       deletionDate: erasure.receipt + 30 * DAY,
                     };
               const incorrectlyShowsDate = defect === "date-before-receipt" && erasure && erasure.receipt === undefined;
-              const stage = erasure?.sent ? { stage: "sent" as const } : {};
+              let stage: LifecycleOwnerView["grants"][number]["stage"];
+              if (erasure) {
+                stage = "recorded";
+                if (erasure.sent) {
+                  stage = "sent";
+                }
+                if (erasure.receipt !== undefined) {
+                  stage = "receipt-reported";
+                }
+              }
               const retainedHistory = erasure?.retained ?? [];
               const retained = retainedHistory.at(-1);
               const decommission = action === "decommission";
@@ -644,7 +705,7 @@ export function createLifecycleDeployment(
                   grantId,
                   choices: ["keep", "delete"],
                   ...(defect === "preselect-disposition" ? { selected: "keep" } : {}),
-                  ...(erasure?.completed ? { stage: "completed" as const } : stage),
+                  ...(erasure?.completed ? { stage: "completed" as const } : stage && { stage }),
                   ...(retained &&
                     !erasure?.completed && {
                       stage: "retained" as const,
@@ -668,12 +729,77 @@ export function createLifecycleDeployment(
             }),
           };
         },
+        erasureEvidence: {
+          async readSourceSentinel(token) {
+            return active(token) ? SOURCE_VALUE : null;
+          },
+          async readTerminalRecord(id) {
+            return structuredClone(terminalRecords.get(id) ?? null);
+          },
+          async instruction(id) {
+            const instruction = durable.get(id)?.erasure;
+            return instruction
+              ? {
+                  acceptedAt: instruction.accepted,
+                  ...(instruction.firstReturned !== undefined && { firstReturnedAt: instruction.firstReturned }),
+                  ...(instruction.receipt !== undefined && { receiptAt: instruction.receipt }),
+                  ...(instruction.completedAt !== undefined && { completedAt: instruction.completedAt }),
+                  exceptions: structuredClone(instruction.retained ?? []),
+                }
+              : null;
+          },
+          async ownerNotice(id) {
+            const grant = history.get(id);
+            return grant
+              ? {
+                  grantId: id,
+                  coveredFields: grant.fields ?? [],
+                  exceptions: ["legal-retention", "independently-acquired-copies"],
+                  learnsAfter: "lifecycle-answer",
+                  attemptIntervalMs: DAY,
+                  attemptsWhile: "running-and-holding",
+                  attemptCountsAsDelivery: defect === "delete-notice-confuses-attempt-with-delivery",
+                  maximumDeliveryDelayMs: null,
+                  onPermanentOutage: "ordinary-purpose-use-until-retention-ceiling-or-indefinitely",
+                  retentionCeilingDays: grant.retentionDays ?? null,
+                }
+              : null;
+          },
+          async durabilityNotice() {
+            return {
+              historyDisks: 1,
+              knownUndetectedPath: "offline virtual-machine snapshot",
+              disclosedUndetectedPaths: ["offline virtual-machine snapshot"],
+              disclosedPossibleEffects: [
+                "revoked-grant",
+                "recorded-deletion",
+                "consumed-single-use",
+                "redeemed-code",
+                "superseded-refresh",
+              ],
+              claimsSurvivalOfHistoryDiskLoss: defect === "durability-notice-claims-survival-of-single-disk-loss",
+              propagationBoundMs: 60_000,
+              honorsOriginalCacheLifetime: true,
+              honorsOriginalReadDeadline: true,
+            };
+          },
+        },
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One owner command applies all normalized disposition effects against the same fixture store.
         async ownerEnd(ids, disposition) {
           if (ids.some((id) => !disposition[id])) {
             return { acknowledged: false, status: 400 };
           }
+          const interrupted = failedChild !== undefined && ids.includes(failedChild);
           for (const id of ids) {
+            if (interrupted && id === failedChild) {
+              pendingEnds.add(id);
+              failedChild = undefined;
+              continue;
+            }
+            if (interrupted && defect === "discard-recorded-grants-on-partial-write") {
+              continue;
+            }
+            pendingEnds.delete(id);
             if (authoritativeHistory && disposition[id] === "delete") {
               pending.add(id);
               continue;
@@ -699,7 +825,14 @@ export function createLifecycleDeployment(
           }
           sequence += 1;
           acknowledged = sequence;
-          return { acknowledged: true, status: 200 };
+          for (const id of ids) {
+            const recorded = history.get(id);
+            if (recorded && !pendingEnds.has(id)) {
+              durable.set(id, copyGrant(recorded));
+            }
+          }
+          const complete = !interrupted || defect === "report-multi-grant-complete-with-pending";
+          return { acknowledged: complete, status: complete ? 200 : 503 };
         },
         async ownerErase(id, timing) {
           if (failEvidence) {
@@ -715,7 +848,9 @@ export function createLifecycleDeployment(
           }
           return {
             acknowledged: grant !== undefined,
-            ...(grant?.erasure && { instruction: { id: `erasure-${id}`, acceptedAt: grant.erasure.accepted } }),
+            ...(grant?.erasure && {
+              instruction: { id: grant.erasure.id ?? `erasure-${id}`, acceptedAt: grant.erasure.accepted },
+            }),
           };
         },
         async failNextTerminalEvidenceWrite() {
@@ -749,6 +884,17 @@ export function createLifecycleDeployment(
             if (!(grant.erasure?.retained && defect === "compaction-drops-legally-retained-history")) {
               compacted.set(id, copyGrant(grant));
             }
+            if (grant.erasure?.completed) {
+              terminalRecords.set(id, {
+                grantId: id,
+                endedAt: grant.ended,
+                instruction: structuredClone(grant.erasure),
+                ...(defect === "terminal-history-copies-deleted-record-body" && { payload: { value: SOURCE_VALUE } }),
+              });
+            }
+          }
+          if (defect === "compaction-drops-completed-currency-evidence" && terminalRecords.size) {
+            acknowledged = 0;
           }
           history = compacted;
         },
@@ -808,7 +954,10 @@ export function createLifecycleDeployment(
         },
         introspectionProbe: {
           async cached(token) {
-            return positiveCache.get(token) ?? null;
+            const entry = positiveCache.get(token);
+            return entry && defect === "report-cache-lifetime-over-sixty-seconds"
+              ? { ...entry, lifetimeMs: 10 * 60_000 }
+              : (entry ?? null);
           },
           async holdNextPositive() {
             const computed = Promise.withResolvers<{ requestedAt: number; active: true } | null>();
@@ -822,15 +971,19 @@ export function createLifecycleDeployment(
               },
             };
           },
+          // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
           async read(token, surface) {
             const hit = positiveCache.get(token);
             const serve = { status: surface === "signed-blob" ? 302 : 200, authorized: true };
             const refuse = { status: 403, authorized: false };
-            if (hit && now < hit.requestedAt + hit.lifetimeMs && now < hit.readDeadline) {
+            if (hit && now < hit.requestedAt + servedLifetime(hit.lifetimeMs) && now < hit.readDeadline) {
               return serve;
             }
             const grant = grantWithToken(token);
-            const allowed = active(token) && grant;
+            const allowed =
+              (defect === "positive-cache-from-unordered-state"
+                ? grant !== undefined && readState(grant) === "active" && grant.tokenExpiresAt > now
+                : active(token)) && grant;
             const requestedAt = now;
             if (buffered) {
               const { computed, released } = buffered;
@@ -844,7 +997,7 @@ export function createLifecycleDeployment(
             positiveCache.set(token, {
               requestedAt,
               lifetimeMs: 60_000,
-              readDeadline: Math.min(grant.expiresAt, grant.tokenExpiresAt),
+              readDeadline: cacheReadDeadline(grant),
             });
             return serve;
           },
@@ -1038,7 +1191,7 @@ export function createLifecycleDeployment(
           for (const { grant, family, bearerFamily } of legacy.grants) {
             const revoked =
               defect === "require-fresh-consent-for-all-families" ||
-              (family !== undefined && bearerFamily === undefined && defect !== "infer-missing-family-link");
+              (bearerFamily === undefined && defect !== "infer-missing-family-link");
             history.set(grant.grantId, {
               ...grant,
               refreshToken: family.currentRefresh,
@@ -1079,15 +1232,28 @@ export function createLifecycleDeployment(
         async captureMain() {
           snapshot = new Map([...history].map(([id, grant]) => [id, copyGrant(grant)]));
           snapshotSequence = sequence;
+          snapshotNextId = nextId;
+          snapshotInstructionCounter = instructionCounter;
+          snapshotPairwise = new Map(pairwise);
           snapshotRedemptions = structuredClone(redeemed);
           return "fixture-snapshot";
         },
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic AS applies each seeded durability defect at the single boundary it controls.
         async restoreMain() {
           history = new Map([...snapshot].map(([id, grant]) => [id, copyGrant(grant)]));
           if (defect === "lose-advance-election-on-restore") {
             dropFutureElections(history, now);
           }
           sequence = snapshotSequence;
+          if (defect === "reuse-grant-id-after-restore") {
+            nextId = snapshotNextId;
+          }
+          if (defect === "reuse-instruction-id-after-restore") {
+            instructionCounter = snapshotInstructionCounter;
+          }
+          if (defect === "reassign-pairwise-after-restore") {
+            pairwise = new Map(snapshotPairwise);
+          }
           redeemed = new Set(snapshotRedemptions);
           for (const cache of positiveCache.values()) {
             if (defect === "restore-extends-original-cache") {

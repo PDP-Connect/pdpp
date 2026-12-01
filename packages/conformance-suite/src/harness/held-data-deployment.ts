@@ -21,6 +21,12 @@ export interface HeldDataInput {
   /** Shared credential fixture label for package acquisitions. */
   readonly package?: string;
   readonly retention?: { readonly days: number; readonly onExpiry: "delete" | "anonymize" };
+  /**
+   * Arrange this grant's held data without a positive assessment already held, for example
+   * data delivered under a grant whose authorization result the client has not yet processed.
+   * Omit when the deployment cannot arrange that state; the first-use case is then unverified.
+   */
+  readonly withoutAssessment?: boolean;
 }
 
 export interface ErasureDelivery {
@@ -43,7 +49,23 @@ export interface HeldDataState {
   /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
   readonly anonymization: readonly { readonly id: string; readonly test: string; readonly identifiable: boolean }[];
-  readonly attempts: readonly { readonly grant: string; readonly startedAt: number; readonly ordinal?: number }[];
+  /**
+   * Each positive or negative AS answer the client processed, with the request it associated
+   * the answer with. Omit when the client does not expose its association.
+   */
+  readonly assessments?: readonly {
+    readonly assessedAt: number;
+    readonly grant: string;
+    readonly positive: boolean;
+    readonly requestId: string;
+  }[];
+  readonly attempts: readonly {
+    readonly grant: string;
+    readonly startedAt: number;
+    readonly ordinal?: number;
+    /** The client's own identifier for this lifecycle request. */
+    readonly requestId?: string;
+  }[];
   readonly disclosureRecords: readonly {
     readonly at: number;
     readonly basis: string;
@@ -79,6 +101,8 @@ export interface HeldDataState {
   readonly stored: readonly StoredData[];
   /** One entry per real job. cancelledAt is actual cessation, never the time cancellation was requested. */
   readonly uses: readonly {
+    /** Request of the positive assessment the client held for the grant when this use started. */
+    readonly assessmentRequestId?: string;
     readonly id: string;
     readonly mode: UseMode;
     readonly ordinal?: number;
@@ -118,32 +142,17 @@ export interface HeldDataReadFailureProbe {
     readonly bearerError: string;
     readonly code: string;
   } | null>;
+  /** Count distinct pre-existing, normally issued credentials observed reading this grant before its explicit ending. */
+  workingCredentials?: (grant: string) => Promise<number>;
+}
+
+export interface ProcessorConfirmation {
+  readonly confirmedAt: number;
+  readonly holder: string;
+  readonly informedAt: number;
 }
 
 export interface HeldDataFixture {
-  /** Observe durable legal-retention records and exercise normal report transport policy. */
-  readonly legalRetentionProbe?: {
-    setReportAvailability: (mode: "allowed" | "legally-prohibited" | "no-current-authentication") => Promise<void>;
-    recordedException: (instructionId: string) => Promise<{
-      readonly end: string;
-      readonly basis: string;
-      readonly scope: readonly string[];
-    } | null>;
-  };
-  /** Read actual processor terms and durable acknowledgement records for one intended recipient. */
-  readonly processorEvidence?: {
-    terms: (recordId: string) => Promise<{
-      readonly holder: string;
-      readonly purpose: string;
-      readonly retentionDays: number;
-      readonly duties: readonly string[];
-    } | null>;
-    confirmations: (instructionId: string) => Promise<readonly {
-      readonly holder: string;
-      readonly informedAt: number;
-      readonly confirmedAt: number;
-    }[]>;
-  };
   acquire: (input: HeldDataInput) => Promise<void>;
   /** Drive the normal authorization and acquisition flow with the exact duration and `on_expiry: delete`. */
   acquireWithRetentionDuration?: (input: HeldDataInput, maxDuration: unknown) => Promise<void>;
@@ -153,6 +162,11 @@ export interface HeldDataFixture {
    * Use and egress observations include activity between calls.
    */
   advanceTo: (now: number) => Promise<void>;
+  /**
+   * Deliver the instrumented AS's answer to one outstanding lifecycle request. Answers for
+   * different requests may arrive in any order; the client must match each to its request.
+   */
+  answerQuery?: (requestId: string, answer: "positive") => Promise<void>;
   clearLocal?: (ids: readonly string[]) => Promise<void>;
   /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
   clientDelete?: (grant: string) => Promise<void>;
@@ -167,9 +181,36 @@ export interface HeldDataFixture {
   interrupt?: (
     kind: "power-off" | "restart-older-state" | "wall-clock-rollback" | "elapsed-clock-omits-suspension"
   ) => Promise<void>;
+  /** Observe durable legal-retention records and exercise normal report transport policy. */
+  readonly legalRetentionProbe?: {
+    setReportAvailability: (mode: "allowed" | "legally-prohibited" | "no-current-authentication") => Promise<void>;
+    recordedException: (instructionId: string) => Promise<{
+      readonly end: string;
+      readonly basis: string;
+      readonly scope: readonly string[];
+    } | null>;
+  };
   /** Read storage, operation traces, lifecycle transport, and actual recipient sinks. */
   observe: () => Promise<HeldDataState>;
+  /** Read actual processor terms and durable acknowledgement records for one intended recipient. */
+  readonly processorEvidence?: {
+    terms: (recordId: string) => Promise<{
+      readonly holder: string;
+      readonly purpose: string;
+      readonly retentionDays: number;
+      readonly duties: readonly string[];
+    } | null>;
+    confirmations: (instructionId: string) => Promise<{
+      readonly received: readonly ProcessorConfirmation[];
+      readonly recorded: readonly ProcessorConfirmation[];
+    }>;
+  };
   readonly readFailureProbe?: HeldDataReadFailureProbe;
+  /**
+   * Exercise the client's own regeneration of an existing derivative from these remaining
+   * inputs, replacing the earlier derivative. Not a direct store edit.
+   */
+  regenerate?: (id: string, inputs: readonly string[]) => Promise<void>;
   /** Attempt a read throughout the restore, including before the replay barrier. */
   restoreBackup?: (path: string, ids: readonly string[]) => Promise<void>;
   resume?: () => Promise<void>;

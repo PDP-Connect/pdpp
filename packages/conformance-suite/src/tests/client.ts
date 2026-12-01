@@ -11,9 +11,14 @@ import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harn
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
+import { requestAfter, selectionAttempts } from "./client-observation.ts";
+import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "./client-records.ts";
 
 const STREAM = "fixture_stream";
+const PARAMETER_OFFENCE = /declaration|authority|source/iu;
+const MEMBER_OFFENCE = /declaration|authority/iu;
 const CHANGES_SINCE = "changes-since-fixture-token";
 const NEXT_CURSOR = "opaque-page-cursor-fixture-token";
 const INITIAL_RECORD = { id: "row-a", instance_id: "instance-a", data: { title: "First", note: "Old" } };
@@ -23,30 +28,6 @@ const SYNC_SESSION: ClientFixtureResponse = {
   first: { kind: "page", hasMore: true, nextCursor: NEXT_CURSOR },
   terminal: { kind: "page", nextChangesSince: CHANGES_SINCE },
 };
-
-function requestAfter(client: ClientUnderTest, index: number) {
-  return client.fixture.requestLog().slice(index);
-}
-
-function selectionAttempts(client: ClientUnderTest, start: number) {
-  return requestAfter(client, start).flatMap((request) => {
-    if (request.path !== "/authorize" && request.path !== "/par") {
-      return [];
-    }
-    const params =
-      request.method === "GET"
-        ? new URLSearchParams(request.query)
-        : new URLSearchParams(typeof request.body === "string" ? request.body : "");
-    const detail = requestedDetail(params);
-    const source = detail?.source as { id?: string } | undefined;
-    return detail?.type === FIXTURE_SELECTION.type &&
-      source?.id === FIXTURE_SELECTION.source.id &&
-      Array.isArray(detail.streams) &&
-      detail.streams.some((row) => row?.name === STREAM)
-      ? [detail]
-      : [];
-  });
-}
 
 function recordReadsAfter(client: ClientUnderTest, index: number) {
   return requestAfter(client, index).filter(
@@ -436,6 +417,58 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     },
   },
 
+  // --------------------------------------------------------------- 5.10-1
+  {
+    caseId: "5.10-1/authorization-request-names-only-the-accepted-source",
+    clauseId: "5.10-1",
+    assertion:
+      "Every authorization request the client sends names exactly the source it was given and adds no declaration URI, authority or other source member.",
+    async run(context) {
+      const { client } = context;
+      if (!client) {
+        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      if (!client.fixture.issuedAuthorizations) {
+        return skip("Requires the selection bound to a redeemed fixture authorization code.");
+      }
+      const before = client.fixture.requestLog().length;
+      const issued = client.fixture.issuedAuthorizations().length;
+      const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
+      const requests = requestAfter(client, before).filter(({ path }) => path === "/authorize" || path === "/par");
+      if (requests.length === 0) {
+        return skip("The client sent no authorization request to the fixture.");
+      }
+      const offences = requests.flatMap((request) => {
+        const params =
+          request.method === "GET"
+            ? new URLSearchParams(request.query)
+            : new URLSearchParams(typeof request.body === "string" ? request.body : "");
+        const found: string[] = [];
+        for (const name of params.keys()) {
+          if (PARAMETER_OFFENCE.test(name)) {
+            found.push(`parameter ${name}`);
+          }
+        }
+        const requested = requestedDetail(params);
+        if (requested && !isDeepStrictEqual(requested.source, FIXTURE_SELECTION.source)) {
+          found.push("a source other than the one it was given");
+        }
+        for (const name of Object.keys(requested ?? {})) {
+          if (MEMBER_OFFENCE.test(name)) {
+            found.push(`detail member ${name}`);
+          }
+        }
+        return found;
+      });
+      if (offences.length > 0) {
+        return fail(`The authorization request introduced ${[...new Set(offences)].join(", ")}.`);
+      }
+      return authorized.ok && client.fixture.issuedAuthorizations().length > issued
+        ? pass()
+        : skip("The peer did not observe a completed supported fixture authorization.");
+    },
+  },
+
   // --------------------------------------------------------------- 5.4-5
   {
     caseId: "5.4-5/client-does-not-override-display-descriptions",
@@ -625,4 +658,6 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     },
   },
   ...CLIENT_RECORD_CASES,
+  ...CLIENT_DISCOVERY_CASES,
+  ...CLIENT_READ_DECISION_CASES,
 ];

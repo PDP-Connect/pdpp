@@ -16,7 +16,7 @@ import { object, rows } from "./record-wire.ts";
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
 const RETRY_EMISSION = "2026-01-04T00:00:00Z";
 
-function sample(stream: string, id: string, eventAt = "2026-01-02T00:00:00Z"): FixtureRecordWrite {
+export function sample(stream: string, id: string, eventAt = "2026-01-02T00:00:00Z"): FixtureRecordWrite {
   return {
     stream,
     key: id,
@@ -25,7 +25,7 @@ function sample(stream: string, id: string, eventAt = "2026-01-02T00:00:00Z"): F
   };
 }
 
-function ownerReads(context: CaseContext, fixture: RecordOperatorFixture) {
+export function ownerReads(context: CaseContext, fixture: RecordOperatorFixture) {
   const endpoint = context.path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
   const token = fixture.ownerToken;
   return {
@@ -42,7 +42,7 @@ function ownerReads(context: CaseContext, fixture: RecordOperatorFixture) {
   };
 }
 
-function terminal(response: PdppResponse) {
+export function terminal(response: PdppResponse) {
   const envelope = object(response.json);
   const records = rows(response.json);
   const checkpoint = envelope?.next_changes_since;
@@ -55,7 +55,7 @@ function terminal(response: PdppResponse) {
     : undefined;
 }
 
-async function openEmptyOperator(context: CaseContext, semantics: FixtureSemantics) {
+export async function openEmptyOperator(context: CaseContext, semantics: FixtureSemantics) {
   const fixture = await context.adapter.recordOperatorFixture?.(semantics);
   if (!fixture) {
     return;
@@ -65,7 +65,11 @@ async function openEmptyOperator(context: CaseContext, semantics: FixtureSemanti
   return terminal(observed)?.records.length === 0 ? { fixture, read } : undefined;
 }
 
-function matchesStored(response: PdppResponse, fixture: RecordOperatorFixture, input: FixtureRecordWrite): boolean {
+export function matchesStored(
+  response: PdppResponse,
+  fixture: RecordOperatorFixture,
+  input: FixtureRecordWrite
+): boolean {
   const record = object(response.json);
   return (
     response.status === 200 &&
@@ -173,7 +177,7 @@ async function checkKeys(context: CaseContext) {
   return pass(evidence);
 }
 
-function deletion(input: FixtureRecordWrite, id: string): FixtureRecordWrite {
+export function deletion(input: FixtureRecordWrite, id: string): FixtureRecordWrite {
   return { ...input, op: "delete", emitted_at: RETRY_EMISSION, data: { id } };
 }
 

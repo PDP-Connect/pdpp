@@ -249,7 +249,7 @@ function procedureOutcome(
     return "pending";
   }
   if (applicability === "absent") {
-    return review === "pass" ? "pending" : "not-applicable";
+    return review === "not-applicable" ? "not-applicable" : "pending";
   }
   if (review === "not-applicable") {
     return applicability === "present" ? "pending" : "not-applicable";
@@ -291,17 +291,20 @@ function procedureAssertions(
     }
     const procedureId = `${scenario.id}.${suffix}`;
     const applicability = processingApplicability(condition, processing);
-    const absent = applicability === "absent";
+    const evidenceByRole = applicableRoles.map((role) => ({
+      role,
+      outcome: procedureOutcome(reviews.get(`${procedureId}/${role}`), applicability),
+    }));
     assertions.push({
       id: procedureId,
       kind,
-      verdict: absent ? "NOT APPLICABLE" : "UNVERIFIED",
-      evidenceByRole: applicableRoles.map((role) => ({
-        role,
-        outcome: procedureOutcome(reviews.get(`${procedureId}/${role}`), applicability),
-      })),
+      verdict: evidenceByRole.every(({ outcome }) => outcome === "not-applicable") ? "NOT APPLICABLE" : "UNVERIFIED",
+      evidenceByRole,
       ...(condition ? { applicableWhen: condition } : {}),
-      detail: absent ? `No processing profiles supported (${processing?.source}).` : steps,
+      detail:
+        applicability === "absent"
+          ? `The adapter declares an empty profile inventory (${processing?.source}). ${steps}`
+          : steps,
     });
   }
   return assertions;

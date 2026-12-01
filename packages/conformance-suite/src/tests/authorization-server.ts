@@ -613,7 +613,12 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return skip("The adapter has no authorization server URL for observing the permission advertisement.");
       }
       const metadata = await fetchAsMetadata(adapter.authorizationServerUrl);
-      if (metadata.status !== 200 || typeof metadata.json !== "object" || metadata.json === null || Array.isArray(metadata.json)) {
+      if (
+        metadata.status !== 200 ||
+        typeof metadata.json !== "object" ||
+        metadata.json === null ||
+        Array.isArray(metadata.json)
+      ) {
         return skip("The authorization server's metadata document is unobserved.");
       }
       const permissions = (metadata.json as { pdpp_processing_permissions_supported?: unknown })

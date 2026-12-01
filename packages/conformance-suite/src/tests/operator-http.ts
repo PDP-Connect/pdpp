@@ -268,6 +268,37 @@ export const OPERATOR_HTTP_CASES = [
   ),
   operatorCase(
     "RS-11",
+    "incompatible-list-format-keeps-its-own-http-version",
+    "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
+    ({ incompatibleList }) => {
+      if (!incompatibleList) {
+        return skip("Requires paired reads on the same scope and an independently specified incompatible list format.");
+      }
+      const { core, other, otherVersion, otherBody, coreRows } = incompatibleList;
+      if (
+        !otherVersion.trim() ||
+        otherVersion === CORE_HTTP_VERSION ||
+        otherBody === null ||
+        otherBody === undefined ||
+        rows(otherBody) ||
+        !coreRows.length ||
+        core.requestedVersion !== CORE_HTTP_VERSION ||
+        other.requestedVersion !== otherVersion
+      ) {
+        return skip("The controls did not identify an incompatible second contract and the two requested versions.");
+      }
+      return confirmed(core) &&
+        confirmed(other, otherVersion) &&
+        isDeepStrictEqual(rows(core.response.body), coreRows) &&
+        isDeepStrictEqual(other.response.body, otherBody)
+        ? pass()
+        : fail(
+            "A selected representation or its confirmed HTTP version differed from the independently specified contract."
+          );
+    }
+  ),
+  operatorCase(
+    "RS-11",
     "continuation-is-bound-to-the-selected-contract",
     "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
     ({ cursor }) => {

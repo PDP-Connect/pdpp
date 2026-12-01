@@ -448,15 +448,25 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "consent-time-declaration",
-    clauseIds: ["5.3-5", "5.6-1", "5.6-2", "5.6-3", "5.6-4"],
+    clauseIds: ["5.3-5", "5.6-1", "5.6-2", "5.6-3"],
     method: "executable-coverage",
     setup:
-      "Prepare valid streams with separate sort and consent fields, the same field declared for each, and neither. Submit separate mutations naming an absent, nested or misformatted consent field. Include records containing data earlier than their matching date.",
+      "Prepare valid streams with separate sort and consent fields, the same field declared for each, and neither. Submit separate mutations naming an absent, nested or misformatted consent field.",
     controls: "Prove the valid no-time variant accepts ordinary reads without permitting time_range.",
-    observe:
-      "Capture declarations and AS decisions and compare declared semantics to sample records demonstrating whether the content-exceeds flag is needed.",
-    applicabilityEvidence:
-      "Record consent-time field format and source documentation or examples for records spanning more than one day.",
+    observe: "Capture declaration bytes, served record date values and the AS acceptance decisions.",
+    applicabilityEvidence: "Record declared cursor and consent-time fields and their formats.",
+  },
+  {
+    id: "period-record-content",
+    clauseIds: ["5.6-4"],
+    method: "deployment-review",
+    setup:
+      "Read the published declaration and the source's documentation for the meaning of its matching date. Collect full synthetic examples from the normal producer.",
+    controls:
+      "Include a point-in-time record and a period record whose entries can precede or follow its matching date.",
+    observe: "Compare each record's matching date with the dates of the contents the source can deliver.",
+    applicabilityEvidence: "Identify which streams can contain data outside a record's own consent-time value.",
+    review: "Verify that each applicable stream declares consent_time_content_may_exceed as true.",
   },
   {
     id: "owner-date-meaning",
@@ -475,7 +485,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "consent-time-presentation",
     clauseIds: ["5.6-5", "5.6-6", "5.6-10", "5.6-11", "5.6-12"],
-    method: "deployment-review",
+    method: "mixed-evidence",
     setup:
       "Prepare a date stream whose content may exceed the bound and a date-time stream. In the bound review compare fixed windows and continuous since-only grants. Move one record's matching timestamp outside a window.",
     controls: "Review an unbounded request and a fixed bounded request over the same records.",
@@ -483,6 +493,8 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Capture declaration-authored consent values, rendered matches and caveats, exact date meaning, bounds and explanation of a record leaving the window.",
     applicabilityEvidence:
       "Identify field owner/time meaning, content-exceeds flag and the chosen access mode and bounds.",
+    review:
+      "Judge complete alternative owner-facing wording against the fixed scope, future records, movement and period-content duties.",
   },
   {
     id: "views-and-declaration-evolution",

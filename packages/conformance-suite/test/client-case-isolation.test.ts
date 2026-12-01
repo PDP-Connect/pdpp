@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runSuite } from "../src/suite.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
@@ -128,4 +129,22 @@ it("a successful read on the bootstrap credential cannot prove use of the issued
   }));
   const report = await runSuite(example(), [provenance], { createClientTarget: factory });
   assert.equal(report.requirements.flatMap((r) => r.cases)[0]?.outcome, "fail");
+});
+
+it("read-only application fixtures issue fresh credentials and require them on reads", async () => {
+  const fixtures = await Promise.all([startClientFixture(), startClientFixture()]);
+  try {
+    const [first, second] = fixtures;
+    assert.ok(first.accessToken && second.accessToken);
+    assert.notEqual(first.accessToken, second.accessToken);
+    const resource = new URL("/v1/streams/fixture_stream/records", first.url);
+    const response = await fetch(resource, { headers: { Authorization: `Bearer ${first.accessToken}` } });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    const anonymous = await fetch(resource);
+    assert.equal(anonymous.status, 401);
+    await anonymous.arrayBuffer();
+  } finally {
+    await Promise.all(fixtures.map((fixture) => fixture.close()));
+  }
 });

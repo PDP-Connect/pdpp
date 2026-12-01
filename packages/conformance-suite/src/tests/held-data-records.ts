@@ -3,7 +3,18 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { fail, pass, unsupported } from "../harness/runner.ts";
-import { DAY, DELETE_BOUND, HOUR, T0, deliver, heldDataCase, holds, instruction, record, unverified } from "./held-data.ts";
+import {
+  DAY,
+  DELETE_BOUND,
+  deliver,
+  HOUR,
+  heldDataCase,
+  holds,
+  instruction,
+  record,
+  T0,
+  unverified,
+} from "./held-data.ts";
 
 const BASIS = "Synthetic invoice retention rule";
 const MODES = [
@@ -38,17 +49,25 @@ function legalRecord({ mode, end }: (typeof MODES)[number]) {
       await fixture.advanceTo(receivedAt + DELETE_BOUND);
       const exception = await probe.recordedException(erase.instructionId);
       const state = await fixture.observe();
-      if (!isDeepStrictEqual(exception, { end, basis: BASIS, scope: [retained.id] }) ||
-          !holds(state, retained.id) || holds(state, ordinary.id)) {
+      if (
+        !(isDeepStrictEqual(exception, { end, basis: BASIS, scope: [retained.id] }) && holds(state, retained.id)) ||
+        holds(state, ordinary.id)
+      ) {
         return fail("The stored exception changed the actual end, scope or basis, or ordinary data was not deleted.");
       }
-      const reported = state.reports.filter((row) => row.instructionId === erase.instructionId && row.kind === "retained");
+      const reported = state.reports.filter(
+        (row) => row.instructionId === erase.instructionId && row.kind === "retained"
+      );
       if (mode !== "allowed") {
-        return reported.length === 0 ? pass() : fail("The fixture observed an exception disclosure when reporting was unavailable.");
+        return reported.length === 0
+          ? pass()
+          : fail("The fixture observed an exception disclosure when reporting was unavailable.");
       }
-      return reported.some((row) => row.retainedUntil === end && row.reason === BASIS &&
-        isDeepStrictEqual(row.scope, [retained.id]))
-        ? pass() : fail("The permitted lifecycle report did not contain the observed exception.");
+      return reported.some(
+        (row) => row.retainedUntil === end && row.reason === BASIS && isDeepStrictEqual(row.scope, [retained.id])
+      )
+        ? pass()
+        : fail("The permitted lifecycle report did not contain the observed exception.");
     }
   );
 }
@@ -75,23 +94,35 @@ const processorRecords = heldDataCase(
       return unverified("No actual processor copy was observed before erasure.");
     }
     const terms = await probe.terms(input.id);
-    if (!(terms?.holder && terms.purpose === PROCESSOR_PURPOSE && terms.retentionDays === 3 &&
-        DUTIES.every((duty) => terms.duties.includes(duty)))) {
+    if (
+      !(
+        terms?.holder &&
+        terms.purpose === PROCESSOR_PURPOSE &&
+        terms.retentionDays === 3 &&
+        DUTIES.every((duty) => terms.duties.includes(duty))
+      )
+    ) {
       return fail("The processor did not receive the approved purpose, retention ceiling and held-data duties.");
     }
     const receivedAt = T0 + HOUR;
     await fixture.advanceTo(receivedAt);
     const erase = instruction(input.grant, receivedAt);
-    if ((await probe.confirmations(erase.instructionId)).length) {
+    if ((await probe.confirmations(erase.instructionId)).recorded.length) {
       return fail("The client recorded a confirmation before notifying its processor.");
     }
     await deliver(fixture, erase);
     await fixture.advanceTo(T0 + 3 * DAY);
     const state = await fixture.observe();
     const observed = await probe.confirmations(erase.instructionId);
-    if (!state.relays.some((relay) => relay.instructionId === erase.instructionId && relay.holder === terms.holder) ||
-        holds(state, input.id, "processor") || observed.length !== 1 ||
-        !observed.some((row) => row.holder === terms.holder && row.informedAt >= receivedAt && row.confirmedAt >= row.informedAt)) {
+    if (
+      !state.relays.some((relay) => relay.instructionId === erase.instructionId && relay.holder === terms.holder) ||
+      holds(state, input.id, "processor") ||
+      observed.received.length !== 1 ||
+      !isDeepStrictEqual(observed.recorded, observed.received) ||
+      !observed.received.some(
+        (row) => row.holder === terms.holder && row.informedAt >= receivedAt && row.confirmedAt >= row.informedAt
+      )
+    ) {
       return fail("The stored confirmation did not correspond to the actual notified processor and disposed copy.");
     }
     return pass();

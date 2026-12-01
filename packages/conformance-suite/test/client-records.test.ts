@@ -10,8 +10,22 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { ClientEvidenceItem, OpenRecordReader } from "../src/harness/client-record-reader.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { CLIENT_READ_DECISION_CASES } from "../src/tests/client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
 import { CLIENT_RECORD_PROOFS } from "./fixtures/proof-registry.ts";
+
+const CASES = [...CLIENT_RECORD_CASES, ...CLIENT_READ_DECISION_CASES];
+
+function claimedStreams(token: string): readonly string[] {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
+      streams?: unknown;
+    };
+    return Array.isArray(claims.streams) ? claims.streams.map(String) : [];
+  } catch {
+    return [];
+  }
+}
 
 const TYPE = "https://fixture.invalid/proof";
 const ROLE = "source";
@@ -48,6 +62,7 @@ function openReader(defect?: string): OpenRecordReader {
           known: proofItem(record, TYPE, ROLE),
           unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
           unknownRole: proofItem(record, TYPE, "fixture-role"),
+          unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE),
         }),
       async readRecord(stream, id, instanceId) {
         const rs = await fetch(
@@ -78,6 +93,13 @@ function openReader(defect?: string): OpenRecordReader {
         }
         const kind = grant?.source.kind;
         if (allowSourceKinds && !allowSourceKinds.includes(kind ?? "") && defect !== "fallback-to-known-kind") {
+          return refused;
+        }
+        const covered =
+          !Array.isArray(grant?.streams) ||
+          (grant.streams as { name: string }[]).some((entry) => entry.name === stream) ||
+          (defect === "trust-token-claims" && claimedStreams(token.access_token).includes(stream));
+        if (!(covered || defect === "read-ungranted-stream")) {
           return refused;
         }
         const rs = await fetch(`${fixtureUrl}/v1/streams/${stream}/records`, {
@@ -124,18 +146,28 @@ function openReader(defect?: string): OpenRecordReader {
             await fetch(`${fixtureUrl}/v1/streams/media/records`);
           }
         }
-        const verified = (row.evidence ?? []).filter(
-          (item: ClientEvidenceItem) =>
-            (item.type === TYPE || defect === "trust-unknown-type") &&
-            (item.attester.role === ROLE || defect === "trust-unknown-role") &&
-            item.proof === signature(context, row, item)
+        const verified = (row.evidence ?? []).filter((item: ClientEvidenceItem) =>
+          (item as { verified?: unknown }).verified === true && defect === "trust-verified-member"
+            ? true
+            : (item.type === TYPE || defect === "trust-unknown-type") &&
+              (item.attester.role === ROLE || defect === "trust-unknown-role") &&
+              item.proof === signature(context, row, item)
         );
+        if (defect === "retrieve-evidence-uri") {
+          for (const uri of (row.evidence ?? []).flatMap((item) => item.refs ?? [])) {
+            // biome-ignore lint/performance/noAwaitInLoops: the seeded defect fetches each advertised URI in order.
+            await fetch(uri).then((r) => r.body?.cancel());
+          }
+        }
+        const verifiedIds = verified.map((item: ClientEvidenceItem) => item.id);
         return {
+          provenanceEvidenceIds:
+            defect === "infer-provenance-from-unverified" ? (row.evidence ?? []).map((item) => item.id) : verifiedIds,
           ...decision,
           ok: true,
           status: rs.status,
           records: [row],
-          verifiedEvidenceIds: verified.map((item: ClientEvidenceItem) => item.id),
+          verifiedEvidenceIds: verifiedIds,
         };
       },
     };
@@ -144,7 +176,7 @@ function openReader(defect?: string): OpenRecordReader {
 
 for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
   it(`${caseId} discriminates its seeded failures and requires its reader`, async () => {
-    const c = CLIENT_RECORD_CASES.find((candidate) => candidate.caseId === caseId);
+    const c = CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(c);
     const client = await createPdppClientUnderTest();
     const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };

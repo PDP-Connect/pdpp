@@ -59,6 +59,13 @@ function fixture(): OperatorHttpFixture {
   const page = { ...LIST, has_more: true, next_cursor: "ordinary-page" };
   const continuation = { cursor: "ordinary-page" };
   return {
+    incompatibleList: {
+      core: pinned,
+      other: observed({ items: ROWS }, "fixture-v2"),
+      otherVersion: "fixture-v2",
+      otherBody: { items: ROWS },
+      coreRows: ROWS,
+    },
     cache: {
       first: observed(LIST, "0.1", [
         ["Vary", "Accept, PDPP-Version"],
@@ -173,6 +180,11 @@ function adapterWith(observation: OperatorHttpFixture, properties: Partial<Targe
 
 type Fault = (value: OperatorHttpFixture) => OperatorHttpFixture;
 const FAULTS: Readonly<Record<string, Fault>> = {
+  "incompatible-list-format-keeps-its-own-http-version": (source) => {
+    const { incompatibleList } = source;
+    assert.ok(incompatibleList);
+    return { ...source, incompatibleList: { ...incompatibleList, core: observed(incompatibleList.otherBody, "0.1") } };
+  },
   "reusable-versioned-representations-vary-by-contract": (source) => {
     const { cache } = source;
     assert.ok(cache);

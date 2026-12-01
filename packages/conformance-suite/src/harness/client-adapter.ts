@@ -9,11 +9,35 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
-import { createFixtureAuthorization } from "./client-oauth.ts";
-import type { OpenRecordReader } from "./client-record-reader.ts";
+import type { OpenIssuerBoundClient } from "./client-issuer.ts";
+import { createFixtureAuthorization, FIXTURE_SELECTION } from "./client-oauth.ts";
+import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 
-const RECORDS_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records(?:\/(?<id>[^/]+))?$/u;
+const DEFAULT_QUERY_BASE = "/v1";
+
+function recordsPath(queryBase: string): RegExp {
+  const escaped = queryBase.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`^${escaped}/streams/(?<stream>[^/]+)/records(?:/(?<id>[^/]+))?$`, "u");
+}
+
+/** Controlled RFC 9728 discovery for the resource this fixture serves. */
+export interface ClientFixtureDiscovery {
+  /** Members merged over the baseline document. A member set to undefined is omitted. */
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  /** PDPP-Version header on the metadata response; null omits it. Defaults to null. */
+  readonly metadataVersion?: string | null;
+  /** Path the Core record endpoints extend. Defaults to /v1; set a version-looking path to test inference. */
+  readonly queryBase?: string;
+}
+
+/** Replacement AS metadata for the next authorization discovery. */
+export interface ClientFixtureAuthorizationMetadata {
+  /** Replaces authorization_details_types_supported; null omits the member. */
+  readonly detailTypes?: readonly string[] | null;
+  /** Additional members, for example an undeclared capability. */
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
 
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
@@ -69,6 +93,8 @@ export interface ClientFixture {
   readonly accessToken?: string;
   close: () => Promise<void>;
   readonly configure: (response: ClientFixtureResponse) => void;
+  /** Replace the AS metadata this fixture serves. Absent when the fixture cannot vary it. */
+  readonly configureAuthorizationServer?: (metadata: ClientFixtureAuthorizationMetadata) => void;
   readonly issuedAuthorizations?: () => readonly {
     readonly selection: ClientSelection;
     readonly accessToken: string;
@@ -95,6 +121,10 @@ export interface ClientUnderTest {
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
   readonly heldDataDeployment?: HeldDataDeployment;
+  /** Fresh application that discovers its record base from resource metadata. */
+  readonly openDiscoveredReader?: OpenDiscoveredReader;
+  /** Fresh application that retains each grant's issuer and refreshes against it. */
+  readonly openIssuerBoundClient?: OpenIssuerBoundClient;
   /** Fresh client identity/cache and application output for isolated grant and record reads. */
   readonly openRecordReader?: OpenRecordReader;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
@@ -108,6 +138,9 @@ type ClientDefect =
   | "omit-purpose-description"
   | "add-selection-display"
   | "assume-source-kind"
+  | "introduce-declaration-authority"
+  | "skip-detail-type-check"
+  | "reject-unknown-authorization-metadata"
   | "construct-cursor"
   | "accept-unconfirmed-version"
   | "merge-sync-records"
@@ -147,11 +180,12 @@ type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
  * independent of that package's release surface.
  */
 class SyntheticRsClient {
-  accessToken = "client-fixture-access-token";
+  accessToken: string;
   private readonly providerUrl: string;
   private readonly defects: ReadonlySet<ClientDefect>;
 
-  constructor(providerUrl: string, defects: ReadonlySet<ClientDefect>) {
+  constructor(providerUrl: string, accessToken: string, defects: ReadonlySet<ClientDefect>) {
+    this.accessToken = accessToken;
     this.providerUrl = providerUrl;
     this.defects = defects;
   }
@@ -270,16 +304,19 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
  */
 export async function startClientFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
-  registration?: { clientId: string; redirectUri?: string }
+  registration?: { clientId: string; redirectUri?: string },
+  discovery?: ClientFixtureDiscovery
 ): Promise<ClientFixture> {
-  return await startFixture(tokenResponse, registration);
+  return await startFixture(tokenResponse, registration, discovery);
 }
 
 async function startFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
-  registration?: { clientId: string; redirectUri?: string }
-): Promise<ClientFixture> {
-  const accessToken = registration ? randomBytes(24).toString("base64url") : "client-fixture-access-token";
+  registration?: { clientId: string; redirectUri?: string },
+  discovery?: ClientFixtureDiscovery
+): Promise<ClientFixture & { readonly accessToken: string }> {
+  const recordPattern = recordsPath(discovery?.queryBase ?? DEFAULT_QUERY_BASE);
+  const accessToken = randomBytes(24).toString("base64url");
   const authorize = createFixtureAuthorization(registration);
   const requests: ClientRequest[] = [];
   let respondedWithExpiry = false;
@@ -350,13 +387,42 @@ async function startFixture(
       return;
     }
 
-    const recordPath = RECORDS_PATH.exec(url.pathname);
+    if (discovery && request.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource") {
+      if (discovery.metadataVersion) {
+        response.setHeader("PDPP-Version", discovery.metadataVersion);
+      }
+      const document: Record<string, unknown> = {
+        resource: origin,
+        authorization_servers: [origin],
+        pdpp_core_query_base: `${origin}${discovery.queryBase ?? DEFAULT_QUERY_BASE}`,
+        pdpp_token_kinds_supported: ["client"],
+        pdpp_self_export_supported: false,
+        pdpp_provider_connect_version: "0.1",
+        ...discovery.metadata,
+      };
+      writeJson(response, 200, Object.fromEntries(Object.entries(document).filter(([, v]) => v !== undefined)));
+      return;
+    }
+
+    const recordPath = recordPattern.exec(url.pathname);
     if (request.method !== "GET" || !recordPath) {
       writeJson(response, 404, { error: { code: "not_found", type: "not_found_error" } });
       return;
     }
 
     response.setHeader("Request-Id", `fixture-read-${requests.length}`);
+    const bearer = request.headers.authorization;
+    const active =
+      bearer === `Bearer ${accessToken}` ||
+      (tokenIssued &&
+        typeof tokenResponse?.access_token === "string" &&
+        bearer === `Bearer ${tokenResponse.access_token}`) ||
+      authorize.issuedAuthorizations().some((grant) => bearer === `Bearer ${grant.accessToken}`);
+    if (!active) {
+      response.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
+      writeJson(response, 401, { error: { code: "invalid_token", type: "authentication_error" } });
+      return;
+    }
     if (configuredResponse.kind === "error") {
       response.setHeader("PDPP-Version", "0.1");
       if (configuredResponse.challenge !== undefined) {
@@ -436,6 +502,7 @@ async function startFixture(
       configuredResponse = response;
       respondedWithExpiry = false;
     },
+    configureAuthorizationServer: authorize.configureMetadata,
     accessToken,
     issuedAuthorizations: authorize.issuedAuthorizations,
     requestLog: () => requests.slice(),
@@ -449,7 +516,7 @@ export async function createPdppClientUnderTest(
 ): Promise<ClientUnderTest> {
   const fixture = await startFixture();
   const defectSet = new Set(defects);
-  const client = new SyntheticRsClient(fixture.url, defectSet);
+  const client = new SyntheticRsClient(fixture.url, fixture.accessToken, defectSet);
   const syncStates = new Map<
     string,
     {
@@ -545,6 +612,7 @@ export async function createPdppClientUnderTest(
 
   return {
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
       const requestSelection = {
         ...selection,
@@ -553,11 +621,38 @@ export async function createPdppClientUnderTest(
         ...(defectSet.has("assume-source-kind")
           ? { source: { ...(selection.source as object), kind: "provider_native" } }
           : {}),
+        ...(defectSet.has("introduce-declaration-authority")
+          ? { source: { ...(selection.source as object), declaration_uri: "https://client.invalid/declaration.json" } }
+          : {}),
       };
       const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
+        authorization_details_types_supported?: unknown;
         authorization_endpoint: string;
         token_endpoint: string;
       };
+      const knownMembers = new Set([
+        "issuer",
+        "authorization_endpoint",
+        "token_endpoint",
+        "pushed_authorization_request_endpoint",
+        "authorization_details_types_supported",
+        "response_types_supported",
+        "grant_types_supported",
+        "token_endpoint_auth_methods_supported",
+        "code_challenge_methods_supported",
+      ]);
+      if (
+        defectSet.has("reject-unknown-authorization-metadata") &&
+        Object.keys(metadata).some((member) => !knownMembers.has(member))
+      ) {
+        return { ok: false, status: 0 };
+      }
+      const supportsType =
+        Array.isArray(metadata.authorization_details_types_supported) &&
+        metadata.authorization_details_types_supported.includes(FIXTURE_SELECTION.type);
+      if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
+        return { ok: false, status: 0 };
+      }
       const verifier = randomBytes(32).toString("base64url");
       const redirect = `${fixture.url}/callback`;
       const params = new URLSearchParams({

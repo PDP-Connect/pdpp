@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 
 import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
+import { inspectReportClassification } from "./report/classification.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
 import { exitCodeFor } from "./report/result.ts";
@@ -33,6 +34,8 @@ import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
 Options:
+  --check-classification <report.json>
+                     Check the publisher's §9.4 and §9.5 assertion classifications offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
                      Use client, authorization-server or resource-server.
   --target <t>       One of:
@@ -195,11 +198,21 @@ function printPlan(role: string, options: readonly string[]): number {
   return 0;
 }
 
+function checkPublishedReport(path: string, options: readonly string[]): number {
+  if (options.some((key) => !["check-classification", "quiet", "help"].includes(key))) {
+    throw new CliError("Use --check-classification with one report path.");
+  }
+  const receipt = inspectReportClassification(readFileSync(path));
+  process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+  return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
       target: { type: "string" },
       plan: { type: "string" },
+      "check-classification": { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
@@ -210,12 +223,19 @@ async function main(): Promise<number> {
     },
   });
 
-  if (values.plan !== undefined && !values.help) {
+  if (values.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (values["check-classification"] !== undefined) {
+    return checkPublishedReport(values["check-classification"], Object.keys(values));
+  }
+  if (values.plan !== undefined) {
     return printPlan(values.plan, Object.keys(values));
   }
-  if (values.help || !values.target) {
+  if (!values.target) {
     process.stdout.write(USAGE);
-    return values.help ? 0 : 1;
+    return 1;
   }
 
   const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(

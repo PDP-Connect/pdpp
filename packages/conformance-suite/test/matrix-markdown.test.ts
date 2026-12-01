@@ -25,6 +25,7 @@ import { test } from "node:test";
 import { matrixMarkdownPath, renderMatrixMarkdown } from "../scripts/render-matrix-md.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { buildReport } from "../src/report/result.ts";
+import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 
 test("the checked-in matrix markdown matches the matrix data", () => {
@@ -38,10 +39,13 @@ test("the checked-in matrix markdown matches the matrix data", () => {
 
 test("an unresolved clause links to the procedure and locked spec", () => {
   const markdown = renderMatrixMarkdown();
-  assert.ok(markdown.includes("[privacy-timing](#privacy-timing)"));
-  assert.ok(markdown.includes("### privacy-timing"));
-  assert.ok(markdown.includes("packages/conformance-suite/spec/spec-core.md#authorization-privacy"));
-  assert.ok(markdown.includes("Measure repeated trials against one unchanged owner state"));
+  assert.ok(markdown.includes("[lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape)"));
+  assert.ok(markdown.includes("### lifecycle-discovery-and-shape"));
+  assert.ok(markdown.includes("packages/conformance-suite/spec/spec-core.md#grant-lifecycle"));
+  const timing = CLAUSE_MATRIX.find((row) => row.clauseId === "7.21-4");
+  assert.ok(timing);
+  const procedure = evidenceProcedureFor(timing);
+  assert.ok(procedure && markdown.includes(procedure.controls));
   assert.ok(!markdown.includes("No case in this suite version exercises this clause."));
 });
 

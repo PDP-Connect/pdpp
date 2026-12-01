@@ -1,0 +1,176 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Proof for the resource-discovery client cases. The reader below is a
+// synthetic application written for this suite, not a shipped client. A clean
+// run shows the case can pass; each seeded defect changes one behavior and
+// must fail the same case. Without the hook every case is a skip.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { OpenIssuerBoundClient } from "../src/harness/client-issuer.ts";
+import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
+import { CLIENT_DISCOVERY_PROOFS } from "./fixtures/proof-registry.ts";
+
+const VERSION_SEGMENT = /\/v(?<version>\d[\d.]*)(?:\/|$)/u;
+const KNOWN_MEMBERS = new Set([
+  "resource",
+  "authorization_servers",
+  "pdpp_core_query_base",
+  "pdpp_token_kinds_supported",
+  "pdpp_self_export_supported",
+  "pdpp_provider_connect_version",
+]);
+
+/** Grants and refresh tokens persist across restart, as a real client's storage would. */
+function openIssuerApp(defect?: string): OpenIssuerBoundClient {
+  const stored = new Map<string, { issuer: string; refreshToken: string; grantId: string; accessToken: string }>();
+  const lastIssuerForGrant = new Map<string, string>();
+  return () =>
+    Promise.resolve({
+      close: () => Promise.resolve(),
+      restart: () => Promise.resolve(),
+      async acquire(issuerUrl) {
+        const token = (await (await fetch(`${issuerUrl}/token`, { method: "POST" })).json()) as {
+          access_token: string;
+          refresh_token: string;
+          authorization_details: { grant: { grant_id: string } }[];
+        };
+        const grantId = token.authorization_details[0]?.grant.grant_id ?? "";
+        lastIssuerForGrant.set(grantId, issuerUrl);
+        const handle = `handle-${stored.size}`;
+        stored.set(handle, {
+          issuer: issuerUrl,
+          refreshToken: token.refresh_token,
+          grantId,
+          accessToken: token.access_token,
+        });
+        return { handle };
+      },
+      async refresh(handle) {
+        const grant = stored.get(handle);
+        if (!grant) {
+          return { ok: false, status: 0 };
+        }
+        const claimed = defect === "issuer-from-token-claim" ? tokenIssuerClaim(grant.accessToken) : undefined;
+        const issuer =
+          claimed ??
+          (defect === "issuer-from-grant-id" ? lastIssuerForGrant.get(grant.grantId) : grant.issuer) ??
+          grant.issuer;
+        const response = await fetch(`${issuer}/token`, {
+          method: "POST",
+          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: grant.refreshToken }),
+        });
+        await response.body?.cancel();
+        return { ok: response.ok, status: response.status };
+      },
+    });
+}
+
+function tokenIssuerClaim(token: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
+      iss?: unknown;
+    };
+    return typeof claims.iss === "string" ? claims.iss : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function openReader(defect?: string): OpenDiscoveredReader {
+  return ({ resourceUrl }) => {
+    let token: string | undefined;
+    let base: string | undefined;
+    return Promise.resolve({
+      close: () => Promise.resolve(),
+      async readPage(stream) {
+        const refused = { ok: false, status: 0, records: [] };
+        token ??= ((await (await fetch(`${resourceUrl}/token`, { method: "POST" })).json()) as { access_token: string })
+          .access_token;
+        if (base === undefined) {
+          const metadata = await fetch(`${resourceUrl}/.well-known/oauth-protected-resource`);
+          const document = (await metadata.json()) as Record<string, unknown>;
+          if (
+            !metadata.ok ||
+            (defect === "require-metadata-version" && metadata.headers.get("pdpp-version") !== "0.1") ||
+            (defect === "reject-unknown-metadata-member" && Object.keys(document).some((m) => !KNOWN_MEMBERS.has(m))) ||
+            typeof document.pdpp_core_query_base !== "string"
+          ) {
+            return refused;
+          }
+          base = document.pdpp_core_query_base;
+        }
+        const versionFromBase =
+          defect === "version-from-base" ? VERSION_SEGMENT.exec(base)?.groups?.version : undefined;
+        const rs = await fetch(`${base}/streams/${stream}/records`, {
+          headers: { Authorization: `Bearer ${token}`, "PDPP-Version": versionFromBase ?? "0.1" },
+        });
+        const body = rs.ok ? ((await rs.json()) as { data: never[] }) : undefined;
+        return { ok: rs.ok, records: body?.data ?? [], status: rs.status };
+      },
+    });
+  };
+}
+
+for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
+  it(`${caseId} discriminates its seeded failures and requires its reader`, async () => {
+    const c = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(c);
+    const client = await createPdppClientUnderTest();
+    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    try {
+      const missing = await runCase(c, context);
+      assert.equal(missing.outcome, "skip", missing.detail ?? "");
+      const run = (defect?: string) =>
+        runCase(c, {
+          ...context,
+          client: {
+            ...client,
+            openDiscoveredReader: openReader(defect),
+            openIssuerBoundClient: openIssuerApp(defect),
+          },
+        });
+      const clean = await run();
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      for (const defect of defects) {
+        // biome-ignore lint/performance/noAwaitInLoops: prove each mutation independently against the same case.
+        const mutant = await run(defect);
+        assert.equal(mutant.outcome, "fail", `${defect}: ${mutant.detail ?? mutant.outcome}`);
+      }
+    } finally {
+      await client.fixture.close();
+    }
+  });
+}
+
+it("a reader that never fetches resource metadata cannot pass by reading the default base", async () => {
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const hardcoded: OpenDiscoveredReader = ({ resourceUrl }) =>
+    Promise.resolve({
+      close: () => Promise.resolve(),
+      async readPage(stream) {
+        const { access_token: token } = (await (await fetch(`${resourceUrl}/token`, { method: "POST" })).json()) as {
+          access_token: string;
+        };
+        const rs = await fetch(`${resourceUrl}/v1/streams/${stream}/records`, {
+          headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },
+        });
+        return { ok: rs.ok, status: rs.status, records: rs.ok ? ((await rs.json()) as { data: never[] }).data : [] };
+      },
+    });
+  try {
+    for (const c of CLIENT_DISCOVERY_CASES.filter((candidate) => candidate.caseId.startsWith("8.5-"))) {
+      // biome-ignore lint/performance/noAwaitInLoops: independent cases sharing one disposable client.
+      const result = await runCase(c, { ...context, client: { ...client, openDiscoveredReader: hardcoded } });
+      assert.equal(result.outcome, "skip", `${c.caseId}: ${result.detail ?? result.outcome}`);
+    }
+  } finally {
+    await client.fixture.close();
+  }
+});

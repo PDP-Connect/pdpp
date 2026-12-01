@@ -47,6 +47,7 @@ export type IntrospectionFault =
   | "binding-cross-source"
   | "binding-unknown-storage"
   | "unknown-kind"
+  | "unknown-detail-type"
   | "unknown-grant-major";
 
 export interface FrozenReadEvidence {

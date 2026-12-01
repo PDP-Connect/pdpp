@@ -81,6 +81,7 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, URLSearchParams>();
   const issued: { selection: Detail; accessToken: string }[] = [];
+  let metadataOverride: { detailTypes?: readonly string[] | null; extra?: Readonly<Record<string, unknown>> } = {};
   function authorize(incoming: URLSearchParams, redirectUri: string, url: URL, response: ServerResponse) {
     const uri = incoming.get("request_uri");
     const pending = uri ? pushed.get(uri) : undefined;
@@ -173,16 +174,20 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
       });
     }
   }
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one routing table for the fixture AS endpoints.
   const handle = (method: string, url: URL, body: unknown, response: ServerResponse) => {
     const redirectUri = options?.redirectUri ?? `${url.origin}/callback`;
     const form = new URLSearchParams(typeof body === "string" ? body : "");
     if (method === "GET" && url.pathname === "/.well-known/oauth-authorization-server") {
+      const types =
+        metadataOverride.detailTypes === undefined ? [FIXTURE_SELECTION.type] : metadataOverride.detailTypes;
       json(response, 200, {
+        ...metadataOverride.extra,
         issuer: url.origin,
         authorization_endpoint: `${url.origin}/authorize`,
         token_endpoint: `${url.origin}/token`,
         pushed_authorization_request_endpoint: `${url.origin}/par`,
-        authorization_details_types_supported: [FIXTURE_SELECTION.type],
+        ...(types === null ? {} : { authorization_details_types_supported: types }),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code"],
         token_endpoint_auth_methods_supported: ["none"],
@@ -200,5 +205,11 @@ export function createFixtureAuthorization(options?: { clientId: string; redirec
     }
     return true;
   };
-  return { handle, issuedAuthorizations: () => issued.slice() };
+  return {
+    configureMetadata: (override: typeof metadataOverride) => {
+      metadataOverride = override;
+    },
+    handle,
+    issuedAuthorizations: () => issued.slice(),
+  };
 }

@@ -1,0 +1,729 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Passive verification of lifecycle wire authentication, credential recovery
+// and revocation-retry obligations (Core 7.21, 10.8).
+//
+// The suite sends nothing here. A deployment hands over sanitized records that
+// its operator already holds: ordinary valid requests captured at the client,
+// the AS's recorded decisions, credential configuration, revocation records and
+// refusal audit entries written before the run. Records carry digests and
+// non-secret claims only. The verifier recomputes every conformance fact from
+// the claims and the independent credential control; a record's own label
+// ("passed", an expected outcome, a stated reason) never counts.
+
+import { createHash } from "node:crypto";
+
+/** Epoch milliseconds. */
+export type EpochMs = number;
+
+export interface DpopClaims {
+  readonly alg: string;
+  /** Base64url SHA-256 of the access token, as the proof stated it. */
+  readonly ath?: string;
+  readonly htm: string;
+  readonly htu: string;
+  readonly iat: EpochMs;
+  readonly jti: string;
+  /** RFC 7638 thumbprint of the key that signed the proof. */
+  readonly jwkThumbprint: string;
+  readonly typ: string;
+}
+
+export interface AssertionClaims {
+  readonly aud: string;
+  readonly exp?: EpochMs;
+  readonly jti?: string;
+}
+
+/** What one lifecycle request carried, with every credential reduced to a digest. */
+export interface WireClaims {
+  readonly assertion?: AssertionClaims;
+  readonly dpop?: DpopClaims;
+  readonly method: string;
+  readonly operation: "query" | "write";
+  readonly url: string;
+}
+
+export type CredentialKind = "access" | "refresh" | "recovery" | "client-assertion";
+
+/** Independent configuration or issuance record. It never holds a credential. */
+export interface CredentialControl {
+  /** RFC 7638 thumbprint of the key an access, refresh or recovery token is bound to. */
+  readonly boundKeyThumbprint?: string;
+  readonly clientId: string;
+  readonly clientType: "public" | "confidential";
+  readonly disabledAt?: EpochMs;
+  readonly grantIds: readonly string[];
+  readonly id: string;
+  readonly issuedAt: EpochMs;
+  readonly kind: CredentialKind;
+  /** Lowercase hex SHA-256 of the token. Absent for a client-assertion credential. */
+  readonly tokenSha256?: string;
+}
+
+/** Captured at the client's egress for a request the operator's client really sent. */
+export interface ClientEgress {
+  readonly claims: WireClaims;
+  readonly claimsSha256: string;
+  readonly clientId: string;
+  readonly credentialId: string;
+  readonly sentAt: EpochMs;
+  readonly transactionId: string;
+}
+
+/** Captured at the AS: the request as received and the decision it returned. */
+export interface AsDecision {
+  readonly claims: WireClaims;
+  readonly claimsSha256: string;
+  readonly clientId: string;
+  readonly credentialId: string;
+  readonly error?: string;
+  readonly origin: "ordinary-request" | "refusal-audit";
+  readonly receivedAt: EpochMs;
+  readonly status: number;
+  readonly transactionId: string;
+}
+
+export interface RecoveryApproval {
+  readonly approvalId: string;
+  readonly approvedGrantIds: readonly string[];
+  readonly clientId: string;
+  readonly dataGrantIdsCreated: readonly string[];
+  readonly issuedAt: EpochMs;
+  readonly readAuthority: boolean;
+  readonly recoveryCredentialId: string;
+  readonly refreshTokenIssued: boolean;
+}
+
+/** The durably retained revocation request, read from the AS's own store. */
+export interface RetainedRevocation {
+  readonly credentialId: string;
+  readonly disposition: "keep" | "delete";
+  /** When the revocation's own effects were applied, so the credential stopped authorizing. */
+  readonly effectsAppliedAt: EpochMs;
+  readonly reportedAt?: EpochMs;
+  readonly requestId: string;
+  readonly scopeGrantIds: readonly string[];
+}
+
+/** A request made with a credential after its revocation took effect. */
+export interface RevocationRetry {
+  readonly credentialId: string;
+  readonly disposition?: "keep" | "delete";
+  readonly grantIds: readonly string[];
+  readonly receivedAt: EpochMs;
+  readonly report?: string;
+  readonly reportedAt?: EpochMs;
+  readonly status: number;
+  readonly transactionId: string;
+}
+
+/** Durable instruction records, read independently of the request log. */
+export interface InstructionRecord {
+  readonly credentialId: string;
+  readonly disposition: "keep" | "delete";
+  readonly grantId: string;
+  readonly instructionId: string;
+  readonly recordedAt: EpochMs;
+  readonly reportedAt?: EpochMs;
+  readonly transactionId?: string;
+}
+
+export interface LifecycleWireTrace {
+  readonly approvals: readonly RecoveryApproval[];
+  readonly controls: readonly CredentialControl[];
+  readonly decisions: readonly AsDecision[];
+  readonly egress: readonly ClientEgress[];
+  readonly instructions: readonly InstructionRecord[];
+  /** Only ordinary operator traffic can verify a deployment. */
+  /** The deployment's configured proof acceptance window, from its configuration. */
+  readonly proofWindowMs: number;
+  readonly provenance: { readonly origin: "operator-ordinary-traffic" | "synthetic-fixture" };
+  readonly retries: readonly RevocationRetry[];
+  readonly revocations: readonly RetainedRevocation[];
+}
+
+/** Values the verifier takes from live discovery and deployment configuration. */
+export interface WireExpectations {
+  readonly endpoint: string;
+  readonly issuer: string;
+  readonly proofWindowMs: number;
+}
+
+export type FacetState = "verified" | "violated" | "unobserved";
+export interface WireFinding {
+  readonly detail: string;
+  readonly facet: string;
+  readonly state: FacetState;
+}
+export interface WireEvaluation {
+  readonly findings: readonly WireFinding[];
+  /** Evidence that cannot be used at all. Any entry leaves every facet unverified. */
+  readonly problems: readonly string[];
+}
+
+export type WireGroup =
+  | "dpop-binding"
+  | "dpop-checks"
+  | "assertion"
+  | "disabled-token"
+  | "recovery"
+  | "revocation-retry";
+
+type ProofDefect =
+  | "dpop-missing"
+  | "dpop-htm"
+  | "dpop-htu"
+  | "dpop-ath"
+  | "dpop-key"
+  | "dpop-jti"
+  | "dpop-alg"
+  | "dpop-stale"
+  | "assertion-missing"
+  | "assertion-aud"
+  | "assertion-jti";
+
+const DPOP_BINDING: readonly ProofDefect[] = ["dpop-missing", "dpop-key", "dpop-htm", "dpop-htu", "dpop-ath"];
+const DPOP_CHECKS: readonly ProofDefect[] = ["dpop-jti", "dpop-alg", "dpop-stale"];
+const ASSERTION: readonly ProofDefect[] = ["assertion-aud", "assertion-jti"];
+
+const JWT_SHAPE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/u;
+const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
+const FORBIDDEN_KEYS = new Set([
+  "access_token",
+  "accessToken",
+  "client_secret",
+  "clientSecret",
+  "refresh_token",
+  "refreshToken",
+  "token",
+  "password",
+]);
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+function compareKeys(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const members = Object.entries(value)
+      .filter(([, member]) => member !== undefined)
+      .toSorted(([a], [b]) => compareKeys(a, b))
+      .map(([key, member]) => `${JSON.stringify(key)}:${canonicalJson(member)}`);
+    return `{${members.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export const claimsDigest = (claims: WireClaims): string => sha256(canonicalJson(claims));
+
+/** Name the first credential-shaped value, or return null. Traces carry digests only. */
+export function findCredentialMaterial(value: unknown, path = "trace"): string | null {
+  if (typeof value === "string") {
+    return JWT_SHAPE.test(value) ? path : null;
+  }
+  if (Array.isArray(value)) {
+    for (const [index, member] of value.entries()) {
+      const found = findCredentialMaterial(member, `${path}[${index}]`);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, member] of Object.entries(value)) {
+      if (FORBIDDEN_KEYS.has(key)) {
+        return `${path}.${key}`;
+      }
+      const found = findCredentialMaterial(member, `${path}.${key}`);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+const base64urlOfHex = (hex: string) => Buffer.from(hex, "hex").toString("base64url");
+const urlKey = (value: string): string | null => {
+  try {
+    return new URL(value).href;
+  } catch {
+    return null;
+  }
+};
+const sameUrl = (a: string, b: string) => {
+  const left = urlKey(a);
+  return left !== null && left === urlKey(b);
+};
+const isAccessKind = (kind: CredentialKind) => kind === "access" || kind === "recovery";
+
+function assertionDefects(claims: WireClaims, expected: WireExpectations): ProofDefect[] {
+  const { assertion } = claims;
+  if (!assertion) {
+    return ["assertion-missing"];
+  }
+  const defects: ProofDefect[] = [];
+  if (assertion.aud !== expected.issuer) {
+    defects.push("assertion-aud");
+  }
+  if (typeof assertion.jti !== "string" || assertion.jti === "") {
+    defects.push("assertion-jti");
+  }
+  return defects;
+}
+
+function dpopDefects(
+  claims: WireClaims,
+  control: CredentialControl,
+  receivedAt: EpochMs,
+  expected: WireExpectations
+): ProofDefect[] {
+  const proof = claims.dpop;
+  if (!proof) {
+    return ["dpop-missing"];
+  }
+  const defects: ProofDefect[] = [];
+  if (proof.htm !== "POST") {
+    defects.push("dpop-htm");
+  }
+  if (!sameUrl(proof.htu, expected.endpoint)) {
+    defects.push("dpop-htu");
+  }
+  if (isAccessKind(control.kind) && (!control.tokenSha256 || proof.ath !== base64urlOfHex(control.tokenSha256))) {
+    defects.push("dpop-ath");
+  }
+  if (proof.jwkThumbprint !== control.boundKeyThumbprint) {
+    defects.push("dpop-key");
+  }
+  if (typeof proof.jti !== "string" || proof.jti === "") {
+    defects.push("dpop-jti");
+  }
+  if (proof.typ !== "dpop+jwt" || !ASYMMETRIC_ALG.test(proof.alg)) {
+    defects.push("dpop-alg");
+  }
+  if (!Number.isFinite(proof.iat) || Math.abs(receivedAt - proof.iat) > expected.proofWindowMs) {
+    defects.push("dpop-stale");
+  }
+  return defects;
+}
+
+function proofDefects(
+  claims: WireClaims,
+  control: CredentialControl,
+  receivedAt: EpochMs,
+  expected: WireExpectations
+): ProofDefect[] {
+  if (control.kind === "client-assertion") {
+    return assertionDefects(claims, expected);
+  }
+  return control.boundKeyThumbprint ? dpopDefects(claims, control, receivedAt, expected) : [];
+}
+
+interface Transaction {
+  readonly control: CredentialControl;
+  readonly decision: AsDecision;
+  readonly defects: readonly ProofDefect[];
+}
+
+const accepted = (status: number) => status >= 200 && status < 300;
+/** A decision on the credential. Rate limits and server faults decide nothing. */
+const refused = (status: number) => status >= 400 && status < 500 && status !== 429;
+const noDecision = (status: number) => !(accepted(status) || refused(status));
+
+function recordProblem(decision: AsDecision, control: CredentialControl | undefined): string | null {
+  if (!control || control.clientId !== decision.clientId) {
+    return `Transaction ${decision.transactionId} has no independent credential control for its client.`;
+  }
+  return claimsDigest(decision.claims) === decision.claimsSha256
+    ? null
+    : `Transaction ${decision.transactionId} AS record does not match its own digest.`;
+}
+
+/** An ordinary request is evidence only with the client's own capture of the same bytes. */
+function pairingProblem(decision: AsDecision, sent: ClientEgress | undefined): string | null {
+  if (!sent) {
+    return decision.origin === "ordinary-request"
+      ? `Ordinary request ${decision.transactionId} has no capture from the client side to pair with.`
+      : null;
+  }
+  return sent.claimsSha256 === decision.claimsSha256 && claimsDigest(sent.claims) === sent.claimsSha256
+    ? null
+    : `Transaction ${decision.transactionId} client and AS records describe different requests.`;
+}
+
+function buildTransactions(
+  trace: LifecycleWireTrace,
+  expected: WireExpectations,
+  problems: string[]
+): readonly Transaction[] {
+  const controls = new Map(trace.controls.map((control) => [control.id, control]));
+  const egress = new Map(trace.egress.map((row) => [row.transactionId, row]));
+  const seen = new Set<string>();
+  const out: Transaction[] = [];
+  for (const decision of trace.decisions) {
+    const control = controls.get(decision.credentialId);
+    const problem =
+      (seen.has(decision.transactionId) ? `Transaction ${decision.transactionId} appears twice.` : null) ??
+      recordProblem(decision, control) ??
+      pairingProblem(decision, egress.get(decision.transactionId));
+    seen.add(decision.transactionId);
+    if (problem) {
+      problems.push(problem);
+    } else if (control && decision.claims.method === "POST" && sameUrl(decision.claims.url, expected.endpoint)) {
+      out.push({
+        control,
+        decision,
+        defects: proofDefects(decision.claims, control, decision.receivedAt, expected),
+      });
+    }
+  }
+  for (const row of trace.egress) {
+    if (!seen.has(row.transactionId)) {
+      problems.push(`Client request ${row.transactionId} has no AS observation to pair with.`);
+    }
+  }
+  return out;
+}
+
+const verified = (facet: string, detail: string): WireFinding => ({ facet, state: "verified", detail });
+const violated = (facet: string, detail: string): WireFinding => ({ facet, state: "violated", detail });
+const unobserved = (facet: string, detail: string): WireFinding => ({ facet, state: "unobserved", detail });
+
+const usesProof = (family: "dpop" | "assertion") => (tx: Transaction) =>
+  family === "assertion" ? tx.control.kind === "client-assertion" : Boolean(tx.control.boundKeyThumbprint);
+
+const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => tx.decision.transactionId).join(", ");
+
+/**
+ * What the AS decided. A refusal proves a facet only when its single defect is
+ * recomputed from the claims and the same client and credential kind was
+ * accepted without defects, so the refusal cannot be an unrelated outage.
+ */
+function asFacet(
+  facet: string,
+  transactions: readonly Transaction[],
+  family: "dpop" | "assertion",
+  defect: ProofDefect
+): WireFinding {
+  const pool = transactions.filter(usesProof(family));
+  const acceptedBad = pool.filter((tx) => accepted(tx.decision.status) && tx.defects.includes(defect));
+  if (acceptedBad.length) {
+    return violated(facet, `The AS accepted ${defect}: ${ids(acceptedBad)}.`);
+  }
+  const refusals = pool.filter(
+    (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
+  );
+  const control = (tx: Transaction) =>
+    pool.some(
+      (other) =>
+        accepted(other.decision.status) &&
+        other.defects.length === 0 &&
+        other.decision.clientId === tx.decision.clientId &&
+        other.control.kind === tx.control.kind
+    );
+  const paired = refusals.filter(control);
+  if (paired.length) {
+    return verified(facet, `The AS refused ${defect} in isolation (${ids(paired)}), beside an accepted valid request.`);
+  }
+  return unobserved(
+    facet,
+    refusals.length
+      ? `A refusal for ${defect} has no accepted valid request from the same client and credential kind.`
+      : `No isolated ${defect} refusal was recorded.`
+  );
+}
+
+interface ReplayKey {
+  readonly jti: string;
+  readonly scope: string;
+  readonly validUntil?: EpochMs;
+}
+
+function replayKey(tx: Transaction, family: "dpop" | "assertion", windowMs: number): ReplayKey | null {
+  if (family === "dpop") {
+    const proof = tx.decision.claims.dpop;
+    return proof?.jti
+      ? {
+          jti: proof.jti,
+          scope: `${tx.decision.clientId}|${proof.jwkThumbprint}`,
+          validUntil: tx.decision.receivedAt + windowMs,
+        }
+      : null;
+  }
+  const { assertion } = tx.decision.claims;
+  return assertion?.jti
+    ? {
+        jti: assertion.jti,
+        scope: tx.decision.clientId,
+        ...(assertion.exp !== undefined && { validUntil: assertion.exp }),
+      }
+    : null;
+}
+
+/** Later requests that repeat the jti of an earlier accepted request while that request is still valid. */
+function reuses(transactions: readonly Transaction[], family: "dpop" | "assertion", windowMs: number): Transaction[] {
+  const rows = transactions
+    .filter(usesProof(family))
+    .filter((tx) => tx.defects.length === 0 && !noDecision(tx.decision.status))
+    .flatMap((tx) => {
+      const key = replayKey(tx, family, windowMs);
+      return key ? [{ tx, key }] : [];
+    })
+    .toSorted((a, b) => a.tx.decision.receivedAt - b.tx.decision.receivedAt);
+  return rows
+    .filter((row, index) =>
+      rows
+        .slice(0, index)
+        .some(
+          (prior) =>
+            prior.key.scope === row.key.scope &&
+            prior.key.jti === row.key.jti &&
+            accepted(prior.tx.decision.status) &&
+            prior.key.validUntil !== undefined &&
+            row.tx.decision.receivedAt <= prior.key.validUntil
+        )
+    )
+    .map(({ tx }) => tx);
+}
+
+function replayFacet(
+  facet: string,
+  transactions: readonly Transaction[],
+  family: "dpop" | "assertion",
+  windowMs: number
+): WireFinding {
+  const reused = reuses(transactions, family, windowMs);
+  const accepting = reused.filter((tx) => accepted(tx.decision.status));
+  if (accepting.length) {
+    return violated(facet, `The AS accepted a reused jti: ${ids(accepting)}.`);
+  }
+  return reused.some((tx) => refused(tx.decision.status))
+    ? verified(facet, "The AS refused a jti reused while the first proof was still valid.")
+    : unobserved(facet, "No reuse of an accepted jti inside its validity window was recorded.");
+}
+
+function dpopFindings(transactions: readonly Transaction[], group: "dpop-binding" | "dpop-checks", wMs: number) {
+  if (group === "dpop-binding") {
+    return [
+      ...DPOP_BINDING.map((defect) => asFacet(`as-refuses:${defect}`, transactions, "dpop", defect)),
+      asAcceptsValid("dpop", transactions, wMs),
+    ];
+  }
+  return [
+    ...DPOP_CHECKS.map((defect) => asFacet(`as-refuses:${defect}`, transactions, "dpop", defect)),
+    replayFacet("as-refuses:dpop-jti-replay", transactions, "dpop", wMs),
+    asAcceptsValid("dpop", transactions, wMs),
+  ];
+}
+
+/** The positive control. A refusal of conforming claims proves nothing here: it may be a reuse whose first use is unrecorded. */
+function asAcceptsValid(
+  family: "dpop" | "assertion",
+  transactions: readonly Transaction[],
+  windowMs: number
+): WireFinding {
+  const facet = `as-accepts-valid:${family}`;
+  const reused = new Set(reuses(transactions, family, windowMs));
+  const control = transactions
+    .filter(usesProof(family))
+    .some((tx) => tx.defects.length === 0 && !reused.has(tx) && accepted(tx.decision.status));
+  return control
+    ? verified(facet, "The AS accepted a request with conforming claims.")
+    : unobserved(facet, "No accepted request with conforming claims was recorded.");
+}
+
+function assertionFindings(transactions: readonly Transaction[]) {
+  return [
+    ...ASSERTION.map((defect) => asFacet(`as-refuses:${defect}`, transactions, "assertion", defect)),
+    replayFacet("as-refuses:assertion-jti-replay", transactions, "assertion", 0),
+    asAcceptsValid("assertion", transactions, 0),
+  ];
+}
+
+const disabledCredentials = (trace: LifecycleWireTrace) =>
+  trace.controls.filter((control) => control.disabledAt !== undefined);
+
+function disabledTokenFinding(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
+  const disabledFacet = "disabled-never-presented-token-is-refused";
+  const refusedAfterDisable = (control: CredentialControl) =>
+    transactions.filter(
+      (tx) =>
+        tx.decision.credentialId === control.id &&
+        control.disabledAt !== undefined &&
+        tx.decision.receivedAt >= control.disabledAt
+    );
+  const disabled = disabledCredentials(trace);
+  const leaked = disabled.flatMap(refusedAfterDisable).filter((tx) => accepted(tx.decision.status));
+  const neverPresented = disabled.filter(
+    (control) =>
+      !transactions.some(
+        (tx) => tx.decision.credentialId === control.id && tx.decision.receivedAt < (control.disabledAt ?? 0)
+      )
+  );
+  const refusedNever = neverPresented
+    .flatMap(refusedAfterDisable)
+    .filter((tx) => tx.decision.status === 401 && tx.decision.error === "invalid_token");
+  if (leaked.length) {
+    return violated(disabledFacet, `A disabled credential still authenticated: ${ids(leaked)}.`);
+  }
+  return refusedNever.length
+    ? verified(disabledFacet, "A credential disabled before its first use was refused as invalid_token.")
+    : unobserved(disabledFacet, "No credential disabled before first use was later presented.");
+}
+
+function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
+  const disabled = disabledCredentials(trace);
+  const facet = "recovery-yields-lifecycle-access-only";
+  const controls = new Map(trace.controls.map((control) => [control.id, control]));
+  const overreach = trace.approvals.filter(
+    (approval) => approval.readAuthority || approval.refreshTokenIssued || approval.dataGrantIdsCreated.length > 0
+  );
+  if (overreach.length) {
+    return violated(
+      facet,
+      `Recovery conferred read authority, a refresh token or a data grant: ${overreach.map((a) => a.approvalId).join(", ")}.`
+    );
+  }
+  for (const approval of trace.approvals) {
+    const recovery = controls.get(approval.recoveryCredentialId);
+    const lost = disabled.find(
+      (control) =>
+        control.clientId === approval.clientId &&
+        control.grantIds.some((id) => approval.approvedGrantIds.includes(id)) &&
+        (control.disabledAt ?? Number.POSITIVE_INFINITY) <= approval.issuedAt
+    );
+    const refusedLost =
+      lost &&
+      transactions.some(
+        (tx) =>
+          tx.decision.credentialId === lost.id &&
+          tx.decision.status === 401 &&
+          tx.decision.receivedAt >= (lost.disabledAt ?? Number.POSITIVE_INFINITY) &&
+          tx.decision.receivedAt <= approval.issuedAt
+      );
+    const used = transactions.find(
+      (tx) =>
+        tx.decision.credentialId === approval.recoveryCredentialId &&
+        accepted(tx.decision.status) &&
+        tx.decision.receivedAt >= approval.issuedAt
+    );
+    if (recovery?.kind === "recovery" && recovery.clientId === approval.clientId && refusedLost && used) {
+      return verified(
+        facet,
+        "After its token was disabled, the client recovered lifecycle access with no data grant or read authority."
+      );
+    }
+  }
+  return unobserved(
+    facet,
+    "No recovery approval followed a refused disabled credential and was then used for a lifecycle request."
+  );
+}
+
+const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item) => b.includes(item));
+
+function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
+  const facet = "retry-with-revoked-credential-authorizes-nothing-new";
+  const findings: WireFinding[] = [];
+  let matchingAccepted = false;
+  let mismatchRefused = false;
+  for (const revocation of trace.revocations) {
+    const matches = (retry: RevocationRetry) =>
+      same(retry.grantIds, revocation.scopeGrantIds) &&
+      retry.disposition === revocation.disposition &&
+      retry.reportedAt === revocation.reportedAt &&
+      retry.report === undefined;
+    const retries = trace.retries.filter(
+      (retry) => retry.credentialId === revocation.credentialId && retry.receivedAt >= revocation.effectsAppliedAt
+    );
+    const recordedFor = (id: string) => trace.instructions.filter((row) => row.transactionId === id);
+    const beyondScope = trace.instructions.filter(
+      (row) =>
+        row.credentialId === revocation.credentialId &&
+        row.recordedAt > revocation.effectsAppliedAt &&
+        !(
+          revocation.scopeGrantIds.includes(row.grantId) &&
+          row.disposition === revocation.disposition &&
+          row.reportedAt === revocation.reportedAt
+        )
+    );
+    if (beyondScope.length) {
+      findings.push(
+        violated(
+          facet,
+          `Instruction(s) ${beyondScope.map((row) => row.instructionId).join(", ")} were recorded with a revoked credential outside the retained request.`
+        )
+      );
+    }
+    for (const retry of retries) {
+      if (matches(retry)) {
+        matchingAccepted ||= accepted(retry.status);
+      } else if (accepted(retry.status) || recordedFor(retry.transactionId).length) {
+        findings.push(violated(facet, `Retry ${retry.transactionId} authorized a new scope, disposition or report.`));
+      } else if (refused(retry.status)) {
+        mismatchRefused = true;
+      }
+    }
+  }
+  if (findings.length) {
+    return findings;
+  }
+  if (!trace.revocations.length) {
+    return [unobserved(facet, "No retained revocation request with applied effects was recorded.")];
+  }
+  if (!matchingAccepted) {
+    return [unobserved(facet, "No matching retry completed the retained operation, so the control is missing.")];
+  }
+  return [
+    mismatchRefused
+      ? verified(
+          facet,
+          "A matching retry completed the recorded operation and a differing retry was refused without a new record."
+        )
+      : unobserved(facet, "No retry with a differing scope, disposition or report was recorded."),
+  ];
+}
+
+export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectations, group: WireGroup): WireEvaluation {
+  const problems: string[] = [];
+  if (trace.provenance.origin !== "operator-ordinary-traffic") {
+    problems.push("Only records from the operator's ordinary traffic can verify a deployment.");
+  }
+  const material = findCredentialMaterial(trace);
+  if (material) {
+    problems.push(`The trace holds credential material at ${material}. Supply digests only.`);
+  }
+  if (problems.length) {
+    return { problems, findings: [] };
+  }
+  const transactions = buildTransactions(trace, expected, problems);
+  if (problems.length) {
+    return { problems, findings: [] };
+  }
+  switch (group) {
+    case "dpop-binding":
+    case "dpop-checks":
+      return { problems, findings: dpopFindings(transactions, group, expected.proofWindowMs) };
+    case "assertion":
+      return { problems, findings: assertionFindings(transactions) };
+    case "disabled-token":
+      return { problems, findings: [disabledTokenFinding(trace, transactions)] };
+    case "recovery":
+      return { problems, findings: [recoveredFacet(trace, transactions)] };
+    case "revocation-retry":
+      return { problems, findings: retryFindings(trace) };
+    default:
+      return { problems: ["Unknown evidence group."], findings: [] };
+  }
+}

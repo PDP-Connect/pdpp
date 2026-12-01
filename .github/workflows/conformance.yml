@@ -119,11 +119,18 @@ jobs:
           "$RUNNER_TEMP/conformance"
           targets/reference-implementation.expected.json
 
+      - name: Verify the published scenario classifications
+        working-directory: packages/conformance-suite
+        run: >-
+          node --import tsx src/cli.ts --check-classification
+          "$RUNNER_TEMP/conformance/report.json" > "$RUNNER_TEMP/conformance/classification.json"
+
       - name: Upload verified case and clause results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance-reference-implementation
           path: |
             ${{ runner.temp }}/conformance/results.json
+            ${{ runner.temp }}/conformance/classification.json
           if-no-files-found: error
           retention-days: 14

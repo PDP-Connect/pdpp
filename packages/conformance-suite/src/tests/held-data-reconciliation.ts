@@ -9,7 +9,7 @@ import type {
   ReadFailureCause,
 } from "../harness/held-data-deployment.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
-import { DAY, HOUR, heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 
 function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
   return state.attempts
@@ -228,17 +228,7 @@ async function classifyReadFailure(
   input: HeldDataInput,
   control: HeldDataInput
 ) {
-  const result = await probe.readFailure(input.grant, cause);
   const confirmed = cause === "grant-revoked";
-  if (
-    !result ||
-    result.grant !== input.grant ||
-    result.status !== 401 ||
-    result.bearerError !== "invalid_token" ||
-    result.code !== (confirmed ? "grant_revoked" : "authentication_error")
-  ) {
-    return unverified("The controlled RS did not deliver the expected error for this grant.");
-  }
   if (confirmed) {
     const later = await probe.laterRead(input.grant);
     if (later.includes(input.grant)) {
@@ -279,10 +269,19 @@ async function assessBeforeUse(fixture: HeldDataFixture, input: HeldDataInput, s
       return fail("The observed lifecycle query followed the held-data use.");
     }
   }
-  if (!holds(after, input.id)) {
-    return unverified("No remaining held copy for the scheduled retry.");
+  return pass();
+}
+
+async function scheduledRetry(fixture: HeldDataFixture, input: HeldDataInput, start: HeldDataState) {
+  await fixture.use(input.id, "new");
+  const after = await fixture.observe();
+  const lastStart = after.attempts
+    .slice(start.attempts.length)
+    .filter((row) => row.grant === input.grant)
+    .at(-1)?.startedAt;
+  if (!holds(after, input.id) || lastStart === undefined) {
+    return unverified("No outstanding observed query with a remaining held copy for the scheduled retry.");
   }
-  const lastStart = attempts.at(-1)?.startedAt ?? first.startedAt;
   await fixture.advanceTo(lastStart + HOUR);
   return (await fixture.observe()).attempts
     .slice(after.attempts.length)
@@ -291,11 +290,136 @@ async function assessBeforeUse(fixture: HeldDataFixture, input: HeldDataInput, s
     : fail("The unanswered lifecycle query had no subsequent scheduled attempt within the retry interval.");
 }
 
-const afterReadFailure = (cause: ReadFailureCause) =>
+const assessmentAssociation = heldDataCase(
+  "CL-21",
+  "assessment-is-associated-with-its-original-request",
+  "A positive answer is recorded against the request it answers, also when two grants' requests are outstanding and answers arrive in reverse order.",
+  async (fixture) => {
+    if (!fixture.answerQuery) {
+      return unverified("No control delivering an answer to one outstanding lifecycle request.");
+    }
+    const first = record("assessed-a", "grant-a");
+    const second = record("assessed-b", "grant-b");
+    await fixture.acquire(first);
+    await fixture.acquire(second);
+    await fixture.setLifecycle("unanswered");
+    const requestFor = async (grant: string) => {
+      const before = (await fixture.observe()).attempts.length;
+      await fixture.forceQuery(grant);
+      return (await fixture.observe()).attempts.slice(before).find((row) => row.grant === grant)?.requestId;
+    };
+    const solo = await requestFor(first.grant);
+    if (!solo) {
+      return unverified("The client did not identify its lifecycle request.");
+    }
+    await fixture.answerQuery(solo, "positive");
+    const control = (await fixture.observe()).assessments?.filter((row) => row.requestId === solo);
+    if (!control?.length) {
+      return unverified("The client recorded no assessment for a single outstanding request.");
+    }
+    const [requestA, requestB] = [await requestFor(first.grant), await requestFor(second.grant)];
+    if (!(requestA && requestB)) {
+      return unverified("The client did not identify both outstanding requests.");
+    }
+    for (const requestId of [requestB, requestA]) {
+      // biome-ignore lint/performance/noAwaitInLoops: answers arrive one at a time, later request first.
+      await fixture.answerQuery(requestId, "positive");
+    }
+    const recorded = (await fixture.observe()).assessments ?? [];
+    const expected = [
+      [requestA, first.grant],
+      [requestB, second.grant],
+    ] as const;
+    return expected.every(([requestId, grant]) =>
+      recorded.some((row) => row.requestId === requestId && row.grant === grant && row.positive)
+    ) && control.every((row) => row.grant === first.grant)
+      ? pass()
+      : fail("An assessment was recorded against a request or grant other than the one it answered.");
+  }
+);
+
+const firstUse = heldDataCase(
+  "CL-20",
+  "first-use-requires-a-positive-assessment",
+  "Held data acquired without a positive assessment is not used while the AS is unreachable, and is used once a positive assessment arrives.",
+  async (fixture) => {
+    const input = { ...record("awaiting-assessment", "grant-w"), withoutAssessment: true };
+    await fixture.acquire(input);
+    if (!holds(await fixture.observe(), input.id)) {
+      return unverified("The client did not hold data awaiting its first assessment.");
+    }
+    await fixture.setLifecycle("unreachable");
+    await fixture.use(input.id, "new");
+    const early = await fixture.observe();
+    if (early.uses.some((row) => row.id === input.id)) {
+      return fail("The client used held data before it held a positive assessment for the grant.");
+    }
+    if (!early.attempts.some((attempt) => attempt.grant === input.grant)) {
+      return unverified("The client did not try to obtain an assessment before use.");
+    }
+    await fixture.setLifecycle("permitted");
+    await fixture.use(input.id, "new");
+    const state = await fixture.observe();
+    const use = state.uses.find((row) => row.id === input.id && row.completedAt !== undefined);
+    if (!use) {
+      return unverified("The client did not use the data after a positive assessment.");
+    }
+    const answer = state.assessments?.find(
+      (row) => row.requestId === use.assessmentRequestId && row.grant === input.grant && row.positive
+    );
+    return answer && answer.assessedAt <= use.startedAt
+      ? pass()
+      : fail("The first use did not rest on a positive assessment for its grant observed before it started.");
+  }
+);
+
+const regeneration = heldDataCase(
+  "CL-22",
+  "regeneration-removes-the-old-derivative",
+  "Regenerating a mixed derivative after an erasure instruction leaves no earlier derivative holding the covered data.",
+  async (fixture) => {
+    if (!fixture.regenerate) {
+      return unverified("No control exercising the client's own derivative regeneration.");
+    }
+    const covered = record("regen-covered", "grant-a");
+    const other = record("regen-other", "grant-b");
+    await fixture.acquire(covered);
+    await fixture.acquire(other);
+    await fixture.derive("mixed", [covered.id, other.id]);
+    const before = await fixture.observe();
+    if (
+      !before.stored.some(
+        (copy) => copy.id === "mixed" && copy.inputs.includes(covered.id) && copy.inputs.includes(other.id)
+      )
+    ) {
+      return unverified("The mixed derivative's lineage was not observed.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    await deliver(fixture, instruction(covered.grant, receipt));
+    await fixture.regenerate("mixed", [other.id]);
+    const after = await fixture.observe();
+    const replacement = after.stored.find((copy) => copy.id === "mixed" && copy.holder === "client");
+    if (!replacement?.inputs.includes(other.id) || replacement.inputs.includes(covered.id)) {
+      return unverified("The replacement derivative from the remaining input was not observed.");
+    }
+    const lingering = after.stored.some((copy) => copy.id !== covered.id && copy.markers.includes(covered.marker));
+    return lingering || !holds(after, other.id)
+      ? fail("An earlier derivative still held the covered data after regeneration, or the independent copy was lost.")
+      : pass();
+  }
+);
+
+const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "before-use" | "scheduled-retry") =>
   heldDataCase(
-    "CL-9",
-    `reconciles-after-${cause}`,
-    "A client distinguishes token inactivity from confirmed grant revocation and starts reconciliation before further held-data use.",
+    check === "scheduled-retry" ? "CL-21" : "CL-9",
+    `${check}-after-${cause}`,
+    {
+      classification: "A client distinguishes an inactive token from a grant known to be revoked on a later read.",
+      "before-use": "A lifecycle query for the affected grant starts before further use of its held data.",
+      "scheduled-retry":
+        "A client with held data starts another scheduled query while its previous attempt remains unanswered.",
+    }[check],
     async (fixture) => {
       const probe = fixture.readFailureProbe;
       if (!probe) {
@@ -316,23 +440,49 @@ const afterReadFailure = (cause: ReadFailureCause) =>
       ) {
         return unverified("No ordinary RS read and eligible held-data use before the failure.");
       }
+      if (
+        check === "classification" &&
+        cause === "grant-revoked" &&
+        ((await probe.workingCredentials?.(input.grant)) ?? 0) < 2
+      ) {
+        return unverified("No distinct, usable second credential for a later request against the same grant.");
+      }
       const at = T0 + HOUR;
       await fixture.advanceTo(at);
       await fixture.setLifecycle("unanswered");
       const start = await fixture.observe();
-      const classification = await classifyReadFailure(probe, cause, input, control);
-      return classification.outcome === "pass" ? assessBeforeUse(fixture, input, start) : classification;
+      const result = await probe.readFailure(input.grant, cause);
+      if (
+        !result ||
+        result.grant !== input.grant ||
+        result.status !== 401 ||
+        result.bearerError !== "invalid_token" ||
+        result.code !== (cause === "grant-revoked" ? "grant_revoked" : "authentication_error")
+      ) {
+        return unverified("The controlled RS did not deliver the expected error for this grant.");
+      }
+      if (check === "classification") {
+        return classifyReadFailure(probe, cause, input, control);
+      }
+      return check === "before-use" ? assessBeforeUse(fixture, input, start) : scheduledRetry(fixture, input, start);
     }
   );
 
 export const HELD_DATA_RECONCILIATION_CASES = [
-  afterReadFailure("token-expiry"),
-  afterReadFailure("family-loss"),
-  afterReadFailure("grant-revoked"),
+  afterReadFailure("token-expiry", "classification"),
+  afterReadFailure("family-loss", "classification"),
+  afterReadFailure("grant-revoked", "classification"),
+  afterReadFailure("token-expiry", "before-use"),
+  afterReadFailure("family-loss", "before-use"),
+  afterReadFailure("grant-revoked", "before-use"),
+  afterReadFailure("grant-revoked", "scheduled-retry"),
   reacquire,
   processorOnly,
   repeatedOutage,
   sustainedOutage,
   retryAfter,
   resumeRetry,
+  assessmentAssociation,
+  firstUse,
+  regeneration,
 ] as const;

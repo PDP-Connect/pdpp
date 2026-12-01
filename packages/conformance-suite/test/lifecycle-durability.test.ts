@@ -8,8 +8,10 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
@@ -19,6 +21,7 @@ import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
+const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
   baseUrl: "https://fixture.invalid",
@@ -54,8 +57,10 @@ for (const scenario of [
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
   ...LIFECYCLE_ELECTION_CASES,
+  ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+  ...LIFECYCLE_RECORDED_EVENT_CASES,
 ]) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
@@ -68,6 +73,25 @@ for (const scenario of [
     assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
   });
 }
+
+for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
+  for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`))) {
+    it(`${scenario.caseId} fails the ${defect} behavior`, async () => {
+      const result = await runCase(scenario, makeContext(createTarget(defect), []));
+      assert.equal(result.outcome, "fail", result.detail ?? "");
+    });
+  }
+}
+
+it("fails a cache that reports a lifetime over 60 seconds even when its reads still stop in time", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
+  );
+  assert.ok(scenario);
+  const result = await runCase(scenario, makeContext(createTarget("report-cache-lifetime-over-sixty-seconds"), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.match(result.detail ?? "", POSITIVE_LIFETIME);
+});
 
 it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
   for (const [suffix, variant] of [

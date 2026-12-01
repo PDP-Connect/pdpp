@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Issue } from "./declaration.ts";
+import type { DeclarationCheck, Issue } from "./declaration.ts";
 
 export const SOURCE_DECLARATION_CHECKS = {
   "4.6-3": "primary-key-string-types",
@@ -34,9 +34,18 @@ export interface SourceDeclarationEvidence {
   readonly result: "pass" | "fail" | "not-tested" | "partial" | "review-required";
 }
 
-export function declarationEvidence(check: { readonly status: string; readonly issues?: readonly Issue[] }): SourceDeclarationEvidence[] {
+export function declarationEvidence(check: {
+  readonly status: DeclarationCheck["status"];
+  readonly issues?: readonly Issue[];
+}): SourceDeclarationEvidence[] {
   return Object.entries(SOURCE_DECLARATION_CHECKS).map(([clause, checkId]) => {
-    const issueCodes = [...new Set((check.issues ?? []).filter(({ clauses }) => clauses?.includes(clause as SourceDeclarationClause)).map(({ code }) => code))];
+    const issueCodes = [
+      ...new Set(
+        (check.issues ?? [])
+          .filter(({ clauses }) => clauses?.includes(clause as SourceDeclarationClause))
+          .map(({ code }) => code)
+      ),
+    ];
     const base = { actor: "source-declaration", clause_id: clause, check_id: checkId } as const;
     if (issueCodes.length > 0) {
       return { ...base, issue_codes: issueCodes, result: "fail" };

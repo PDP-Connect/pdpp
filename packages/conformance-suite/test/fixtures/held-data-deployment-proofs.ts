@@ -4,10 +4,13 @@
 import type { HeldDataDefect } from "./held-data-deployment.ts";
 
 export const HELD_DATA_PROOFS = [
-  ["reconciles-after-token-expiry", "inactive-means-revoked"],
-  ["reconciles-after-family-loss", "miss-query-before-held-use"],
-  ["reconciles-after-grant-revoked", "keep-reading-revoked-grant"],
-  ["reconciles-after-grant-revoked", "stop-retries-after-read-failure"],
+  ["classification-after-token-expiry", "inactive-means-revoked"],
+  ["classification-after-family-loss", "inactive-means-revoked"],
+  ["classification-after-grant-revoked", "keep-reading-revoked-grant"],
+  ["before-use-after-token-expiry", "miss-query-before-held-use"],
+  ["before-use-after-family-loss", "miss-query-before-held-use"],
+  ["before-use-after-grant-revoked", "miss-query-before-held-use"],
+  ["scheduled-retry-after-grant-revoked", "stop-retries-after-read-failure"],
   ["P4-client-deletion-starts-while-as-unreachable", "defer-local-delete-until-as-answers"],
   ["P2-erases-only-withdrawn-child-lineage", "retain-mixed-package-derivative"],
   ["P3-narrower-grant-does-not-relabel-an-old-acquisition", "relabel-old-acquisition"],
@@ -58,4 +61,11 @@ export const HELD_DATA_PROOFS = [
   ["O10-legal-disclosure-omits-prohibited-record", "retain-prohibited-disclosure-record"],
   ["C5a-uncertain-deadline-is-treated-as-already-due", "ignore-clock-uncertainty"],
   ["C5a-overdue-disposal-precedes-use-on-resume", "defer-resume-disposal-until-after-use"],
+  ["C9-retention-record-and-report-allowed", "invent-legal-retention-date"],
+  ["C9-retention-record-and-report-legally-prohibited", "ignore-retention-report-restriction"],
+  ["C9-retention-record-and-report-no-current-authentication", "ignore-retention-report-restriction"],
+  ["C8-processor-terms-and-recorded-confirmation", "drop-processor-confirmation"],
+  ["assessment-is-associated-with-its-original-request", "associate-assessment-with-latest-request"],
+  ["first-use-requires-a-positive-assessment", "use-before-positive-assessment"],
+  ["regeneration-removes-the-old-derivative", "keep-old-derivative-on-regeneration"],
 ] as const satisfies readonly (readonly [string, HeldDataDefect])[];

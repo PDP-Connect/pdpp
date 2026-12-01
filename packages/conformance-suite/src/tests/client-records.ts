@@ -14,13 +14,13 @@ import type {
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 
-const STREAM = "fixture_stream";
-const SOURCE = "https://fixture.invalid/source";
-const INSTANCE = "instance-a";
-const PATH = `/v1/streams/${STREAM}/records`;
+export const STREAM = "fixture_stream";
+export const SOURCE = "https://fixture.invalid/source";
+export const INSTANCE = "instance-a";
+export const PATH = `/v1/streams/${STREAM}/records`;
 const KNOWN_KINDS = ["connector", "provider_native"];
 const UNKNOWN_KIND = "https://fixture.invalid/future-provenance";
-const ROW = { id: "row-a", instance_id: INSTANCE, data: { id: "row-a", title: "Notebook" } };
+export const ROW = { id: "row-a", instance_id: INSTANCE, data: { id: "row-a", title: "Notebook" } };
 const FULL_SCHEMA = {
   type: "object",
   properties: { id: { type: "string" }, title: { type: "string" }, edition: { type: "string" } },
@@ -28,7 +28,7 @@ const FULL_SCHEMA = {
   allOf: [{ required: ["edition"] }],
 };
 
-function grant(sourceKind = "connector") {
+export function grant(sourceKind = "connector") {
   return {
     version: "0.1.0",
     grant_id: "reader-grant",
@@ -43,26 +43,26 @@ function grant(sourceKind = "connector") {
   };
 }
 
-function details(value: unknown) {
+export function details(value: unknown) {
   return [{ type: "https://pdpp.dev/data-access", grant: value }];
 }
 
-interface ReadSession {
+export interface ReadSession {
   readonly bearer: string;
   readonly fixture: ClientFixture;
   readonly reader: IsolatedRecordReader;
 }
 
-async function withReader(
+export async function withReader(
   client: ClientUnderTest | undefined,
   authorizationDetails: unknown,
   setup: Omit<Parameters<OpenRecordReader>[0], "fixtureUrl">,
-  observe: (session: ReadSession) => Promise<CaseVerdict>
+  observe: (session: ReadSession) => Promise<CaseVerdict>,
+  token: string = randomUUID()
 ): Promise<CaseVerdict> {
   if (!client?.openRecordReader) {
     return skip("Requires an isolated application reader accepting fixture token responses.");
   }
-  const token = randomUUID();
   const fixture = await startClientFixture({
     access_token: token,
     token_type: "Bearer",
@@ -87,7 +87,7 @@ async function withReader(
   }
 }
 
-function released(result: ClientRecordOutput, row: SyncRecord) {
+export function released(result: ClientRecordOutput, row: SyncRecord) {
   const [actual] = result.records ?? [];
   return (
     result.ok &&
@@ -100,7 +100,7 @@ function released(result: ClientRecordOutput, row: SyncRecord) {
   );
 }
 
-async function readRow(
+export async function readRow(
   { reader, fixture, bearer }: ReadSession,
   row: SyncRecord & { readonly evidence?: readonly ClientEvidenceItem[] }
 ) {
@@ -112,7 +112,7 @@ async function readRow(
   return { result, requests, read };
 }
 
-function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
+export function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
   if (!(observed.read && observed.result.records)) {
     return skip("The fixture did not observe an authenticated control read and caller-visible records.");
   }

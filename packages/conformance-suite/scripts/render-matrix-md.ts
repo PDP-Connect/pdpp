@@ -55,11 +55,12 @@ function specLineOf(clause: ClauseEntry): number {
 }
 
 function clauseRow(clause: ClauseEntry): string {
-  const sourceCheck = clause.role.includes("source-declaration") ? sourceDeclarationCheckId(clause.clauseId) : undefined;
-  const cases = [
-    ...clause.caseIds.map((id) => `\`${id}\``),
-    ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
-  ].join("<br>") || "—";
+  const sourceCheck = clause.role.includes("source-declaration")
+    ? sourceDeclarationCheckId(clause.clauseId)
+    : undefined;
+  const cases =
+    [...clause.caseIds.map((id) => `\`${id}\``), ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : [])].join("<br>") ||
+    "—";
   const gap = evidenceGapNote(clause);
   const procedure = evidenceProcedureFor(clause);
   const evidence = procedure && unresolvedRoles(clause).length > 0 ? `[${procedure.id}](#${procedure.id})` : "—";
@@ -156,11 +157,13 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
   const musts = clauses.filter((c) => c.level === "must");
   const coveredMusts = musts.filter((c) => c.caseIds.length > 0);
   const uncoveredMusts = musts.filter((c) => c.caseIds.length === 0);
-  // Partition of the MUST clauses: a clause with a case is "with a case" even
-  // when review-only; the other two buckets are the clauses with no case.
-  const untestableMusts = uncoveredMusts.filter((c) => c.observable === "review-only");
-  const notYetTestedMusts = uncoveredMusts.filter((c) => c.observable !== "review-only");
-  const reviewOnlyWithCase = coveredMusts.filter((c) => c.observable === "review-only");
+  const sourceChecks = uncoveredMusts.filter(
+    (clause) => clause.role.includes("source-declaration") && sourceDeclarationCheckId(clause.clauseId)
+  );
+  const publisherChecks = uncoveredMusts.filter(({ clauseId }) => ["9.4-1", "9.5-1"].includes(clauseId));
+  const externalChecks = new Set([...sourceChecks, ...publisherChecks]);
+  const withoutCheck = uncoveredMusts.filter((clause) => !externalChecks.has(clause));
+  const procedures = countsByKey(withoutCheck, (clause) => evidenceProcedureFor(clause)?.method ?? "missing");
   const byLevel = countsByKey(clauses, (c) => c.level);
   const byRole = countsByKey(clauses, (c) => c.role);
   const byObservable = countsByKey(clauses, (c) => c.observable);
@@ -173,16 +176,12 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
     "| MUST clauses | Count |",
     "| --- | --- |",
     `| Total | **${musts.length}** |`,
-    `| With at least one case | **${coveredMusts.length}** |`,
-    `| Untestable (review-only, no case) | **${untestableMusts.length}** |`,
-    `| Not yet tested (observable, no case) | **${notYetTestedMusts.length}** |`,
+    `| With an AS, RS or client case | **${coveredMusts.length}** |`,
+    `| With a separate Source declaration check | **${sourceChecks.length}** |`,
+    `| With a separate report publisher check | **${publisherChecks.length}** |`,
+    ...[...procedures].map(([method, count]) => `| Without a case · ${method} | **${count}** |`),
     "",
-    `The last three rows partition the total. ${reviewOnlyWithCase.length} of the clauses with a case are`,
-    "review-only: a case exercises part of them, and a run still reports them `untestable`.",
-    "",
-    "A clause counts as covered when a registered case exercises it. Coverage is",
-    "not a conformance claim about any target: a case exists or it does not, and",
-    "whether it passes is a separate question a run answers.",
+    `These counts partition the MUST inventory. Of the clauses with deployment cases, **${coveredMusts.filter((clause) => clause.partial).length}** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.`,
     "",
     "| Level | Clauses |",
     "| --- | --- |",

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { shareableReport } from "../src/index.ts";
+import { inspectReportClassification } from "../src/report/classification.ts";
 import { assessGovernanceReview } from "../src/report/governance-review.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { caseRole } from "../src/report/requirements.ts";
@@ -164,7 +165,10 @@ test("only a conditional static procedure and its bound role can receive a justi
   const conflicting = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
   assert.equal(assertion(conflicting, c7).evidenceByRole[0]?.outcome, "pending");
   const absent = build([{ ...waived, outcome: "pass" }], [], { profiles: [], source: "deployment inventory" });
-  assert.equal(assertion(absent, c7).verdict, "NOT APPLICABLE");
+  assert.equal(assertion(absent, c7).verdict, "UNVERIFIED");
+  const inventory = { profiles: [], source: "deployment inventory" };
+  assert.equal(assertion(build([waived], [], inventory), c7).verdict, "UNVERIFIED");
+  assert.equal(assertion(build([waived, { ...waived, role: client }], [], inventory), c7).verdict, "NOT APPLICABLE");
   assert.equal(assertion(absent, c7).evidenceByRole[0]?.outcome, "pending");
   for (const invalid of [
     { procedureId: "C7" },
@@ -319,4 +323,48 @@ test("review can complete the synthetic scenario dossier while uncovered executa
   const partial = build(all, cases.slice(1));
   assert.equal(partial.governanceReview.byRole[0]?.missingRegisteredCases, 1);
   assert.equal(partial.governanceReview.status, "incomplete");
+});
+
+test("the publisher check rejects a missing, misclassified or misattributed assertion in the published artifact", (t) => {
+  const { build } = fixture(t, [as, client]);
+  const report = shareableReport(build([]));
+  const inspect = (scenarios: unknown) =>
+    inspectReportClassification(
+      Buffer.from(
+        JSON.stringify({
+          ...report,
+          section9Scenarios: scenarios,
+        })
+      )
+    );
+  const control = inspect(report.section9Scenarios);
+  assert.deepEqual(
+    control.checks.map((row) => row.status),
+    ["pass", "pass"]
+  );
+  const [first, ...rest] = report.section9Scenarios;
+  assert.ok(first);
+  const [classified, ...otherAssertions] = first.assertions;
+  assert.ok(classified);
+  for (const changed of [
+    otherAssertions,
+    [{ ...classified, kind: "invented" }, ...otherAssertions],
+    [{ ...classified, evidenceByRole: [] }, ...otherAssertions],
+    [classified, classified, ...otherAssertions],
+  ]) {
+    assert.equal(inspect([{ ...first, assertions: changed }, ...rest]).checks[0]?.status, "fail");
+  }
+});
+
+test("an offline client plan includes conditional applicability and its role-specific proof procedures", async () => {
+  const { rolePlan } = await import("../src/plan.ts");
+  const plan = rolePlan("client");
+  assert.equal(plan.kind, "test-plan");
+  const processing = plan.scenarios.find(({ id }) => id === "C7")?.procedures[0];
+  assert.ok(processing?.applicableWhen?.includes("registered processing profile"));
+  const ids = new Set(plan.evidenceProcedures.map(({ id }) => id));
+  assert.ok(
+    plan.clauses.filter(({ level }) => level === "must").every(({ procedure }) => procedure && ids.has(procedure))
+  );
+  assert.ok(plan.cases.every(({ id }) => !(id.startsWith("RS-") || id.startsWith("AS-"))));
 });

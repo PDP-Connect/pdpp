@@ -29,10 +29,12 @@ import type { OperatorHttpFixture } from "./operator-http.ts";
 import type { OpenProviderAction } from "./provider-action.ts";
 import type {
   EnvelopeConsentFixture,
+  EvidenceBindingFixture,
   EvidenceDisclosureFixture,
   FixtureSemantics,
   ProjectionMeaningFixture,
   RecordOperatorFixture,
+  UnrecognizedSemanticsFixture,
 } from "./record-operator-fixture.ts";
 import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
@@ -395,13 +397,13 @@ export interface ResourceReferenceFixture {
     readonly targetOnly: IssuedGrant;
     readonly expectedData: Readonly<Record<string, unknown>>;
   };
-  readonly referring: { readonly stream: string; readonly id: string; readonly field: string };
   /** Two ordinary owner scopes keep the referring record visible while differing in target access. */
   readonly ownerLookup?: {
     readonly allowed: { readonly accessToken: string; readonly referringInstanceId: string };
     readonly restricted: { readonly accessToken: string; readonly referringInstanceId: string };
     readonly targetInstanceId: string;
   };
+  readonly referring: { readonly stream: string; readonly id: string; readonly field: string };
   /**
    * Each restricted grant still discloses the referring record and field.
    * The adapter establishes why the existing target cannot be resolved.
@@ -939,7 +941,6 @@ export interface TargetAdapter {
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
   readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
 
-
   /**
    * The views this deployment's AS defines, per stream, as the ADAPTER's own
    * record of what it declared — never read back from the target.
@@ -971,6 +972,12 @@ export interface TargetAdapter {
   >;
   /** Start ordinary authenticated owner review for a projection whose envelope still exposes an identifier. */
   envelopeConsentFixture?: () => Promise<EnvelopeConsentFixture | null>;
+  /**
+   * A served record with composed evidence of one pinned profile revision, and that profile's
+   * independent offline verifier. Null when the deployment serves none, which reports clauses
+   * 4.7-3 and 4.7-8 `skip` naming this hook. See {@link EvidenceBindingFixture}.
+   */
+  evidenceBindingFixture?: () => Promise<EvidenceBindingFixture | null>;
   evidenceDisclosureFixture?: () => Promise<EvidenceDisclosureFixture | null>;
   /**
    * Configured issuer inventory for this resource. Null denotes a
@@ -1345,6 +1352,14 @@ export interface TargetAdapter {
    * such seam, which reports the case `skip` naming this hook.
    */
   tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
+
+  /**
+   * A fresh empty disposable stream whose stored semantics value the RS cannot recognize,
+   * with the same producer and owner-read contract as `recordOperatorFixture`. Arrange it
+   * through the deployed stream registration path or metadata injection. Null when the
+   * deployment has no such seam, which reports clause 4.2-4 `skip` naming this hook.
+   */
+  unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
 
   /**
    * Hosts this deployment will fetch a URL-hosted client identity document

@@ -516,6 +516,11 @@ test("Core role verdicts follow the locked antecedents and exclude external acto
     );
     assert.ok(!report.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === id), id);
   }
+  assert.equal(byId.get("4.6-3")?.externalActorEvidence?.sourceCheckId, "primary-key-string-types");
+  assert.equal(byId.get("5.5-1")?.externalActorEvidence?.sourceCheckId, "language-tag-syntax");
+  assert.equal(byId.get("5.6-4")?.externalActorEvidence?.sourceCheckId, "period-content-disclosure-flag");
+  assert.deepEqual(rolesFor("5.3-4"), ["authorization-server"]);
+  assert.equal(byId.get("5.3-4")?.externalActorEvidence, undefined);
 });
 
 test("a failed clause omitted by Section 9 is visible in the headline and exits 1", () => {

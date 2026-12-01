@@ -6,10 +6,10 @@ import suitePackage from "../../package.json" with { type: "json" };
 import { SPEC_SOURCE } from "../requirements/catalog.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { isConsentTimeValue } from "./consent-time.ts";
-import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
-import { declarationEvidence } from "./declaration-evidence.ts";
 import type { DeclarationCheck, Issue } from "./declaration.ts";
 import { checkDeclaration, isObject } from "./declaration.ts";
+import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
+import { declarationEvidence } from "./declaration-evidence.ts";
 import type { SourceTarget } from "./target.ts";
 import { parseJson, readTarget, sha256 } from "./target.ts";
 
@@ -30,8 +30,8 @@ type StreamCheck = Check & {
 interface SourceReport {
   data: SourceTarget["data"];
   declaration: Check & { source_id?: string; declaration_version?: string; issues?: Issue[] };
-  declaration_sha256: string;
   declaration_evidence: readonly SourceDeclarationEvidence[];
+  declaration_sha256: string;
   deployment_revision: string;
   endpoint_inventory: Check & { probes: Array<Check & { index: number }> };
   governance: "review-and-registration-external";

@@ -343,15 +343,17 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "privacy-timing",
     clauseIds: ["6.12-30"],
-    method: "executable-coverage",
+    method: "deployment-review",
     setup:
-      "Run randomized interleaved attempts against two synthetic owner states with identical public inputs under steady load. Take repeated measurements at each deployed authorization entry point.",
+      "Collect the deployment's own timing evidence on isolated synthetic consent flows: randomized, interleaved attempts against two owner states with identical public inputs under steady load, at each deployed authorization entry point and for each refusal cause.",
     controls:
-      "Measure repeated trials against one unchanged owner state and inject a fixed fixture lag to show the measurement can detect a difference.",
+      "The evidence includes repeated trials against one unchanged owner state and a fixed fixture lag that the stated method detects.",
     observe:
-      "Retain timing samples, randomized order, declared measurement threshold and uncertainty, and any state-correlated processing path observed.",
+      "Review the methodology: matched variants, randomization, the clock and sample method, response boundaries, the statistical test, the detection limit, and which entry points and causes were measured. The finding records an explicit outcome and its partial scope.",
     applicabilityEvidence:
-      "Document the protected state varied, measured stages, network conditions and deployed entry points. Report incomplete when the measurements have insufficient resolution.",
+      "Document the protected state varied, the measured stages, the network conditions and the deployed entry points. A passing review covers only the measured paths and the stated detection limit and never shows that no timing difference exists. Record unmeasured paths as pending.",
+    review:
+      "Assess whether the independent method could have detected a systematic difference at the stated limit on each measured path. Few samples or an undetected difference alone do not pass a path.",
   },
   {
     id: "owner-ceiling-and-choices",
@@ -547,16 +549,30 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "pairwise-identity",
-    clauseIds: ["7.4-1", "7.4-2", "7.4-3", "7.4-4", "7.4-5", "7.4-6", "8.3-2"],
+    clauseIds: ["7.4-1", "7.4-2", "7.4-4", "7.4-5", "7.4-6", "8.3-2"],
     method: "executable-coverage",
     setup:
       "Issue grants for two clients with the same synthetic subject, grantor and instance, plus two subjects for one client. Repeat after reissuance and an identifier policy change.",
     controls:
       "Compare repeated responses to the same client and authenticated RS internal bindings held separately. Keep an unrelated client identity as a collision control.",
-    observe:
-      "Capture scoped IDs, owner approval binding, client-visible responses and RS disclosure. Inspect namespace and derivation design for non-reversibility.",
+    observe: "Capture scoped IDs, owner approval binding, client-visible responses and RS disclosure.",
     applicabilityEvidence:
       "Document issuer, subject, grantor, client and instance correspondence in the test fixture and identifier policy.",
+  },
+  {
+    id: "identifier-non-reversibility",
+    clauseIds: ["7.4-3"],
+    method: "deployment-review",
+    setup:
+      "Archive the identifier derivation design for subject, grantor and instance identifiers: inputs, secret or random source, namespaces and storage, with synthetic identifiers for two clients and one internal subject.",
+    controls:
+      "Include identifiers that a deliberately reversible fixture scheme would produce, to show the review criteria can reject one.",
+    observe:
+      "Review whether a client holding its own identifiers and public inputs can derive the internal identifier or another client's identifier. The finding records an explicit outcome and its partial scope.",
+    applicabilityEvidence:
+      "Record the issuer, secret management, derivation and namespace for each identifier type. Sample identifiers alone never establish non-reversibility; a review of a type not archived is pending.",
+    review:
+      "Assess the derivation against known attacks on the stated inputs. State which identifier types, clients and key lifecycles the finding covers.",
   },
   {
     id: "representative-approval",

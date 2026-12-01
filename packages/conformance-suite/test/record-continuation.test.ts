@@ -1,0 +1,434 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Proofs for the record continuation, token disclosure, write atomicity and
+// deletion-after-page-one cases.
+//
+// Protected risk: a case in this family could pass against a server that
+// exposes a readable position, lets a hidden change move a token, applies a
+// refused write, serves a record deleted mid-session, or derives the required
+// set from something other than the grant. The simulated server below keeps
+// real record, session and token state and answers over loopback; each defect
+// changes one behavior. The analyzer controls show that the token reader can
+// see a deliberately readable token and ignores an opaque one.
+
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { describe, it } from "node:test";
+import type { IssuedGrant, SparseProjectionFixture, TargetAdapter } from "../src/harness/adapter.ts";
+import type {
+  FixtureRecordWrite,
+  FixtureSemantics,
+  RecordOperatorFixture,
+} from "../src/harness/record-operator-fixture.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { RECORD_CONTINUATION_CASES, timeMarkers, tokenDisclosure } from "../src/tests/record-continuation.ts";
+
+const AS_INTEGER = /as an integer/u;
+const EMITTED_AT = /emitted_at/u;
+
+type Defect =
+  | "clean"
+  | "fresh-tokens"
+  | "sync-token-key"
+  | "sync-token-time"
+  | "sync-token-epoch"
+  | "cursor-key"
+  | "cursor-value"
+  | "hidden-keys-token"
+  | "accept-invalid-update"
+  | "mutate-then-reject"
+  | "serve-deleted-later"
+  | "ignore-required"
+  | "rs-uses-declaration-floor";
+
+const OWNER = "Bearer owner-continuation";
+const CLIENT = "Bearer client-continuation";
+const INSTANCE = "continuation-instance";
+const OPERATOR_STREAM = "operator_items";
+const SPARSE_STREAM = "sparse_items";
+const GRANTED = ["id", "required", "requested", "omitted"];
+const REQUIRED = ["id", "required"];
+
+interface Row {
+  data: Record<string, unknown>;
+  emitted_at: string;
+}
+interface Item {
+  readonly id: string;
+  readonly row?: Row;
+  readonly tomb: boolean;
+}
+interface Continuation {
+  readonly horizon: Map<string, Row>;
+  readonly items: readonly Item[];
+  readonly offset: number;
+  readonly sync: boolean;
+}
+
+const opaque = () => randomBytes(18).toString("base64url");
+const text = (value: unknown) => String(value);
+
+function validRecord(record: FixtureRecordWrite): boolean {
+  const { key, data } = record;
+  const { metadata } = data;
+  return (
+    typeof key === "string" &&
+    key !== "" &&
+    data.id === key &&
+    typeof data.label === "string" &&
+    typeof data.event_at === "string" &&
+    (metadata === undefined ||
+      (typeof metadata === "object" &&
+        metadata !== null &&
+        Object.values(metadata).every((member) => typeof member === "string" || typeof member === "number")))
+  );
+}
+
+function simulate(defect: Defect, semantics: FixtureSemantics) {
+  const records = new Map<string, Row>();
+  const snapshots = new Map<string, Map<string, Row>>();
+  const continuations = new Map<string, Continuation>();
+  const sparse: Record<string, unknown> = {
+    id: "s1",
+    required: "r1",
+    requested: "q1",
+    omitted: "o1",
+    hidden: "h1",
+    declared_later: "d1",
+  };
+  const projections = new Map<string, string>();
+  let counter = 0;
+
+  const projection = () => JSON.stringify(GRANTED.map((field) => sparse[field]));
+  const syncToken = (horizon: Map<string, Row>) => {
+    counter += 1;
+    const latest = [...horizon.values()].at(-1);
+    const instant =
+      [...horizon.values()]
+        .map((row) => row.emitted_at)
+        .sort((left, right) => left.localeCompare(right))
+        .at(-1) ?? "2030-01-01T00:00:00Z";
+    const forms: Partial<Record<Defect, string>> = {
+      "sync-token-key": Buffer.from(JSON.stringify({ after: latest?.data.id, n: counter })).toString("base64url"),
+      "sync-token-time": Buffer.from(`ts=${instant};n=${counter}`).toString("base64"),
+      "sync-token-epoch": (() => {
+        const bytes = Buffer.alloc(12);
+        bytes.writeBigUInt64BE(BigInt(Math.floor(Date.parse(instant) / 1000)));
+        bytes.writeUInt32BE(counter, 8);
+        return bytes.toString("base64url");
+      })(),
+    };
+    const token = forms[defect] ?? opaque();
+    snapshots.set(token, new Map(horizon));
+    return token;
+  };
+  const cursorToken = (state: Continuation, served: Row | undefined) => {
+    counter += 1;
+    const forms: Partial<Record<Defect, string>> = {
+      "cursor-key": Buffer.from(JSON.stringify({ last: served?.data.id, n: counter })).toString("base64url"),
+      "cursor-value": Buffer.from(`${text(served?.data.label)}:${counter}`).toString("hex"),
+    };
+    const token = forms[defect] ?? opaque();
+    continuations.set(token, state);
+    return token;
+  };
+  const envelope = (id: string, row: Row) => ({
+    object: "record",
+    id,
+    stream: OPERATOR_STREAM,
+    instance_id: INSTANCE,
+    data: row.data,
+    emitted_at: row.emitted_at,
+  });
+  const delta = (earlier: Map<string, Row>): Item[] =>
+    [
+      ...[...records].filter(([id, row]) => earlier.get(id) !== row).map(([id, row]) => ({ id, row, tomb: false })),
+      ...[...earlier.keys()].filter((id) => !records.has(id)).map((id) => ({ id, tomb: true })),
+    ].sort((left, right) => right.id.localeCompare(left.id));
+
+  const operatorList = (url: URL, reply: (status: number, body: unknown) => void) => {
+    const limit = Number(url.searchParams.get("limit") ?? "100");
+    const cursor = url.searchParams.get("cursor");
+    let state: Continuation | undefined;
+    if (cursor) {
+      state = continuations.get(cursor);
+      if (!state) {
+        return reply(400, { error: { code: "invalid_cursor" } });
+      }
+    } else if (url.searchParams.has("changes_since")) {
+      const from = url.searchParams.get("changes_since") ?? "";
+      const earlier = from === "beginning" ? new Map<string, Row>() : snapshots.get(from);
+      if (!earlier) {
+        return reply(410, { error: { code: "cursor_expired" } });
+      }
+      state = { horizon: new Map(records), items: delta(earlier), offset: 0, sync: true };
+    } else {
+      const live = [...records].sort(([a], [b]) => b.localeCompare(a));
+      state = {
+        horizon: new Map(records),
+        items: live.map(([id, row]) => ({ id, row, tomb: false })),
+        offset: 0,
+        sync: false,
+      };
+    }
+    const page = state.items.slice(state.offset, state.offset + limit);
+    const data = page.flatMap<Record<string, unknown>>((item) => {
+      if (item.tomb) {
+        return [{ object: "record", id: item.id, instance_id: INSTANCE, deleted: true, removal: "deleted" }];
+      }
+      const current = records.get(item.id);
+      const served = defect === "serve-deleted-later" ? item.row : current;
+      return served ? [envelope(item.id, served)] : [];
+    });
+    const more = state.offset + limit < state.items.length;
+    const last = page.at(-1)?.row;
+    return reply(200, {
+      object: "list",
+      data,
+      has_more: more,
+      ...(more && { next_cursor: cursorToken({ ...state, offset: state.offset + limit }, last) }),
+      ...(!more && state.sync && { next_changes_since: syncToken(state.horizon) }),
+    });
+  };
+
+  const sparseRow = (fields: string | null) => {
+    const names = defect === "ignore-required" ? ["id", fields ?? ""] : [...REQUIRED, fields ?? ""];
+    const extra = defect === "rs-uses-declaration-floor" ? ["declared_later"] : [];
+    return {
+      object: "record",
+      id: "s1",
+      instance_id: INSTANCE,
+      data: Object.fromEntries(
+        [...new Set([...names, ...extra])].filter((name) => name in sparse).map((n) => [n, sparse[n]])
+      ),
+    };
+  };
+  const sparseList = (url: URL, reply: (status: number, body: unknown) => void) => {
+    const fields = url.searchParams.get("fields");
+    const from = url.searchParams.get("changes_since");
+    if (from === null) {
+      return reply(200, { object: "list", data: [sparseRow(fields)], has_more: false });
+    }
+    const earlier = from === "beginning" ? undefined : projections.get(from);
+    if (from !== "beginning" && earlier === undefined) {
+      return reply(410, { error: { code: "cursor_expired" } });
+    }
+    const current = projection();
+    const basis = defect === "hidden-keys-token" ? JSON.stringify(sparse) : current;
+    const token = defect === "fresh-tokens" ? opaque() : createHash("sha256").update(basis).digest("hex");
+    projections.set(token, current);
+    return reply(200, {
+      object: "list",
+      data: earlier === current ? [] : [sparseRow(fields)],
+      has_more: false,
+      next_changes_since: token,
+    });
+  };
+
+  const handle = (url: URL, bearer: string | undefined, reply: (status: number, body: unknown) => void) => {
+    const parts = url.pathname.split("/");
+    const [, , , stream] = parts;
+    if (stream === SPARSE_STREAM && bearer === CLIENT) {
+      return parts[5] ? sparseRow(url.searchParams.get("fields")) : sparseList(url, reply);
+    }
+    if (stream !== OPERATOR_STREAM || bearer !== OWNER) {
+      return reply(403, { error: { code: "permission_denied" } });
+    }
+    if (parts[5]) {
+      const id = decodeURIComponent(parts[5]);
+      const row = records.get(id);
+      return row ? envelope(id, row) : reply(404, { error: { code: "not_found" } });
+    }
+    return operatorList(url, reply);
+  };
+
+  const write: RecordOperatorFixture["write"] = (record) => {
+    const { key, data } = record;
+    if (record.op === "delete") {
+      if (typeof key !== "string" || key !== data.id || !records.has(key)) {
+        return Promise.resolve("rejected");
+      }
+      records.delete(key);
+      return Promise.resolve("accepted");
+    }
+    const previous = typeof key === "string" ? records.get(key) : undefined;
+    const valid = defect === "accept-invalid-update" ? typeof key === "string" && data.id === key : validRecord(record);
+    if (!valid) {
+      if (defect === "mutate-then-reject" && previous && typeof key === "string") {
+        records.set(key, { data: { ...previous.data, ...data }, emitted_at: record.emitted_at });
+      }
+      return Promise.resolve("rejected");
+    }
+    if (previous && semantics === "append_only") {
+      return Promise.resolve(JSON.stringify(previous.data) === JSON.stringify(data) ? "duplicate" : "conflict");
+    }
+    records.set(key as string, { data, emitted_at: record.emitted_at });
+    return Promise.resolve("accepted");
+  };
+
+  const operator: RecordOperatorFixture = {
+    stream: OPERATOR_STREAM,
+    instanceId: INSTANCE,
+    ownerToken: OWNER.slice("Bearer ".length),
+    write,
+  };
+  const grant = {
+    accessToken: CLIENT.slice("Bearer ".length),
+    grantId: "continuation-grant",
+    rawGrant: {},
+  } as IssuedGrant;
+  const sparseFixture = (rawStreams: unknown): SparseProjectionFixture => ({
+    grant: { ...grant, rawGrant: { streams: rawStreams } } as IssuedGrant,
+    stream: SPARSE_STREAM,
+    omittedField: "omitted",
+    requestedField: "requested",
+    requiredFields: REQUIRED,
+    record: { id: "s1", instanceId: INSTANCE, data: { ...sparse } },
+    sync: {
+      hiddenField: "hidden",
+      write: (field) => {
+        const before = sparse[field];
+        sparse[field] = `${text(before)}-changed`;
+        return Promise.resolve({ before, after: sparse[field] });
+      },
+    },
+  });
+  return { handle, operator, sparseFixture };
+}
+
+async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSemantics, separated = false) {
+  const sim = simulate(defect, semantics);
+  const inner = new ReferenceTargetAdapter();
+  const { streams } = await inner.setup();
+  const server = createServer((incoming, response) => {
+    const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
+    if (incoming.headers["pdpp-version"] === "0.1") {
+      response.setHeader("PDPP-Version", "0.1");
+    }
+    const reply = (status: number, payload: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
+    };
+    const body = sim.handle(url, incoming.headers.authorization, reply);
+    if (!response.headersSent) {
+      reply(body === undefined ? 404 : 200, body);
+    }
+  });
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const rawStreams = [{ name: SPARSE_STREAM, required_fields: REQUIRED, fields: GRANTED }];
+    const adapter = Object.create(inner, {
+      baseUrl: { value: `http://127.0.0.1:${address.port}` },
+      capabilities: { value: { ...inner.capabilities, separatedDeployment: separated } },
+      recordOperatorFixture: {
+        value: (requested: FixtureSemantics) => Promise.resolve(requested === semantics ? sim.operator : null),
+        configurable: true,
+      },
+      sparseProjectionFixture: { value: () => Promise.resolve(sim.sparseFixture(rawStreams)), configurable: true },
+    }) as TargetAdapter;
+    const found = RECORD_CONTINUATION_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(found, `No case ${caseId}`);
+    return await runCase(found, makeContext(adapter, streams));
+  } finally {
+    try {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      await inner.teardown();
+    }
+  }
+}
+
+const SYNC_TOKENS = "4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value";
+const PAGE_CURSORS = "RS-21/page-cursors-reveal-no-seeded-key-time-or-value";
+const HIDDEN = "4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation";
+const ATOMIC = "4.6-12/schema-invalid-instruction-leaves-no-partial-record";
+const DELETION = (semantics: FixtureSemantics) =>
+  `8.12-17/${semantics}-record-deleted-after-page-one-is-not-served-later`;
+const REQUIRED_SET = "8.3-11/co-located-sparse-read-follows-the-local-required-field-set";
+
+describe("record token analyzer", () => {
+  const markers = [{ kind: "key", text: "ctok-alpha-7f3a91" }, ...timeMarkers("emitted_at", "2031-07-19T08:09:10Z")];
+  it("reads known values from standard encodings and ignores an opaque token", () => {
+    const readable = [
+      Buffer.from('{"after":"ctok-alpha-7f3a91"}').toString("base64url"),
+      Buffer.from("ctok-alpha-7f3a91").toString("hex"),
+      Buffer.from(Buffer.from("ctok-alpha-7f3a91").toString("base64url")).toString("base64"),
+      encodeURIComponent(Buffer.from("x:ctok-alpha-7f3a91").toString("base64")),
+      `header.${Buffer.from("ctok-alpha-7f3a91").toString("base64url")}.signature`,
+    ];
+    for (const token of readable) {
+      assert.ok(tokenDisclosure(token, markers), token);
+    }
+    const seconds = Buffer.alloc(8);
+    seconds.writeBigUInt64BE(BigInt(Date.parse("2031-07-19T08:09:10Z") / 1000));
+    assert.match(tokenDisclosure(seconds.toString("base64url"), markers) ?? "", AS_INTEGER);
+    assert.match(tokenDisclosure(Buffer.from("when 2031-07-19 ok").toString("base64"), markers) ?? "", EMITTED_AT);
+    for (let index = 0; index < 50; index += 1) {
+      assert.equal(tokenDisclosure(randomBytes(24).toString("base64url"), markers), undefined);
+    }
+  });
+});
+
+describe("record continuation cases", () => {
+  it("accepts opaque tokens and cursors, and refuses readable ones", async () => {
+    for (const [caseId, defects] of [
+      [SYNC_TOKENS, ["sync-token-key", "sync-token-time", "sync-token-epoch"]],
+      [PAGE_CURSORS, ["cursor-key", "cursor-value"]],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case family owns its loopback servers.
+      const clean = await runCaseWith(caseId, "clean", "mutable_state");
+      assert.equal(clean.outcome, "pass", clean.detail ?? "");
+      for (const defect of defects) {
+        // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+        const result = await runCaseWith(caseId, defect, "mutable_state");
+        assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+      }
+    }
+  });
+
+  it("holds the equality relation across a hidden-only change", async () => {
+    for (const defect of ["clean", "fresh-tokens"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each variant owns a loopback server.
+      const result = await runCaseWith(HIDDEN, defect, "mutable_state");
+      assert.equal(result.outcome, "pass", `${defect}: ${result.detail ?? ""}`);
+    }
+    const leaking = await runCaseWith(HIDDEN, "hidden-keys-token", "mutable_state");
+    assert.equal(leaking.outcome, "fail", leaking.detail ?? "");
+  });
+
+  it("refuses schema-invalid writes without a partial record", async () => {
+    const clean = await runCaseWith(ATOMIC, "clean", "mutable_state");
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    for (const defect of ["accept-invalid-update", "mutate-then-reject"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+      const result = await runCaseWith(ATOMIC, defect, "mutable_state");
+      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+    }
+  });
+
+  it("withholds a record deleted after page one on both stream semantics", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
+      const clean = await runCaseWith(DELETION(semantics), "clean", semantics);
+      assert.equal(clean.outcome, "pass", `${semantics}: ${clean.detail ?? ""}`);
+      const stale = await runCaseWith(DELETION(semantics), "serve-deleted-later", semantics);
+      assert.equal(stale.outcome, "fail", `${semantics}: ${stale.detail ?? stale.outcome}`);
+    }
+  });
+
+  it("derives the sparse read floor from the local grant and not the current declaration", async () => {
+    const clean = await runCaseWith(REQUIRED_SET, "clean", "mutable_state");
+    assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    for (const defect of ["ignore-required", "rs-uses-declaration-floor"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+      const result = await runCaseWith(REQUIRED_SET, defect, "mutable_state");
+      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+    }
+    const separated = await runCaseWith(REQUIRED_SET, "clean", "mutable_state", true);
+    assert.equal(separated.outcome, "unsupported", separated.detail ?? "");
+  });
+});
