@@ -181,6 +181,37 @@ describe("negative oracles discriminate conforming from violating targets", () =
   }
 });
 
+describe("RS-9 refusals require working list controls", () => {
+  const ownerCase = "RS-9/owner-view-and-fields-are-mutually-exclusive";
+  const clientCase = "RS-9/client-token-filter-rejected-whether-or-not-declared";
+
+  it("leaves owner exclusivity unverified when the view alone is refused", async () => {
+    const result = await runAgainst(ownerCase, ["omit-owner-views"]);
+    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+  });
+
+  it("leaves client filter rejection unverified when the same grant cannot list records", async () => {
+    const result = await runAgainst(clientCase, ["refuse-bare-granted-read"]);
+    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+  });
+
+  it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
+      const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
+      assert.equal(owner.outcome, "skip", owner.detail ?? "(no detail)");
+
+      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
+      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
+      assert.equal(client.outcome, "skip", client.detail ?? "(no detail)");
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
 describe("positive controls hold", () => {
   // Without these, "fails against the defect" could be satisfied by a case that
   // fails against everything, which is equally useless.

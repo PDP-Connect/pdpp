@@ -17,7 +17,7 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { BlobFixture, TargetAdapter } from "../harness/adapter.ts";
+import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, request, requestCore, requestCoreBytes } from "../harness/http.ts";
@@ -25,6 +25,7 @@ import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, skip, unsupported } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 /**
@@ -63,6 +64,34 @@ const INVALID_TOKEN_ERROR = /error="?invalid_token"?/u;
 
 function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
+}
+
+function hasSeededRecordPage(response: PdppResponse, stream: string): boolean {
+  const body = object(response.json);
+  return (
+    response.status === 200 &&
+    body?.object === "list" &&
+    typeof body.has_more === "boolean" &&
+    (rows(body)?.some((row) => row.object === "record" && row.stream === stream && object(row.data) !== undefined) ??
+      false)
+  );
+}
+
+const RANGE_FILTER_OPERATORS = ["gte", "gt", "lte", "lt"] as const;
+
+function declaredRangeFilter(streams: readonly SeededStream[]) {
+  for (const stream of streams) {
+    const filters = object(stream.expectedOwnerMetadata?.query?.range_filters);
+    for (const [field, operators] of Object.entries(filters ?? {})) {
+      if (stream.recordCount > 0 && stream.fields.includes(field) && Array.isArray(operators)) {
+        const operator = RANGE_FILTER_OPERATORS.find((candidate) => operators.includes(candidate));
+        if (operator) {
+          return { stream, field, operator };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /** Parses a Cache-Control header into its lowercased directive names, ignoring directive values. */
@@ -1532,6 +1561,62 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
   {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    requirementId: "RS-9",
+    assertion:
+      "An ordinary client token reads a seeded stream without a filter. An undeclared field, an unknown operator, and a declared range filter each return 400 invalid_request on that same read.",
+    async run({ adapter, streams, path }) {
+      const range = declaredRangeFilter(streams);
+      if (!range) {
+        return skip("Requires a seeded stream with a range filter in the adapter's retained declaration.");
+      }
+      const { stream, field, operator } = range;
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      if (!grant) {
+        return skip("The target issued no ordinary client grant for the seeded stream.");
+      }
+      const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
+      if (!hasSeededRecordPage(control, stream.name)) {
+        return skip(`The unfiltered client read did not return a populated record list (${control.status}).`);
+      }
+      const value = rows(control.json)
+        ?.map((row) => object(row.data)?.[field])
+        .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
+      if (value === undefined) {
+        return skip(`The unfiltered client read gave no scalar value for the declared range field '${field}'.`);
+      }
+
+      let absent = "pdpp_conformance_absent_field";
+      while (stream.fields.includes(absent)) {
+        absent += "_";
+      }
+      // These shapes distinguish metadata-sensitive errors from the uniform client-token refusal.
+      const keys = [
+        `filter[${absent}]`,
+        `filter[${field}][pdpp_conformance_operator]`,
+        `filter[${field}][${operator}]`,
+      ];
+      const evidence = [control.evidence];
+      for (const key of keys) {
+        // biome-ignore lint/performance/noAwaitInLoops: report the first filter shape with an incorrect response.
+        const response = await requestCore(adapter.baseUrl, recordsPath, {
+          token: grant.accessToken,
+          query: { [key]: String(value) },
+        });
+        evidence.push(response.evidence);
+        const code = errorBody(response)?.code;
+        if (response.status !== 400 || code !== "invalid_request") {
+          return fail(
+            `Expected 400 invalid_request for client filter '${key}', got ${response.status} ${code ?? "(no error code)"}.`,
+            evidence
+          );
+        }
+      }
+      return pass(evidence);
+    },
+  },
+  {
     caseId: "RS-9/client-token-expand-rejected",
     requirementId: "RS-9",
     assertion: "A client-token expand[] parameter is rejected with 400 invalid_request.",
@@ -1620,6 +1705,58 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       return pass([response.evidence, control.evidence]);
+    },
+  },
+  {
+    caseId: "RS-9/owner-view-and-fields-are-mutually-exclusive",
+    requirementId: "RS-9",
+    appliesWhen: (adapter) => adapter.capabilities.ownerTokens && adapter.capabilities.views,
+    assertion:
+      "An owner list request with both a declared view and a field returns 400 after each selector alone returns records.",
+    async run({ adapter, streams, path }) {
+      const owner = await adapter.ownerToken();
+      const views = await adapter.declaredViews?.();
+      const view = views?.find(
+        (entry) =>
+          entry.view &&
+          streams.some(
+            (stream) =>
+              stream.name === entry.stream &&
+              stream.recordCount > 0 &&
+              entry.fields.length > 0 &&
+              entry.fields.every((viewField) => stream.fields.includes(viewField))
+          )
+      );
+      const field = view?.fields[0];
+      if (!(owner && view && field)) {
+        return skip("Requires an owner token and a declaredViews entry with a field in a seeded stream.");
+      }
+      const query = { ...adapter.ownerReadParams };
+      if ("view" in query || "fields" in query) {
+        return skip("The adapter's ownerReadParams already select a view or fields.");
+      }
+      const recordsPath = path(`/streams/${encodeURIComponent(view.stream)}/records`);
+      const viewOnly = await requestCore(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...query, view: view.view },
+      });
+      const fieldsOnly = await requestCore(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...query, fields: field },
+      });
+      if (!(hasSeededRecordPage(viewOnly, view.stream) && hasSeededRecordPage(fieldsOnly, view.stream))) {
+        return skip(
+          `Each owner selector must return a populated record list (view status ${viewOnly.status}, fields status ${fieldsOnly.status}).`
+        );
+      }
+      const both = await requestCore(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...query, view: view.view, fields: field },
+      });
+      const evidence = [viewOnly.evidence, fieldsOnly.evidence, both.evidence];
+      return both.status === 400
+        ? pass(evidence)
+        : fail(`Expected 400 for an owner read with both view and fields, got ${both.status}.`, evidence);
     },
   },
 

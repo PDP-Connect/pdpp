@@ -49,7 +49,7 @@ Clauses enumerated: **748**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **462** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **463** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 252 | 23 |
-| resource-server | 185 | 26 | 157 | 2 |
+| resource-server | 185 | 25 | 158 | 2 |
 | client | 118 | 32 | 81 | 5 |
 
 | Level | Clauses |
@@ -1077,7 +1077,7 @@ For owner tokens, computes the effective filter as the permitted owner request f
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.1-2` | 1965 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-10/owner-filter-unknown-field-rejected`<br>`RS-5/owner-filter-narrows-and-never-widens` | Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. An owner exact filter is shown to narrow the same owner's read and a non-matching filter to return nothing; an owner filter naming a record outside the owner's scope is not exercised. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
+| `8.1-2` | 1965 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared`<br>`RS-10/owner-filter-unknown-field-rejected`<br>`RS-5/owner-filter-narrows-and-never-widens` | The client cases observe the filter refusals listed at 8.12-2 and 8.12-10. An owner exact filter narrows the same owner's read and a non-matching filter returns nothing. A filter naming a record outside the owner's scope remains unobserved. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
 
 ### RS-6 (resource-server, MUST)
 
@@ -1119,11 +1119,11 @@ Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.12-2` | 2221 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected` | — | — |
-| `8.12-3` | 2222 | MUST | black-box-http | `RS-9/client-token-view-rejected` | The client-token rejection half is covered. The sentence's second half — `view` and `fields` being mutually exclusive — is an owner-token concern (a client token must reject `view` outright, so the pair can never both be honoured there) and is tracked at 6.11-3, which needs a view-declaring target. | [list-parameter-envelope](#list-parameter-envelope) |
+| `8.12-2` | 2221 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared` | Exercises an exact filter on a schema field, an exact filter on an absent field, an unknown operator and one range operator declared for a seeded stream. Other fields, operators and combinations remain unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
+| `8.12-3` | 2222 | MUST | black-box-http | `RS-9/client-token-view-rejected`<br>`RS-9/owner-view-and-fields-are-mutually-exclusive` | Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400 after each selector alone serves records. Other selector pairs and the owner error body remain unobserved. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-5` | 2224 | MUST | black-box-http | `RS-9/client-token-expand-rejected` | — | — |
 | `8.12-6` | 2224 | MUST | black-box-http | `RS-9/client-token-expand-limit-rejected` | — | — |
-| `8.12-10` | 2234 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected` | The status and code are tested; the ordering half ("before the RS consults ... metadata") is not, and black-box observation cannot establish it. | [list-parameter-envelope](#list-parameter-envelope) |
+| `8.12-10` | 2234 | MUST | black-box-http | `RS-9/client-token-exact-filter-rejected`<br>`RS-9/client-token-filter-rejected-whether-or-not-declared` | Checks status and code for the variants listed at 8.12-2. Whether metadata was consulted before the refusal requires separate implementation evidence. | [list-parameter-envelope](#list-parameter-envelope) |
 | `8.12-11` | 2239 | MUST | black-box-http | `RS-9/client-token-expand-rejected` | — | — |
 
 ### RS-10 (resource-server, MUST)
@@ -2022,7 +2022,7 @@ reports.
 | `8.10-3` | 2193 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks the specified last_failure_at member on all three client freshness surfaces. Inspect extension members and vary a failed collection to look for other failure-time signals. | [freshness-disclosure](#freshness-disclosure) |
 | `8.10-5` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | — | — |
 | `8.10-6` | 2195 | MUST | black-box-http | `RS-25/client-freshness-uses-closed-intervals` | Checks returned timestamps against observation time. Repeat around a controlled collection and interval rollover to verify transition timing. | [freshness-disclosure](#freshness-disclosure) |
-| `8.12-4` | 2223 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read` | Observes a list request with a mixed granted and denied fieldset. | [record-fields](#record-fields) |
+| `8.12-4` | 2223 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read`<br>`RS-9/owner-view-and-fields-are-mutually-exclusive` | Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved. | [record-fields](#record-fields) |
 | `8.12-17` | 2255 | MUST | black-box-http | `8.12-17/append_only-record-deleted-after-page-one-is-not-served-later`<br>`8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later` | Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion of a record that is reinserted unchanged (the next-session tombstone) are not exercised here. | [sync-visibility](#sync-visibility) |
 | `8.12-18` | 2263 | MAY | black-box-http | — | — | — |
 | `8.13-1` | 2334 | MAY | black-box-http | — | — | — |
@@ -4381,6 +4381,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Inventory supported advanced capabilities and token kinds. Include each authorization role named in the clause when collecting evidence.
 
+- [`8.12-2` (line 2221)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-3` (line 2222)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-7` (line 2228)](../../packages/conformance-suite/spec/spec-core.md#list-records) — source-declaration (the target supports advanced query capability)
 - [`8.12-10` (line 2234)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server

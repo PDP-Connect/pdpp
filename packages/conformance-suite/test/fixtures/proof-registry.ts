@@ -65,6 +65,22 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-9/client-token-exact-filter-rejected",
     defect: "accept-client-filters",
   },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "client-filter-reports-unknown-field",
+  },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "client-filter-reports-unsupported-operator",
+  },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "accept-client-range-filter",
+  },
+  {
+    caseId: "RS-9/owner-view-and-fields-are-mutually-exclusive",
+    defect: "accept-owner-view-and-fields-together",
+  },
   // The `view` and `expand_limit[...]` rows of Section 8's client-token
   // parameter table are separate clauses (8.9-3 and 8.9-5) from the filter row
   // above, and a server can honour one while rejecting another.

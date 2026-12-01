@@ -8435,11 +8435,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "RS-9/client-token-exact-filter-rejected",
+      "RS-9/client-token-filter-rejected-whether-or-not-declared",
       "RS-10/owner-filter-unknown-field-rejected",
       "RS-5/owner-filter-narrows-and-never-widens",
     ],
     gapNote:
-      "Carries no RFC 2119 keyword here; its MUST level is Section 9 RS item 5's, and the enforceable half is restated with keywords at 8.12-2 and 8.12-10. An owner exact filter is shown to narrow the same owner's read and a non-matching filter to return nothing; an owner filter naming a record outside the owner's scope is not exercised.",
+      "The client cases observe the filter refusals listed at 8.12-2 and 8.12-10. An owner exact filter narrows the same owner's read and a non-matching filter returns nothing. A filter naming a record outside the owner's scope remains unobserved.",
   },
   {
     clauseId: "8.1-3",
@@ -9406,7 +9407,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: ["RS-9/client-token-exact-filter-rejected"],
+    partial: true,
+    caseIds: ["RS-9/client-token-exact-filter-rejected", "RS-9/client-token-filter-rejected-whether-or-not-declared"],
+    gapNote:
+      "Exercises an exact filter on a schema field, an exact filter on an absent field, an unknown operator and one range operator declared for a seeded stream. Other fields, operators and combinations remain unobserved.",
   },
   {
     clauseId: "8.12-3",
@@ -9419,9 +9423,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-9/client-token-view-rejected"],
+    caseIds: ["RS-9/client-token-view-rejected", "RS-9/owner-view-and-fields-are-mutually-exclusive"],
     gapNote:
-      "The client-token rejection half is covered. The sentence's second half — `view` and `fields` being mutually exclusive — is an owner-token concern (a client token must reject `view` outright, so the pair can never both be honoured there) and is tracked at 6.11-3, which needs a view-declaring target.",
+      "Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400 after each selector alone serves records. Other selector pairs and the owner error body remain unobserved.",
   },
   {
     clauseId: "8.12-4",
@@ -9429,13 +9433,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
-    text: "Every client-token field MUST be in the grant, or the whole read fails with 403 `field_not_granted`; see [Effective projection](#record-evidence).",
+    text: "Every client-token field MUST be in the grant, or the whole read fails with 403 `field_not_granted`; see [Effective projection](#record-evidence). [...] Mutually exclusive with `view`.",
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-31/mixed-fieldset-refuses-the-whole-read"],
-    gapNote: "Observes a list request with a mixed granted and denied fieldset.",
+    caseIds: ["RS-31/mixed-fieldset-refuses-the-whole-read", "RS-9/owner-view-and-fields-are-mutually-exclusive"],
+    gapNote:
+      "Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved.",
   },
   {
     clauseId: "8.12-5",
@@ -9514,9 +9519,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-9/client-token-exact-filter-rejected"],
+    caseIds: ["RS-9/client-token-exact-filter-rejected", "RS-9/client-token-filter-rejected-whether-or-not-declared"],
     gapNote:
-      'The status and code are tested; the ordering half ("before the RS consults ... metadata") is not, and black-box observation cannot establish it.',
+      "Checks status and code for the variants listed at 8.12-2. Whether metadata was consulted before the refusal requires separate implementation evidence.",
   },
   {
     clauseId: "8.12-11",

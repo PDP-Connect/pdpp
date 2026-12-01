@@ -46,6 +46,10 @@ export type Defect =
   | "ignore-unknown-params"
   /** Accepts client-token filter[...] instead of 400 (RS-9). */
   | "accept-client-filters"
+  | "accept-client-range-filter"
+  | "client-filter-reports-unknown-field"
+  | "client-filter-reports-unsupported-operator"
+  | "accept-owner-view-and-fields-together"
   /** Keeps serving a revoked grant (AS-8). */
   | "ignore-revocation"
   | "reissue-consumed-single-use-grant"
@@ -679,6 +683,8 @@ function parseFieldsParam(raw: string | null): ReadonlySet<string> | undefined {
 }
 
 const KNOWN_PARAMS = new Set(["limit", "cursor", "order", "fields", "changes_since"]);
+const CLIENT_FILTER_SHAPE = /^filter\[(?<field>[^\]]+)\](?:\[(?<operator>[^\]]+)\])?$/u;
+const RANGE_FILTER_OPERATORS = new Set(["gte", "gt", "lte", "lt"]);
 
 /**
  * Map key for a view definition.
@@ -2375,6 +2381,39 @@ export class ReferenceServer {
     return { range_filters: { [fixture.cursorField ?? "id"]: corrupt ? ["lt"] : ["gte"] } };
   }
 
+  private clientQueryRejection(
+    params: readonly string[],
+    fixture: StreamFixture,
+    servesClientView: boolean
+  ): { code: string; message: string } | undefined {
+    const offending = params.find(
+      (p) =>
+        p.startsWith("filter[") ||
+        p === "expand[]" ||
+        p.startsWith("expand[") ||
+        p.startsWith("expand_limit[") ||
+        (p === "view" && !servesClientView)
+    );
+    if (!offending || this.has("accept-client-filters")) {
+      return;
+    }
+    const { field, operator } = CLIENT_FILTER_SHAPE.exec(offending)?.groups ?? {};
+    if (this.has("client-filter-reports-unknown-field") && field !== undefined && !fixture.fields.includes(field)) {
+      return { code: "unknown_field", message: `Field '${field}' is not declared.` };
+    }
+    const range = operator !== undefined && RANGE_FILTER_OPERATORS.has(operator);
+    if (this.has("client-filter-reports-unsupported-operator") && operator !== undefined && !range) {
+      return { code: "unsupported_operator", message: `Operator '${operator}' is not declared.` };
+    }
+    if (range && this.has("accept-client-range-filter")) {
+      return;
+    }
+    return {
+      code: "invalid_request",
+      message: `Parameter '${offending}' is not part of the v0.1 client-token query surface.`,
+    };
+  }
+
   /**
    * The Section 8 query-parameter gate, returning a rejection message or
    * undefined. Two distinct rules share this seam: client-token predicate and
@@ -2394,21 +2433,18 @@ export class ReferenceServer {
     // violation clause 8.9-3 names, and the only one a case asserting on the
     // status alone can be shown to catch.
     const servesClientView = this.has("serve-client-token-view");
-    if (kind === "client" && !this.has("accept-client-filters")) {
-      const offending = params.find(
-        (p) =>
-          p.startsWith("filter[") ||
-          p === "expand[]" ||
-          p.startsWith("expand[") ||
-          p.startsWith("expand_limit[") ||
-          (p === "view" && !servesClientView)
-      );
-      if (offending) {
-        return {
-          code: "invalid_request",
-          message: `Parameter '${offending}' is not part of the v0.1 client-token query surface.`,
-        };
-      }
+    const clientRejection =
+      kind === "client" ? this.clientQueryRejection(params, fixture, servesClientView) : undefined;
+    if (clientRejection) {
+      return clientRejection;
+    }
+    if (
+      kind === "owner" &&
+      searchParams.has("view") &&
+      searchParams.has("fields") &&
+      !this.has("accept-owner-view-and-fields-together")
+    ) {
+      return { code: "invalid_request", message: "`view` and `fields` are mutually exclusive." };
     }
     // This fixture does not implement owner predicate filters.
     if (kind === "owner" && !this.has("ignore-owner-filter-unknown-field")) {
