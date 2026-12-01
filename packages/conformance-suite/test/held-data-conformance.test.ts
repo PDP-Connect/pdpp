@@ -100,6 +100,38 @@ describe("held data and independent-recipient deployment probes", () => {
   ];
   const incompleteProbes: readonly (readonly [string, string, (fixture: HeldDataFixture) => HeldDataFixture])[] = [
     [
+      "classification-after-token-expiry",
+      "the client's recorded classification is unavailable",
+      (fixture) => {
+        assert.ok(fixture.readFailureProbe);
+        return { ...fixture, readFailureProbe: { ...fixture.readFailureProbe, classification: async () => null } };
+      },
+    ],
+    [
+      "classification-after-grant-revoked",
+      "a second usable credential for the same grant is unobserved",
+      (fixture) => {
+        assert.ok(fixture.readFailureProbe);
+        const { workingCredentials: _missing, ...readFailureProbe } = fixture.readFailureProbe;
+        return { ...fixture, readFailureProbe };
+      },
+    ],
+    [
+      "classification-after-grant-revoked",
+      "the unrelated grant no longer produces an observed request",
+      (fixture) => {
+        const probe = fixture.readFailureProbe;
+        assert.ok(probe);
+        return {
+          ...fixture,
+          readFailureProbe: {
+            ...probe,
+            laterRead: (grant) => (grant === "independent-grant" ? Promise.resolve([]) : probe.laterRead(grant)),
+          },
+        };
+      },
+    ],
+    [
       "assessment-redelivered-answer-is-not-a-new-assessment",
       "the transport observed no redelivery",
       (fixture) => ({ ...fixture, replayAnswer: async () => null }),

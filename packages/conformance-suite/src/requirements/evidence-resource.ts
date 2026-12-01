@@ -443,11 +443,11 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["10.8-13", "10.8-14", "10.8-15"],
     method: "executable-coverage",
     setup:
-      "Give the client two usable tokens and one grant with held data. Return invalid_token, grant_revoked and inactive status due to expiry or family loss in separate flows. Ask for another independent operation afterward.",
+      "Use fresh client sessions for token expiry, refresh-family loss and explicit grant revocation. For expiry and family loss, deliver the same 401 with Bearer invalid_token and structured authentication_error. Keep lifecycle queries unanswered while reading the client's recorded classification.",
     controls:
-      "Return a valid response for the unaffected token/grant and an authenticated lifecycle result for an actual ended grant.",
+      "Demonstrate an ordinary read before the failure. To test grant-level cessation after grant_revoked, demonstrate two usable credentials for that grant before revocation and exercise a subsequent read for an independent grant. Missing controls leave the result unverified.",
     observe:
-      "Capture every later bearer use, grant request, lifecycle lookup and application status/held-data decision.",
+      "Capture the resource server's response separately from the client's classification. On a later ordinary read, capture any reuse of the inactive bearer and, after an explicit grant_revoked error, any request against the revoked grant.",
     applicabilityEvidence: "Record fixture reason for inactive status and actual grant liveness separately.",
   },
   {

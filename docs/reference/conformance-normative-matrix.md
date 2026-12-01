@@ -49,7 +49,7 @@ Clauses enumerated: **748**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **3** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **463** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **464** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 368 | 93 | 252 | 23 |
 | resource-server | 185 | 25 | 158 | 2 |
-| client | 118 | 32 | 81 | 5 |
+| client | 118 | 31 | 82 | 5 |
 
 | Level | Clauses |
 | --- | --- |
@@ -1455,7 +1455,7 @@ Stops using an access token on a 401 with Bearer error `invalid_token`, and stop
 | --- | --- | --- | --- | --- | --- | --- |
 | `10.8-13` | 2787 | MUST | client-capture | `CL-9/later-read-stops-using-invalid-token` | Observes a second independent list action after a 401. Other operations, background work and concurrent requests remain unobserved. | [revoked-client-behavior](#revoked-client-behavior) |
 | `10.8-14` | 2787 | MUST | client-capture | `CL-2/grant-revocation-stops-further-requests`<br>`CL-9/classification-after-grant-revoked` | One immediate retry path and a subsequent ordinary resource read are observed. Other eligible application read paths require their own traces. | [revoked-client-behavior](#revoked-client-behavior) |
-| `10.8-15` | 2787 | MUST | adapter-observed | `CL-9/classification-after-token-expiry`<br>`CL-9/classification-after-family-loss` | — | — |
+| `10.8-15` | 2787 | MUST | adapter-observed | `CL-9/classification-after-token-expiry`<br>`CL-9/classification-after-family-loss` | Samples the affected grant's classification immediately after a generic 401 in fresh held-data sessions, while a lifecycle answer is withheld. Reads before the client holds data and later changes to its classification remain unobserved. | [revoked-client-behavior](#revoked-client-behavior) |
 | `10.8-16` | 2787 | MUST | adapter-observed | `CL-9/before-use-after-token-expiry`<br>`CL-9/before-use-after-family-loss`<br>`CL-9/before-use-after-grant-revoked` | Observed read failures cover expiry, family loss and explicit revocation with unanswered lifecycle queries. Qualifying refresh errors and companion-specific failures remain unverified. | [client-assessment-and-retry](#client-assessment-and-retry) |
 
 ### CL-10 (client, MUST)
@@ -4662,16 +4662,17 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Give the client two usable tokens and one grant with held data. Return invalid_token, grant_revoked and inactive status due to expiry or family loss in separate flows. Ask for another independent operation afterward.
+**Setup.** Use fresh client sessions for token expiry, refresh-family loss and explicit grant revocation. For expiry and family loss, deliver the same 401 with Bearer invalid_token and structured authentication_error. Keep lifecycle queries unanswered while reading the client's recorded classification.
 
-**Controls.** Return a valid response for the unaffected token/grant and an authenticated lifecycle result for an actual ended grant.
+**Controls.** Demonstrate an ordinary read before the failure. To test grant-level cessation after grant_revoked, demonstrate two usable credentials for that grant before revocation and exercise a subsequent read for an independent grant. Missing controls leave the result unverified.
 
-**Observe.** Capture every later bearer use, grant request, lifecycle lookup and application status/held-data decision.
+**Observe.** Capture the resource server's response separately from the client's classification. On a later ordinary read, capture any reuse of the inactive bearer and, after an explicit grant_revoked error, any request against the revoked grant.
 
 **Applicability evidence.** Record fixture reason for inactive status and actual grant liveness separately.
 
 - [`10.8-13` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client
 - [`10.8-14` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client
+- [`10.8-15` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client
 
 ### declared-stream-semantics
 

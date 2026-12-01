@@ -11003,7 +11003,10 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "adapter-observed",
+    partial: true,
     caseIds: ["CL-9/classification-after-token-expiry", "CL-9/classification-after-family-loss"],
+    gapNote:
+      "Samples the affected grant's classification immediately after a generic 401 in fresh held-data sessions, while a lifecycle answer is withheld. Reads before the client holds data and later changes to its classification remain unobserved.",
   },
   {
     clauseId: "10.8-16",
