@@ -1043,7 +1043,7 @@ Enforces grant constraints on every client request: stream membership, explicit 
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.20-7` | 1674 | MAY | black-box-http | `RS-2/O6-fresh-owner-grant-uses-own-recipient` | — | — |
 | `8.1-3` | 1969 | MUST | black-box-http | `RS-15/client-metadata-projection-closed`<br>`RS-2/field-projection-not-exceeded` | — | — |
-| `8.1-5` | 1959 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-2/granted-stream-readable`<br>`RS-2/ungranted-stream-refused`<br>`RS-2/time-constraint-enforced`<br>`RS-2/field-projection-not-exceeded` | Checks separate stream grants, field projection and time bounds on lists and detail. Instance, resource and other disclosure paths need separate evidence. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
+| `8.1-5` | 1959 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-2/granted-stream-readable`<br>`RS-2/ungranted-stream-refused`<br>`RS-2/time-constraint-enforced`<br>`RS-22/ordinary-date-time-window-selects-exact-record-list-membership`<br>`RS-2/field-projection-not-exceeded` | Checks separate stream grants and field projection, and checks exact instant membership in ordinary client lists. Other time-bounded read paths and further instance and resource restrictions need separate evidence. | [frozen-client-and-owner-scope](#frozen-client-and-owner-scope) |
 | `8.15-4` | 2356 | MUST | black-box-http | `RS-1/blob-outside-grant-refused`<br>`RS-1/blob-unauthenticated-refused`<br>`RS-1/blob-referenced-outside-projection-refused`<br>`RS-1/blob-referencing-record-outside-window-refused` | Observes real blobs of the pinned instance whose reference lies outside the grant's streams, its field projection or its time window, each with the ordinary 404 blob_not_found and a control blob the same grant fetches byte for byte. A reference removed by revocation or deletion after discovery, and other grant filters, are not exercised. | [blob-instance-and-disclosure](#blob-instance-and-disclosure) |
 
 ### RS-3 (resource-server, MUST)
@@ -1263,7 +1263,7 @@ Compares time values and bounds by the grant's frozen `time_constraint.type`, ne
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `7.10-1` | 1508 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-22/separated-date-window-uses-introspected-constraint`<br>`RS-22/separated-date-time-window-uses-introspected-constraint` | Checks separated list reads with calendar and fractional instant boundaries, invalid and missing values, and independently observed unbounded controls. Other time forms, host zones, and read paths need separate evidence. | [typed-consent-bounds](#typed-consent-bounds) |
+| `7.10-1` | 1508 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-22/ordinary-date-time-window-selects-exact-record-list-membership`<br>`RS-22/separated-date-window-uses-introspected-constraint`<br>`RS-22/separated-date-time-window-uses-introspected-constraint` | Checks ordinary client list membership at fractional instant edges with different offsets, and separated list reads with calendar and fractional instant boundaries, invalid and missing values, and unbounded controls. Other time forms, host zones and read paths need separate evidence. | [typed-consent-bounds](#typed-consent-bounds) |
 
 ### RS-23 (resource-server, MUST)
 
