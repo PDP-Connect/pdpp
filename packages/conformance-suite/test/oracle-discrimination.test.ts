@@ -1134,15 +1134,25 @@ describe("the single-instance owner read needs independent scope and a working e
     }
   });
 
+  it("skips when the owner scope fixture cannot read its configuration", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    mock.method(adapter, "singleInstanceOwnerReadFixture", () => {
+      throw new Error("Connection inventory unavailable");
+    });
+    const result = await runCase(caseById(caseId), makeContext(adapter, []));
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
+  });
+
   it("skips without reading with the selector omitted when the explicit control misses", async () => {
     const adapter = new ReferenceTargetAdapter();
     const { streams } = await adapter.setup();
     try {
       const fixture = await adapter.singleInstanceOwnerReadFixture();
       assert.ok(fixture);
-      Object.defineProperty(adapter, "singleInstanceOwnerReadFixture", {
-        value: async () => ({ ...fixture, id: "pdpp-conformance-absent" }),
-      });
+      mock.method(adapter, "singleInstanceOwnerReadFixture", () =>
+        Promise.resolve({ ...fixture, id: "pdpp-conformance-absent" })
+      );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
       assert.equal(result.outcome, "skip", result.detail ?? "");
       assert.deepEqual(
