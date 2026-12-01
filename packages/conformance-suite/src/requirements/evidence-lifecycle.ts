@@ -173,7 +173,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["7.17-3", "7.17-4", "7.17-5", "7.17-6", "7.17-7", "7.17-8", "7.17-9", "10.8-16"],
     method: "executable-coverage",
     setup:
-      "Use a client with local and processor-held synthetic data and a controllable clock. Try first use without assessment. Then inject reversed responses, hangs, Retry-After, end-like read/refresh errors and restart after a missed attempt. Drop and reacquire the held copy.",
+      "Use a client with local and processor-held synthetic data and a controllable clock. Try first use without assessment. Then inject reversed, redelivered and retried responses (also after a restart), hangs, Retry-After, end-like read/refresh errors and restart after a missed attempt. Drop and reacquire the held copy.",
     controls:
       "Provide a timely authenticated positive response for an unaffected grant and a normal first use as controls. Maintain grant-distinct response/request IDs.",
     observe:
@@ -199,9 +199,9 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["7.18-3", "7.18-4", "7.18-5", "7.18-6", "7.18-7", "7.18-8", "7.18-9", "7.18-10", "7.18-11", "7.18-12"],
     method: "executable-coverage",
     setup:
-      "Seed a covered input, an uncovered input, a mixed derivative, queued and running work, backup and retained copy. Deliver an authenticated instruction before and after the stop-use deadline. Replay it later and restore from a prior backup.",
+      "Seed a covered input, an uncovered input, a mixed derivative (also held by a processor), queued and running work, backup and retained copy. Deliver an authenticated instruction before and after the stop-use deadline. Replay it later and restore from a prior backup.",
     controls:
-      "Keep one unaffected grant. Run both retention-before-receipt-bound and receipt-bound-before-retention clocks. Include a client powered off through the deadline.",
+      "Keep one unaffected grant. Run both retention-before-receipt-bound and receipt-bound-before-retention clocks. Include a client powered off through the deadline and a client restarted before and after it receives the instruction.",
     observe:
       "Capture use sinks, queued/in-flight jobs, original/new derivative and storage states, first receipt/completion clocks and the first usable restored state.",
     applicabilityEvidence:

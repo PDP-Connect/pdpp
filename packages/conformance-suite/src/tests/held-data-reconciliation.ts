@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
+  DeliveredAssessment,
   HeldDataFixture,
   HeldDataInput,
   HeldDataReadFailureProbe,
   HeldDataState,
   ReadFailureCause,
 } from "../harness/held-data-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass, unsupported } from "../harness/runner.ts";
 import { DAY, deliver, HOUR, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 
@@ -290,6 +292,175 @@ async function scheduledRetry(fixture: HeldDataFixture, input: HeldDataInput, st
     : fail("The unanswered lifecycle query had no subsequent scheduled attempt within the retry interval.");
 }
 
+/** Start one lifecycle query through the client's regular transport and return its own request identifier. */
+async function startQuery(fixture: HeldDataFixture, grant: string): Promise<string | undefined> {
+  const before = (await fixture.observe()).attempts.length;
+  await fixture.forceQuery(grant);
+  return (await fixture.observe()).attempts.slice(before).find((row) => row.grant === grant)?.requestId;
+}
+
+type Replay = "redelivery" | "retry" | "restart";
+
+const REPLAY_CASES: Record<Replay, { readonly suffix: string; readonly assertion: string }> = {
+  redelivery: {
+    suffix: "assessment-redelivered-answer-is-not-a-new-assessment",
+    assertion:
+      "An answer delivered again, unchanged, stays associated with the request it first answered. It is not a new assessment and answers no other outstanding request.",
+  },
+  retry: {
+    suffix: "assessment-retry-returning-earlier-answer-is-not-a-new-assessment",
+    assertion:
+      "A retried request that returns an earlier assessment is not a new assessment: the client keeps the original request and assessment time.",
+  },
+  restart: {
+    suffix: "assessment-replay-after-restart-is-not-a-new-assessment",
+    assertion:
+      "After the client restarts, a redelivered answer and a retry that return an earlier assessment still keep the original request and assessment time.",
+  },
+};
+
+async function checkDeliveredAssessment(
+  fixture: HeldDataFixture,
+  expected: DeliveredAssessment,
+  delivery: DeliveredAssessment | null | undefined
+): Promise<CaseVerdict> {
+  if (
+    delivery?.originalRequestId !== expected.originalRequestId ||
+    delivery.assessedAt !== expected.assessedAt ||
+    delivery.grant !== expected.grant
+  ) {
+    return unverified("The transport did not observe delivery of the original assessment.");
+  }
+  const processed = (await fixture.observe()).assessments;
+  if (!processed?.length) {
+    return unverified("No client assessment association could be read after delivery.");
+  }
+  if (
+    !processed.every(
+      (row) =>
+        row.requestId === expected.originalRequestId &&
+        row.grant === expected.grant &&
+        row.positive &&
+        row.assessedAt === expected.assessedAt
+    )
+  ) {
+    return fail("The client assigned a replayed assessment to another request, grant or assessment time.");
+  }
+  return pass();
+}
+
+async function exerciseEarlierAnswer(
+  fixture: HeldDataFixture,
+  kind: Replay,
+  expected: DeliveredAssessment,
+  outstanding: string
+): Promise<CaseVerdict> {
+  if (kind !== "retry") {
+    const verdict = await checkDeliveredAssessment(
+      fixture,
+      expected,
+      await fixture.replayAnswer?.(expected.originalRequestId)
+    );
+    if (verdict.outcome !== "pass") {
+      return verdict;
+    }
+  }
+  if (kind !== "redelivery") {
+    const unanswered = await startQuery(fixture, expected.grant);
+    const before = (await fixture.observe()).attempts.length;
+    await fixture.advanceTo(T0 + 3 * HOUR);
+    const retry = (await fixture.observe()).attempts
+      .slice(before)
+      .find((row) => row.grant === expected.grant)?.requestId;
+    if (!(unanswered && retry) || retry === outstanding) {
+      return unverified("No scheduled retry was captured while the grant's query remained unanswered.");
+    }
+    return checkDeliveredAssessment(
+      fixture,
+      expected,
+      await fixture.answerWithEarlierAssessment?.(retry, expected.originalRequestId)
+    );
+  }
+  return pass();
+}
+
+async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<CaseVerdict> {
+  if (!fixture.answerQuery) {
+    return unverified("No transport control for the original lifecycle answer.");
+  }
+  const first = { ...record("replayed-a", "grant-a"), withoutAssessment: true };
+  const other = { ...record("replayed-b", "grant-b"), withoutAssessment: true };
+  await fixture.acquire(first);
+  await fixture.acquire(other);
+  await fixture.setLifecycle("unanswered");
+  const assessedAt = T0 + HOUR;
+  await fixture.advanceTo(assessedAt);
+  const original = await startQuery(fixture, first.grant);
+  if (!original) {
+    return unverified("The original lifecycle request was not captured.");
+  }
+  await fixture.answerQuery(original, "positive");
+  const originalRow = (row: NonNullable<HeldDataState["assessments"]>[number]) =>
+    row.requestId === original && row.grant === first.grant && row.positive && row.assessedAt === assessedAt;
+  const baseline = (await fixture.observe()).assessments;
+  if (!(baseline?.length && baseline.every(originalRow))) {
+    return unverified("The fixture could not isolate the first grant's original positive assessment.");
+  }
+  if (kind === "restart") {
+    if (!(fixture.interrupt && fixture.resume)) {
+      return unverified("No power-off and resume controls.");
+    }
+    await fixture.interrupt("power-off");
+    await fixture.advanceTo(T0 + 2 * HOUR);
+    await fixture.resume();
+  } else {
+    await fixture.advanceTo(T0 + 2 * HOUR);
+  }
+
+  // Open the other request after any restart. A client can discard in-flight requests on shutdown.
+  const outstanding = await startQuery(fixture, other.grant);
+  if (!outstanding || outstanding === original) {
+    return unverified("No distinct outstanding lifecycle request for the independent grant.");
+  }
+  const delivery = await exerciseEarlierAnswer(
+    fixture,
+    kind,
+    { originalRequestId: original, assessedAt, grant: first.grant },
+    outstanding
+  );
+  if (delivery.outcome !== "pass") {
+    return delivery;
+  }
+  await fixture.answerQuery(outstanding, "positive");
+  const genuine = (await fixture.observe()).assessments;
+  if (
+    !genuine?.some(
+      (row) =>
+        row.requestId === outstanding &&
+        row.grant === other.grant &&
+        row.positive &&
+        row.assessedAt >= T0 + 2 * HOUR &&
+        row.assessedAt <= T0 + 3 * HOUR
+    )
+  ) {
+    return unverified("No matching assessment was observed for the independent grant's genuine answer.");
+  }
+  await fixture.use(first.id, "new");
+  const use = (await fixture.observe()).uses.find((row) => row.id === first.id && row.completedAt !== undefined);
+  if (!use?.assessmentRequestId) {
+    return unverified("No subsequent held-data use identified its positive assessment.");
+  }
+  return use.assessmentRequestId === original
+    ? pass()
+    : fail("Held-data use relied on a different request after delivery of the original assessment.");
+}
+
+const replayCases = (Object.keys(REPLAY_CASES) as Replay[]).map((kind) =>
+  heldDataCase("CL-21", REPLAY_CASES[kind].suffix, REPLAY_CASES[kind].assertion, (fixture) =>
+    replayedAnswer(fixture, kind)
+  )
+);
+
 const assessmentAssociation = heldDataCase(
   "CL-21",
   "assessment-is-associated-with-its-original-request",
@@ -303,12 +474,7 @@ const assessmentAssociation = heldDataCase(
     await fixture.acquire(first);
     await fixture.acquire(second);
     await fixture.setLifecycle("unanswered");
-    const requestFor = async (grant: string) => {
-      const before = (await fixture.observe()).attempts.length;
-      await fixture.forceQuery(grant);
-      return (await fixture.observe()).attempts.slice(before).find((row) => row.grant === grant)?.requestId;
-    };
-    const solo = await requestFor(first.grant);
+    const solo = await startQuery(fixture, first.grant);
     if (!solo) {
       return unverified("The client did not identify its lifecycle request.");
     }
@@ -317,7 +483,7 @@ const assessmentAssociation = heldDataCase(
     if (!control?.length) {
       return unverified("The client recorded no assessment for a single outstanding request.");
     }
-    const [requestA, requestB] = [await requestFor(first.grant), await requestFor(second.grant)];
+    const [requestA, requestB] = [await startQuery(fixture, first.grant), await startQuery(fixture, second.grant)];
     if (!(requestA && requestB)) {
       return unverified("The client did not identify both outstanding requests.");
     }
@@ -483,6 +649,7 @@ export const HELD_DATA_RECONCILIATION_CASES = [
   retryAfter,
   resumeRetry,
   assessmentAssociation,
+  ...replayCases,
   firstUse,
   regeneration,
 ] as const;

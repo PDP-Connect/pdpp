@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { HeldDataFixture } from "../src/harness/held-data-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildSection9ScenarioEvidence, SECTION_9_SCENARIOS } from "../src/report/section9-scenarios.ts";
 import { runSuite } from "../src/suite.ts";
@@ -14,7 +15,7 @@ import { HELD_DATA_RECONCILIATION_CASES } from "../src/tests/held-data-reconcili
 import { HELD_DATA_RECORD_CASES } from "../src/tests/held-data-records.ts";
 import { INDEPENDENT_RECIPIENT_CASES } from "../src/tests/independent-recipient.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
-import { HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
+import { HELD_DATA_ALTERNATIVES, HELD_DATA_PROOFS } from "./fixtures/held-data-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
 const UNVERIFIED = /^UNVERIFIED/u;
@@ -74,6 +75,59 @@ describe("held data and independent-recipient deployment probes", () => {
         assert.equal(defective.outcome, "fail", defective.detail ?? "");
         assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
       }
+    });
+  }
+
+  for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
+    const scenario = [...HELD_DATA_CLOCK_CASES, ...HELD_DATA_RECORD_CASES, ...HELD_DATA_RECONCILIATION_CASES].find(
+      ({ caseId }) => caseId.endsWith(`/${suffix}`)
+    );
+    it(`${suffix} accepts the conforming alternative ${alternative}`, async () => {
+      assert.ok(scenario, "missing case");
+      const result = await runCase(
+        scenario,
+        makeContext({ ...target, heldDataDeployment: createHeldDataDeployment(undefined, alternative) }, [])
+      );
+      assert.equal(result.outcome, "pass", result.detail ?? "");
+    });
+  }
+
+  const incompleteProbes: readonly [string, (fixture: HeldDataFixture) => HeldDataFixture][] = [
+    [
+      "assessment-redelivered-answer-is-not-a-new-assessment",
+      (fixture) => ({ ...fixture, replayAnswer: async () => null }),
+    ],
+    [
+      "C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+      ({ processorEvidence: _missing, ...rest }) => rest,
+    ],
+  ];
+  for (const [suffix, omitEvidence] of incompleteProbes) {
+    it(`${suffix} reports unverified with missing delivery evidence`, async () => {
+      const scenario = [...HELD_DATA_RECONCILIATION_CASES, ...HELD_DATA_RECORD_CASES].find(({ caseId }) =>
+        caseId.endsWith(`/${suffix}`)
+      );
+      assert.ok(scenario);
+      const deployment = createHeldDataDeployment();
+      const result = await runCase(
+        scenario,
+        makeContext(
+          {
+            ...target,
+            heldDataDeployment: {
+              ...deployment,
+              open: async (options) => {
+                const fixture = await deployment.open(options);
+                assert.ok(fixture);
+                return omitEvidence(fixture);
+              },
+            },
+          },
+          []
+        )
+      );
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.match(result.detail ?? "", UNVERIFIED);
     });
   }
 

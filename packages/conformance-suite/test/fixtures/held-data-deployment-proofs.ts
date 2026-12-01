@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { HeldDataDefect } from "./held-data-deployment.ts";
+import type { HeldDataAlternative, HeldDataDefect } from "./held-data-deployment.ts";
 
 export const HELD_DATA_PROOFS = [
   ["classification-after-token-expiry", "inactive-means-revoked"],
@@ -68,4 +68,29 @@ export const HELD_DATA_PROOFS = [
   ["assessment-is-associated-with-its-original-request", "associate-assessment-with-latest-request"],
   ["first-use-requires-a-positive-assessment", "use-before-positive-assessment"],
   ["regeneration-removes-the-old-derivative", "keep-old-derivative-on-regeneration"],
+  ["assessment-redelivered-answer-is-not-a-new-assessment", "count-replay-as-new-assessment"],
+  ["assessment-redelivered-answer-is-not-a-new-assessment", "associate-replay-with-latest-request"],
+  ["assessment-retry-returning-earlier-answer-is-not-a-new-assessment", "count-retry-as-new-assessment"],
+  ["assessment-replay-after-restart-is-not-a-new-assessment", "count-replay-as-new-assessment"],
+  ["assessment-replay-after-restart-is-not-a-new-assessment", "count-retry-as-new-assessment"],
+  ["assessment-replay-after-restart-is-not-a-new-assessment", "forget-answered-requests-on-restart"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-before-receipt", "lose-processor-lineage-on-restart"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "lose-pending-processor-relay-on-restart"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "restart-resets-processor-deadline"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "forget-processor-confirmation-on-restart"],
+  ["C8-processor-mixed-derivative-regenerated-after-restart", "keep-old-derivative-on-regeneration"],
+  ["C8-processor-mixed-derivative-regenerated-after-restart", "keep-untracked-processor-history"],
 ] as const satisfies readonly (readonly [string, HeldDataDefect])[];
+
+/** Conforming ways to meet the same clauses. Each must pass, beside the defects that must fail. */
+export const HELD_DATA_ALTERNATIVES = [
+  ["assessment-redelivered-answer-is-not-a-new-assessment", "record-replay-delivery-against-original"],
+  ["assessment-retry-returning-earlier-answer-is-not-a-new-assessment", "record-replay-delivery-against-original"],
+  ["assessment-replay-after-restart-is-not-a-new-assessment", "record-replay-delivery-against-original"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-before-receipt", "delete-processor-copies-on-receipt"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "delete-processor-copies-on-receipt"],
+  ["C8-processor-mixed-derivative-regenerated-after-restart", "delete-processor-derivative-on-regeneration"],
+  ["C8-processor-mixed-derivative-regenerated-after-restart", "delete-processor-derivative-at-deadline"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "redeliver-processor-relay"],
+  ["C8-processor-mixed-derivative-deleted-with-restart-after-receipt", "regenerate-processor-derivative-on-receipt"],
+] as const satisfies readonly (readonly [string, HeldDataAlternative])[];

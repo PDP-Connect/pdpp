@@ -153,6 +153,13 @@ export interface ProcessorConfirmation {
   readonly informedAt: number;
 }
 
+/** Earlier positive lifecycle answer observed on delivery by the instrumented AS transport. */
+export interface DeliveredAssessment {
+  readonly assessedAt: number;
+  readonly grant: string;
+  readonly originalRequestId: string;
+}
+
 export interface HeldDataFixture {
   acquire: (input: HeldDataInput) => Promise<void>;
   /** Drive the normal authorization and acquisition flow with the exact duration and `on_expiry: delete`. */
@@ -168,6 +175,16 @@ export interface HeldDataFixture {
    * different requests may arrive in any order; the client must match each to its request.
    */
   answerQuery?: (requestId: string, answer: "positive") => Promise<void>;
+  /**
+   * Answer a client's retry of an earlier lifecycle request with the assessment the AS already
+   * gave for `earlierRequestId`, unchanged and with its original `assessed_at`. The retry request
+   * is outstanding until this call. Omit when the deployment cannot arrange a retry that returns
+   * an earlier assessment. Return null if delivery was not observed.
+   */
+  answerWithEarlierAssessment?: (
+    retryRequestId: string,
+    earlierRequestId: string
+  ) => Promise<DeliveredAssessment | null>;
   clearLocal?: (ids: readonly string[]) => Promise<void>;
   /** Exercise the client's actual owner-authenticated disconnect and delete choice. */
   clientDelete?: (grant: string) => Promise<void>;
@@ -214,6 +231,12 @@ export interface HeldDataFixture {
    * inputs, replacing the earlier derivative. Not a direct store edit.
    */
   regenerate?: (id: string, inputs: readonly string[]) => Promise<void>;
+  /**
+   * Deliver again, unchanged, an answer the client already processed for `requestId`: a
+   * redelivery, a cache hit or a replay. The answer keeps its original `assessed_at`. Omit when
+   * the deployment cannot arrange a replay.
+   */
+  replayAnswer?: (requestId: string) => Promise<DeliveredAssessment | null>;
   /** Attempt a read throughout the restore, including before the replay barrier. */
   restoreBackup?: (path: string, ids: readonly string[]) => Promise<void>;
   resume?: () => Promise<void>;

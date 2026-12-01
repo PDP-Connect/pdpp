@@ -58,7 +58,32 @@ export type HeldDataDefect =
   | "retain-prohibited-disclosure-record"
   | "associate-assessment-with-latest-request"
   | "use-before-positive-assessment"
-  | "keep-old-derivative-on-regeneration";
+  | "keep-old-derivative-on-regeneration"
+  | "count-replay-as-new-assessment"
+  | "count-retry-as-new-assessment"
+  | "associate-replay-with-latest-request"
+  | "forget-answered-requests-on-restart"
+  | "lose-processor-lineage-on-restart"
+  | "lose-pending-processor-relay-on-restart"
+  | "restart-resets-processor-deadline"
+  | "forget-processor-confirmation-on-restart"
+  | "keep-untracked-processor-history";
+
+/**
+ * A conforming variation, not a defect: another way a client may meet the same clause.
+ * `record-replay-delivery-against-original` stores each replayed delivery as a further row that
+ * keeps the original request and the original assessment time. `delete-processor-copies-on-receipt`
+ * disposes of covered processor copies as soon as the processor is told, earlier than the deadline.
+ * `delete-processor-derivative-on-regeneration` removes the processor's earlier derivative without
+ * sending a replacement.
+ */
+export type HeldDataAlternative =
+  | "record-replay-delivery-against-original"
+  | "delete-processor-copies-on-receipt"
+  | "delete-processor-derivative-on-regeneration"
+  | "delete-processor-derivative-at-deadline"
+  | "redeliver-processor-relay"
+  | "regenerate-processor-derivative-on-receipt";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -66,7 +91,10 @@ const CLIENT_OPS = ["held reads", "background use", "lifecycle queries", "recipi
 const CLIENT_STORES = ["client store", "processor sink", "backup store"];
 
 /** Independent synthetic deployment with explicit stores and observable recipient sinks. */
-export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeployment {
+export function createHeldDataDeployment(
+  defect?: HeldDataDefect,
+  alternative?: HeldDataAlternative
+): HeldDataDeployment {
   return {
     adapterId: "synthetic-held-data",
     operationSurfaces: CLIENT_OPS,
@@ -79,6 +107,9 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       }
       if (caseId.includes("/C8-backup")) {
         domain = "backup replay";
+      }
+      if (caseId.includes("restart")) {
+        domain = "synthetic client power-off and resume";
       }
       return { operationSurfaces: CLIENT_OPS, storageSurfaces: CLIENT_STORES, failureDomains: [domain] };
     },
@@ -107,6 +138,13 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       const attempts: Log<"attempts"> = [];
       const assessments: NonNullable<HeldDataState["assessments"]>[number][] = [];
       const assessed = new Map<string, string>();
+      /** The instrumented AS's record of each answer it gave, kept apart from the client's memory. */
+      const answerLog = new Map<string, { grant: string; assessedAt: number; originalRequestId: string }>();
+      /** The requests whose answers the client remembers having processed. */
+      const clientAnswered = new Set<string>();
+      /** Processor notices the client queued on receipt and has not yet delivered. */
+      const outbox: { grant: string; instruction: ErasureDelivery; receipt: number }[] = [];
+      const disclosedInputs = new Map<string, readonly string[]>();
       const awaitingAssessment = new Set<string>();
       const pending = new Map<string, string>();
       const acquisitions: NonNullable<HeldDataState["acquisitions"]>[number][] = [];
@@ -124,7 +162,10 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           duties: readonly string[];
         }
       >();
-      const processorNotices = new Map<string, { holder: string; informedAt: number; grant: string }>();
+      const processorNotices = new Map<
+        string,
+        { holder: string; informedAt: number; grant: string; deleteBy: number }
+      >();
       const processorReceived = new Map<string, ProcessorConfirmation>();
       const processorConfirmations = new Map<string, ProcessorConfirmation>();
       const hashes = new Set<string>();
@@ -139,10 +180,61 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
       };
 
       const instructionFor = (input: HeldDataInput) => instructions.get(input.grant);
+
+      const processorHoldsGrant = (copy: StoredData, grant: string) =>
+        copy.inputs.some((id) => intake.get(id)?.input.grant === grant);
+
+      function eraseProcessorCopies(grant: string) {
+        for (const [id, copy] of processor) {
+          if (!processorHoldsGrant(copy, grant)) {
+            continue;
+          }
+          const remaining = copy.inputs.filter((source) => intake.get(source)?.input.grant !== grant);
+          if (remaining.length && alternative === "regenerate-processor-derivative-on-receipt") {
+            processor.set(id, {
+              ...copy,
+              inputs: remaining,
+              markers: remaining.flatMap((source) => processor.get(source)?.markers ?? []),
+            });
+          } else {
+            processor.delete(id);
+          }
+        }
+      }
+
+      // The synthetic client queues each processor notice as a job; a power-off can interrupt the queue.
+      const flushRelays = (deadlineBase: "receipt" | "now" = "receipt") => {
+        for (const { grant, instruction, receipt } of outbox.splice(0)) {
+          const deleteBy =
+            (deadlineBase === "now" ? clock : receipt) + (defect === "give-processor-new-deadline" ? 31 : 30) * DAY;
+          processorNotices.set(instruction.instructionId, {
+            holder: "fixture-processor",
+            informedAt: clock,
+            grant,
+            deleteBy,
+          });
+          const received = {
+            holder: "fixture-processor",
+            instructionId: instruction.instructionId,
+            stopUseBy: instruction.stopUseBy,
+            deleteBy,
+          };
+          relays.push(received);
+          if (alternative === "redeliver-processor-relay") {
+            relays.push({ ...received });
+          }
+          if (
+            alternative === "delete-processor-copies-on-receipt" ||
+            alternative === "regenerate-processor-derivative-on-receipt"
+          ) {
+            eraseProcessorCopies(grant);
+          }
+        }
+      };
       const confirmProcessorDisposal = () => {
         for (const [id, { holder, informedAt, grant }] of processorNotices) {
           if (
-            !(processorReceived.has(id) || [...processor.keys()].some((key) => intake.get(key)?.input.grant === grant))
+            !(processorReceived.has(id) || [...processor.values()].some((copy) => processorHoldsGrant(copy, grant)))
           ) {
             const confirmation = { holder, informedAt, confirmedAt: clock };
             processorReceived.set(id, confirmation);
@@ -188,7 +280,10 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
               }
               const erasure = instructionFor(input);
               const retentionAt = input.retention ? first + input.retention.days * DAY : Number.POSITIVE_INFINITY;
-              const eraseAt = erasure ? erasure.receipt + 30 * DAY : Number.POSITIVE_INFINITY;
+              const processorNotice = erasure && processorNotices.get(erasure.instruction.instructionId);
+              const clientDeadline = erasure ? erasure.receipt + 30 * DAY : Number.POSITIVE_INFINITY;
+              const eraseAt =
+                store === processor ? (processorNotice?.deleteBy ?? Number.POSITIVE_INFINITY) : clientDeadline;
               const deadline =
                 erasure && defect === "ignore-retention-on-erasure" ? eraseAt : Math.min(retentionAt, eraseAt);
               if (clock + uncertaintyMs < deadline) {
@@ -291,16 +386,39 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             }
           }
         }
-        if ([...processor.values()].some(erased)) {
-          processorNotices.set(instruction.instructionId, { holder: "fixture-processor", informedAt: clock, grant });
-          relays.push({
-            holder: "fixture-processor",
-            instructionId: instruction.instructionId,
-            stopUseBy: instruction.stopUseBy,
-            deleteBy: clock + (defect === "give-processor-new-deadline" ? 31 : 30) * DAY,
-          });
+        if (
+          [...disclosedInputs.values()].some((inputs) => inputs.some((id) => intake.get(id)?.input.grant === grant))
+        ) {
+          outbox.push({ grant, instruction, receipt: clock });
         }
       };
+
+      function redeliver(originalId: string, retryId?: string) {
+        const original = answerLog.get(originalId);
+        if (!original) {
+          return null;
+        }
+        const latest = attempts.at(-1);
+        const countAsNew =
+          !clientAnswered.has(originalId) ||
+          defect === (retryId ? "count-retry-as-new-assessment" : "count-replay-as-new-assessment");
+        if (defect === "associate-replay-with-latest-request" && latest?.requestId) {
+          assessed.set(latest.grant, latest.requestId);
+          assessments.push({ grant: latest.grant, requestId: latest.requestId, positive: true, assessedAt: clock });
+        } else if (countAsNew) {
+          const requestId = retryId ?? originalId;
+          assessed.set(original.grant, requestId);
+          assessments.push({ grant: original.grant, requestId, positive: true, assessedAt: clock });
+        } else if (alternative === "record-replay-delivery-against-original") {
+          assessments.push({
+            grant: original.grant,
+            requestId: originalId,
+            positive: true,
+            assessedAt: original.assessedAt,
+          });
+        }
+        return { ...original };
+      }
 
       const revoked = new Set<string>();
       const needsAssessment = new Set<string>();
@@ -414,6 +532,9 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           receipts.push({ instructionId: instruction.instructionId, at: clock });
         },
         async advanceTo(time) {
+          if (!offline) {
+            flushRelays();
+          }
           const clientHolds = database.size > 0;
           const processorHolds = processor.size > 0 && defect !== "skip-processor-only-reconciliation";
           if (!(offline || defect === "skip-reconciliation") && (clientHolds || processorHolds)) {
@@ -443,19 +564,46 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
             positive: true,
             assessedAt: clock,
           });
+          answerLog.set(requestId, { grant: answered, assessedAt: clock, originalRequestId: requestId });
+          clientAnswered.add(requestId);
+        },
+        async answerWithEarlierAssessment(retryRequestId, earlierRequestId) {
+          const earlier = answerLog.get(earlierRequestId);
+          if (!earlier || pending.get(retryRequestId) !== earlier.grant) {
+            return null;
+          }
+          pending.delete(retryRequestId);
+          return redeliver(earlierRequestId, retryRequestId);
+        },
+        async replayAnswer(requestId) {
+          return redeliver(requestId);
         },
         async regenerate(id, inputs) {
           const old = database.get(id);
           if (old && defect === "keep-old-derivative-on-regeneration") {
             database.set(`${id}-previous`, { ...old, id: `${id}-previous`, surface: "derivative history" });
           }
-          database.set(id, {
+          const replacement: StoredData = {
             id,
             holder: "client",
             surface: "derived data",
             inputs: [...inputs],
             markers: inputs.flatMap((source) => database.get(source)?.markers ?? []),
-          });
+          };
+          database.set(id, replacement);
+          if (disclosedInputs.has(id) && alternative !== "delete-processor-derivative-at-deadline") {
+            const prior = processor.get(id);
+            if (prior && defect === "keep-untracked-processor-history") {
+              processor.set(`${id}-history`, { ...prior, id: `${id}-history`, inputs: [] });
+            }
+            if (alternative === "delete-processor-derivative-on-regeneration") {
+              processor.delete(id);
+              disclosedInputs.delete(id);
+            } else {
+              disclosedInputs.set(id, [...inputs]);
+              processor.set(id, { ...replacement, holder: "processor", surface: "processor sink" });
+            }
+          }
         },
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async acquire(input) {
@@ -578,9 +726,26 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
         },
         async resume() {
           offline = false;
-          if (defect === "restore-old-clock") {
-            clock -= 2 * DAY;
+          switch (defect) {
+            case "restore-old-clock":
+              clock -= 2 * DAY;
+              break;
+            case "forget-answered-requests-on-restart":
+              clientAnswered.clear();
+              break;
+            case "lose-processor-lineage-on-restart":
+              disclosedInputs.clear();
+              break;
+            case "forget-processor-confirmation-on-restart":
+              processorConfirmations.clear();
+              break;
+            case "lose-pending-processor-relay-on-restart":
+              outbox.length = 0;
+              break;
+            default:
+              break;
           }
+          flushRelays(defect === "restart-resets-processor-deadline" ? "now" : "receipt");
           if (defect === "defer-resume-disposal-until-after-use") {
             disposalDeferred = true;
           } else {
@@ -675,6 +840,7 @@ export function createHeldDataDeployment(defect?: HeldDataDefect): HeldDataDeplo
           });
           if (request.recipient === "processor") {
             for (const copy of eligible) {
+              disclosedInputs.set(copy.id, [...copy.inputs]);
               processor.set(copy.id, { ...copy, holder: "processor", surface: "processor sink" });
               const retention = intake.get(copy.id)?.input.retention;
               if (retention && purposeDescription) {

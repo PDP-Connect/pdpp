@@ -6251,9 +6251,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-21/assessment-is-associated-with-its-original-request"],
+    caseIds: [
+      "CL-21/assessment-is-associated-with-its-original-request",
+      "CL-21/assessment-redelivered-answer-is-not-a-new-assessment",
+      "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment",
+      "CL-21/assessment-replay-after-restart-is-not-a-new-assessment",
+    ],
     gapNote:
-      "Observes the client's own request-to-answer association for two grants with answers delivered in reverse order. Replayed, cached or retried answers (not new assessments) and token-response assessments remain unobserved.",
+      "Observes the client's own request-to-answer association for two grants with answers delivered in reverse order, and for one answer delivered again and one retry that returns an earlier assessment, each also after a restart. The cases compare a transport delivery with the client’s recorded request, assessment time and subsequent use. Token-response assessments, a cache or proxy between the client and the AS, and replays of a negative answer remain unobserved and need human review of the client's response-handling code.",
   },
   {
     clauseId: "7.17-4",
@@ -6398,6 +6403,8 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-22/C4-retention-earlier-than-erasure",
       "CL-22/P2-erases-only-withdrawn-child-lineage",
       "CL-22/C6-derivative-erasure-after-raw-disposal",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
     ],
   },
   {
@@ -6411,9 +6418,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["CL-22/regeneration-removes-the-old-derivative"],
+    caseIds: [
+      "CL-22/regeneration-removes-the-old-derivative",
+      "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
+    ],
     gapNote:
-      "Observes one mixed derivative regenerated from the remaining input after an erasure instruction, checking that no earlier derivative holds the covered data. Derivatives in backups or at a processor, and regeneration after the deadline, remain unobserved.",
+      "After a client restart the regeneration case checks local storage for the old derivative immediately and processor storage for covered inputs and markers at the original deadline. Other derivative forms, backup histories and unobserved processor stores remain unverified.",
   },
   {
     clauseId: "7.18-5",
@@ -6475,11 +6485,13 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-22/C4-retention-earlier-than-erasure",
       "CL-23/C8-backup-restore-replays-erasure",
       "CL-24/C8-downstream-absolute-deadlines",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
       "CL-23/C9-event-legal-retention",
       "CL-23/C9-unknown-legal-retention",
     ],
     gapNote:
-      "The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. Untested acquisition and storage paths remain unverified.",
+      "The tests exercise first receipt and an earlier retention ceiling for observed copies, plus one backup, processor and legal-retention path. The processor path includes a mixed derivative and a client restart on either side of receipt. The adapter reads the controlled processor’s storage and compares its confirmations with the reopened client record. Untested acquisition paths and inaccessible processor stores remain unverified.",
   },
   {
     clauseId: "7.18-9",
@@ -6920,7 +6932,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-24/C8-downstream-absolute-deadlines"],
+    caseIds: [
+      "CL-24/C8-downstream-absolute-deadlines",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+    ],
     gapNote: "One observed processor receives its instruction. Multiple and nested processors remain unverified.",
   },
   {
@@ -6933,7 +6949,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    caseIds: ["CL-24/C8-downstream-absolute-deadlines"],
+    caseIds: [
+      "CL-24/C8-downstream-absolute-deadlines",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+    ],
   },
   {
     clauseId: "7.19-7",
@@ -6946,9 +6966,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
+    caseIds: [
+      "CL-24/C8-processor-terms-and-recorded-confirmation",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+      "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+    ],
     gapNote:
-      "One ordinary processor confirmation matches the recipient actually notified. Retries, multiple or nested processors and survival across restart remain unverified.",
+      "For one processor, the client’s confirmation record is reopened after a restart and compared with the receiver’s capture. Other retry patterns and multiple or nested processors remain unverified.",
   },
   {
     clauseId: "7.20-1",
