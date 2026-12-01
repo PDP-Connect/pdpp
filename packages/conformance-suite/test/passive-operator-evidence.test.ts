@@ -729,11 +729,157 @@ const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-o
 const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";
 const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
 
+const SYNC_EXPANSION_CASE = "RS-21/recorded-sync-expansion-refusals";
+const SYNC_LIST = "https://rs.example/query/streams/parents/records";
+const INVALID_REQUEST = { error: { code: "invalid_request", type: "invalid_request_error" } };
+const INVALID_EXPAND = { error: { code: "invalid_expand", type: "invalid_request_error" } };
+const SYNC_PAGE = { object: "list", data: [], has_more: false, next_changes_since: "checkpoint-alias" };
+
+function syncTranscript() {
+  const sync = "changes_since=beginning&fields=id%2Cname";
+  const expanded = "expand%5B%5D=children";
+  const limited = "expand_limit%5Bchildren%5D=1";
+  const list = (credentialKind: "client" | "owner", query: string, status: number, json: unknown) => ({
+    request: {
+      credentialAlias: `${credentialKind}-alias`,
+      credentialKind,
+      method: "GET",
+      url: `${SYNC_LIST}?${query}`,
+      version: "0.1",
+    },
+    response: { body: JSON.stringify(json), status, version: "0.1" },
+  });
+  const compare = (kind: "client" | "owner") => ({
+    sync: list(kind, sync, 200, SYNC_PAGE),
+    withExpand: list(kind, `${expanded}&fields=id,name&changes_since=beginning`, 400, INVALID_REQUEST),
+    withExpandLimit: list(kind, `${sync}&${limited}`, 400, INVALID_REQUEST),
+  });
+  return {
+    client: compare("client"),
+    owner: {
+      ...compare("owner"),
+      ordinaryExpanded: list("owner", `fields=id%2Cname&${expanded}&${limited}`, 200, {
+        object: "list",
+        has_more: false,
+        data: [{ id: "parent-alias", expanded: { children: [{ id: "child-alias" }] } }],
+      }),
+    },
+  };
+}
+
+function syncOutcome(syncExpansion: NonNullable<PassiveOperatorEvidence["syncExpansion"]>) {
+  const scenario = PASSIVE_OPERATOR_EVIDENCE_CASES.find(({ caseId }) => caseId === SYNC_EXPANSION_CASE);
+  assert.ok(scenario);
+  return runCase(scenario, makeContext(target({ syncExpansion }), []));
+}
+
+for (const kind of ["client", "owner"] as const) {
+  for (const trial of ["withExpand", "withExpandLimit"] as const) {
+    it(`fails when the recorded ${kind} ${trial} sync succeeds`, async () => {
+      const trace = syncTranscript();
+      trace[kind][trial].response.status = 200;
+      trace[kind][trial].response.body = JSON.stringify(SYNC_PAGE);
+      const result = await syncOutcome(trace);
+      assert.equal(result.outcome, "fail", result.detail ?? "");
+      assert.ok(result.detail?.includes(`${kind} ${trial === "withExpand" ? "expand[]" : "expand_limit[...]"}`));
+    });
+  }
+}
+
+it("checks the exact sync refusal status, error code, error type, and absence of list data", async () => {
+  const wrong = [
+    { status: 422, body: JSON.stringify(INVALID_REQUEST) },
+    { status: 400, body: JSON.stringify(INVALID_EXPAND) },
+    { status: 400, body: JSON.stringify({ error: { code: "invalid_request", type: "server_error" } }) },
+    { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, data: [] }) },
+    { status: 400, body: "{" },
+  ];
+  const results = await Promise.all(
+    wrong.map((response) => {
+      const trace = syncTranscript();
+      Object.assign(trace.owner.withExpandLimit.response, response);
+      return syncOutcome(trace);
+    })
+  );
+  assert.ok(results.every(({ outcome }) => outcome === "fail"));
+});
+
+it("leaves sync refusals unverified without comparable working controls", async () => {
+  const edits: ((trace: ReturnType<typeof syncTranscript>) => void)[] = [
+    (trace) => {
+      trace.client.sync.response.status = 400;
+      trace.client.sync.response.body = JSON.stringify(INVALID_REQUEST);
+    },
+    (trace) => {
+      trace.client.sync.response.body = JSON.stringify({ ...SYNC_PAGE, next_changes_since: "" });
+    },
+    (trace) => {
+      trace.client.withExpand.request.credentialAlias = "different-alias";
+    },
+    (trace) => {
+      trace.client.sync.request.credentialAlias = trace.owner.sync.request.credentialAlias;
+    },
+    (trace) => {
+      trace.client.withExpand.request.url += "&limit=10";
+    },
+    (trace) => {
+      trace.client.withExpand.request.url += "&expand%5B%5D=other";
+    },
+    (trace) => {
+      trace.client.withExpandLimit.request.url += "&expand%5B%5D=children";
+    },
+    (trace) => {
+      trace.client.withExpand.response.version = "0.2";
+    },
+    (trace) => {
+      trace.client.withExpand.response.body = " ".repeat(4096) + JSON.stringify(INVALID_REQUEST);
+    },
+  ];
+  const results = await Promise.all(
+    edits.map((editTrace) => {
+      const trace = syncTranscript();
+      editTrace(trace);
+      return syncOutcome(trace);
+    })
+  );
+  for (const result of results) {
+    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.ok(result.detail?.startsWith("UNVERIFIED"));
+  }
+});
+
+it("keeps a proved owner sync violation when the client sync control is unavailable", async () => {
+  const trace = syncTranscript();
+  trace.client.sync.response.status = 400;
+  trace.owner.withExpand.response.body = JSON.stringify(INVALID_EXPAND);
+  const result = await syncOutcome(trace);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("checks sync when no ordinary owner expansion control was supplied", async () => {
+  const { client, owner } = syncTranscript();
+  const result = await syncOutcome({
+    client,
+    owner: { sync: owner.sync, withExpand: owner.withExpand, withExpandLimit: owner.withExpandLimit },
+  });
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("still checks sync when optional ordinary owner expansion is unsupported", async () => {
+  const trace = syncTranscript();
+  trace.owner.ordinaryExpanded.response.status = 400;
+  trace.owner.ordinaryExpanded.response.body = JSON.stringify(INVALID_EXPAND);
+  const result = await syncOutcome(trace);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.deepEqual(result.observation, { kind: "adapter-observed" });
+});
+
 it("passes each registered case on complete records and skips on none", async () => {
   const passing = await outcomes({
     signedTokenStatus: signed(),
     liveUpstreamScope: upstream(),
     grantIntegrity: integrity(),
+    syncExpansion: syncTranscript(),
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
     assert.equal(outcome, "pass", `${caseId}: ${detail}`);

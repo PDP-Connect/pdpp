@@ -219,11 +219,12 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.12-27"],
     method: "executable-coverage",
     setup:
-      "Send changes_since requests with expand[] or expand_limit[...] independently under client and owner tokens.",
+      "Use sanitized Core 0.1 list exchanges with changes_since and each expansion parameter independently under client and owner credentials.",
     controls:
-      "Sync without expansion under each token. Where supported, also verify declared expansion on an ordinary owner list.",
-    observe: "Capture HTTP 400 and invalid_request for each parameter and token kind.",
-    applicabilityEvidence: "Record the credential kinds and the query parameters used in each request.",
+      "Use a working sync list without expansion under each credential. Where available, include an ordinary owner list that returns the same expanded relation.",
+    observe: "Compare recorded status and error for each parameter and credential kind.",
+    applicabilityEvidence:
+      "Record the credential kinds and stable aliases, the core version, and the complete query for each exchange. Wire outcomes leave lookup order to the separate evidence procedure for 8.12-11.",
   },
   {
     id: "page-and-sync-context",

@@ -9911,10 +9911,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     text: "A `changes_since` request with `expand[]` or `expand_limit[...]` is rejected with 400 `invalid_request` for every token kind.",
     specAnchor: "#list-records",
     applicability: "a changes_since request contains expand[] or expand_limit[...]",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    caseIds: ["RS-21/recorded-sync-expansion-refusals"],
     gapNote:
-      "RS-21 requires this rejection. The existing client-token expansion refusals use ordinary lists. The sync refusals for both parameters and both token kinds are unobserved.",
+      "Requires paired Core HTTP captures under client and owner credentials. The captures show the outcomes. Lookup order for client expansion is covered separately by 8.12-11.",
   },
   {
     clauseId: "8.12-28",

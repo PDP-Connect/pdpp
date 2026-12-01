@@ -43,6 +43,7 @@ import type {
 import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
+import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
 export interface PassiveOperatorEvidence {
@@ -52,6 +53,8 @@ export interface PassiveOperatorEvidence {
   readonly liveUpstreamScope?: LiveUpstreamScopeEvidence;
   /** Core 2.2-3, 8.3-21, 10.2-2: one signed token's issuance, revocation and status history. */
   readonly signedTokenStatus?: SignedTokenStatusEvidence;
+  /** Core 8.12-27: sanitized list exchanges comparing changes_since with and without expansion. */
+  readonly syncExpansion?: SyncExpansionTranscript;
 }
 
 /**

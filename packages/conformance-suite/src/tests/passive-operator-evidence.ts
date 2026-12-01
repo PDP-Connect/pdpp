@@ -7,6 +7,7 @@
 //
 //  - signed-token revocation (Core 2.2-3, 8.3-21, 10.2-2): `harness/signed-token-status.ts`
 //  - live upstream scope (Core 3.0-1): `harness/live-upstream-scope.ts`
+//  - sync expansion refusal (Core 8.12-27): `harness/sync-expansion-transcript.ts`
 //  - grant integrity trial (Core 10.3-1): `harness/grant-integrity-audit.ts`
 //
 // A case never passes on missing, unusable or incomplete records. The AS and RS
@@ -19,6 +20,7 @@ import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, skip } from "../harness/runner.ts";
 import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
+import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import type { CaseScope } from "../report/result.ts";
 
 const SENTENCE_END = /\.$/u;
@@ -68,6 +70,13 @@ function passiveCase<S extends Section>(
 }
 
 export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
+  passiveCase(
+    { requirementId: "RS-21" },
+    "recorded-sync-expansion-refusals",
+    "Recorded Core changes_since lists under client and owner credentials reject expand[] and expand_limit[...] independently with HTTP 400 invalid_request, with working same-credential sync controls.",
+    "syncExpansion",
+    evaluateSyncExpansion
+  ),
   passiveCase(
     { requirementId: "AS-8" },
     "signed-token-status-inactive-after-revocation-before-expiry",
