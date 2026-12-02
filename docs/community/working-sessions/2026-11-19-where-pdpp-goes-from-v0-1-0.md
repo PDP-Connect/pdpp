@@ -19,7 +19,7 @@ credentials, and schemas and pagination.
 ### Actions from the last call
 
 The actions were the Trust over IP analysis and the scoping work with the W3C
-Linked Web Storage (LWS) group.
+Linked Web Storage (LWS) project.
 
 ### API keys, OAuth and ZCAPs
 
