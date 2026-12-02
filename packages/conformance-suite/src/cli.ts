@@ -217,6 +217,17 @@ function checkPublishedReport(path: string, options: readonly string[]): number 
   return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
 }
 
+function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: string): string {
+  if (!report.run.selectedCaseId) {
+    return markdown;
+  }
+  const [result] = report.requirements.flatMap((row) => row.cases).concat(report.clauseCases);
+  if (!result) {
+    return markdown;
+  }
+  return `${result.outcome.toUpperCase()} ${result.caseId}\nThis run covers one case. Other checks were outside this run.\n`;
+}
+
 function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
   const selectedCase = caseId === undefined ? undefined : ALL_CASES.find((entry) => entry.caseId === caseId);
   if (caseId !== undefined && !selectedCase) {
@@ -308,7 +319,7 @@ async function main(): Promise<number> {
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
   if (!values.quiet) {
-    process.stdout.write(markdown);
+    process.stdout.write(renderRunOutput(report, markdown));
   }
 
   return exitCodeFor(report);

@@ -37,7 +37,7 @@ node --import tsx src/cli.ts --target /absolute/path/to/target.json \
   --json report.json --requirements-json requirements.json --markdown report.md
 ```
 
-To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
+To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. The terminal prints the selected case verdict. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
 
 The [resource server exercise](examples/projection-server.mjs) has one synthetic record and a grant limited to its ID. Start it with `node packages/conformance-suite/examples/projection-server.mjs`, then run this case from another terminal at the checkout root:
 

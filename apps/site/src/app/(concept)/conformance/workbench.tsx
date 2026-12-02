@@ -11,6 +11,7 @@ import { parseReport } from "./report.ts";
 
 type Report = ReturnType<typeof parseReport>;
 const PATH = "packages/conformance-suite";
+const EXERCISE_CONFIG = `${PATH}/examples/projection-target.json`;
 const REPOSITORY = "https://github.com/PDP-Connect/pdpp";
 const CLI = `node --import tsx ${PATH}/src/cli.ts`;
 const ROLES = {
@@ -104,7 +105,7 @@ function Demo({ data }: { data: Data }) {
       <details className="mt-4 text-sm">
         <summary>Run provenance</summary>
         <p className="mt-2 break-all">
-          Case {data.demo.caseId}
+          <CaseSpecLink caseId={data.demo.caseId} data={data} /> · {data.demo.caseId}
           <br />
           Suite SHA-256 {data.suiteSha}
           <br />
@@ -173,7 +174,7 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
 }
 
 function Exercise({ data }: { data: Data }) {
-  const target = `${PATH}/examples/projection-target.json`;
+  const target = EXERCISE_CONFIG;
   const server = `${PATH}/examples/projection-server.mjs`;
   const run = `${CLI} --target ${target}`;
   return (
@@ -182,11 +183,11 @@ function Exercise({ data }: { data: Data }) {
         Try a resource server on your machine
       </Text>
       <p className="mt-2">
-        Use Node 24 and pnpm. The exercise binds to localhost and uses one synthetic note. Keep the server running while
-        you test it.
+        Use Node 24.15 or later and pnpm. The exercise binds to localhost and uses one synthetic note. Keep the server
+        running while you test it.
       </p>
       <ol className="mt-5 space-y-5 pl-5">
-        <li className="list-decimal">
+        <li className="scroll-mt-20 list-decimal" id="checkout">
           <p className="mb-2">
             Check out the same revision as this page, install dependencies and start the server in one terminal.
           </p>
@@ -194,8 +195,8 @@ function Exercise({ data }: { data: Data }) {
         </li>
         <li className="list-decimal">
           <p className="mb-2">
-            From the checkout root in a second terminal, run the case. A failed assertion writes a report and names the
-            disclosed field in the private diagnostics.
+            From the checkout root in a second terminal, run the case. Expect a failed verdict. Open
+            <code>before.private.json</code>, find the case ID, and read its detail to see which field was disclosed.
           </p>
           <Code>{`${run} --case ${data.demo.caseId} --json before.json --private-diagnostics before.private.json`}</Code>
         </li>
@@ -207,13 +208,23 @@ function Exercise({ data }: { data: Data }) {
           </p>
           <Code>{`${run} --case ${data.demo.caseId} --json after.json\n${run} --json role-report.json`}</Code>
           <p className="mt-2">
-            Stop the server with Ctrl+C. Import the shareable JSON below. Keep <code>before.private.json</code> on your
-            machine.
+            The role run still fails resource metadata because this exercise server only implements the record read.
+            Other cases need more setup. Stop the server with Ctrl+C and open both single-case reports below. Keep{" "}
+            <code>before.private.json</code> on your machine.
           </p>
         </li>
       </ol>
     </section>
   );
+}
+
+function CaseSpecLink({ caseId, data }: { caseId: string; data: Data }) {
+  const [requirement] = caseId.split("/");
+  const planItem = Object.values(data.plans)
+    .flatMap((plan) => plan.items)
+    .find(({ id }) => id === requirement);
+  const anchor = planItem?.specAnchor ?? "#conformance";
+  return <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md${anchor}`}>Read the Core requirement</a>;
 }
 
 function ReportViewer({ data }: { data: Data }) {
@@ -231,7 +242,7 @@ function ReportViewer({ data }: { data: Data }) {
     }
     const results = await Promise.all(
       files.map(async (file, index) => {
-        const key = `Report ${index + 1}`;
+        const key = `Report ${index + 1} · ${file.name}`;
         try {
           if (file.size > 8 * 1024 * 1024) {
             throw new Error("Choose a report smaller than 8 MiB.");
@@ -294,6 +305,9 @@ function ReportViewer({ data }: { data: Data }) {
             onChange={(event) => setConfig(event.currentTarget.value)}
             value={config}
           />
+          <button className={ACTION} onClick={() => setConfig(EXERCISE_CONFIG)} type="button">
+            Use exercise config
+          </button>
         </div>
       )}
       <div className="mt-4 grid gap-3">
@@ -329,7 +343,8 @@ function ReportViewer({ data }: { data: Data }) {
                         {item.statuses.length ? ` (HTTP ${item.statuses.join(", ")})` : ""}
                       </summary>
                       <p className="my-2 text-sm">
-                        {item.assertion} Save private diagnostics locally to see what the target returned.
+                        {item.assertion} <CaseSpecLink caseId={item.id} data={data} /> Save private diagnostics locally
+                        to see what the target returned.
                       </p>
                       <Code>{`${CLI} --target ${path} --case ${item.id} --json rerun.json --private-diagnostics rerun.private.json`}</Code>
                     </details>
@@ -376,7 +391,7 @@ export function ConformanceWorkbench({ data }: { data: Data }) {
         <div className={PANEL}>
           <RolePlan data={data} role={role} />
           <p className="mt-4 text-sm">
-            Use the pinned checkout in the local exercise. Collection is a separate profile.{" "}
+            Use the <a href="#checkout">pinned checkout</a> in the local exercise. Collection is a separate profile.{" "}
             <a href="/specification/spec-collection-profile">Read the Collection Profile.</a>
           </p>
         </div>
