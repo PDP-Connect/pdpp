@@ -229,7 +229,11 @@ function isolateAccessorCases(
 export async function runSuite(
   adapter: TargetAdapter,
   cases: readonly ConformanceCase[] = ALL_CASES,
-  options: { readonly reviewEvidence?: ReviewEvidenceInput; readonly createClientTarget?: ClientTargetFactory } = {}
+  options: {
+    readonly reviewEvidence?: ReviewEvidenceInput;
+    readonly createClientTarget?: ClientTargetFactory;
+    readonly selectedCaseId?: string;
+  } = {}
 ): Promise<ConformanceReport> {
   const roles = [...validateTargetRoles(adapter.roles)];
   const scopedCases = cases.filter((testCase) => roles.includes(assertCaseScope(testCase)));
@@ -262,6 +266,7 @@ export async function runSuite(
       registeredCases: ALL_CASES,
       run: {
         startedAt,
+        ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
         finishedAt: fixedTime ?? new Date().toISOString(),
         timestampsFixed: fixedTime !== undefined,
       },

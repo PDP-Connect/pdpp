@@ -1,0 +1,88 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  projectApprovedFields,
+  startProjectionTarget,
+} from "../../../packages/conformance-suite/examples/projection-server.mjs";
+import config from "../../../packages/conformance-suite/examples/projection-target.json" with { type: "json" };
+import { rolePlan } from "../../../packages/conformance-suite/src/plan.ts";
+import { CORE_ROLES, SPEC_SOURCE } from "../../../packages/conformance-suite/src/requirements/catalog.ts";
+import { ALL_CASES, runSuite } from "../../../packages/conformance-suite/src/suite.ts";
+import { SUITE_SHA256 } from "../../../packages/conformance-suite/src/suite-identity.ts";
+
+import { httpTargetFromConfig } from "../../../packages/conformance-suite/src/targets/http-target.ts";
+
+const revision =
+  process.env.VERCEL_GIT_COMMIT_SHA || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+if (!/^[a-f0-9]{40}$/u.test(revision)) {
+  throw new Error("Conformance needs the full checkout commit.");
+}
+const caseId = "RS-2/field-projection-not-exceeded";
+const cases = ALL_CASES.filter((entry) => entry.caseId === caseId);
+if (cases.length !== 1) {
+  throw new Error(`Missing demonstration case ${caseId}`);
+}
+
+async function capture(projectFields, expected) {
+  const server = await startProjectionTarget({ projectFields });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("The exercise target did not open a TCP port.");
+    }
+    const target = { ...config, baseUrl: `http://127.0.0.1:${address.port}` };
+    const report = await runSuite(httpTargetFromConfig(target), cases, { selectedCaseId: caseId });
+    const result = report.requirements.find((row) => row.requirement.id === "RS-2")?.cases[0];
+    const exchange = result?.evidence?.[0];
+    if (result?.outcome !== expected || !exchange || exchange.response.status !== 200) {
+      throw new Error(`The ${expected} demonstration produced ${result?.outcome ?? "no result"}.`);
+    }
+    const body = JSON.parse(exchange.response.body ?? "");
+    const record = body.data[0]?.data;
+    if (!record) {
+      throw new Error("The exercise did not return a record.");
+    }
+    return { outcome: result.outcome, status: exchange.response.status, record, detail: result.detail };
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+}
+
+const example = new URL("../../../packages/conformance-suite/examples/", import.meta.url);
+const fixtureDigest = createHash("sha256")
+  .update(await readFile(new URL("projection-server.mjs", example)))
+  .update(await readFile(new URL("projection-target.json", example)))
+  .digest("hex");
+const plans = Object.fromEntries(
+  CORE_ROLES.map((role) => {
+    const plan = rolePlan(role);
+    return [
+      role,
+      {
+        cases: Object.fromEntries(plan.cases.map(({ id, assertion }) => [id, assertion])),
+        items: plan.items
+          .filter((item) => !item.retired)
+          .map(({ id, statement, specAnchor, appliesWhen }) => ({ id, statement, specAnchor, appliesWhen })),
+        mandatory: plan.clauses.filter((clause) => clause.level === "must").length,
+        procedures: plan.evidenceProcedures.length,
+      },
+    ];
+  })
+);
+const demo = {
+  caseId,
+  fixtureDigest,
+  approvedFields: config.grants.preprovisioned[0]?.rawGrant.streams[0]?.fields,
+  before: await capture((record) => record, "fail"),
+  after: await capture(projectApprovedFields, "pass"),
+};
+const output = new URL("../src/generated/", import.meta.url);
+await mkdir(output, { recursive: true });
+await writeFile(
+  new URL("conformance.json", output),
+  JSON.stringify({ revision, spec: SPEC_SOURCE, suiteSha: SUITE_SHA256, demo, plans })
+);

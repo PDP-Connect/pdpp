@@ -204,6 +204,7 @@ export interface ConformanceReport {
   readonly reviewEvidence: readonly ReviewEvidence[];
   readonly run: {
     readonly startedAt: string;
+    readonly selectedCaseId?: string;
     readonly finishedAt: string;
     /** Whether SOURCE_DATE_EPOCH fixed the run timestamps. */
     readonly timestampsFixed: boolean;
@@ -522,6 +523,7 @@ export function buildReport(input: {
       advisoryRequirements: [...new Set(advisoryCases.flatMap((c) => c.requirementId ?? []))],
       notTestedRequirements: notTested.map((r) => r.requirement.id),
       allApplicableMustsTestedAndPassed:
+        !input.run.selectedCaseId &&
         applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
         incompleteMustClauses.length === 0 &&
         failedMustClauses.length === 0 &&
@@ -537,9 +539,10 @@ export function buildReport(input: {
 
 /** The CLI exit code for a report: 1 failures, 0 complete pass, 2 no failures but incomplete. */
 export function exitCodeFor(
-  report: Pick<ConformanceReport, "summary" | "target"> & {
-    readonly reviewEvidence: readonly Pick<ReviewEvidence, "outcome">[];
-  }
+  report: Pick<ConformanceReport, "summary" | "target"> &
+    Partial<Pick<ConformanceReport, "run">> & {
+      readonly reviewEvidence: readonly Pick<ReviewEvidence, "outcome">[];
+    }
 ): 0 | 1 | 2 {
   if (
     report.summary.failedRequirements.length > 0 ||
@@ -548,7 +551,9 @@ export function exitCodeFor(
   ) {
     return 1;
   }
-  return report.target.reviewIdentity && report.summary.allApplicableMustsTestedAndPassed ? 0 : 2;
+  return !report.run?.selectedCaseId && report.target.reviewIdentity && report.summary.allApplicableMustsTestedAndPassed
+    ? 0
+    : 2;
 }
 
 /** Validate untyped JSON and JavaScript adapters before selecting or running any cases. */
