@@ -311,11 +311,17 @@ export async function withdrawSignatory(id: string): Promise<boolean> {
   const found = await Promise.all(
     candidates.map(async (filePath) => {
       const existing = await repoRequest(`contents/${filePath}?ref=${encodeURIComponent(branch)}`, { method: "GET" });
-      if (!existing.ok) {
+      if (existing.status === 404) {
         return null;
       }
+      if (!existing.ok) {
+        throw new SigningUnavailableError(`private repo branch ${branch} responded ${existing.status}`);
+      }
       const file = (await existing.json()) as { sha?: string };
-      return file.sha ? { filePath, sha: file.sha } : null;
+      if (!file.sha) {
+        throw new SigningUnavailableError("private repo returned a signatory record without a revision");
+      }
+      return { filePath, sha: file.sha };
     })
   );
 
@@ -346,6 +352,9 @@ export async function withdrawSignatory(id: string): Promise<boolean> {
 async function appendWithdrawal(): Promise<void> {
   const { branch } = repoConfig();
   const existing = await repoRequest(`contents/withdrawn.log?ref=${encodeURIComponent(branch)}`, { method: "GET" });
+  if (!existing.ok && existing.status !== 404) {
+    throw new SigningUnavailableError(`private repo branch ${branch} responded ${existing.status}`);
+  }
   const previous = existing.ok ? ((await existing.json()) as { content?: string; sha?: string }) : null;
   const body = previous?.content ? Buffer.from(previous.content, "base64").toString("utf8") : "";
   const next = `${body}${new Date().toISOString().slice(0, 10)}\n`;
