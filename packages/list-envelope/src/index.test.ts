@@ -10,6 +10,15 @@ test("valid terminal page (has_more: false, no cursor)", () => {
   assert.deepEqual(result, { data: [1, 2, 3], hasMore: false, kind: "valid", nextCursor: undefined });
 });
 
+test("empty terminal list is valid", () => {
+  assert.deepEqual(validateListEnvelope({ data: [], has_more: false, object: "list" }), {
+    data: [],
+    hasMore: false,
+    kind: "valid",
+    nextCursor: undefined,
+  });
+});
+
 test("valid continuing page (has_more: true, usable cursor)", () => {
   const result = validateListEnvelope({ data: [], has_more: true, next_cursor: "abc123", object: "list" });
   assert.equal(result.kind, "valid");
@@ -116,10 +125,10 @@ test("malformed pages report the first invalid field in envelope order", () => {
 });
 
 test("non-object responses are rejected without throwing", () => {
-  for (const response of ["list", 5, true, []]) {
+  for (const response of [null, "list", 5, true, []]) {
     assert.deepEqual(validateListEnvelope(response as never), {
       kind: "invalid",
-      reason: 'expected object: "list", got undefined',
+      reason: "expected list envelope object",
     });
   }
 });

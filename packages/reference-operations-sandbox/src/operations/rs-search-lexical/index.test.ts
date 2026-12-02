@@ -3,16 +3,38 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  executeSearchLexical,
-  type SearchLexicalActor,
-  type SearchLexicalDependencies,
-  type SearchLexicalGrant,
-  type SearchLexicalInput,
-  type SearchLexicalManifest,
-  SearchLexicalRequestError,
-  type SearchLexicalSnapshot,
+import type {
+  SearchLexicalActor,
+  SearchLexicalDependencies,
+  SearchLexicalGrant,
+  SearchLexicalInput,
+  SearchLexicalManifest,
+  SearchLexicalSnapshot,
 } from "./index.ts";
+import {
+  decodeSearchLexicalCursor,
+  executeSearchLexical,
+  parseSearchLexicalParams,
+  SearchLexicalRequestError,
+} from "./index.ts";
+
+test("whitespace-only lexical queries are rejected as blank", () => {
+  for (const q of [" ", "\t\n"]) {
+    assert.throws(
+      () => parseSearchLexicalParams({ q }),
+      (error: unknown) => error instanceof SearchLexicalRequestError && error.code === "invalid_request"
+    );
+  }
+});
+
+test("lexical cursors accept only nonnegative safe integer offsets", () => {
+  const cursorFor = (off: number) =>
+    Buffer.from(JSON.stringify({ off, snap: "snapshot-1" }), "utf8").toString("base64url");
+  for (const off of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(decodeSearchLexicalCursor(cursorFor(off)), null);
+  }
+  assert.deepEqual(decodeSearchLexicalCursor(cursorFor(0)), { off: 0, snap: "snapshot-1" });
+});
 
 const clientActor = (grant: SearchLexicalGrant = grantFor(["title"]), clientId = "client-1"): SearchLexicalActor => ({
   kind: "client",

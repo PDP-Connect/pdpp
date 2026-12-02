@@ -66,7 +66,7 @@ test("ConnectAgentCard renders the setup link and one normalized MCP path", () =
     providerUrl: "https://fixture.example///",
   }));
   assert.match(html, LIVE_SETUP_LINK);
-  assert.match(html, LIVE_MCP_TEXT);
+  assert.equal(html.match(new RegExp(LIVE_MCP_TEXT.source, "g"))?.length, 1);
 });
 
 test("ConnectAgentCard sandbox without a deployment renders a placeholder and no setup link", () => {
