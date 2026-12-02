@@ -67,6 +67,46 @@ every registered case must have an entry in
 hook-gated row, a client defect row, or a named bespoke proof). Adding a case
 without a proof fails that test.
 
+## Client filters candidate (UNADOPTED)
+
+[PR #478](https://github.com/PDP-Connect/pdpp/pull/478) proposes opt-in grant schema
+`0.2.0` on HTTP contract `0.1`. The candidate cases reference Core Sections 4 and 6–9
+as amended in that PR. They produce a candidate report and contribute no results
+to the Core suite or its reference implementation expectations.
+
+Run the controlled target and its defect checks with `pnpm --filter @pdpp/conformance-suite verify`.
+To check an implementation, call `runClientFilterCandidate` from
+`@pdpp/conformance-suite/client-filter-candidate` with a fresh synthetic target.
+Supply its base URL and stream metadata path from its published query base.
+Treat any failed or skipped case as missing evidence for the candidate.
+
+1. Provision a mutable stream with the fields and rows in the
+   [controlled fixture](./test/fixtures/client-filters-candidate.ts). The stream uses
+   string primary key `id` and consent time field `stamp`. Declare the schema types
+   and range operators shown in `FILTER_FIELDS`, with nullable `amount`, optional
+   `amount`, and array field `tags`. Keep record `g` from an earlier declaration
+   that allowed a string amount. Preserve the exact decimal tokens when seeding the
+   numeric amounts. Put row `j` in a separate instance.
+2. Issue real grants for the requested schema version, returning the unmodified
+   artifact and its bearer token. Request the fields in `FILTER_FIELDS` plus `tags`,
+   only the fixture instance, resource IDs `a` through `j`, and an inclusive
+   `stamp` bound of `2026-01-01T00:00:00Z`. Omit `grant_version` for the default
+   case. For the fallback case, request `0.2.0` with an RS that does not implement
+   client filters. The fallback case is skipped if the adapter cannot arrange it.
+3. Start with `hidden` in the declaration and outside the grant. After grant
+   issuance, remove `hidden` from the current declaration and change the current
+   `amount` operators from `gte` to `lt`. Keep the records and grant in place.
+4. When the runner asks for a membership change, set record `a`'s label to
+   `Coffee` and record `c`'s label to `Café + tea`. Finish both writes before
+   returning. Reset or destroy the test scope after the run.
+
+The workflow checks these cases on a loopback fixture and injects defects
+including reject-all, ignored filters, number rounding, and dropped tombstones.
+The fixture stands in for grant issuance and does not establish that a deployed
+AS or RS implements the candidate. The cases cover candidate grant selection,
+frozen query capability, and record-list and change-feed behavior. Separate
+client fallback behavior and optional aggregation endpoints need target evidence.
+
 ## Regression cases
 
 Nine behaviours a reference implementation once got wrong, each now pinned by a

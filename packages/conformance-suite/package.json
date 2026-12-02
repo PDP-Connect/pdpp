@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./adapter": "./src/harness/adapter.ts",
     "./client-adapter": "./src/harness/client-adapter.ts",
+    "./client-filter-candidate": "./src/candidates/client-filters.ts",
     "./report": "./src/report/result.ts",
     "./requirements-report": "./src/report/requirements.ts"
   },
@@ -21,7 +22,7 @@
     "fix": "ultracite fix",
     "matrix:md": "node --import tsx scripts/render-matrix-md.ts",
     "spec:delta": "node --import tsx scripts/spec-delta.ts",
-    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx \"test/*.test.ts\"",
+    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx \"test/*.test.ts\" \"test/candidates/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "verify": "pnpm typecheck && pnpm check && pnpm test"
   },
