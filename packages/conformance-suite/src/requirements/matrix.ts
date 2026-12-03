@@ -3324,7 +3324,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams.",
+      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
   },
   {
     clauseId: "6.11-7",
@@ -3339,7 +3339,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams.",
+      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
   },
   {
     clauseId: "6.11-8",
@@ -3354,7 +3354,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams.",
+      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
   },
   {
     clauseId: "6.11-9",
@@ -3403,7 +3403,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
-      "Binds a non-empty required-field floor for one retained stream. Repeat for empty floors and approvals spanning more than one stream.",
+      "Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ.",
   },
   {
     clauseId: "6.11-12",
@@ -3418,7 +3418,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
-      "Binds a non-empty required-field floor for one retained stream. Repeat for empty floors and approvals spanning more than one stream.",
+      "Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ.",
   },
   {
     clauseId: "6.11-13",
@@ -3433,7 +3433,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-53/empty-stream-permission-minimum"],
     gapNote:
-      "Checks a non-empty resolved selection with a non-empty floor. Observe refusal or omission when a target offers narrowing to zero fields on an empty-floor stream.",
+      "Checks a non-empty resolved selection with a non-empty floor. Check that zero-field narrowing cannot omit the primary key and other required fields across the supported consent paths.",
   },
   {
     clauseId: "6.11-14",

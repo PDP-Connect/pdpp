@@ -286,13 +286,13 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     ],
     method: "executable-coverage",
     setup:
-      "Resolve a stream whose schema requires a field different from minimum.fields and the key. Approve a narrow selection, then change the declaration and refresh the same grant. Include a schema whose required set is empty.",
+      "Approve a narrow selection over two retained streams. Use a key-only required set on one stream and a separate required field on the other. Keep any explicit minimum distinct from those sets. Change the declaration and refresh the same grant.",
     controls:
-      "Use an unchanged declaration in a second grant and compare owner review, authenticated RS introspection, token delivery and refresh.",
+      "Compare with a grant issued against an unchanged declaration. For declaration admission, compare a valid key-only floor against an empty key or a key omitted from schema.required. Use an explicit empty required_fields array versus an omitted member in a synthetic context to check wire representation separately.",
     observe:
-      "Capture retained schema, resolved fields and required_fields, final review/artifact/digest, retained evidence and returned grant versions.",
+      "Capture the retained schema, resolved fields and required_fields per stream in the final review, approval artifact and revision, retained evidence, client grant, authenticated RS context and later grant results.",
     applicabilityEvidence:
-      "Record exact schema revisions and any distinct minima and necessity. Tie all artifacts to the same grant lineage.",
+      "Record the source revisions, keys, schema-required sets, minima and necessity. Core §§4–6 require a nonempty primary key in schema.required, so valid declaration-derived issuance cannot produce an empty floor. Tie observations to the same grant lineage and label the isolated empty-array check as representation evidence.",
   },
   {
     id: "typed-consent-bounds",

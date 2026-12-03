@@ -37,6 +37,9 @@ def authorize(selection):
     supported = meta.get("authorization_details_types_supported")
     if not isinstance(supported, list) or selection["type"] not in supported:
         return {"ok": False, "status": 0}
+    # This example only makes ordinary Core authorizations.
+    if "processing_permissions" in selection:
+        return {"ok": False, "status": 0}
     verifier = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe()
     common = {"client_id": "fixture-client", "redirect_uri": origin + "/callback"}

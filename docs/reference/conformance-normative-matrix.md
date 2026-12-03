@@ -1983,14 +1983,14 @@ reports.
 | `6.11-2` | 1183 | MUST | black-box-http | `AS-53/declining-all-optional-streams-denies` | — | — |
 | `6.11-4` | 1188 | MUST | black-box-http | `6.11-4/wildcard-must-stand-alone` | — | — |
 | `6.11-5` | 1190 | MUST | black-box-http | `6.11-5/resources-require-single-instance` | — | — |
-| `6.11-6` | 1192 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.11-7` | 1192 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.11-8` | 1192 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with an empty floor and multiple retained streams. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.11-6` | 1192 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.11-7` | 1192 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.11-8` | 1192 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ. | [reviewed-required-fields](#reviewed-required-fields) |
 | `6.11-9` | 1192 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence`<br>`AS-53/empty-stream-permission-minimum`<br>`AS-51/staged-review-uses-retained-declaration` | Distinguishes an explicit field minimum, an observed empty stream, and a replacement declaration. Repeat for optional versus required necessity with differently shaped floors. | [reviewed-required-fields](#reviewed-required-fields) |
 | `6.11-10` | 1194 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Captures the displayed floor on the exercised consent surface. Review the rendered explanation that every projected record retains this set when present. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.11-11` | 1194 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Binds a non-empty required-field floor for one retained stream. Repeat for empty floors and approvals spanning more than one stream. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.11-12` | 1194 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Binds a non-empty required-field floor for one retained stream. Repeat for empty floors and approvals spanning more than one stream. | [reviewed-required-fields](#reviewed-required-fields) |
-| `6.11-13` | 1198 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | Checks a non-empty resolved selection with a non-empty floor. Observe refusal or omission when a target offers narrowing to zero fields on an empty-floor stream. | [selection-shape](#selection-shape) |
+| `6.11-11` | 1194 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.11-12` | 1194 | MUST | adapter-observed | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ. | [reviewed-required-fields](#reviewed-required-fields) |
+| `6.11-13` | 1198 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | Checks a non-empty resolved selection with a non-empty floor. Check that zero-field narrowing cannot omit the primary key and other required fields across the supported consent paths. | [selection-shape](#selection-shape) |
 | `6.11-15` | 1202 | MUST | black-box-http | `AS-27/date-time-range-shape`<br>`AS-27/instant-time-range-shape`<br>`AS-27/separated-context-includes-exact-approved-time-type-and-bounds` | Checks syntax and exact bounds for selected Core calendar and fractional instant vectors. Other RFC 3339 and private-capability variants are unobserved. | [typed-consent-bounds](#typed-consent-bounds) |
 | `6.11-16` | 1202 | MUST | black-box-http | `AS-27/date-time-range-shape`<br>`AS-27/instant-time-range-shape` | Checks public declarations for both bound types. Private declaration capability and additional RFC 3339 variants require separate authorized evidence. | [typed-consent-bounds](#typed-consent-bounds) |
 | `6.11-17` | 1202 | MUST | black-box-http | `AS-27/date-time-range-shape`<br>`AS-27/instant-time-range-shape`<br>`AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second` | Checks public declarations for both bound types. Private declaration capability and additional RFC 3339 variants require separate authorized evidence. | [typed-consent-bounds](#typed-consent-bounds) |
@@ -3127,13 +3127,13 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Resolve a stream whose schema requires a field different from minimum.fields and the key. Approve a narrow selection, then change the declaration and refresh the same grant. Include a schema whose required set is empty.
+**Setup.** Approve a narrow selection over two retained streams. Use a key-only required set on one stream and a separate required field on the other. Keep any explicit minimum distinct from those sets. Change the declaration and refresh the same grant.
 
-**Controls.** Use an unchanged declaration in a second grant and compare owner review, authenticated RS introspection, token delivery and refresh.
+**Controls.** Compare with a grant issued against an unchanged declaration. For declaration admission, compare a valid key-only floor against an empty key or a key omitted from schema.required. Use an explicit empty required_fields array versus an omitted member in a synthetic context to check wire representation separately.
 
-**Observe.** Capture retained schema, resolved fields and required_fields, final review/artifact/digest, retained evidence and returned grant versions.
+**Observe.** Capture the retained schema, resolved fields and required_fields per stream in the final review, approval artifact and revision, retained evidence, client grant, authenticated RS context and later grant results.
 
-**Applicability evidence.** Record exact schema revisions and any distinct minima and necessity. Tie all artifacts to the same grant lineage.
+**Applicability evidence.** Record the source revisions, keys, schema-required sets, minima and necessity. Core §§4–6 require a nonempty primary key in schema.required, so valid declaration-derived issuance cannot produce an empty floor. Tie observations to the same grant lineage and label the isolated empty-array check as representation evidence.
 
 - [`6.11-6` (line 1192)](../../packages/conformance-suite/spec/spec-core.md#stream-selection-parameters) — authorization-server
 - [`6.11-7` (line 1192)](../../packages/conformance-suite/spec/spec-core.md#stream-selection-parameters) — authorization-server
@@ -4323,7 +4323,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Setup.** Serve a separated RS an authenticated valid resolved grant, then variants with missing, non-array, duplicate, non-string and ungranted required_fields. Repeat through co-located state loading where available.
 
-**Controls.** Use an unchanged grant and a grant with an explicit empty required set. Change current declaration and data to have a different required set.
+**Controls.** Use an unchanged valid grant. Compare synthetic contexts with an explicit empty required_fields array and an omitted member. Verify that the explicit array adds no fields. Change the current declaration and data independently.
 
 **Observe.** Capture AS response and the authoritative context used by each RS, status/code, record access and actual projections for every variant.
 
