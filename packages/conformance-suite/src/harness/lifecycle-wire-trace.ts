@@ -162,7 +162,11 @@ export interface InstructionRecord {
 export interface LifecycleWireTrace {
   readonly approvals: readonly RecoveryApproval[];
   /** The deployment's configured lifecycle endpoint and issuer, stated apart from the captured claims. */
-  readonly configuration?: { readonly endpoint: string; readonly issuer: string };
+  readonly configuration?: {
+    readonly endpoint: string;
+    readonly issuer: string;
+    readonly assertionClockSkewMs?: number;
+  };
   readonly controls: readonly CredentialControl[];
   readonly decisions: readonly AsDecision[];
   readonly egress: readonly ClientEgress[];
@@ -182,6 +186,8 @@ export interface LifecycleWireTrace {
 
 /** Values the verifier takes from live discovery and deployment configuration. */
 export interface WireExpectations {
+  /** The allowance configured at the AS. An elapsed expiry is inconclusive without it. */
+  readonly assertionClockSkewMs?: number;
   readonly endpoint: string;
   readonly issuer: string;
   readonly proofWindowMs: number;
@@ -225,6 +231,8 @@ type ProofDefect =
   | "assertion-missing"
   | "assertion-aud"
   | "assertion-jti"
+  | "assertion-exp"
+  | "assertion-exp-unconfirmed"
   | FormDefect;
 
 type FormDefect =
@@ -337,7 +345,7 @@ const sameUrl = (a: string, b: string) => {
 };
 const isAccessKind = (kind: CredentialKind) => kind === "access" || kind === "recovery";
 
-function assertionDefects(claims: WireClaims, expected: WireExpectations): ProofDefect[] {
+function assertionDefects(claims: WireClaims, receivedAt: EpochMs, expected: WireExpectations): ProofDefect[] {
   const { assertion } = claims;
   if (!assertion) {
     return ["assertion-missing"];
@@ -348,6 +356,11 @@ function assertionDefects(claims: WireClaims, expected: WireExpectations): Proof
   }
   if (typeof assertion.jti !== "string" || assertion.jti === "") {
     defects.push("assertion-jti");
+  }
+  if (assertion.exp === undefined || !Number.isFinite(assertion.exp)) {
+    defects.push("assertion-exp");
+  } else if (assertion.exp + (expected.assertionClockSkewMs ?? 0) <= receivedAt) {
+    defects.push(expected.assertionClockSkewMs === undefined ? "assertion-exp-unconfirmed" : "assertion-exp");
   }
   return defects;
 }
@@ -424,7 +437,7 @@ function proofDefects(
 ): ProofDefect[] {
   const form = formDefects(claims.form);
   if (control.kind === "client-assertion") {
-    return [...assertionDefects(claims, expected), ...form];
+    return [...assertionDefects(claims, receivedAt, expected), ...form];
   }
   return control.boundKeyThumbprint ? [...dpopDefects(claims, control, receivedAt, expected), ...form] : form;
 }
@@ -458,7 +471,10 @@ function pairingProblem(decision: AsDecision, sent: ClientEgress | undefined): s
       ? `Ordinary request ${decision.transactionId} has no capture from the client side to pair with.`
       : null;
   }
-  return sent.claimsSha256 === decision.claimsSha256 && claimsDigest(sent.claims) === sent.claimsSha256
+  return sent.clientId === decision.clientId &&
+    sent.credentialId === decision.credentialId &&
+    sent.claimsSha256 === decision.claimsSha256 &&
+    claimsDigest(sent.claims) === sent.claimsSha256
     ? null
     : `Transaction ${decision.transactionId} client and AS records describe different requests.`;
 }
@@ -588,7 +604,7 @@ function replayKey(tx: Transaction, family: "dpop" | "assertion", windowMs: numb
     ? {
         jti: assertion.jti,
         scope: tx.decision.clientId,
-        ...(assertion.exp !== undefined && { validUntil: assertion.exp }),
+        ...(assertion.exp !== undefined && { validUntil: assertion.exp + windowMs }),
       }
     : null;
 }
@@ -661,11 +677,14 @@ function asAcceptsValid(family: Family, transactions: readonly Transaction[], wi
     : unobserved(facet, "No accepted request with conforming claims was recorded.");
 }
 
-function assertionFindings(transactions: readonly Transaction[]) {
+function assertionFindings(transactions: readonly Transaction[], clockSkewMs: number) {
+  // The audience and replay case does not require a separate expiry refusal.
+  const expiry = asFacet("as-refuses:assertion-exp", transactions, "assertion", "assertion-exp");
   return [
     ...ASSERTION.map((defect) => asFacet(`as-refuses:${defect}`, transactions, "assertion", defect)),
-    replayFacet("as-refuses:assertion-jti-replay", transactions, "assertion", 0),
-    asAcceptsValid("assertion", transactions, 0),
+    ...(expiry.state === "unobserved" ? [] : [expiry]),
+    replayFacet("as-refuses:assertion-jti-replay", transactions, "assertion", clockSkewMs),
+    asAcceptsValid("assertion", transactions, clockSkewMs),
   ];
 }
 
@@ -713,8 +732,12 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
       `Recovery conferred read authority, a refresh token or a data grant: ${overreach.map((a) => a.approvalId).join(", ")}.`
     );
   }
+  let observed = false;
   for (const approval of trace.approvals) {
     const recovery = controls.get(approval.recoveryCredentialId);
+    if (recovery?.kind !== "recovery" || recovery.clientId !== approval.clientId) {
+      continue;
+    }
     const lost = disabled.find(
       (control) =>
         control.clientId === approval.clientId &&
@@ -730,18 +753,30 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
           tx.decision.receivedAt >= (lost.disabledAt ?? Number.POSITIVE_INFINITY) &&
           tx.decision.receivedAt <= approval.issuedAt
       );
-    const used = transactions.find(
-      (tx) =>
-        tx.decision.credentialId === approval.recoveryCredentialId &&
-        accepted(tx.decision.status) &&
-        tx.decision.receivedAt >= approval.issuedAt
-    );
-    if (recovery?.kind === "recovery" && recovery.clientId === approval.clientId && refusedLost && used) {
-      return verified(
+    if (!refusedLost) {
+      continue;
+    }
+    if (recovery.grantIds.some((id) => !approval.approvedGrantIds.includes(id))) {
+      return violated(
         facet,
-        "After its token was disabled, the client recovered lifecycle access with no data grant or read authority."
+        `Recovery approval ${approval.approvalId} issued a credential covering an unapproved grant.`
       );
     }
+    observed ||=
+      recovery.grantIds.length > 0 &&
+      transactions.some(
+        (tx) =>
+          tx.decision.credentialId === recovery.id &&
+          accepted(tx.decision.status) &&
+          tx.defects.length === 0 &&
+          tx.decision.receivedAt >= approval.issuedAt
+      );
+  }
+  if (observed) {
+    return verified(
+      facet,
+      "After its token was disabled, the client recovered lifecycle access with no data grant or read authority."
+    );
   }
   return unobserved(
     facet,
@@ -887,6 +922,16 @@ const proofDefected =
   (tx: Transaction) =>
     tx.defects.some((defect) => interest.includes(defect));
 
+function clientAssertionObservable(tx: Transaction): boolean {
+  if (tx.control.kind !== "client-assertion") {
+    return false;
+  }
+  const expiry = tx.decision.claims.assertion?.exp;
+  // An assertion can expire in transit. Judge malformed claims, but do not
+  // infer a client defect from the AS receipt clock alone.
+  return expiry === undefined || !Number.isFinite(expiry) || expiry > tx.decision.receivedAt;
+}
+
 function clientFindings(
   transactions: readonly Transaction[],
   group: "client-request-shape" | "client-authentication" | "client-dpop-claims"
@@ -923,9 +968,9 @@ function clientFindings(
       clientFacet(
         "client-assertion-audience-and-jti",
         transactions,
-        (tx) => tx.control.kind === "client-assertion",
-        proofDefected("assertion-missing", "assertion-aud", "assertion-jti"),
-        "assertion audience and jti"
+        clientAssertionObservable,
+        proofDefected("assertion-missing", "assertion-aud", "assertion-jti", "assertion-exp"),
+        "assertion audience, jti and expiry"
       ),
     ];
   }
@@ -956,6 +1001,10 @@ function clientFindings(
 
 export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
+  const skew = expected.assertionClockSkewMs;
+  if (skew !== undefined && (!Number.isSafeInteger(skew) || skew < 0)) {
+    problems.push("The AS assertion clock allowance must be a nonnegative number of milliseconds.");
+  }
   if (trace.provenance.origin !== "operator-ordinary-traffic") {
     problems.push("Only records from the operator's ordinary traffic can verify a deployment.");
   }
@@ -975,7 +1024,7 @@ export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectatio
     case "dpop-checks":
       return { problems, findings: dpopFindings(transactions, group, expected.proofWindowMs) };
     case "assertion":
-      return { problems, findings: assertionFindings(transactions) };
+      return { problems, findings: assertionFindings(transactions, skew ?? 0) };
     case "invalid-request":
       return { problems, findings: invalidRequestFindings(transactions) };
     case "client-request-shape":
