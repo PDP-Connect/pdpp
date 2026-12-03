@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import {
   projectApprovedFields,
   startProjectionTarget,
@@ -28,6 +28,31 @@ const revision =
   execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/u.test(revision)) {
   throw new Error("Conformance needs the full checkout commit.");
+}
+const archiveSha = process.env.PDPP_CONFORMANCE_PREVIEW_ARCHIVE_SHA256;
+const archivePath = "/conformance/runner";
+if (archiveSha) {
+  const files = new URL(`../public${archivePath}/`, import.meta.url);
+  const archive = await readFile(new URL("runner.tar.gz", files));
+  if (!publishedRunner || createHash("sha256").update(archive).digest("hex") !== archiveSha) {
+    throw new Error("The bundled preview archive must match its pinned checksum.");
+  }
+  const guideFiles = [
+    "CLIENT.md",
+    "OPERATORS.md",
+    "SOURCE.md",
+    "src/harness/adapter.ts",
+    "targets/http-target.example.json",
+    "targets/reference-implementation.json",
+    "examples/projection-target.json",
+  ];
+  await Promise.all(
+    guideFiles.map(async (file) => {
+      const destination = new URL(file, files);
+      await mkdir(new URL(".", destination), { recursive: true });
+      await copyFile(new URL(`../../../packages/conformance-suite/${file}`, import.meta.url), destination);
+    })
+  );
 }
 const guides = {
   "authorization-server": "OPERATORS.md",
@@ -132,5 +157,13 @@ const output = new URL("../src/generated/", import.meta.url);
 await mkdir(output, { recursive: true });
 await writeFile(
   new URL("conformance.json", output),
-  JSON.stringify({ revision, spec: SPEC_SOURCE, suiteSha: SUITE_SHA256, demo, plans, setups })
+  JSON.stringify({
+    revision,
+    runnerArchive: archiveSha ? { path: archivePath, sha256: archiveSha } : undefined,
+    spec: SPEC_SOURCE,
+    suiteSha: SUITE_SHA256,
+    demo,
+    plans,
+    setups,
+  })
 );

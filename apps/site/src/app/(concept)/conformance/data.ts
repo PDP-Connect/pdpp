@@ -38,6 +38,7 @@ export interface ConformancePageData {
   demo: { caseId: string; fixtureDigest: string; approvedFields: string[]; before: Capture; after: Capture };
   plans: Record<"resource-server" | "authorization-server" | "client", CorePlan>;
   revision: string;
+  runnerArchive?: { path: string; sha256: string };
   setups: Record<"resource-server" | "authorization-server" | "client" | "source", { file: string; markdown: string }>;
   spec: { revision: string; sha256: string; version: string };
   suiteSha: string;

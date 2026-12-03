@@ -68,10 +68,14 @@ function Code({ children, label = "Run in a terminal" }: { children: string; lab
 }
 
 function InstallRunner({ data }: { data: Data }) {
+  const archive = data.runnerArchive;
   return (
     <div className="space-y-3">
       <p>
-        <a className={ACTION} href={`${REPOSITORY}/archive/${data.revision}.tar.gz`}>
+        <a
+          className={ACTION}
+          href={archive ? `${archive.path}/runner.tar.gz` : `${REPOSITORY}/archive/${data.revision}.tar.gz`}
+        >
           Download the runner
         </a>
       </p>
@@ -82,12 +86,21 @@ function InstallRunner({ data }: { data: Data }) {
       <details className="text-sm">
         <summary className="cursor-pointer">Runner version and source</summary>
         <p className="mt-2">
-          This page and its reports use the suite from the downloaded snapshot.{" "}
-          <a href={`${REPOSITORY}/tree/${data.revision}/${PATH}`}>Browse this revision</a>.
+          This page and the downloaded runner use the same suite.{" "}
+          {archive ? (
+            <code>{data.revision}</code>
+          ) : (
+            <a href={`${REPOSITORY}/tree/${data.revision}/${PATH}`}>Browse this revision</a>
+          )}
         </p>
         <p className="break-all">
           Suite SHA-256 <code>{data.suiteSha}</code>
         </p>
+        {archive && (
+          <p className="break-all">
+            Archive SHA-256 <code>{archive.sha256}</code>
+          </p>
+        )}
       </details>
     </div>
   );
@@ -160,7 +173,8 @@ function Demo({ data }: { data: Data }) {
 
 function TargetSetup({ data, role }: { data: Data; role: Role }) {
   const setup = data.setups[role];
-  const origin = `${REPOSITORY}/blob/${data.revision}/${PATH}/${setup.file}`;
+  const bundled = data.runnerArchive;
+  const guide = bundled ? `${bundled.path}/${setup.file}` : `${REPOSITORY}/blob/${data.revision}/${PATH}/${setup.file}`;
   return (
     <details>
       <summary className="cursor-pointer font-medium">How to prepare this target</summary>
@@ -168,13 +182,19 @@ function TargetSetup({ data, role }: { data: Data; role: Role }) {
         <ReactMarkdown
           urlTransform={(url) => {
             const safe = defaultUrlTransform(url);
-            return safe ? new URL(safe, origin).href : safe;
+            if (!safe) {
+              return safe;
+            }
+            const resolved = new URL(safe, new URL(guide, "https://preview.invalid"));
+            return resolved.origin === "https://preview.invalid"
+              ? `${resolved.pathname}${resolved.hash}`
+              : resolved.href;
           }}
         >
           {setup.markdown}
         </ReactMarkdown>
         <p>
-          <a href={origin}>Full setup reference on GitHub</a>
+          <a href={guide}>Full setup reference</a>
         </p>
       </div>
     </details>
