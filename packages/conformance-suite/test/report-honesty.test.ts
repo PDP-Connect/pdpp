@@ -179,7 +179,11 @@ describe("the report cannot present a partial run as complete", () => {
       outcome: "pass",
     } as const;
     const finding = { ...packet, clauseId: "6.6-3", claim: "Reviewed the meaning of the displayed purpose." };
+    const withoutFinding = build({ ...finding, outcome: "pending" }, [observation]);
     const combined = build(finding, [observation]);
+    assert.deepEqual(combined.coverage, withoutFinding.coverage);
+    assert.deepEqual(combined.summary.incompleteMustClauses, withoutFinding.summary.incompleteMustClauses);
+    assert.equal(withoutFinding.evidenceReadiness[0]?.reviewed, 0);
     assert.equal(combined.evidenceReadiness[0]?.reviewed, 1);
     assert.ok(
       combined.summary.incompleteMustClauses.some(
@@ -293,6 +297,72 @@ describe("the report cannot present a partial run as complete", () => {
       );
       assert.ok(coverage.tested <= coverage.applicable, `Role ${coverage.role}: tested cannot exceed applicable.`);
     }
+  });
+
+  it("keeps the reported outcomes and coverage distinct", () => {
+    const input = {
+      suite: { name: "fixture", version: "1" },
+      target: { id: "fixture", version: "1", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] as const },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+      cases: [
+        {
+          caseId: "AS-12/view-within-declared-schema",
+          requirementId: "AS-12",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "AS-19/authorization-code-redemption-is-not-replayable",
+          requirementId: "AS-19",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "AS-24/core-request-allows-only-one-data-access-detail",
+          requirementId: "AS-24",
+          outcome: "skip",
+          assertion: "No observation.",
+        },
+      ] satisfies CaseResult[],
+    };
+    const report = buildReport(input);
+    const outcome = (id: string) => report.requirements.find(({ requirement }) => requirement.id === id)?.outcome;
+    assert.equal(outcome("AS-12"), "pass");
+    assert.equal(outcome("AS-19"), "pass");
+    assert.equal(outcome("AS-24"), "skip");
+    assert.equal(outcome("AS-17"), "unsupported");
+    assert.equal(outcome("AS-43"), "not-tested");
+    assert.equal(report.coverage[0]?.passed, 2);
+    assert.equal(report.coverage[0]?.tested, 2);
+    assert.equal(exitCodeFor(report), 2);
+    assert.throws(() => buildReport({ ...input, target: { ...input.target, roles: [] }, cases: [] }), MISSING_ROLES);
+  });
+
+  it("keeps the separated introspection clause partial after its current cases pass", () => {
+    const report = buildReport({
+      suite: { name: "fixture", version: "1" },
+      target: { id: "fixture", version: "1", baseUrl: "http://127.0.0.1:1", roles: ["resource-server"] },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+      cases: [
+        {
+          caseId: "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
+          requirementId: "RS-30",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
+          requirementId: "RS-3",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+      ],
+    });
+    assert.deepEqual(
+      report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "2.2-1"),
+      { clauseId: "2.2-1", result: "partial" }
+    );
+    assert.equal(exitCodeFor(report), 2);
   });
 
   it("confers no status and states coverage before any pass count stands alone", async () => {
