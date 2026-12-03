@@ -412,6 +412,13 @@ test("single-instance reads remain required when the caller omits the optional s
   }
 });
 
+test("mixed-derivative cases leave retained-example storage unverified", () => {
+  const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "7.18-3");
+  assert.ok(clause);
+  const outcomes = new Map(clause.caseIds.map((id) => [id, { outcome: "pass" as const }]));
+  assert.equal(assessClause(clause, outcomes, new Set(["client"])).result, "partial");
+});
+
 test("existing list and sync cases leave the unobserved §8.12 variants incomplete", () => {
   const out = buildRequirementsReport(
     reportWith(() => "pass"),
