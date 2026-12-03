@@ -390,6 +390,17 @@ it("does not credit a refusal that has no accepted valid request beside it", () 
   assert.equal(states(trace, "dpop-binding")["as-accepts-valid:dpop"], "unobserved");
 });
 
+it("does not use accepted forms with extra grants as controls for DPoP refusals", () => {
+  const trace = edit((t) => {
+    for (const id of ["ok-1", "ok-2", "ok-write"]) {
+      tweak(t, id, withForm({ grantIdCount: 2 }));
+    }
+  });
+  const verdict = states(trace, "dpop-binding");
+  assert.equal(verdict["as-refuses:dpop-htm"], "unobserved");
+  assert.equal(verdict["as-accepts-valid:dpop"], "unobserved");
+});
+
 it("rejects a matching digest attributed to another client or credential", () => {
   for (const identity of [{ clientId: "other-client" }, { credentialId: "other-credential" }]) {
     const trace = edit((t) => {

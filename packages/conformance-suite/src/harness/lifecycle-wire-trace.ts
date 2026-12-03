@@ -400,13 +400,20 @@ function dpopDefects(
   return defects;
 }
 
-function formDefects(form: LifecycleForm | undefined): FormDefect[] {
+const isWriteForm = (form: LifecycleForm | undefined) => form?.report !== undefined || form?.disposition !== undefined;
+
+function invalidGrantCount(form: LifecycleForm, clientType: CredentialControl["clientType"]): boolean {
+  const count = form.grantIdCount;
+  return !Number.isSafeInteger(count) || count < 0 || (count > 1 && (clientType === "public" || isWriteForm(form)));
+}
+
+function formDefects(form: LifecycleForm | undefined, clientType: CredentialControl["clientType"]): FormDefect[] {
   if (!form) {
     return [];
   }
   const defects: FormDefect[] = [];
   const { report, disposition } = form;
-  if (form.contentType !== FORM_TYPE || form.malformed) {
+  if (form.contentType !== FORM_TYPE || form.malformed || invalidGrantCount(form, clientType)) {
     defects.push("form-malformed");
   }
   const missing =
@@ -435,7 +442,7 @@ function proofDefects(
   receivedAt: EpochMs,
   expected: WireExpectations
 ): ProofDefect[] {
-  const form = formDefects(claims.form);
+  const form = formDefects(claims.form, control.clientType);
   if (control.kind === "client-assertion") {
     return [...assertionDefects(claims, receivedAt, expected), ...form];
   }
@@ -891,7 +898,7 @@ function invalidRequestFacet(transactions: readonly Transaction[], defect: FormD
   return asFacet(facet, transactions, "form", defect);
 }
 
-const invalidRequestFindings = (transactions: readonly Transaction[]) => [
+const invalidRequestFindings = (transactions: readonly Transaction[]): WireFinding[] => [
   ...FORM_DEFECTS.map((defect) => invalidRequestFacet(transactions, defect)),
   asAcceptsValid("form", transactions, 0),
 ];
@@ -914,8 +921,7 @@ function clientFacet(
     : unobserved(facet, `No captured client request carried ${what}.`);
 }
 
-const writes = (tx: Transaction) =>
-  tx.decision.claims.form?.report !== undefined || tx.decision.claims.form?.disposition !== undefined;
+const writes = (tx: Transaction) => isWriteForm(tx.decision.claims.form);
 const hasForm = (tx: Transaction) => tx.decision.claims.form !== undefined;
 const proofDefected =
   (...interest: readonly ProofDefect[]) =>
