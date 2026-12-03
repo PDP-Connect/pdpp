@@ -270,12 +270,16 @@ export function missingVerbatimCitations(specText: string, clauseText: string): 
 
 /**
  * Locates the first fragment of a quote after checking that every fragment
- * appears in the requested section.
+ * appears in the requested section, in order.
  *
- * The narrowest window of consecutive lines that contains the text wins, which
- * pins a list item or wrapped paragraph to its first line. Text that occurs
- * twice resolves to the earlier occurrence within the requested section.
- * Omitting section preserves the historical whole-document lookup.
+ * Fragments separated by "[...]" must match as a non-overlapping sequence in
+ * the order quoted; fragments that only occur in reverse order do not locate.
+ * Among ordered sequences the narrowest span of lines wins, which pins a list
+ * item or wrapped paragraph to its first line and keeps an earlier decoy
+ * occurrence of the first fragment from beating the valid citation that
+ * follows it. Break ties by character span, then by earliest occurrence. A single fragment still has to fit inside a
+ * window of MAX_LOCATOR_WIDTH consecutive lines, as before. Omitting section
+ * preserves the historical whole-document lookup.
  */
 export function makeSpecLocator(specText: string): (quote: string, section?: string) => number | undefined {
   const lines = specText.split("\n");
@@ -289,30 +293,93 @@ export function makeSpecLocator(specText: string): (quote: string, section?: str
     }
     return { section: currentSection, boundary };
   });
-  const windows = Array.from({ length: MAX_LOCATOR_WIDTH }, (_, w) =>
-    Array.from({ length: Math.max(lines.length - w, 0) }, (_unused, i) =>
-      normalizeSpecText(lines.slice(i, i + w + 1).join(" "))
-    )
-  );
-  const locateFragment = (needle: string, section?: string): number | undefined => {
-    const at = windows
-      .map((row, width) =>
-        row.findIndex(
-          (window, i) =>
-            window.includes(needle) &&
-            (section === undefined ||
-              (sections[i]?.section === section && sections[i]?.boundary === sections[i + width]?.boundary))
-        )
-      )
-      .find((i) => i !== -1);
-    return at === undefined ? undefined : at + 1;
+  // The whole spec as one normalized stream, remembering where each line's
+  // normalized text starts, so a fragment wrapped over consecutive lines is
+  // one occurrence with a start and end line. Empty lines contribute no
+  // separator of their own, matching normalizeSpecText over a joined window.
+  let stream = "";
+  const lineStarts: number[] = [];
+  for (const raw of lines) {
+    const text = normalizeSpecText(raw);
+    if (text && stream) {
+      stream += " ";
+    }
+    lineStarts.push(stream.length);
+    stream += text;
+  }
+  const lineIndexAt = (offset: number): number => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    let answer = 0;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      if ((lineStarts[mid] ?? 0) <= offset) {
+        answer = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return answer;
+  };
+  interface Occurrence {
+    readonly end: number;
+    readonly endLine: number;
+    readonly start: number;
+    readonly startLine: number;
+  }
+  const occurrencesOf = (needle: string, section?: string): readonly Occurrence[] => {
+    const found: Occurrence[] = [];
+    for (const at of occurrences(stream, needle)) {
+      const startLine = lineIndexAt(at);
+      const endLine = lineIndexAt(at + needle.length - 1);
+      if (endLine - startLine >= MAX_LOCATOR_WIDTH) {
+        continue;
+      }
+      if (
+        section !== undefined &&
+        !(sections[startLine]?.section === section && sections[startLine]?.boundary === sections[endLine]?.boundary)
+      ) {
+        continue;
+      }
+      found.push({ start: at, end: at + needle.length, startLine, endLine });
+    }
+    return found;
+  };
+  // For a fixed first match, the earliest feasible match of each later
+  // fragment gives the shortest completion. Each fragment has fixed length.
+  const complete = (first: Occurrence, remaining: readonly (readonly Occurrence[])[], section?: string) => {
+    const requiredBoundary = section === undefined ? undefined : sections[first.startLine]?.boundary;
+    let last = first;
+    for (const matches of remaining) {
+      const after = last.end;
+      const next = matches.find(
+        (match) =>
+          match.start >= after &&
+          (requiredBoundary === undefined || sections[match.startLine]?.boundary === requiredBoundary)
+      );
+      if (!next) {
+        return;
+      }
+      last = next;
+    }
+    return last;
   };
   return (quote, section) => {
-    const [first, ...rest] = clauseFragments(quote);
-    if (first === undefined || rest.some((fragment) => locateFragment(fragment, section) === undefined)) {
-      return;
+    const [starts = [], ...remaining] = clauseFragments(quote).map((fragment) => occurrencesOf(fragment, section));
+    let best: { readonly line: number; readonly lineSpan: number; readonly charSpan: number } | undefined;
+    for (const first of starts) {
+      const last = complete(first, remaining, section);
+      if (!last) {
+        continue;
+      }
+      const lineSpan = last.endLine - first.startLine;
+      const charSpan = last.end - first.start;
+      if (!best || lineSpan < best.lineSpan || (lineSpan === best.lineSpan && charSpan < best.charSpan)) {
+        best = { line: first.startLine + 1, lineSpan, charSpan };
+      }
     }
-    return locateFragment(first, section);
+    return best?.line;
   };
 }
 
