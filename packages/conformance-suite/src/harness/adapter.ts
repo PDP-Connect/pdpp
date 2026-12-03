@@ -1202,9 +1202,9 @@ export interface TargetAdapter {
   readonly heldDataDeployment?: HeldDataDeployment;
 
   /**
-   * Operator-supplied SHA-256 digests, held apart from the fixture so a fixture cannot vouch for
-   * its own bytes. When present, a fixture's own digest must equal it. Absent, the case still
-   * checks the bytes against the fixture's digest and records no independent pin.
+   * Operator-supplied SHA-256 digests kept outside the fixture. The fixture bytes and
+   * declared digest must match the corresponding independent pin. Without that pin,
+   * the verifier or provenance policy case skips and leaves the obligation unverified.
    */
   independentPins?: { readonly evidenceVerifierSha256?: string; readonly provenancePolicySha256?: string };
 
