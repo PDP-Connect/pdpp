@@ -282,8 +282,14 @@ function verifyRerunTarget(original: unknown, target: ConformanceReport["target"
       specSha256: SPEC_SOURCE.sha256,
       target,
     });
-    if (!fixturePinned) {
+    process.stderr.write("Matched declared target identity, role scope, suite and Core revision.\n");
+    if (fixturePinned) {
+      process.stderr.write("Matched reported deployment and adapter fixture pins.\n");
+    } else {
       process.stderr.write("The earlier report has no deployment or fixture pins. Verify them separately.\n");
+    }
+    if (target.roles.length === 1 && target.roles[0] === "client") {
+      process.stderr.write("This client-only rerun did not verify the peer endpoint.\n");
     }
   } catch (cause) {
     throw new CliError(cause instanceof Error ? cause.message : "The rerun target did not match.", { cause });
