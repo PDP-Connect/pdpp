@@ -41,6 +41,7 @@ export interface ConnectorTestEvidence {
   environment: "fixture" | "provider-live";
   report_sha256: string;
   run_date: string;
+  summary?: string;
 }
 
 /** One row of the conformance register (public/register/index.json). */
@@ -62,11 +63,11 @@ export const TIER_LABELS: Record<ConnectorTier, string | null> = {
 
 const MAX_LABELS = 4;
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
-const ENDED_STATE = /lapsed|withdrawn|revoked|expired/i;
-const TRAILING_PARENTHETICAL = /\s*\(([^)]*)\)\s*$/;
+const ENDED_STATE = /lapsed|withdrawn|revoked|expired/iu;
+const TRAILING_PARENTHETICAL = /\s*\(([^)]*)\)\s*$/u;
 const NON_ALPHANUMERIC = /[^\p{L}\p{N}]+/gu;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/u;
 
 /** "2026-09-05" or "2026-11-04T02:08:53Z" to "5 Sep 2026" (UTC, no locale). */
 export function formatDate(value: string): string {
@@ -118,9 +119,9 @@ export interface DirectoryEntry {
   name: string;
   /** The connector's source on GitHub, pinned to the catalogue's commit. Null for a company row or an unknown folder. */
   sourceUrl: string | null;
-  testEvidence?: { label: string; url: string };
   /** Muted line. On a connector row, the company's status only when a register names it; else empty. */
   status: string;
+  testEvidence?: { label: string; url: string; summary?: string };
   tier: ConnectorTier | null;
   tierLabel: string | null;
 }
@@ -255,6 +256,7 @@ export function buildDirectory({
         testEvidence: {
           label: `Test evidence · ${report.environment === "fixture" ? "Fixture" : "Provider-live"} · ${formatDate(report.run_date)}`,
           url: `/apps/evidence/${report.report_sha256}`,
+          ...(report.summary && { summary: report.summary }),
         },
       }),
       // The page says once, above the list, that companies have not signed

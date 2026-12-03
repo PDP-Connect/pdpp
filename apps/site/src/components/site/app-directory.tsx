@@ -6,7 +6,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Text } from "@/components/typography/text.tsx";
-import { appName, type DirectoryEntry, searchDirectory } from "@/lib/app-directory.ts";
+import type { DirectoryEntry } from "@/lib/app-directory.ts";
+import { appName, searchDirectory } from "@/lib/app-directory.ts";
 import { cn } from "@/lib/utils.ts";
 
 // The app search on /apps.
@@ -17,8 +18,8 @@ import { cn } from "@/lib/utils.ts";
 // anywhere, stored, or put in the URL.
 
 const fieldClassName = cn(
-  "w-full border border-border bg-background px-3 py-2",
-  "font-sans text-[15px] text-foreground",
+  "border-border bg-background w-full border px-3 py-2",
+  "text-foreground font-sans text-[15px]",
   "focus-visible:border-primary focus-visible:outline-none"
 );
 
@@ -30,7 +31,7 @@ function countLine(count: number, searching: boolean): string {
 }
 
 // Same card as the participate page: a 1px ring, so cards in a gap-px grid share borders.
-const CARD = cn("flex flex-col gap-2 bg-background p-6", "shadow-[0_0_0_1px_var(--border)]");
+const CARD = cn("bg-background flex flex-col gap-2 p-6", "shadow-[0_0_0_1px_var(--border)]");
 
 function AppCard({ entry }: { entry: DirectoryEntry }) {
   return (
@@ -60,6 +61,11 @@ function AppCard({ entry }: { entry: DirectoryEntry }) {
           {entry.status}
         </Text>
       )}
+      {entry.testEvidence?.summary && (
+        <Text as="p" color="muted" family="sans" size="small">
+          {entry.testEvidence.summary}
+        </Text>
+      )}
       {(entry.sourceUrl || entry.testEvidence) && (
         <Text as="p" className="mt-auto flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-2" size="small">
           {entry.sourceUrl && (
@@ -75,7 +81,7 @@ function AppCard({ entry }: { entry: DirectoryEntry }) {
           )}
           {entry.testEvidence && (
             <a className="text-primary hover:text-foreground" href={entry.testEvidence.url}>
-              {entry.testEvidence.label}
+              {entry.testEvidence.summary ? "Test evidence" : entry.testEvidence.label}
             </a>
           )}
         </Text>

@@ -12,6 +12,7 @@ import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import type { ConnectorSnapshot, ConnectorTestEvidence, RegisterEntry } from "./app-directory.ts";
 import { CONNECTOR_ARTIFACT_DIGEST, loadConnectorSnapshot } from "./connector-catalog.mjs";
+import { readConnectorReport, requiredChecksSummary } from "./connector-evidence.ts";
 
 const SNAPSHOT_PATH = ["src", "data", "connector-catalog.json"] as const;
 const EVIDENCE_PATH = ["public", "conformance", "connector-evidence", "index.json"] as const;
@@ -114,10 +115,29 @@ export async function readConnectorEvidence(siteRoot = process.cwd()): Promise<r
   try {
     const file = await readFile(path.join(siteRoot, ...EVIDENCE_PATH), "utf8");
     const rows = z.array(z.unknown()).parse(JSON.parse(file));
-    return rows.flatMap((row) => {
-      const parsed = connectorEvidenceSchema.safeParse(row);
-      return parsed.success ? [parsed.data] : [];
-    });
+    const evidence = await Promise.all(
+      rows.map(async (row) => {
+        const parsed = connectorEvidenceSchema.safeParse(row);
+        if (!parsed.success) {
+          return null;
+        }
+        const entry = parsed.data;
+        const report = await readConnectorReport(entry.report_sha256, siteRoot);
+        if (
+          !report ||
+          report.connector_key !== entry.connector_key ||
+          report.artifact_digest !== entry.artifact_digest ||
+          report.collection_profile_version !== entry.collection_profile_version ||
+          report.run_date !== entry.run_date ||
+          report.environment !== entry.environment
+        ) {
+          return null;
+        }
+        const summary = requiredChecksSummary(report);
+        return summary ? { ...entry, summary } : entry;
+      })
+    );
+    return evidence.filter((entry) => entry !== null);
   } catch {
     return [];
   }

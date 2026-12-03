@@ -281,7 +281,11 @@ function CaseSpecLink({ caseId, data }: { caseId: string; data: Data }) {
     .flatMap((plan) => plan.items)
     .find(({ id }) => id === requirement);
   const anchor = planItem?.specAnchor ?? "#conformance";
-  return <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md${anchor}`}>Read the Core requirement</a>;
+  return (
+    <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md${anchor}`} rel="noopener" target="_blank">
+      Core requirement ↗<span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
 }
 
 function localArgument(path: string): string | undefined {
@@ -340,7 +344,11 @@ function OpenEvidence({ data, report }: { data: Data; report: Report }) {
               const procedure = clause.procedure ? procedures.get(clause.procedure) : undefined;
               return (
                 <li className="border-border border-t pt-2" key={clause.id}>
-                  <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md?plain=1#L${clause.line}`}>
+                  <a
+                    href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md?plain=1#L${clause.line}`}
+                    rel="noopener"
+                    target="_blank"
+                  >
                     Core {clause.id}
                   </a>{" "}
                   · {OPEN_EVIDENCE_LABELS[clause.outcome]}
@@ -487,7 +495,7 @@ function CoreReportCard({
       <details className="border-border mt-4 rounded border p-3">
         <summary>Reproduce this report</summary>
         <p className="my-2 text-sm">
-          Use the <a href="#install-runner">pinned checkout</a> and the same disposable target configuration.
+          Use the <a href="#install-runner">pinned runner</a> and the same disposable target configuration.
           {report.reviewIdentity
             ? " The runner checks the reported deployment and fixture pins before running cases."
             : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}

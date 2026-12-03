@@ -1,37 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { z } from "zod";
 import { PdppConceptDoc, PdppConceptPage } from "@/components/layout/concept-page.tsx";
 import { Text } from "@/components/typography/text.tsx";
 import { formatDate } from "@/lib/app-directory.ts";
-import { readConnectorEvidence } from "@/lib/app-directory-sources.ts";
+import { readConnectorEvidence, readConnectorSnapshot } from "@/lib/app-directory-sources.ts";
+import { connectorEvidencePath, readConnectorReport, requiredChecksSummary } from "@/lib/connector-evidence.ts";
 
-const DIGEST = /^[a-f0-9]{64}$/u;
-const reportSchema = z.object({
-  schema: z.literal("pdpp.connector-test-evidence/1"),
-  connector_key: z.string(),
-  version: z.string(),
-  collection_profile_version: z.string(),
-  artifact_digest: z.string(),
-  revision: z.string(),
-  run_date: z.iso.date(),
-  scope: z.string(),
-  checks: z
-    .array(
-      z.object({
-        name: z.string(),
-        verdict: z.enum(["PASS", "FAIL", "UNKNOWN", "WEAK", "ADVISORY", "SKIP"]),
-        required: z.boolean(),
-      })
-    )
-    .min(1),
-});
 const labels = {
   PASS: "Passed",
   FAIL: "Failed",
@@ -47,15 +24,17 @@ export async function generateStaticParams() {
 
 export default async function Page({ params }: { params: Promise<{ digest: string }> }) {
   const { digest } = await params;
-  if (!DIGEST.test(digest)) {
+  const [report, catalogue] = await Promise.all([
+    readConnectorReport(digest),
+    readConnectorSnapshot({ pinnedRevision: process.env.PDPP_UAT_CATALOGUE_REVISION }),
+  ]);
+  if (!report) {
     notFound();
   }
-  const route = `/conformance/connector-evidence/${digest}.json`;
-  const bytes = await readFile(path.join(process.cwd(), "public", route.slice(1))).catch(() => null);
-  if (!bytes || createHash("sha256").update(bytes).digest("hex") !== digest) {
-    notFound();
-  }
-  const report = reportSchema.parse(JSON.parse(bytes.toString("utf8")));
+  const route = connectorEvidencePath(digest);
+  const name =
+    catalogue.connectors.find(({ key }) => key === report.connector_key)?.display_name ?? report.connector_key;
+  const summary = requiredChecksSummary(report);
   return (
     <PdppConceptPage>
       <PdppConceptDoc>
@@ -64,23 +43,29 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
             Connectors
           </Link>
           <Text as="h1" size="title">
-            {report.connector_key} test evidence
+            {name} test evidence
           </Text>
           <Text as="p" color="muted" size="small">
             Version {report.version} · Collection Profile {report.collection_profile_version} ·{" "}
             {formatDate(report.run_date)}
           </Text>
-          <Text as="p" size="body">
+          {summary && (
+            <Text as="p" size="lede" weight="semi">
+              {summary}
+            </Text>
+          )}
+          <Text as="p" color="muted" size="small">
             {report.scope}.
           </Text>
           <div className="border-border overflow-hidden rounded-lg border">
-            <table className="w-full text-left text-sm">
+            <table className="w-full border-collapse text-left font-sans text-sm" data-slot="pdpp-boxed-table">
+              <caption className="sr-only">Connector fixture results</caption>
               <thead className="border-border bg-muted border-b">
                 <tr>
                   <th className="px-4 py-3" scope="col">
                     Check
                   </th>
-                  <th className="px-4 py-3" scope="col">
+                  <th className="px-4 py-3 text-right" scope="col">
                     Result
                   </th>
                 </tr>
@@ -89,12 +74,12 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
                 {report.checks.map((check) => (
                   <tr key={check.name}>
                     <th className="px-4 py-3 font-medium" scope="row">
-                      {check.name}
-                      {check.required && (
-                        <span className="text-muted-foreground block text-xs">Required for review</span>
-                      )}
+                      {check.name.charAt(0).toUpperCase() + check.name.slice(1)}
+                      <span className="text-muted-foreground block text-xs">
+                        {check.required ? "Required" : "Optional"}
+                      </span>
                     </th>
-                    <td className="px-4 py-3">{labels[check.verdict]}</td>
+                    <td className="px-4 py-3 text-right align-top">{labels[check.verdict]}</td>
                   </tr>
                 ))}
               </tbody>
@@ -104,14 +89,21 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
             <a download href={route}>
               Download report JSON
             </a>
-            <a href={`https://github.com/PDP-Connect/data-connectors/commit/${report.revision}`}>
-              View tested source revision
+            <a
+              href={`https://github.com/PDP-Connect/data-connectors/commit/${report.revision}`}
+              rel="noopener"
+              target="_blank"
+            >
+              Tested source revision ↗<span className="sr-only"> (opens in a new tab)</span>
             </a>
           </div>
           <details className="text-muted-foreground text-sm break-all">
-            <summary>Artifact identity</summary>
+            <summary>Release and report identity</summary>
             <p>
-              <code>{report.artifact_digest}</code>
+              Release artifact digest <code>{report.artifact_digest}</code>
+            </p>
+            <p>
+              Report SHA-256 <code>{digest}</code>
             </p>
           </details>
         </div>
