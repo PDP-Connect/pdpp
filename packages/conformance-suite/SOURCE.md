@@ -7,14 +7,33 @@ SPDX-License-Identifier: Apache-2.0
 
 Run the source suite against an authorized deployment with synthetic or explicitly consenting data. It checks the published declaration for PDPP Core 0.1.0, probes the endpoint inventory, and validates the unprojected records each declared stream serves. These are the three mechanical observations in [Governance §5](../../GOVERNANCE.md#55-sources).
 
-## Run it
+## Try the fixture first
 
-Install the pinned runner and run these commands from the root of the `PDP-Connect/pdpp` checkout. If you are starting with a connector, keep its manifest in the connector checkout. Create a separate Source target file for the server that publishes the declaration and serves the records.
+From the pinned runner directory, use Node 24.15 or later and the pnpm version in the root package manifest.
+
+```sh
+pnpm install --frozen-lockfile
+node --import tsx --test \
+  --test-name-pattern='^source suite reads every stream and page' \
+  packages/conformance-suite/test/source-suite.test.ts
+```
+
+Expect one passing test. It starts a local fixture, checks one declaration and endpoint, and reads two synthetic streams. It needs no account or credentials from you. To report results for your deployment, use the commands below.
+
+## Run against your deployment
+
+If you are starting with a connector, keep its manifest in the connector checkout. Create a separate Source target file for the server that publishes the declaration and serves the records.
 
 <!-- conformance-setup:source -->
 
 1. Prepare the deployment and owner credential. Use a test account with at least one full record in every stream. Obtain a source-scoped **owner** token through the deployment's normal flow. Export it as `PDPP_SOURCE_OWNER_TOKEN`.
 2. Save a local file named `source-target.json` like the one below. Set the digest to the SHA-256 of the exact, approved declaration file bytes and use the absolute URL for the deployment's advertised Core query base. Pin the manifest to the deployment revision you intend to test.
+
+Save the exact published declaration bytes as `declaration.json`. Put the SHA-256 of those bytes in `declaration.sha256` in the manifest.
+
+```sh
+node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' declaration.json
+```
 
 ```json
 {
@@ -48,12 +67,6 @@ node --import tsx packages/conformance-suite/src/source-cli.ts \
 ```
 
 Core §5 defines no endpoint inventory. List every endpoint declared by the submitted deployment and its claimed profiles. Use an empty list when there are none. The declaration URL is checked independently, and the runner constructs each Core record read from the query base and the declared stream name. Set `complete` to `false` when you cannot account for the full inventory. The report binds the normalized manifest to the declaration digest and deployment revision. Keep the manifest with the report so someone else can reproduce the observations and match probe indexes to addresses.
-
-Save the exact published declaration bytes as `declaration.json`. Put the SHA-256 of those bytes in `declaration.sha256` in the manifest.
-
-```sh
-node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' declaration.json
-```
 
 Open the JSON result in the conformance preview from the same suite revision. The Source card separates the declaration, endpoint inventory and full-record observations. For a repeat run, keep the original report and use a new output file. Compare the declaration and normalized manifest digests before deciding whether the observations describe the same fixture.
 

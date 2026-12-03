@@ -42,7 +42,7 @@ const invoke = async (action, input) => {
 };
 ```
 
-The existing `clientUnderTest` getter wires `authorize(selection)` to `invoke("authorize", selection)`, and `readPage(stream, cursor)` to `invoke("read", { stream, cursor })`. The executable should return the real action result from the app, e.g. `{ "ok": true, "status": 200 }` if that is what happened; return an actual local refusal or HTTP outcome when it fails. Its stdout must be a single JSON result. The fixture independently observes `requestLog()` and its own issued authorizations. A successful action result by itself cannot prove the client sent or redeemed the correct selection. If the app can expose a held copy, that is separate evidence; do not substitute the fixture's stored records for the app's output.
+The existing `clientUnderTest` getter wires `authorize(selection)` to `invoke("authorize", selection)`, and `readPage(stream, cursor)` to `invoke("read", { stream, cursor })`. The executable should return the real action result from the app, e.g. `{ "ok": true, "status": 200 }` if that is what happened; return an actual local refusal or HTTP outcome when it fails. For either action, return a JSON object with a boolean `ok` and numeric `status`. You can include the observed `errorCode` and `errorType`, or `sourceKindRead` when the app reports that value. Write only this JSON object to stdout. Use stderr for diagnostics and exit nonzero if the driver itself could not run the action. A completed action with an HTTP error still returns its result as JSON. The fixture independently observes `requestLog()` and its own issued authorizations. A successful action result by itself cannot prove the client sent or redeemed the correct selection. If the app can expose a held copy, that is separate evidence; do not substitute the fixture's stored records for the app's output.
 
 Every factory instance must launch a fresh app process or use an isolated app namespace and credential/sync cache for `directory`. Teardown must close the app and peer and remove only that case's scratch state. Keep real provider sessions and credentials out of this setup. Leave sync hooks unavailable unless wired to the app's actual operations.
 
@@ -50,10 +50,11 @@ Every factory instance must launch a fresh app process or use an isolated app na
 
 ## 3. Run, diagnose, and hand off
 
-Set the absolute app-driver path. Use new output paths for each run.
+If your driver is a script, give it a shebang that selects its interpreter. Set the absolute app-driver path and make the file executable. Use new output paths for each run.
 
 ```sh
 export PDPP_APP_ACTION_DRIVER='/absolute/path/to/your/action-driver'
+chmod +x "$PDPP_APP_ACTION_DRIVER"
 CASE_ID='CL-1/authorization-request-names-only-the-accepted-source'
 TARGET=packages/conformance-suite/examples/my-client-adapter.mjs
 node --import tsx packages/conformance-suite/src/cli.ts --target "$TARGET" --check-target client
