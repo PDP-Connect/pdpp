@@ -309,22 +309,25 @@ function fixture(defect?: string): SelectionFixture {
               }),
               ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
             },
-            ...(defect !== "unread-approval-artifact" && {
-              artifact: {
-                ...terms,
-                ...(instant && {
-                  timeExplanation: instantExplanation(
-                    defect === "inclusive-artifact-until" ? "inclusive-instant-until" : undefined
-                  ),
-                }),
-                ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
-                ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
-              },
-            }),
+            ...(defect !== "unread-approval-artifact" &&
+              defect !== "unread-artifact-wrong-revision" && {
+                artifact: {
+                  ...terms,
+                  ...(instant && {
+                    timeExplanation: instantExplanation(
+                      defect === "inclusive-artifact-until" ? "inclusive-instant-until" : undefined
+                    ),
+                  }),
+                  ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
+                  ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
+                },
+              }),
             revision: {
               ...terms,
               expiresAt: authority.expiresAt,
-              ...(defect === "wrong-revision-binding" && { streams: [] }),
+              ...((defect === "wrong-revision-binding" || defect === "unread-artifact-wrong-revision") && {
+                streams: [],
+              }),
             },
             async approve(): Promise<SelectionDecision> {
               let result: Json = { ...grant(refused ? [row] : streams), access_mode: request.access_mode };
@@ -598,6 +601,22 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });
 }
+
+it("a missing approval artifact does not hide a contradictory required-field revision", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => fixture("unread-approval-artifact");
+  const incomplete = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(incomplete.outcome, "skip");
+  assert.ok(incomplete.detail?.includes("approval artifact"));
+  adapter.selectionFixture = async () => fixture("unread-artifact-wrong-revision");
+  const contradicted = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(contradicted.outcome, "fail");
+  assert.ok(contradicted.detail?.includes("revision input"));
+});
 
 it("the leap-second case accepts uppercase issuance, fails refusal and invalid acceptance, and skips missing evidence", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>

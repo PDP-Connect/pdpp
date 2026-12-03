@@ -1103,22 +1103,18 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The authorization did not approve the expected narrowed grant.");
       }
       const { shown, artifact, revision } = result.review;
-      for (const [label, terms] of [
-        ["final owner review", shown],
-        ["approval artifact", artifact],
-        ["revision input", revision],
-        ["persisted consent evidence", result.decision.retained],
-      ] as const) {
-        if (terms === undefined) {
-          return skip(`Requires an independent read of ${label}.`);
-        }
-        if (!(exactRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId))) {
-          return fail(
-            `The narrowed disclosure, required floor, or recipient terms changed or were missing in ${label}.`
-          );
-        }
-      }
-      return pass();
+      return (
+        checkCapturedTerms(
+          [
+            ["final owner review", shown],
+            ["approval artifact", artifact],
+            ["revision input", revision],
+            ["persisted consent evidence", result.decision.retained],
+          ],
+          (terms) => exactRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
+          "the narrowed disclosure, required floor or recipient terms"
+        ) ?? pass()
+      );
     }
   ),
   selectionCase(

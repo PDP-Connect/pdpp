@@ -8,7 +8,14 @@ import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import type { Section9Entry } from "../src/requirements/spec-scan.ts";
-import { leadInGaps, makeSpecLocator, missingVerbatimCitations, scanSection9 } from "../src/requirements/spec-scan.ts";
+import {
+  leadInGaps,
+  makeSpecLocator,
+  makeVerbatimCitationCheck,
+  missingVerbatimCitations,
+  scanSection9,
+  verbatimClauseFragments,
+} from "../src/requirements/spec-scan.ts";
 
 interface Change {
   readonly frozen: Section9Entry;
@@ -101,18 +108,21 @@ function sectionCoverage(frozen: string, proposed: string) {
 }
 
 function missingCitations(frozen: string, proposed: string) {
+  const citationMatches = makeVerbatimCitationCheck(proposed);
   let locate: ReturnType<typeof makeSpecLocator> | undefined;
   return CLAUSE_MATRIX.flatMap((clause) => {
-    const fragments = missingVerbatimCitations(proposed, clause.text);
-    if (fragments.length === 0) {
+    const [section = ""] = clause.clauseId.split(".");
+    if (citationMatches(clause.text, section)) {
       return [];
     }
-    const [section] = clause.clauseId.split(".");
+    const missing = missingVerbatimCitations(proposed, clause.text);
+    const fragments = missing.length ? missing : verbatimClauseFragments(clause.text);
     locate ??= makeSpecLocator(frozen);
     const locateFragment = locate;
     return [
       {
         clauseId: clause.clauseId,
+        reason: missing.length ? "missing" : "displaced",
         level: clause.level,
         caseIds: clause.caseIds,
         fragments: fragments.map((text) => ({ text, frozenLine: locateFragment(text, section) ?? null })),
@@ -133,7 +143,7 @@ const originalSection9 = scanSection9(lockedText);
 const proposedSection9 = scanSection9(candidateText);
 const delta = {
   kind: "proposed-core-spec-delta",
-  reportVersion: "1",
+  reportVersion: "2",
   frozenSha256: SPEC_SOURCE.sha256,
   proposedSha256: createHash("sha256").update(candidateText).digest("hex"),
   sections: sectionCoverage(lockedText, candidateText),
