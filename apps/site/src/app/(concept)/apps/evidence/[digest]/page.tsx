@@ -35,6 +35,7 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
   const name =
     catalogue.connectors.find(({ key }) => key === report.connector_key)?.display_name ?? report.connector_key;
   const summary = requiredChecksSummary(report);
+  const runType = report.environment === "fixture" ? "Fixture" : "Live provider";
   return (
     <PdppConceptPage>
       <PdppConceptDoc>
@@ -46,8 +47,8 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
             {name} test evidence
           </Text>
           <Text as="p" color="muted" size="small">
-            Version {report.version} · Collection Profile {report.collection_profile_version} ·{" "}
-            {formatDate(report.run_date)}
+            Version {report.version} · Collection Profile {report.collection_profile_version} · {runType} run{" "}
+            <time dateTime={report.run_date}>{formatDate(report.run_date)}</time>
           </Text>
           {summary && (
             <Text as="p" size="lede" weight="semi">
@@ -59,7 +60,7 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
           </Text>
           <div className="border-border overflow-hidden rounded-lg border">
             <table className="w-full border-collapse text-left font-sans text-sm" data-slot="pdpp-boxed-table">
-              <caption className="sr-only">Connector fixture results</caption>
+              <caption className="sr-only">{runType} check results for {name}</caption>
               <thead className="border-border bg-muted border-b">
                 <tr>
                   <th className="px-4 py-3" scope="col">

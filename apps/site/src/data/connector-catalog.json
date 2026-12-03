@@ -1,9 +1,9 @@
 {
   "source": "ghcr.io/pdp-connect/connector-catalog",
-  "manifest_digest": "sha256:142a97b31b42825f51724a1ffe6e0f374f7f84fd12f8734add2f6b787fe3b79f",
-  "layer_digest": "sha256:8ba11f075c11b9017ae7bd183f883cdf72fbd73f5592423598aac901511c8c6b",
-  "generated_at": "2026-12-03T19:13:52.000Z",
-  "source_commit": "33ef7ff860ea8e0266a9ce9fb93c5bcf3a6aceaf",
+  "manifest_digest": "sha256:cc8852d433c31e2e572f31bfe02bd9ad3ef82611a7eef44cdf569b25947ae9ab",
+  "layer_digest": "sha256:a6b6d3a2f17dd0a60328ea7e4c1f9635d6754a0bc0f389bbfaa1e38a8fe33d47",
+  "generated_at": "2026-12-03T21:47:49.000Z",
+  "source_commit": "68f564a1f956a59b1807da3c52fa20a5fea3c002",
   "connectors": [
     {
       "key": "amazon",
@@ -297,11 +297,12 @@
         "Your Garmin sleep",
         "Your Garmin HRV status",
         "Your Garmin training status",
-        "Your Garmin activities"
+        "Your Garmin activities",
+        "Your Garmin heart rate"
       ],
       "release": {
-        "version": "0.1.12",
-        "digest": "sha256:d672e350baee32a4971b4837ffdc9a0be52556840efb6c1343902f6dab16f5f1",
+        "version": "0.1.13",
+        "digest": "sha256:4d3499d3960182653e84e5c539915f9947ad6f0b16f62d976e3b625102a7939b",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/garmin_browser"

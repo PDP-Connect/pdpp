@@ -80,7 +80,11 @@ function AppCard({ entry }: { entry: DirectoryEntry }) {
             </a>
           )}
           {entry.testEvidence && (
-            <a className="text-primary hover:text-foreground" href={entry.testEvidence.url}>
+            <a
+              aria-label={`Test evidence for ${entry.name}`}
+              className="text-primary hover:text-foreground"
+              href={entry.testEvidence.url}
+            >
               {entry.testEvidence.summary ? "Test evidence" : entry.testEvidence.label}
             </a>
           )}
