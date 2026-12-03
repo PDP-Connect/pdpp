@@ -37,6 +37,19 @@ node --import tsx src/cli.ts --target /absolute/path/to/target.json \
   --json report.json --requirements-json requirements.json --markdown report.md
 ```
 
+To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. The terminal prints the selected case verdict. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
+
+The [resource server exercise](examples/projection-server.mjs) has one synthetic record and a grant limited to its ID. Start it with `node packages/conformance-suite/examples/projection-server.mjs`, then run this case from another terminal at the checkout root:
+
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts \
+  --target packages/conformance-suite/examples/projection-target.json \
+  --case RS-2/field-projection-not-exceeded --json report.json \
+  --private-diagnostics report.private.json
+```
+
+After repairing field projection, restart the server and repeat the case with a new report path. Stop the server with Ctrl+C. Use [the conformance workbench](https://pdpp.dev/conformance) to inspect shareable report files.
+
 Use the same command with an absolute adapter module path to exercise a client. Use whole-string environment placeholders such as `${PDPP_OWNER_TOKEN}` in JSON configurations. Run against synthetic records and disposable grants. An operator plan can seed, revoke and delete. The HTTP harness allows 30 seconds and 16 MiB per exchange. When a read exceeds those limits, the case records missing evidence. `SOURCE_DATE_EPOCH` fixes timestamps. Reproducing a result also requires the suite and target revisions, fixture state, enabled options, topology, and backend.
 
 In JavaScript or TypeScript, `runSuite(adapter)` returns private diagnostics. The result may contain HTTP captures, target metadata, record data, and review fields. Import `shareableReport` from `@pdpp/conformance-suite` and call it on the result before serializing, rendering Markdown, or building a report for publication. Case IDs and assertion text appear in the shareable result, so use public text in any custom cases.

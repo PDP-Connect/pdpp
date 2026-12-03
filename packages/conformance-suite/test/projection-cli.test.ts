@@ -1,0 +1,79 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const server = new URL("../examples/projection-server.mjs", import.meta.url);
+const fixture = new URL("../examples/projection-target.json", import.meta.url);
+const httpAdapter = new URL("../src/targets/http-target.ts", import.meta.url);
+const UNKNOWN = /Unknown case/u;
+const WRONG_ROLE = /does not match a role/u;
+const caseId = "RS-2/field-projection-not-exceeded";
+
+test("the exact-case CLI rerun reproduces a real HTTP failure and keeps a passing case partial", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-projection-cli-"));
+  try {
+    const target = join(directory, "target.mjs");
+    const args = ["--import", "tsx", cli, "--target", target];
+    const reportPath = join(directory, "report.json");
+
+    // The hermetic test guard grants loopback access to the process that binds the port.
+    // Use the public adapter entry point to launch the same fixture inside the CLI process.
+    async function writeTarget(fixed: boolean) {
+      await writeFile(
+        target,
+        `
+        import { startProjectionTarget, projectApprovedFields } from ${JSON.stringify(server.href)};
+        import config from ${JSON.stringify(fixture.href)} with { type: "json" };
+        import { httpTargetFromConfig } from ${JSON.stringify(httpAdapter.href)};
+        export default async function () {
+          const target = await startProjectionTarget({ projectFields: ${fixed ? "projectApprovedFields" : "(record) => record"} });
+          const adapter = httpTargetFromConfig({ ...config, baseUrl: "http://127.0.0.1:" + target.address().port });
+          adapter.teardown = () => new Promise((resolve) => target.close(resolve));
+          return adapter;
+        }
+      `
+      );
+    }
+    async function check(outcome: "fail" | "pass", code: number) {
+      await assert.rejects(
+        run(process.execPath, [...args, "--case", caseId, "--json", reportPath]),
+        (error: { code?: number; stderr: string; stdout: string }) => {
+          assert.equal(error.code, code);
+          assert.equal(error.stderr, "");
+          assert.equal(error.stdout.split("\n")[0], `${outcome.toUpperCase()} ${caseId}`);
+          return true;
+        }
+      );
+      const report = JSON.parse(await readFile(reportPath, "utf8"));
+      const cases = report.requirements.flatMap((row: { cases: unknown[] }) => row.cases).concat(report.clauseCases);
+      assert.equal(report.run.selectedCaseId, caseId);
+      assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
+      assert.deepEqual(
+        cases.map(({ caseId: id, outcome: verdict }: { caseId: string; outcome: string }) => [id, verdict]),
+        [[caseId, outcome]]
+      );
+    }
+
+    await assert.rejects(run(process.execPath, [...args, "--case", "unknown"]), { code: 1, stderr: UNKNOWN });
+    await writeTarget(false);
+    await assert.rejects(run(process.execPath, [...args, "--case", "CL-2/grant-revocation-stops-further-requests"]), {
+      code: 1,
+      stderr: WRONG_ROLE,
+    });
+    await check("fail", 1);
+    await writeTarget(true);
+    await check("pass", 2);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

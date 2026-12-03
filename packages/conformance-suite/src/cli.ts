@@ -19,7 +19,7 @@ import { rolePlan } from "./plan.ts";
 import { inspectReportClassification } from "./report/classification.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
-import { exitCodeFor } from "./report/result.ts";
+import { assertCaseScope, exitCodeFor } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { shareableReport } from "./report/shareable.ts";
@@ -38,6 +38,7 @@ Options:
                      Check the publisher's §9.4 and §9.5 assertion classifications offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
                      Use client, authorization-server or resource-server.
+  --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
   --target <t>       One of:
                        "reference"  the bundled in-process target (self-test)
                        a .json path  an HTTP target config (see README)
@@ -137,6 +138,15 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   throw new CliError("Target adapter module must default-export a function returning a TargetAdapter.");
 }
 
+async function loadTargetForCase(target: string, testCase: (typeof ALL_CASES)[number] | undefined) {
+  const adapter = await loadAdapter(target);
+  if (testCase && !adapter.roles.includes(assertCaseScope(testCase))) {
+    await adapter.teardown();
+    throw new CliError("The selected case does not match a role in this target configuration.");
+  }
+  return adapter;
+}
+
 function reportFilePath(path: string): string {
   // A final symlink is replaced by rename. Directory symlinks alias the output.
   const absolute = resolve(path);
@@ -207,10 +217,33 @@ function checkPublishedReport(path: string, options: readonly string[]): number 
   return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
 }
 
+function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: string): string {
+  if (!report.run.selectedCaseId) {
+    return markdown;
+  }
+  const [result] = report.requirements.flatMap((row) => row.cases).concat(report.clauseCases);
+  if (!result) {
+    return markdown;
+  }
+  return `${result.outcome.toUpperCase()} ${result.caseId}\nThis run covers one case. Other checks were outside this run.\n`;
+}
+
+function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
+  const selectedCase = caseId === undefined ? undefined : ALL_CASES.find((entry) => entry.caseId === caseId);
+  if (caseId !== undefined && !selectedCase) {
+    throw new CliError("Unknown case. Use --plan to find the exact case ID.");
+  }
+  if (selectedCase && reviewEvidencePath) {
+    throw new CliError("Use a full run to attach review evidence.");
+  }
+  return selectedCase;
+}
+
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
       target: { type: "string" },
+      case: { type: "string" },
       plan: { type: "string" },
       "check-classification": { type: "string" },
       json: { type: "string" },
@@ -238,13 +271,15 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const selectedCase = selectCase(values.case, values["review-evidence"]);
+
   const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(
     (path) => path !== undefined
   );
   checkDestinations(paths, [values.target, ...(values["review-evidence"] ? [values["review-evidence"]] : [])]);
   const spec = readSpecText();
   const targetPath = values.target;
-  const adapter = await loadAdapter(targetPath);
+  const adapter = await loadTargetForCase(targetPath, selectedCase);
   const manifest = values["review-evidence"];
   const reviewEvidence: ReviewEvidenceInput | undefined =
     manifest === undefined
@@ -253,7 +288,8 @@ async function main(): Promise<number> {
           directory: dirname(resolve(manifest)),
           packets: readJsonFile(manifest, "Review evidence manifest"),
         };
-  const diagnostics = await runSuite(adapter, ALL_CASES, {
+  const diagnostics = await runSuite(adapter, selectedCase ? [selectedCase] : ALL_CASES, {
+    ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
     ...(reviewEvidence ? { reviewEvidence } : {}),
     ...(adapter.roles.length === 1 && adapter.roles.includes("client")
       ? { createClientTarget: () => loadAdapter(targetPath) }
@@ -283,7 +319,7 @@ async function main(): Promise<number> {
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
   if (!values.quiet) {
-    process.stdout.write(markdown);
+    process.stdout.write(renderRunOutput(report, markdown));
   }
 
   return exitCodeFor(report);

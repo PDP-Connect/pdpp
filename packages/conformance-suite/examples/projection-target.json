@@ -1,0 +1,30 @@
+{
+  "targetId": "projection-exercise",
+  "targetVersion": "exercise",
+  "baseUrl": "http://127.0.0.1:4863",
+  "roles": ["resource-server"],
+  "capabilities": {},
+  "streams": [
+    {
+      "name": "notes",
+      "fields": ["id", "title"],
+      "primaryKey": ["id"],
+      "cursorField": "id",
+      "semantics": "mutable_state",
+      "recordCount": 1
+    }
+  ],
+  "grants": {
+    "preprovisioned": [
+      {
+        "grantId": "exercise-grant",
+        "accessToken": "synthetic-exercise-token",
+        "streams": [{ "name": "notes", "fields": ["id"] }],
+        "rawGrant": {
+          "grant_id": "exercise-grant",
+          "streams": [{ "name": "notes", "fields": ["id"] }]
+        }
+      }
+    ]
+  }
+}
