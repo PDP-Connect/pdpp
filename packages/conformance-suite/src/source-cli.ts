@@ -4,7 +4,10 @@
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { runSourceSuite } from "./source/runner.ts";
+import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
+import { isObject } from "./source/declaration.ts";
+import { runSourceSuite, sourceReportPins } from "./source/runner.ts";
+import type { SourceTarget } from "./source/target.ts";
 import { parseSourceTarget } from "./source/target.ts";
 
 const usage = `pnpm --filter @pdpp/conformance-suite conformance:source --target <manifest.json> --allow-target-reads
@@ -12,7 +15,10 @@ const usage = `pnpm --filter @pdpp/conformance-suite conformance:source --target
 --allow-target-reads confirms permission to make read-only requests to every
 address in the manifest, using only synthetic or explicitly consenting data.
 Set PDPP_SOURCE_OWNER_TOKEN in the environment for full owner reads.
-The JSON report is printed to stdout. Exit codes are 0 (observations passed),
+The JSON report is printed to stdout unless --json <new-file> is supplied.
+Use --match-report <original-source-report.json> with --json for a rerun
+that checks the original suite, Core revision and Source target before reads.
+Exit codes are 0 (observations passed),
 1 (a check failed) and 2 (incomplete evidence or invalid run configuration).
 `;
 
@@ -23,6 +29,45 @@ interface CliOutput {
   stdout: (message: string) => void;
 }
 
+function sourceRerunError(originalPath: string, target: SourceTarget): string | undefined {
+  let original: unknown;
+  try {
+    original = JSON.parse(readFileSync(originalPath, "utf8"));
+  } catch {
+    return "Provide a readable original Source report JSON file.";
+  }
+  if (!(isObject(original) && original.suite === "source")) {
+    return "Use an original report produced by the Source suite.";
+  }
+  const expected = sourceReportPins(target);
+  if (
+    original.protocol_version !== expected.protocol_version ||
+    original.spec_sha256 !== expected.spec_sha256 ||
+    original.suite_sha256 !== expected.suite_sha256 ||
+    original.suite_version !== expected.suite_version
+  ) {
+    return "The original report uses a different suite or Core revision.";
+  }
+  if (Object.entries(expected).some(([field, value]) => original[field] !== value)) {
+    return "The original report identifies a different Source target. Use the original manifest.";
+  }
+  return undefined;
+}
+
+function sourceOutputError(targetPath: string, reportPath?: string, originalPath?: string): string | undefined {
+  if (originalPath !== undefined && !reportPath) {
+    return "Use --json <new-file> with --match-report to preserve the original.";
+  }
+  if (reportPath) {
+    try {
+      checkDestinations([reportPath], originalPath === undefined ? [targetPath] : [targetPath, originalPath]);
+    } catch (error) {
+      return error instanceof ReportPathError ? error.message : "Check the local Source report paths.";
+    }
+  }
+  return undefined;
+}
+
 export async function runSourceCli(argv: string[], token: string | undefined, output: CliOutput): Promise<number> {
   let args: ReturnType<typeof parseArgs>["values"];
   try {
@@ -31,6 +76,8 @@ export async function runSourceCli(argv: string[], token: string | undefined, ou
       options: {
         target: { type: "string" },
         "allow-target-reads": { type: "boolean" },
+        json: { type: "string" },
+        "match-report": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     }));
@@ -62,8 +109,27 @@ export async function runSourceCli(argv: string[], token: string | undefined, ou
     return 2;
   }
 
+  const originalPath = typeof args["match-report"] === "string" ? args["match-report"] : undefined;
+  const reportPath = typeof args.json === "string" ? args.json : undefined;
+  const pathError = sourceOutputError(args.target, reportPath, originalPath);
+  const mismatch = pathError ?? (originalPath === undefined ? undefined : sourceRerunError(originalPath, target));
+  if (mismatch) {
+    output.stderr(`${mismatch}\n`);
+    return 2;
+  }
+
   const report = await runSourceSuite(target, token);
-  output.stdout(`${JSON.stringify(report, null, 2)}\n`);
+  const contents = `${JSON.stringify(report, null, 2)}\n`;
+  if (reportPath) {
+    try {
+      writePrivateReport(reportPath, contents);
+    } catch {
+      output.stderr("Could not write the Source report. Check the output file path and permissions.\n");
+      return 2;
+    }
+  } else {
+    output.stdout(contents);
+  }
   return exitCodes[report.status];
 }
 

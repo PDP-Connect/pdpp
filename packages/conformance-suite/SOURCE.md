@@ -15,7 +15,7 @@ Run the source suite against an authorized deployment with synthetic or explicit
 
 ```sh
 pnpm --silent --filter @pdpp/conformance-suite conformance:source \
-  --target source-target.json --allow-target-reads > source-report.json
+  --target source-target.json --allow-target-reads --json source-report.json
 ```
 
 ```json
@@ -75,3 +75,15 @@ The Source run observes the published declaration and full served records. To ob
 The register records status after its own admissions process. Publisher identity, accountable party, profile claims, and Verified Source review remain governance decisions. Preserve the exact declaration and its digest, the deployment or publisher revision that served it, and evidence of the publication and control checks for the register. The Core AS, RS, and client review packet format covers those roles. See [Governance §5.5 and Appendix A](../../GOVERNANCE.md#55-sources).
 
 The package's [source suite test](test/source-suite.test.ts) starts a loopback fixture with a pinned declaration, two streams, paginated full records and controlled failures.
+
+## Reproduce a saved Source run
+
+Use the same runner checkout, manifest and source-scoped test owner. The rerun compares the normalized manifest and the deployment, declaration, suite and Core pins before sending any request. Use a new output file so the original result remains available.
+
+```sh
+pnpm --silent --filter @pdpp/conformance-suite conformance:source \
+  --target source-target.json --allow-target-reads \
+  --match-report source-report.json --json source-rerun.json
+```
+
+If the declaration or deployment changed, run with the new manifest and save a new result. The manifest identifies the declared setup. Keep the fixture and owner account information with the evidence needed to arrange that setup again.
