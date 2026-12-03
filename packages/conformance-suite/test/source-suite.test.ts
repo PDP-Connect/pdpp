@@ -676,13 +676,51 @@ test("declared endpoints report public absence and inaccessible redirects withou
   assert.ok(!fixture.requests.some(({ url }) => url.pathname === "/unapproved"));
 });
 
-test("declaration pin rejects swapped bytes before any credential can be used", async (t) => {
-  const fixture = await sourceFixture(t);
-  fixture.manifest.declaration.sha256 = "0".repeat(64);
-  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
-  assert.equal(report.declaration.code, "declaration-digest-mismatch");
-  assert.equal(report.status, "fail");
-  assert.ok(fixture.requests.every(({ authorization }) => authorization === undefined));
+test("Source keeps record evidence incomplete when the pinned declaration cannot be verified", async (t) => {
+  for (const available of [true, false]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each observation owns a separate server.
+    await t.test(available ? "the declaration changed" : "the declaration is unavailable", async (context) => {
+      const fixture = await sourceFixture(context, {
+        serve(_request, response, url) {
+          if (url.pathname !== "/source.json") {
+            return false;
+          }
+          if (available) {
+            json(response, { ...sourceDeclaration(), declaration_version: "library-r8" });
+          } else {
+            response.writeHead(503).end();
+          }
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      assert.equal(report.status, available ? "fail" : "not-tested");
+      assert.deepEqual(
+        report.declaration,
+        available
+          ? { status: "fail", code: "declaration-digest-mismatch" }
+          : { status: "not-tested", code: "declaration-unavailable", http_status: 503 }
+      );
+      assert.equal(report.declaration_evidence.length, 12);
+      assert.ok(report.declaration_evidence.every(({ result }) => result === "not-tested"));
+      assert.deepEqual(report.endpoint_inventory, {
+        status: "pass",
+        probes: [{ index: 0, status: "pass", http_status: 204 }],
+      });
+      assert.deepEqual(report.records, {
+        status: "not-tested",
+        code: "declaration-unavailable-for-record-check",
+        streams: [],
+      });
+      assert.deepEqual(
+        fixture.requests.map(({ authorization, method, url }) => ({ authorization, method, path: url.pathname })),
+        [
+          { authorization: undefined, method: "GET", path: "/source.json" },
+          { authorization: undefined, method: "HEAD", path: "/public" },
+        ]
+      );
+    });
+  }
 });
 
 test("an unaccounted endpoint inventory is incomplete even when its listed addresses resolve", async (t) => {
