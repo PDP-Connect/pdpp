@@ -20,12 +20,12 @@ pnpm install --frozen-lockfile
 pnpm --filter @pdpp/conformance-suite verify
 ```
 
-| Subject  | Entry point                                                                                                 | Evidence                                                                                                                              |
-| -------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Source   | [Source runner and manifest](SOURCE.md)                                                                     | The pinned declaration, reachability of inventoried endpoints and unprojected owner records served by each stream                     |
-| Accessor | A module implementing [ClientUnderTest](src/harness/client-adapter.ts) on a target that claims `client`     | Requests emitted by the real application against controlled peers, its handling of responses, and any observable held-data operations |
-| Operator | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
-| Fixture  | `--target reference`                                                                                        | Harness behavior on the bundled loopback AS and RS                                                                                    |
+| Subject  | Entry point                                                                                                                            | Evidence                                                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Source   | [Source runner and manifest](SOURCE.md)                                                                                                | The pinned declaration, reachability of inventoried endpoints and unprojected owner records served by each stream                     |
+| Accessor | [First-run guide](CLIENT.md) · A module implementing [ClientUnderTest](src/harness/client-adapter.ts) on a target that claims `client` | Requests emitted by the real application against controlled peers, its handling of responses, and any observable held-data operations |
+| Operator | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module                            | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
+| Fixture  | `--target reference`                                                                                                                   | Harness behavior on the bundled loopback AS and RS                                                                                    |
 
 Before provisioning test records, list the clauses, cases and review procedures for a role with `node --import tsx packages/conformance-suite/src/cli.ts --plan resource-server` from the repository root. This prints a plan and makes no target requests.
 
