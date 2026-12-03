@@ -326,7 +326,28 @@ function ReportViewer({ data }: { data: Data }) {
               <p className="mt-2 text-sm">
                 {report.roles.join(", ")} · {data.spec.version}
               </p>
-              <p className="text-muted-foreground mt-1 text-xs break-all">Reported target {report.target}</p>
+              <dl className="text-muted-foreground mt-1 min-w-0 space-y-1 text-xs">
+                <div>
+                  <dt>Reported target</dt>
+                  <dd className="font-mono break-all">{report.target}</dd>
+                </div>
+                <div>
+                  <dt>Reported target version</dt>
+                  <dd className="font-mono break-all">{report.targetVersion}</dd>
+                </div>
+                {report.reviewIdentity && (
+                  <>
+                    <div>
+                      <dt>Reported deployment SHA-256</dt>
+                      <dd className="font-mono break-all">{report.reviewIdentity.deploymentSha256}</dd>
+                    </div>
+                    <div>
+                      <dt>Reported adapter fixture SHA-256</dt>
+                      <dd className="font-mono break-all">{report.reviewIdentity.adapterFixtureSha256}</dd>
+                    </div>
+                  </>
+                )}
+              </dl>
               <p className="mt-3 text-sm">
                 {counts.join(" · ")} · {report.missing} registered cases absent
               </p>

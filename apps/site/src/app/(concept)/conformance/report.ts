@@ -38,9 +38,29 @@ export function parseReport(
   if (typeof target.id !== "string" || !target.id.startsWith("sha256:") || !HASH.test(target.id.slice(7))) {
     throw new Error("This report is missing the shareable target identifier.");
   }
+  const targetVersion = target.version;
+  if (typeof targetVersion !== "string" || !targetVersion.startsWith("sha256:") || !HASH.test(targetVersion.slice(7))) {
+    throw new Error("This report is missing a valid reported target version digest.");
+  }
+  let reviewIdentity: { deploymentSha256: string; adapterFixtureSha256: string } | undefined;
+  if (target.reviewIdentity !== undefined) {
+    const { deploymentSha256, adapterFixtureSha256 } = object(target.reviewIdentity);
+    if (
+      typeof deploymentSha256 !== "string" ||
+      !HASH.test(deploymentSha256) ||
+      typeof adapterFixtureSha256 !== "string" ||
+      !HASH.test(adapterFixtureSha256)
+    ) {
+      throw new Error("This report is missing valid reported deployment and adapter fixture digests.");
+    }
+    reviewIdentity = { deploymentSha256, adapterFixtureSha256 };
+  }
   const roles = array(target.roles);
   if (roles.length === 0 || roles.some((role) => typeof role !== "string" || !Object.hasOwn(plans, role))) {
     throw new Error("This report names an unknown Core role.");
+  }
+  if (new Set(roles).size !== roles.length) {
+    throw new Error("This report lists a duplicate Core role.");
   }
   const typedRoles = roles as string[];
   const known = new Map(typedRoles.flatMap((role) => Object.entries(plans[role]?.cases ?? {})));
@@ -71,6 +91,8 @@ export function parseReport(
   const review = array(report.evidenceReadiness).map(object);
   return {
     target: target.id,
+    targetVersion,
+    ...(reviewIdentity ? { reviewIdentity } : {}),
     roles: typedRoles,
     cases,
     missing: known.size - seen.size,
