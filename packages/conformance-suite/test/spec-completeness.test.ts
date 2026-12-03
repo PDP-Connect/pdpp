@@ -54,28 +54,53 @@ test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or
 });
 
 describe("normative citation occurrences", () => {
-  function missing(text: string, ...quotes: string[]): number {
-    const clauses: ClauseEntry[] = quotes.map((quote, index) => ({
+  function clause(text: string, index: number, specAnchor = "#section"): ClauseEntry {
+    return {
       specVersion: "0.1",
       clauseId: `7.1-${index + 1}`,
       requirementIds: [],
       role: ["authorization-server"],
       level: "must",
-      specAnchor: "#section",
-      text: quote,
+      specAnchor,
+      text,
       applicability: "always",
       observable: "review-only",
       caseIds: [],
-    }));
-    return (
-      checkNormativeCompleteness(
-        `## 7. Section
-
-${text}`,
-        clauses
-      )[0]?.must.unquoted.length ?? -1
-    );
+    };
   }
+
+  function missing(text: string, ...quotes: string[]): number {
+    const spec = `## 7. Section {#section}\n\n${text}`;
+    const clauses = quotes.map((quote, index) => clause(quote, index));
+    return checkNormativeCompleteness(spec, clauses)[0]?.must.unquoted.length ?? -1;
+  }
+
+  it("two citations under Requests cannot account for a statement under Minima", () => {
+    const quote = "The AS MUST keep the original.";
+    const spec = `## 7. Section {#section}\n\n### Requests {#requests}\n\n${quote}\n\n### Minima {#minima}\n\n${quote}`;
+    const first = clause(quote, 0, "#requests");
+    const sameScope = checkNormativeCompleteness(spec, [first, clause(quote, 1, "#requests")]);
+    assert.deepEqual(
+      sameScope.flatMap(({ must }) => must.unquoted).map(({ line }) => line),
+      [9]
+    );
+    const splitScope = checkNormativeCompleteness(spec, [first, clause(quote, 1, "#minima")]);
+    assert.deepEqual(
+      splitScope.flatMap(({ must }) => must.unquoted),
+      []
+    );
+  });
+
+  it("cannot assemble a single quote across two physical sections with the same number", () => {
+    const first = "The AS MUST keep the original.";
+    const second = "The AS MUST preserve the copy.";
+    const spec = `## 7. First {#first}\n\n${first}\n\n## 7. Second {#second}\n\n${second}`;
+    const checked = checkNormativeCompleteness(spec, [clause(`${first} [...] ${second}`, 0, "#first")]);
+    assert.deepEqual(
+      checked.flatMap(({ must }) => must.unquoted).map(({ line }) => line),
+      [3, 7]
+    );
+  });
 
   it("counts one fragment occurrence only once even when its text repeats", () => {
     const sentence = "The AS MUST keep the original.";

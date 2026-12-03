@@ -8489,7 +8489,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     level: "must",
     role: ["resource-server"],
     text: "Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present. [...] Positive introspection results MUST NOT be cached for more than 60 seconds, and never past `exp` when present.",
-    specAnchor: "#grant-enforcement",
+    specAnchor: "#resource-server-interface",
     applicability: "the deployment separates AS and RS",
     observable: "adapter-observed",
     caseIds: ["RS-3/D1a-positive-cache-expires-by-sixty-seconds", "RS-3/D1a-positive-cache-never-outlives-token-exp"],

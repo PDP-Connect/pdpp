@@ -102,8 +102,11 @@ function ordered(events: readonly AuthorizationReviewEvent[]) {
   if (authenticated < 0 || completed <= authenticated) {
     return false;
   }
-  const privateReview = events.findIndex((event) => event.kind === "owner-eligibility-explained");
-  if (privateReview !== -1 && !(privateReview > authenticated && privateReview < completed)) {
+  if (
+    events.some(
+      (event, index) => event.kind === "owner-eligibility-explained" && (index <= authenticated || index >= completed)
+    )
+  ) {
     return false;
   }
   const observations = events.flatMap((event, index) =>
@@ -244,14 +247,18 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           "The observed termination or private eligibility review occurred outside its authenticated interaction boundary."
         );
       }
-      const diagnostic = ineligible.find((event) => event.kind === "owner-eligibility-explained")?.text;
+      const diagnostics = ineligible.flatMap((event) =>
+        event.kind === "owner-eligibility-explained" && event.text?.trim() ? [event.text] : []
+      );
       if (
-        diagnostic?.trim() &&
         ineligible.some(
           (event) =>
             event.kind === "client" &&
-            (JSON.stringify(event.transcript).includes(diagnostic) ||
-              JSON.stringify(event.transcript.headers).includes(encodeURIComponent(diagnostic)))
+            diagnostics.some(
+              (text) =>
+                JSON.stringify(event.transcript).includes(JSON.stringify(text).slice(1, -1)) ||
+                JSON.stringify(event.transcript.headers).includes(encodeURIComponent(text))
+            )
         )
       ) {
         return fail("The owner-facing eligibility explanation also appeared in the client transcript.");
@@ -261,14 +268,19 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       if (!(declineBefore.length && ineligibleBefore.length)) {
         return skip("Neither paired flow may omit the client observation before owner authentication.");
       }
-      return isDeepStrictEqual(
-        declineBefore.map((item) => comparable(item)),
-        ineligibleBefore.map((item) => comparable(item))
-      )
+      if (
+        !isDeepStrictEqual(
+          declineBefore.map((item) => comparable(item)),
+          ineligibleBefore.map((item) => comparable(item))
+        )
+      ) {
+        return fail(
+          "Observable status, headers, redirects, body, or transaction state changed before owner authentication."
+        );
+      }
+      return diagnostics.length
         ? pass()
-        : fail(
-            "Observable status, headers, redirects, body, or transaction state changed before owner authentication."
-          );
+        : skip("Requires a nonblank owner eligibility diagnostic from the ineligible review.");
     },
   },
   {

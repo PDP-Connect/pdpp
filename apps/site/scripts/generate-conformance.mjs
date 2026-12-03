@@ -69,8 +69,8 @@ const plans = Object.fromEntries(
       {
         cases: Object.fromEntries(plan.cases.map(({ id, assertion }) => [id, assertion])),
         clauses: Object.fromEntries(
-          mandatory.map(({ id, text, procedure, applicability }) => {
-            const line = locateClause(text, id.split(".")[0]);
+          mandatory.map(({ id, text, procedure, applicability, specAnchor }) => {
+            const line = locateClause(text, id.split(".")[0], specAnchor);
             if (line === undefined) {
               throw new Error(`Cannot locate Core clause ${id} in the locked specification.`);
             }

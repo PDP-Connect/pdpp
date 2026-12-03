@@ -278,7 +278,7 @@ function entryFor(
   scopedRoles: ReadonlySet<Role>
 ): RequirementEntry {
   const section = sectionOf(clause);
-  const specLine = locate(clause.text, section);
+  const specLine = locate(clause.text, section, clause.specAnchor);
   if (specLine === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in the spec. Check the matrix against the spec.`);
   }

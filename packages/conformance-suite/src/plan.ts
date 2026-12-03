@@ -17,6 +17,7 @@ export function rolePlan(role: Role) {
   const clauses = CLAUSE_MATRIX.filter((clause) => clause.role.includes(role)).map((clause) => ({
     id: clause.clauseId,
     text: clause.text,
+    specAnchor: clause.specAnchor,
     level: clause.level,
     applicability: clause.applicability,
     partial: clause.partial ?? false,

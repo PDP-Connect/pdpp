@@ -50,7 +50,8 @@ for (const binding of ["query", "form", "par"]) {
     const make = () => example(binding);
     const report = await runSuite(make(), [unsupportedProcessing], { createClientTarget: make });
     const [observed] = report.requirements.flatMap((row) => row.cases);
-    assert.equal(observed?.outcome, "pass", observed?.detail);
+    assert.ok(observed);
+    assert.equal(observed.outcome, "pass", observed.detail ?? "");
   });
 }
 

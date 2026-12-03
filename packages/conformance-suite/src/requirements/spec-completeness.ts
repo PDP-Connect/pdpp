@@ -5,7 +5,7 @@ import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
 import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
-import { hasKeywordFamily, normalizeSpecText, scanNormativeBlocks } from "./spec-scan.ts";
+import { hasKeywordFamily, normalizeSpecText, scanNormativeBlocks, specHeadingRanges } from "./spec-scan.ts";
 
 interface FamilyCoverage {
   readonly sentences: number;
@@ -29,14 +29,18 @@ function familyCoverage(
   section: string,
   clauses: readonly ClauseEntry[],
   blocks: readonly NormativeBlock[],
-  family: KeywordFamily
+  family: KeywordFamily,
+  headings: ReturnType<typeof specHeadingRanges>
 ): FamilyCoverage {
   const selected = blocks.flatMap(({ sentences }) =>
     sentences.filter(({ sentence }) => hasKeywordFamily(sentence.text, family))
   );
   const quotes = clauses
     .filter((clause) => clause.level === family && clause.clauseId.split(".")[0] === section)
-    .map((clause) => clause.text);
+    .flatMap((clause) => {
+      const heading = headings.get(clause.specAnchor);
+      return heading?.section === section ? [{ text: clause.text, ...heading }] : [];
+    });
   return {
     sentences: selected.length,
     unquoted: uncitedSentences(blocks, quotes, family, ({ text }) => isExcluded(text, family)),
@@ -49,6 +53,7 @@ export function checkNormativeCompleteness(
   clauses: readonly ClauseEntry[]
 ): readonly SectionCoverage[] {
   const sections = new Map<string, NormativeBlock[]>();
+  const headings = specHeadingRanges(specText);
   for (const block of scanNormativeBlocks(specText)) {
     if (block.section !== "9") {
       const bucket = sections.get(block.section) ?? [];
@@ -60,7 +65,7 @@ export function checkNormativeCompleteness(
     .filter(([, blocks]) => blocks.some(({ sentences }) => sentences.some(({ sentence }) => sentence.family)))
     .map(([section, blocks]) => ({
       section,
-      must: familyCoverage(section, clauses, blocks, "must"),
-      should: familyCoverage(section, clauses, blocks, "should"),
+      must: familyCoverage(section, clauses, blocks, "must", headings),
+      should: familyCoverage(section, clauses, blocks, "should", headings),
     }));
 }

@@ -803,6 +803,35 @@ it("interactive authorization privacy compares captured pre-authentication state
   assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
 });
 
+it("private review requires a captured diagnostic and rejects every misplaced or leaked diagnostic", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(
+    ({ caseId }) => caseId === "AS-52/private-review-finishes-before-client-denial"
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const declined = [before, authenticated, completed, denied];
+  const good = [before, authenticated, explained, completed, denied];
+  const run = (ineligible: readonly AuthorizationReviewEvent[]) => {
+    adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined, ineligible } });
+    return runCase(testCase, makeContext(adapter, []));
+  };
+  assert.equal((await run(declined)).outcome, "skip", "requires an observed diagnostic");
+  const blank = [before, authenticated, { ...explained, text: " " }, completed, denied] as const;
+  assert.equal((await run(blank)).outcome, "skip", "a blank diagnostic cannot prove the branch");
+  assert.equal((await run(good)).outcome, "pass");
+  const later = { ...explained, text: "A second synthetic diagnostic." };
+  assert.equal((await run([before, authenticated, explained, completed, later, denied])).outcome, "fail");
+  const leaked: AuthorizationReviewEvent = {
+    kind: "client",
+    transcript: { ...denied.transcript, headers: { "x-review-detail": explained.text } },
+  };
+  assert.equal(
+    (await run([authenticated, explained, completed, leaked])).outcome,
+    "fail",
+    "observed leakage fails even when the pre-authentication capture is missing"
+  );
+});
+
 it("ordinary PAR evidence ignores only the issued request URI and catches owner-dependent differences", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/pushed-request-"));
   assert.ok(testCase);
