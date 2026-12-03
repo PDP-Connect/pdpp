@@ -19,6 +19,7 @@ export type ConnectorTier = "supported" | "preview" | "development";
 /** The committed catalogue snapshot (src/data/connector-catalog.json). */
 export interface ConnectorSnapshot {
   connectors: readonly {
+    artifact_identity?: { version: string; digest: string };
     display_name: string;
     key: string;
     labels: readonly string[];

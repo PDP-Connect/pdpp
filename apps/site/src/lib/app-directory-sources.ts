@@ -51,19 +51,15 @@ const registerSchema = z.array(
   })
 );
 
-type ConnectorSnapshotWithIdentity = Omit<ConnectorSnapshot, "connectors"> & {
-  connectors: ReadonlyArray<ConnectorSnapshot["connectors"][number] & { artifact_identity?: { version: string; digest: string } }>;
-};
-
 interface ReadConnectorSnapshotOptions {
   loadLive?: () => Promise<unknown>;
-  readBundled?: () => Promise<ConnectorSnapshotWithIdentity>;
+  readBundled?: () => Promise<ConnectorSnapshot>;
 }
 
 /** The copy in the repo, refreshed by scripts/sync-connector-catalog.mjs. */
 // `siteRoot` defaults to the working directory, which is apps/site when Next
 // builds or serves the site. Tests pass it because they may run from elsewhere.
-export async function readBundledConnectorSnapshot(siteRoot = process.cwd()): Promise<ConnectorSnapshotWithIdentity> {
+export async function readBundledConnectorSnapshot(siteRoot = process.cwd()): Promise<ConnectorSnapshot> {
   const file = path.join(siteRoot, ...SNAPSHOT_PATH);
   return snapshotSchema.parse(JSON.parse(await readFile(file, "utf8")));
 }
@@ -77,7 +73,7 @@ const loadLiveCached = unstable_cache(() => loadConnectorSnapshot(), ["connector
 // Reads the live catalogue, so a newly published connector shows within the
 // hour without a deploy. Any failure, or an empty catalogue, falls back to the
 // copy in the repo: the page always renders.
-export async function readConnectorSnapshot(options: ReadConnectorSnapshotOptions = {}): Promise<ConnectorSnapshotWithIdentity> {
+export async function readConnectorSnapshot(options: ReadConnectorSnapshotOptions = {}): Promise<ConnectorSnapshot> {
   const readBundled = options.readBundled ?? readBundledConnectorSnapshot;
   try {
     const live = snapshotSchema.parse(await (options.loadLive ?? loadLiveCached)());

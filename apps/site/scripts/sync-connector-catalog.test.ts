@@ -98,7 +98,12 @@ test("a connector's published identity is kept per snapshot, never inferred", ()
   }).connectors[0];
   assert.deepEqual(snapshot({ version: "1.0.0", digest: digestA })?.artifact_identity, { version: "1.0.0", digest: digestA });
   assert.deepEqual(snapshot({ version: "1.1.0-rc.2", digest: digestB })?.artifact_identity, { version: "1.1.0-rc.2", digest: digestB });
-  for (const latest of [undefined, { version: "bad", digest: digestA }, { version: "1.0.0", digest: "sha256:00" }]) {
+  for (const latest of [
+    undefined,
+    { version: "bad", digest: digestA },
+    { version: "1.0.0-rc.01", digest: digestA },
+    { version: "1.0.0", digest: "sha256:00" },
+  ]) {
     assert.ok(!Object.hasOwn(snapshot(latest) ?? {}, "artifact_identity"));
   }
 });

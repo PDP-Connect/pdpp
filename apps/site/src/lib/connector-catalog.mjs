@@ -58,8 +58,9 @@ export function labelsFromManifest(manifest) {
 export function publishedArtifactIdentity(latest) {
   if (!latest || typeof latest !== "object" || Array.isArray(latest)) return undefined;
   const { version, digest } = latest;
-  if (typeof version !== "string" || !/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version) ||
-      typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) return undefined;
+  if (typeof version !== "string" || typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) return undefined;
+  const semver = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version);
+  if (!semver || semver[1]?.split(".").some((identifier) => /^0[0-9]+$/.test(identifier))) return undefined;
   return { version, digest };
 }
 
