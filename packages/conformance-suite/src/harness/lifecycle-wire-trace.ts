@@ -463,6 +463,9 @@ const refused = (status: number) => status >= 400 && status < 500 && status !== 
 const noDecision = (status: number) => !(accepted(status) || refused(status));
 
 function recordProblem(decision: AsDecision, control: CredentialControl | undefined): string | null {
+  if (!Number.isFinite(decision.receivedAt)) {
+    return `Transaction ${decision.transactionId} has no finite AS receipt timestamp.`;
+  }
   if (!control || control.clientId !== decision.clientId) {
     return `Transaction ${decision.transactionId} has no independent credential control for its client.`;
   }

@@ -35,6 +35,7 @@ const NO_CLIENT_CAPTURE = /no capture from the client side/u;
 const CREDENTIAL_MATERIAL = /credential material/u;
 const DUPLICATE_CONTROL = /Duplicate credential control/u;
 const DUPLICATE_CLIENT_REQUEST = /Duplicate client request/u;
+const MISSING_RECEIPT_TIMESTAMP = /finite AS receipt timestamp/u;
 const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
 
 interface Row {
@@ -427,6 +428,19 @@ it("fails AS acceptance of assertions without a current expiry at receipt", () =
       states(trace, "client-authentication")["client-assertion-audience-and-jti"],
       exp === T + 1000 ? "unobserved" : "violated"
     );
+  }
+});
+
+it("does not credit evidence without a finite AS receipt timestamp", () => {
+  for (const receivedAt of [undefined, Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]) {
+    const trace = edit((t) => {
+      const receipt = t.decisions.find((row) => row.transactionId === "ok-assert");
+      assert.ok(receipt);
+      Object.assign(receipt, { receivedAt });
+    });
+    const result = evaluateWire(trace, EXPECTED, "assertion");
+    assert.match(result.problems.join(" "), MISSING_RECEIPT_TIMESTAMP);
+    assert.deepEqual(result.findings, []);
   }
 });
 
