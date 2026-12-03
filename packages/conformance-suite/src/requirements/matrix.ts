@@ -9166,7 +9166,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "the target supports `changes_since`",
     observable: "black-box-http",
+    partial: true,
     caseIds: ["RS-7/paginated-sync-session-anchored-to-one-horizon"],
+    gapNote:
+      "Updates an already delivered mutable record under one client grant and checks its ID in the next session. Exact values, updates to unseen records, new records, append-only streams and owner reads are unobserved.",
   },
   {
     clauseId: "8.12-17",

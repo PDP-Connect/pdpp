@@ -49,7 +49,7 @@ Clauses enumerated: **775**.
 | Without a case · deployment-review | **33** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **484** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **485** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 370 | 93 | 255 | 22 |
-| resource-server | 201 | 23 | 173 | 5 |
+| resource-server | 201 | 22 | 174 | 5 |
 | client | 119 | 30 | 84 | 5 |
 
 | Level | Clauses |
@@ -1103,7 +1103,7 @@ Supports incremental sync via `changes_since` on every stream, starting from `be
 | `4.4-11` | 321 | MUST | black-box-http | `RS-7/expired-sync-cursor-reported-as-gone` | — | — |
 | `4.4-17` | 319 | MUST | black-box-http | `RS-7/beginning-sync-returns-known-visible-records` | Section 9 RS item 7 requires enumeration from the empty horizon. Checks that one unfiltered client sync delivers the inventoried records for its grant. Other streams, grant scopes and absence of extra tombstones remain unobserved. | [sync-visibility](#sync-visibility) |
 | `8.12-14` | 2251 | MUST | black-box-http | `RS-7/sync-eligibility-computed-on-the-authorized-projection`<br>`RS-30/sparse-sync-eligibility-uses-frozen-granted-fields`<br>`RS-7/owner-sync-eligibility-follows-session-fields-and-view` | Client cases distinguish a change outside the frozen grant from a change inside it but outside the sparse response. The owner case observes scoped sessions using fields and a resolved view on a writable disposable record. Combined changes and other owner scopes are unobserved. | [sync-visibility](#sync-visibility) |
-| `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
+| `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | Updates an already delivered mutable record under one client grant and checks its ID in the next session. Exact values, updates to unseen records, new records, append-only streams and owner reads are unobserved. | [paginated-sync-session-horizon](#paginated-sync-session-horizon) |
 | `8.12-28` | 2255 | MUST | adapter-observed | `RS-7/next-owner-session-returns-withheld-tombstone`<br>`RS-7/next-owner-session-returns-withheld-reinserted-record` | Archived owner captures observe the next session after withholding on a two-record disposable stream, with and without reinsertion. Client grants and other query contexts remain unobserved. | [sync-visibility](#sync-visibility) |
 
 ### RS-8 (resource-server, MUST)
@@ -1114,7 +1114,7 @@ Returns `next_changes_since` on the terminal page of every `changes_since` respo
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-14` | 323 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
 | `4.4-15` | 323 | MUST | black-box-http | `RS-8/no-sync-token-before-terminal-page` | Checks every non-terminal page of a beginning session at limit 1, with an independent record inventory to verify the walk. Other page sizes, streams and sessions resumed from checkpoints remain unobserved. | [sync-visibility](#sync-visibility) |
-| `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | — | — |
+| `8.12-16` | 2255 | MUST | black-box-http | `RS-7/paginated-sync-session-anchored-to-one-horizon` | Updates an already delivered mutable record under one client grant and checks its ID in the next session. Exact values, updates to unseen records, new records, append-only streams and owner reads are unobserved. | [paginated-sync-session-horizon](#paginated-sync-session-horizon) |
 | `8.12-19` | 2292 | MUST | black-box-http | `RS-8/terminal-page-carries-next-changes-since`<br>`RS-7/changes-since-accepted-on-multi-instance-grant` | — | — |
 
 ### RS-9 (resource-server, MUST)
@@ -4520,6 +4520,22 @@ own evidence record and leaves the automated result unchanged.
 - [`8.12-15` (line 2253)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.12-23` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server
 - [`8.16-8` (line 2413)](../../packages/conformance-suite/spec/spec-core.md#errors) — resource-server
+
+### paginated-sync-session-horizon
+
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
+
+**Setup.** Seed records with known visible values and force a multi-page sync session. After page one, update an unseen record on a mutable stream and insert a new eligible record. Keep the updated record's key, sort position and eligibility unchanged.
+
+**Controls.** Drain an unchanged session against the independently seeded inventory. Verify that both fixture writes committed before continuing the changed session.
+
+**Observe.** Drain the original session and confirm the unseen record retains its old projected value and the new record stays absent. Resume from its terminal token under the same authorization and query. Drain the next session and compare both records' exact new projected values and instance identities with the committed writes.
+
+**Review.** Where the adapter cannot perform a write, use the deployment's disposable operator fixture. An independent reviewer compares sanitized write acknowledgements and complete first and resumed pages, including the original and terminal continuation tokens. Record any unavailable path as incomplete.
+
+**Applicability evidence.** Record the available stream semantics, effective fields, query and stable credential alias. Exercise insertion on append-only streams and repeat under owner credentials where supported. Retain the evidence used to decide applicability for each path.
+
+- [`8.12-16` (line 2255)](../../packages/conformance-suite/spec/spec-core.md#list-records) — resource-server (the target supports `changes_since`)
 
 ### single-record-instance
 

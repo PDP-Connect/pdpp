@@ -174,7 +174,6 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "4.4-15",
       "4.4-17",
       "8.12-14",
-      "8.12-16",
       "8.12-17",
       "8.12-19",
       "8.12-28",
