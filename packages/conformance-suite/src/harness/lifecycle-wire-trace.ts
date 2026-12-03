@@ -377,13 +377,27 @@ function dpopDefects(
   return defects;
 }
 
-function formDefects(form: LifecycleForm | undefined): FormDefect[] {
+/** Observed report/disposition proves write intent even if the stated operation says query. */
+const hasWriteForm = (form: LifecycleForm | undefined): boolean =>
+  form?.report !== undefined || form?.disposition !== undefined;
+
+function formDefects(
+  form: LifecycleForm | undefined,
+  clientType: CredentialControl["clientType"],
+  operation: WireClaims["operation"]
+): FormDefect[] {
   if (!form) {
     return [];
   }
   const defects: FormDefect[] = [];
   const { report, disposition } = form;
-  if (form.contentType !== FORM_TYPE || form.malformed) {
+  // Preserve zero as a missing parameter, not an extra defect on isolated refusals.
+  const count = form.grantIdCount;
+  const cardinalityMalformed =
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    (count > 1 && (clientType === "public" || hasWriteForm(form) || operation === "write"));
+  if (form.contentType !== FORM_TYPE || form.malformed || cardinalityMalformed) {
     defects.push("form-malformed");
   }
   const missing =
@@ -412,7 +426,7 @@ function proofDefects(
   receivedAt: EpochMs,
   expected: WireExpectations
 ): ProofDefect[] {
-  const form = formDefects(claims.form);
+  const form = formDefects(claims.form, control.clientType, claims.operation);
   if (control.kind === "client-assertion") {
     return [...assertionDefects(claims, expected), ...form];
   }
@@ -847,23 +861,9 @@ function invalidRequestFacet(transactions: readonly Transaction[], defect: FormD
 }
 
 function invalidRequestFindings(transactions: readonly Transaction[]): WireFinding[] {
-  // The AS form assessment uses independent client type and operation, not the
-  // client capture's shape verdict. Keep this projection local to this group.
-  const forms = transactions.map((tx): Transaction => {
-    const { form, operation } = tx.decision.claims;
-    if (!form || tx.defects.includes("form-malformed")) return tx;
-    const count = form.grantIdCount;
-    // Zero already belongs to form-missing-parameter; don't create a second
-    // defect and lose existing isolated invalid-request refusal controls.
-    const invalid =
-      !Number.isSafeInteger(count) ||
-      count < 0 ||
-      (count > 1 && (tx.control.clientType === "public" || operation === "write"));
-    return invalid ? { ...tx, defects: [...tx.defects, "form-malformed"] } : tx;
-  });
   return [
-    ...FORM_DEFECTS.map((defect) => invalidRequestFacet(forms, defect)),
-    asAcceptsValid("form", forms, 0),
+    ...FORM_DEFECTS.map((defect) => invalidRequestFacet(transactions, defect)),
+    asAcceptsValid("form", transactions, 0),
   ];
 }
 
@@ -885,8 +885,7 @@ function clientFacet(
     : unobserved(facet, `No captured client request carried ${what}.`);
 }
 
-const writes = (tx: Transaction) =>
-  tx.decision.claims.form?.report !== undefined || tx.decision.claims.form?.disposition !== undefined;
+const writes = (tx: Transaction) => hasWriteForm(tx.decision.claims.form);
 const hasForm = (tx: Transaction) => tx.decision.claims.form !== undefined;
 const proofDefected =
   (...interest: readonly ProofDefect[]) =>
