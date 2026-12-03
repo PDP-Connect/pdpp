@@ -186,9 +186,11 @@ function TargetSetup({ data, role }: { data: Data; role: Role }) {
               return safe;
             }
             const resolved = new URL(safe, new URL(guide, "https://preview.invalid"));
-            return resolved.origin === "https://preview.invalid"
-              ? `${resolved.pathname}${resolved.hash}`
-              : resolved.href;
+            if (resolved.origin !== "https://preview.invalid") {
+              return resolved.href;
+            }
+            const pathname = resolved.pathname.endsWith(".ts") ? `${resolved.pathname}.txt` : resolved.pathname;
+            return `${pathname}${resolved.hash}`;
           }}
         >
           {setup.markdown}

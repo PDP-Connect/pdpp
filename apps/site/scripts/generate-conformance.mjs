@@ -48,7 +48,7 @@ if (archiveSha) {
   ];
   await Promise.all(
     guideFiles.map(async (file) => {
-      const destination = new URL(file, files);
+      const destination = new URL(file.endsWith(".ts") ? `${file}.txt` : file, files);
       await mkdir(new URL(".", destination), { recursive: true });
       await copyFile(new URL(`../../../packages/conformance-suite/${file}`, import.meta.url), destination);
     })
