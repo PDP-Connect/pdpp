@@ -42,7 +42,7 @@ pnpm --silent --filter @pdpp/conformance-suite conformance:source \
 
 Core §5 defines no endpoint inventory. List every endpoint declared by the submitted deployment and its claimed profiles. Use an empty list when there are none. The declaration URL is checked independently, and the runner constructs each Core record read from the query base and the declared stream name. Set `complete` to `false` when you cannot account for the full inventory. The report binds the normalized manifest to the declaration digest and deployment revision. Keep the manifest with the report so someone else can reproduce the observations and match probe indexes to addresses.
 
-Save the exact published declaration bytes as `declaration.json`. Compute the manifest's `declaration_sha256` before editing or reformatting the file.
+Save the exact published declaration bytes as `declaration.json`. Put the SHA-256 of those bytes in `declaration.sha256` in the manifest.
 
 ```sh
 node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' declaration.json
