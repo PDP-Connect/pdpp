@@ -195,8 +195,23 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Record backend and event ordering, grant lineage, target revision and which action acknowledged the instruction.",
   },
   {
+    id: "erasure-mixed-retained-examples",
+    clauseIds: ["7.18-3"],
+    method: "mixed-evidence",
+    review:
+      "Does the deployed client or a party acting for it maintain a mixed derivative whose learned state consists of stored examples? Check the deployed storage and recovery paths against the client's inventory.",
+    setup:
+      "In a test deployment that supports the path, seed a mixed example store with synthetic data from two independently acquired grants. Deliver an authenticated erasure instruction for one grant.",
+    controls:
+      "Keep an unrelated example store as an unaffected control. Compare the original retention ceiling with the first authenticated receipt plus the deletion bound. Redeliver the instruction and reopen the affected store before verifying the result.",
+    observe:
+      "By the earlier deadline, verify that the original mixed store was deleted. If regenerated, inspect the replacement for only uncovered examples and confirm the old store cannot be reopened.",
+    applicabilityEvidence:
+      "Pin the client and processor builds and inventory example-based models, their durable stores and grant lineage. Record evidence that the storage path is absent when it does not apply.",
+  },
+  {
     id: "erasure-scope-and-deletion",
-    clauseIds: ["7.18-3", "7.18-4", "7.18-5", "7.18-6", "7.18-7", "7.18-8", "7.18-9", "7.18-10", "7.18-11", "7.18-12"],
+    clauseIds: ["7.18-4", "7.18-5", "7.18-6", "7.18-7", "7.18-8", "7.18-9", "7.18-10", "7.18-11", "7.18-12"],
     method: "executable-coverage",
     setup:
       "Seed a covered input, an uncovered input, a mixed derivative (also held by a processor), queued and running work, backup and retained copy. Deliver an authenticated instruction before and after the stop-use deadline. Replay it later and restore from a prior backup.",

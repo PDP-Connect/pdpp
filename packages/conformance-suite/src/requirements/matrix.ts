@@ -6105,6 +6105,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
+    partial: true,
     caseIds: [
       "CL-22/C4-first-receipt-survives-redelivery",
       "CL-22/C4-retention-earlier-than-erasure",
@@ -6113,6 +6114,8 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
       "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
     ],
+    gapNote:
+      "The cases observe ordinary mixed derivatives. They do not observe deletion or regeneration of a model whose learned state consists of stored examples.",
   },
   {
     clauseId: "7.18-4",
