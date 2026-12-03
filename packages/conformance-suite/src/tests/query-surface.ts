@@ -456,6 +456,40 @@ async function armTombstone(
   };
 }
 
+type SyncRecord = NonNullable<ListBody["data"]>[number];
+
+function verifyResumedProjection(
+  result: Awaited<ReturnType<typeof requestCore>>,
+  isSameRecord: (record: SyncRecord) => boolean,
+  allowlist: readonly string[],
+  changedField: string,
+  expectedValue: string,
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const visibleBody = asList(result.json);
+  if (result.status !== 200 || !Array.isArray(visibleBody?.data)) {
+    return skip("The visible-write delta did not provide a successful records list to inspect.");
+  }
+  const [updated, ...duplicates] = visibleBody.data.filter(isSameRecord);
+  if (!updated) {
+    return skip(
+      `The authorized change to '${changedField}' did not produce a delta with the expected instance and record ID.`
+    );
+  }
+  const projection = object(updated.data);
+  if (duplicates.length > 0 || !projection || updated.deleted === true) {
+    return fail("The visible write did not return one live record with a data projection.", evidence);
+  }
+  const extraFields = Object.keys(projection).filter((field) => !allowlist.includes(field));
+  if (extraFields.length > 0) {
+    return fail(`The resumed record disclosed fields outside the resolved grant: ${extraFields.join(", ")}.`, evidence);
+  }
+  if (projection[changedField] !== expectedValue) {
+    return fail("The resumed record did not contain the exact committed value of the granted field.", evidence);
+  }
+  return visibleBody.has_more === false ? pass(evidence) : skip("The visible-write delta was not terminal.");
+}
+
 export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   // --------------------------------------------------------------- RS-10 ---
   // Section 8 "List records": a limit above the maximum is the canonical
@@ -639,9 +673,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         return skip("The terminal page carried no next_changes_since, so no delta can be taken. RS-8 covers that.");
       }
       const subject = openedBody?.data?.find((record) => typeof record.id === "string" && !record.deleted);
-      if (!subject?.id) {
-        return skip("The opening sync session returned no live record to modify.");
+      if (!subject?.id || typeof subject.instance_id !== "string") {
+        return skip("The opening sync session returned no live record with an observed instance to modify.");
       }
+      const isSameRecord = (item: SyncRecord) => item.id === subject.id && item.instance_id === subject.instance_id;
 
       // Write a field the grant does NOT cover. Nothing the client is entitled
       // to see has changed, so the record must not appear.
@@ -659,24 +694,24 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: resumeToken },
       });
       const evidence = [opened.evidence, afterHidden.evidence];
-      const hiddenSurfaced = asList(afterHidden.json)?.data?.some((record) => record.id === subject.id);
-      if (hiddenSurfaced) {
+      const hiddenBody = asList(afterHidden.json);
+      if (afterHidden.status === 200 && Array.isArray(hiddenBody?.data) && hiddenBody.data.some(isSameRecord)) {
         return fail(
           `Record '${subject.id}' appeared in the changes_since delta after a write to '${outOfProjection}', a field this grant does not authorize. Core Section 8: eligibility MUST be computed on the grant-authorized projection, not the unprojected record — "returning a record whose authorized projection is unchanged is a protocol violation because it leaks that hidden fields changed". The client is not shown the value, but it is told that something it may not read changed, and when.`,
           evidence
         );
       }
 
+      if (afterHidden.status !== 200 || hiddenBody?.has_more !== false || !Array.isArray(hiddenBody.data)) {
+        return skip("The hidden-write delta did not provide a complete successful list to inspect.");
+      }
+
       // The positive control, and it is essential: a target that returned an
       // empty delta for every request would satisfy the assertion above while
       // implementing no incremental sync at all. A change INSIDE the projection
       // must surface the record.
-      const wroteVisible = await adapter.writeRecordField(
-        stream.name,
-        subject.id,
-        inProjection,
-        `pdpp-conformance-visible-${Date.now()}`
-      );
+      const visibleValue = `pdpp-conformance-visible-${Date.now()}`;
+      const wroteVisible = await adapter.writeRecordField(stream.name, subject.id, inProjection, visibleValue);
       if (!wroteVisible) {
         return skip(`The target could not write field '${inProjection}', so there is no positive control.`);
       }
@@ -685,13 +720,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: resumeToken },
       });
       evidence.push(afterVisible.evidence);
-      const visibleSurfaced = asList(afterVisible.json)?.data?.some((record) => record.id === subject.id);
-      if (!visibleSurfaced) {
-        return skip(
-          `A change to '${inProjection}', which this grant DOES authorize, also failed to surface record '${subject.id}'. This target returns an empty delta either way, so its silence after the hidden write is not evidence that eligibility is projection-aware.`
-        );
-      }
-      return pass(evidence);
+      return verifyResumedProjection(afterVisible, isSameRecord, allowlist, inProjection, visibleValue, evidence);
     },
   },
 

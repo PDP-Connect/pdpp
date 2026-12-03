@@ -295,6 +295,43 @@ describe("projection oracles judge the resolved allowlist, not the request", () 
   }
 });
 
+for (const problem of ["ungranted field", "stale value"] as const) {
+  it(`RS-7 rejects a resumed positive control with a ${problem}`, async (t) => {
+    const send = globalThis.fetch;
+    let mutated = false;
+    t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+      const response = await send(...args);
+      const url = new URL(String(args[0]));
+      if (!(url.pathname.endsWith("/records") && url.searchParams.has("changes_since")) || response.status !== 200) {
+        return response;
+      }
+      const payload = (await response.clone().json()) as {
+        data: { data?: Record<string, unknown> }[];
+      };
+      for (const row of payload.data) {
+        if (!row.data) {
+          continue;
+        }
+        const updated = Object.keys(row.data).find((key) =>
+          String(row.data?.[key]).startsWith("pdpp-conformance-visible-")
+        );
+        if (updated) {
+          mutated = true;
+          if (problem === "ungranted field") {
+            row.data.outside_grant_fixture = "synthetic hidden value";
+          } else {
+            row.data[updated] = "synthetic stale value";
+          }
+        }
+      }
+      return mutated ? Response.json(payload, { status: 200, headers: response.headers }) : response;
+    });
+    const observed = await runAgainst("RS-7/sync-eligibility-computed-on-the-authorized-projection", []);
+    assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
+    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+  });
+}
+
 describe("RS-12 attributes a foreign 200 only to a record the seeded subject alone owns", () => {
   // Both subjects hold a stream of the same name with the same records (the
   // scope-ignoring server hands the foreign token that store, which here is also
