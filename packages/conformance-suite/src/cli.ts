@@ -19,7 +19,7 @@ import { rolePlan } from "./plan.ts";
 import { inspectReportClassification } from "./report/classification.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
-import { assertCaseScope, exitCodeFor } from "./report/result.ts";
+import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { shareableReport } from "./report/shareable.ts";
@@ -38,6 +38,9 @@ Options:
                      Check the publisher's §9.4 and §9.5 assertion classifications offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
                      Use client, authorization-server or resource-server.
+  --check-target <role>
+                     Validate local target configuration and role before running cases.
+                     Requires --target. A module factory can start resources when loaded.
   --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
   --target <t>       One of:
                        "reference"  the bundled in-process target (self-test)
@@ -89,7 +92,7 @@ function resolveEnvPlaceholders(value: unknown): unknown {
     }
     const resolved = process.env[name];
     if (resolved === undefined || resolved === "") {
-      throw new CliError("A target configuration environment variable is unset. Check the configuration placeholders.");
+      throw new CliError(`Set ${name} in the environment used to run the suite.`);
     }
     return resolved;
   }
@@ -138,12 +141,10 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   throw new CliError("Target adapter module must default-export a function returning a TargetAdapter.");
 }
 
-async function loadTargetForCase(target: string, testCase: (typeof ALL_CASES)[number] | undefined) {
+async function loadPreparedTarget(target: string, validate: (adapter: TargetAdapter) => void): Promise<TargetAdapter> {
   const adapter = await loadAdapter(target);
   try {
-    if (testCase && !adapter.roles.includes(assertCaseScope(testCase))) {
-      throw new CliError("The selected case does not match a role in this target configuration.");
-    }
+    validate(adapter);
     return adapter;
   } catch (error) {
     try {
@@ -153,6 +154,53 @@ async function loadTargetForCase(target: string, testCase: (typeof ALL_CASES)[nu
     }
     throw error;
   }
+}
+
+async function checkTarget(target: string | undefined, role: string, options: readonly string[]): Promise<number> {
+  if (
+    !(target && isCoreRole(role)) ||
+    options.some((key) => !["check-target", "target", "quiet", "help"].includes(key))
+  ) {
+    throw new CliError("Use --target <config.json or adapter module> --check-target <Core role> on its own.");
+  }
+  const adapter = await loadPreparedTarget(target, (candidate) => {
+    try {
+      validateTargetRoles(candidate.roles);
+    } catch (error) {
+      throw new CliError("List each supported Core role once in the target configuration.", { cause: error });
+    }
+    if (!candidate.roles.includes(role)) {
+      throw new CliError(`This target configuration does not declare the ${role} role.`);
+    }
+    if (![candidate.targetId, candidate.targetVersion].every((value) => typeof value === "string" && value.trim())) {
+      throw new CliError("Provide a target ID and the deployment revision in the target configuration.");
+    }
+    const base = URL.parse(candidate.baseUrl);
+    if (
+      !(base && ["http:", "https:"].includes(base.protocol)) ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash
+    ) {
+      throw new CliError("Provide an HTTP target base without credentials, query parameters or a fragment.");
+    }
+    if (!candidate.capabilities || typeof candidate.setup !== "function" || typeof candidate.teardown !== "function") {
+      throw new CliError("Provide the target capabilities, setup and teardown before running the suite.");
+    }
+  });
+  const arrangement = {
+    ownerApproval: typeof adapter.stageApproval === "function",
+    selectionFixture: typeof adapter.selectionFixture === "function",
+    clientActions: Boolean(adapter.clientUnderTest || adapter.createClientTarget),
+  };
+  try {
+    await adapter.teardown();
+  } catch (cause) {
+    throw new CliError("The target was loaded but its teardown failed. Check the adapter's local cleanup.", { cause });
+  }
+  process.stdout.write(`${JSON.stringify({ roles: adapter.roles, arrangement, casesRun: 0 })}\n`);
+  return 0;
 }
 
 function reportFilePath(path: string): string {
@@ -253,6 +301,7 @@ async function main(): Promise<number> {
       target: { type: "string" },
       case: { type: "string" },
       plan: { type: "string" },
+      "check-target": { type: "string" },
       "check-classification": { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
@@ -267,6 +316,9 @@ async function main(): Promise<number> {
   if (values.help) {
     process.stdout.write(USAGE);
     return 0;
+  }
+  if (values["check-target"] !== undefined) {
+    return checkTarget(values.target, values["check-target"], Object.keys(values));
   }
   if (values["check-classification"] !== undefined) {
     return checkPublishedReport(values["check-classification"], Object.keys(values));
@@ -287,7 +339,11 @@ async function main(): Promise<number> {
   checkDestinations(paths, [values.target, ...(values["review-evidence"] ? [values["review-evidence"]] : [])]);
   const spec = readSpecText();
   const targetPath = values.target;
-  const adapter = await loadTargetForCase(targetPath, selectedCase);
+  const adapter = await loadPreparedTarget(targetPath, (candidate) => {
+    if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
+      throw new CliError("The selected case does not match a role in this target configuration.");
+    }
+  });
   const manifest = values["review-evidence"];
   const reviewEvidence: ReviewEvidenceInput | undefined =
     manifest === undefined

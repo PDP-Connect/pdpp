@@ -1,0 +1,45 @@
+# Test an authorization or resource server
+
+Use a disposable deployment with synthetic owners and records. Some suite cases issue and revoke grants, exercise lifecycle operations, or delete records. Keep the deployment revision, enabled capabilities, test seed and adapter revision with the run. Follow [Review evidence](REVIEW.md#pin-the-deployment-and-fixture) when preparing an assessment.
+
+Use the pinned PDPP checkout from the conformance page, Node 24.15 or later and the workspace's pnpm version. Run every command from the repository root.
+
+## Authorization server
+
+Take the route that can exercise your deployment's normal approval and token endpoints.
+
+- For your own deployment, create `as-target.ts` as a module that default-exports a factory returning a [TargetAdapter](src/harness/adapter.ts). Declare `roles: ["authorization-server"]`. Bind the approval, token and fixture actions to your implementation.
+- For the pinned DataConnect reference, use the [reference target and boot instructions](targets/reference-implementation.json). Its automated owner approval and client registration use reference-specific routes. A run against it measures DataConnect.
+
+For a first case with your own adapter, seed one declared stream for the synthetic owner. Return its fields in `setup`. Use `stageApproval` to open the normal owner review for the requested stream. Capture the actual issued result through `approve`. Preserve the original OAuth redemption inputs within the adapter and implement `replayLastCode` to observe the target's second token-endpoint response in that same disposable transaction. The case expects the first approval and redemption to work and the second redemption to be refused. Return observed responses without filling in missing fields. Implement `teardown` so it is safe to call before setup and cleans up any resources the factory allocated.
+
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts --check-target authorization-server
+node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts \
+  --case AS-19/authorization-code-redemption-is-not-replayable --json as-case.json
+node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts --json as-report.json
+```
+
+For the separate owner choice procedure, stage a normal request and observe the rendered review against the known fixture, record the decision, then read the grant issued for that same request. Capture the refusal on a fresh request. The code-redemption case above exercises issuance and token behavior. The consent screen and the owner's choices need their own observations.
+
+## Resource server
+
+Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, or provide a module adapter if the fixture requires other setup. Remove sample streams and capabilities you did not provision. Configure the deployed base URL, target ID, version and query base. Use `${VARIABLE}` placeholders for credentials supplied through the environment.
+
+For the first projection case, seed one stream with an independently known record and at least one field outside its primary key and first declared field. Describe its full field list in `streams`. Request the primary-key fields plus the first field from your normal grant authority. Verify that the actual issued grant leaves a field out. Supply the grant and its raw issued artifact in `grants.preprovisioned`, or use the adapter to arrange it. See [the one-stream configuration shape](examples/projection-target.json). Its token and data belong to the exercise. Replace them with your own disposable grant.
+
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --check-target resource-server
+node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json \
+  --case RS-2/field-projection-not-exceeded --json rs-case.json
+node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --json rs-report.json
+```
+
+A configuration without issuance or revocation arrangements can still run checks that fit an existing grant. Record the skipped arrangements and any missing positive controls. Where a case requires independent record inventory, supply it from the fixture seed and approved grant.
+
+## Read and reproduce a result
+
+- `--check-target` validates the declared role, target identity and local setup shape. For JSON it resolves credential placeholders without printing values or probing the deployment. A module's factory and teardown may start and stop resources. Hook presence says what is wired, while a run checks what the deployment does.
+- `--case` runs one case. A passing case can exit 2 because it leaves the role incomplete. A skipped case means the required observation was unavailable. A configuration or execution error can exit 1 without a report.
+- After repairing a failure, keep the original report and write the case rerun and full run to separate files. The full run exercises every role declared by that target.
+- Share the `--json` report with the fixture recipe, deployment and adapter revision, enabled capabilities and exact invocation. Remove credentials and private target paths from the shared recipe. Keep files from `--private-diagnostics` private.
