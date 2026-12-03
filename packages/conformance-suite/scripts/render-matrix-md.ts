@@ -48,7 +48,7 @@ const locateInSpec = makeSpecLocator(readSpecText());
 
 /** The spec-core.md line a clause starts on; throws when the matrix and the spec have drifted. */
 function specLineOf(clause: ClauseEntry): number {
-  const line = locateInSpec(clause.text, clause.clauseId.split(".")[0]);
+  const line = locateInSpec(clause.text, clause.clauseId.split(".")[0], clause.specAnchor);
   if (line === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in spec-core.md.`);
   }

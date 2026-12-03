@@ -11,6 +11,9 @@
 
 const SECTION_HEADING = /^## (?:(?<number>\d+)\.|Appendix (?<appendix>[A-Z])\b)/u;
 const SECTION_BOUNDARY = /^## [^\r\n]*/gmu;
+const HEADING = /^(?<marks>#{1,6}) (?<title>.+?)(?: \{#(?<anchor>[^}]+)\})?$/u;
+const NON_SLUG_CHAR = /[^a-z0-9 -]/gu;
+const SPACE = / /gu;
 const SUBSECTION_HEADING = /^#{3,6} (?<heading>.+?)(?: \{#[^}]+\})?$/u;
 const LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+/u;
 const QUOTE_MARKER = /^\s*>\s?/u;
@@ -208,6 +211,7 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
 
 /** Positions within each normalized Markdown unit, including intervening prose. */
 export interface NormativeBlock {
+  readonly line: number;
   readonly section: string;
   readonly sentences: readonly { readonly sentence: SpecSentence; readonly offset: number }[];
   readonly text: string;
@@ -225,7 +229,7 @@ export function scanNormativeBlocks(specText: string): readonly NormativeBlock[]
       end = offset + sentence.text.length;
       return { sentence, offset };
     });
-    return { section: unit.section, text, sentences };
+    return { line: unit.lines[0]?.line ?? 0, section: unit.section, text, sentences };
   });
 }
 
@@ -285,6 +289,52 @@ export function scanSection9(specText: string): Section9Units {
   return { items, scenarios, procedures };
 }
 
+interface HeadingRange {
+  readonly after: number;
+  readonly first: number;
+  readonly section: string;
+}
+
+/** One-based heading subtrees. Duplicate anchors are ambiguous. */
+export function specHeadingRanges(specText: string): ReadonlyMap<string, HeadingRange | undefined> {
+  const lines = specText.split("\n");
+  const ranges = new Map<string, HeadingRange | undefined>();
+  const parents: { anchor: string; level: number; first: number; section: string }[] = [];
+  let section = "";
+  let fenced = false;
+  function close(after: number) {
+    const entry = parents.pop();
+    if (entry) {
+      const { anchor, first, section: owningSection } = entry;
+      ranges.set(anchor, ranges.has(anchor) ? undefined : { first, after, section: owningSection });
+    }
+  }
+  for (const [index, line] of lines.entries()) {
+    if (line.trimStart().startsWith("```")) {
+      fenced = !fenced;
+      continue;
+    }
+    const heading = fenced ? undefined : HEADING.exec(line)?.groups;
+    if (!(heading?.marks && heading.title)) {
+      continue;
+    }
+    const level = heading.marks.length;
+    if (level <= 2) {
+      const numbered = SECTION_HEADING.exec(line)?.groups;
+      section = numbered?.number ?? numbered?.appendix ?? "";
+    }
+    const anchor = `#${heading.anchor ?? heading.title.trim().toLowerCase().replace(NON_SLUG_CHAR, "").replace(SPACE, "-")}`;
+    while ((parents.at(-1)?.level ?? 0) >= level) {
+      close(index + 1);
+    }
+    parents.push({ anchor, level, first: index + 1, section });
+  }
+  while (parents.length) {
+    close(lines.length + 1);
+  }
+  return ranges;
+}
+
 /** Preserve exact conformance citations, including Markdown, across elisions. */
 export function verbatimClauseFragments(text: string): readonly string[] {
   return text
@@ -298,7 +348,11 @@ export function missingVerbatimCitations(specText: string, clauseText: string): 
 }
 
 /** Check exact citation bytes, in quoted order inside one occurrence of the claimed section. */
-export function makeVerbatimCitationCheck(specText: string): (quote: string, section: string) => boolean {
+export function makeVerbatimCitationCheck(
+  specText: string
+): (quote: string, section: string, anchor?: string) => boolean {
+  const headings = specHeadingRanges(specText);
+  const lines = specText.split("\n");
   const sections = new Map<string, string[]>();
   let previousSection = "";
   let start = 0;
@@ -314,12 +368,19 @@ export function makeVerbatimCitationCheck(specText: string): (quote: string, sec
     start = heading.index;
   }
   save(specText.length);
-  return (quote, section) => {
+  return (quote, section, anchor) => {
     const fragments = verbatimClauseFragments(quote);
     if (!fragments.length) {
       return false;
     }
-    return (sections.get(section) ?? []).some((text) => {
+    const heading = anchor === undefined ? undefined : headings.get(anchor);
+    if (anchor !== undefined && heading?.section !== section) {
+      return false;
+    }
+    const scopes = heading
+      ? [lines.slice(heading.first - 1, heading.after - 1).join("\n")]
+      : (sections.get(section) ?? []);
+    return scopes.some((text) => {
       let cursor = 0;
       for (const fragment of fragments) {
         const found = text.indexOf(fragment, cursor);
@@ -343,11 +404,14 @@ export function makeVerbatimCitationCheck(specText: string): (quote: string, sec
  * item or wrapped paragraph to its first line and keeps an earlier decoy
  * occurrence of the first fragment from beating the valid citation that
  * follows it. Break ties by character span, then by earliest occurrence. A single fragment still has to fit inside a
- * window of MAX_LOCATOR_WIDTH consecutive lines, as before. Omitting section
- * preserves the historical whole-document lookup.
+ * window of MAX_LOCATOR_WIDTH consecutive lines, as before. With an anchor,
+ * all fragments must lie in its subtree and tied start lines are ambiguous.
  */
-export function makeSpecLocator(specText: string): (quote: string, section?: string) => number | undefined {
+export function makeSpecLocator(
+  specText: string
+): (quote: string, section?: string, anchor?: string) => number | undefined {
   const lines = specText.split("\n");
+  const headings = specHeadingRanges(specText);
   let currentSection = "";
   let boundary = 0;
   const sections = lines.map((raw) => {
@@ -430,21 +494,34 @@ export function makeSpecLocator(specText: string): (quote: string, section?: str
     }
     return last;
   };
-  return (quote, section) => {
-    const [starts = [], ...remaining] = clauseFragments(quote).map((fragment) => occurrencesOf(fragment, section));
-    let best: { readonly line: number; readonly lineSpan: number; readonly charSpan: number } | undefined;
-    for (const first of starts) {
-      const last = complete(first, remaining, section);
-      if (!last) {
-        continue;
-      }
-      const lineSpan = last.endLine - first.startLine;
-      const charSpan = last.end - first.start;
-      if (!best || lineSpan < best.lineSpan || (lineSpan === best.lineSpan && charSpan < best.charSpan)) {
-        best = { line: first.startLine + 1, lineSpan, charSpan };
-      }
+  return (quote, section, anchor) => {
+    const heading = anchor === undefined ? undefined : headings.get(anchor);
+    if (anchor !== undefined && (!heading || (section !== undefined && heading.section !== section))) {
+      return;
     }
-    return best?.line;
+    const [starts = [], ...remaining] = clauseFragments(quote).map((fragment) =>
+      occurrencesOf(fragment, section).filter(
+        ({ startLine, endLine }) => !heading || (startLine + 1 >= heading.first && endLine + 1 < heading.after)
+      )
+    );
+    const choices = starts.flatMap((first) => {
+      const last = complete(first, remaining, section);
+      return last
+        ? [{ line: first.startLine + 1, lineSpan: last.endLine - first.startLine, charSpan: last.end - first.start }]
+        : [];
+    });
+    choices.sort((left, right) => left.lineSpan - right.lineSpan || left.charSpan - right.charSpan);
+    const [best] = choices;
+    if (!best) {
+      return;
+    }
+    // A report cannot assign two competing locations to a single matrix row.
+    const tiedLines =
+      heading &&
+      choices.some(
+        ({ line, lineSpan, charSpan }) => line !== best.line && lineSpan === best.lineSpan && charSpan === best.charSpan
+      );
+    return tiedLines ? undefined : best.line;
   };
 }
 

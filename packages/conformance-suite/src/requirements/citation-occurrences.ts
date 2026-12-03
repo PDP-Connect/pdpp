@@ -13,13 +13,22 @@ interface CitationPosition {
   readonly start: number;
 }
 
+interface ScopedQuote {
+  readonly after: number;
+  readonly first: number;
+  readonly text: string;
+}
+
 function quoteChoices(
   blocks: readonly NormativeBlock[],
-  quote: string,
+  quote: ScopedQuote,
   keywords: readonly (readonly CitationPosition[])[]
 ): readonly bigint[] {
-  const fragments = clauseFragments(quote).map((fragment) =>
-    blocks.flatMap(({ text }, block) =>
+  const scoped = blocks.flatMap(({ line, text }, block) =>
+    line >= quote.first && line < quote.after ? [{ text, block }] : []
+  );
+  const fragments = clauseFragments(quote.text).map((fragment) =>
+    scoped.flatMap(({ text, block }) =>
       occurrences(text, fragment).map((start) => {
         const end = start + fragment.length;
         const mask = (keywords[block] ?? []).reduce(
@@ -163,7 +172,7 @@ function bestCoverage(choices: readonly (readonly bigint[])[]): bigint {
  * must be covered by a citation at its actual position in the section. */
 export function uncitedSentences(
   blocks: readonly NormativeBlock[],
-  quotes: readonly string[],
+  quotes: readonly ScopedQuote[],
   family: KeywordFamily,
   excluded: (sentence: SpecSentence) => boolean
 ): readonly SpecSentence[] {

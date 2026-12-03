@@ -282,7 +282,11 @@ test("list-records citations retain their frozen line, role and level", () => {
   for (const [id, line, role, level] of expected) {
     const clause = byId.get(id);
     assert.ok(clause, id);
-    assert.deepEqual([locate(clause.text, "8"), clause.role, clause.level], [line, [role], level], id);
+    assert.deepEqual(
+      [locate(clause.text, "8", clause.specAnchor), clause.role, clause.level],
+      [line, [role], level],
+      id
+    );
   }
   assert.equal(byId.get("8.12-9")?.text, "Warnings are not errors and MUST NOT change the HTTP status.");
   assert.equal(byId.get("8.L2232-1")?.text, "clients SHOULD branch on `code`, not on message text.");

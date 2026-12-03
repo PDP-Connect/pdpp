@@ -109,10 +109,14 @@ function sectionCoverage(frozen: string, proposed: string) {
 
 function missingCitations(frozen: string, proposed: string) {
   const citationMatches = makeVerbatimCitationCheck(proposed);
+  const locateProposed = makeSpecLocator(proposed);
   let locate: ReturnType<typeof makeSpecLocator> | undefined;
   return CLAUSE_MATRIX.flatMap((clause) => {
     const [section = ""] = clause.clauseId.split(".");
-    if (citationMatches(clause.text, section)) {
+    if (
+      citationMatches(clause.text, section, clause.specAnchor) &&
+      locateProposed(clause.text, section, clause.specAnchor) !== undefined
+    ) {
       return [];
     }
     const missing = missingVerbatimCitations(proposed, clause.text);
@@ -125,7 +129,10 @@ function missingCitations(frozen: string, proposed: string) {
         reason: missing.length ? "missing" : "displaced",
         level: clause.level,
         caseIds: clause.caseIds,
-        fragments: fragments.map((text) => ({ text, frozenLine: locateFragment(text, section) ?? null })),
+        fragments: fragments.map((text) => ({
+          text,
+          frozenLine: locateFragment(text, section, clause.specAnchor) ?? null,
+        })),
       },
     ];
   });

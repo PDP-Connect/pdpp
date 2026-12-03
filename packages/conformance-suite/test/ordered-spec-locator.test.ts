@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { makeSpecLocator } from "../src/requirements/spec-scan.ts";
+import { makeSpecLocator, makeVerbatimCitationCheck } from "../src/requirements/spec-scan.ts";
 
 describe("makeSpecLocator with elided quotes", () => {
   it("refuses fragments that only match in reverse order within the section", () => {
@@ -86,5 +86,42 @@ describe("makeSpecLocator with elided quotes", () => {
     );
 
     assert.equal(locate("The connector MUST validate the manifest [...] before it records the run", "2"), 2);
+  });
+});
+
+describe("citations scoped to a heading", () => {
+  const statement = "The AS MUST keep the original.";
+  const text = [
+    "## 7. Section {#scope}",
+    "### Requests",
+    statement,
+    "### Minima {#minima}",
+    "#### Valid bounds",
+    statement,
+  ].join("\n");
+  const locate = makeSpecLocator(text);
+  const exact = makeVerbatimCitationCheck(text);
+
+  it("locates the exact occurrence in the named heading or its child", () => {
+    assert.equal(locate(statement, "7", "#requests"), 3);
+    assert.equal(locate(statement, "7", "#minima"), 6);
+    assert.equal(exact(statement, "7", "#minima"), true);
+    assert.equal(locate(statement, "7", "#missing"), undefined);
+    assert.equal(exact(statement, "7", "#missing"), false);
+  });
+
+  it("refuses an elision into a sibling and keeps citations scoped to the shared parent", () => {
+    const repeated = `${statement} [...] ${statement}`;
+    assert.equal(locate(repeated, "7", "#requests"), undefined);
+    assert.equal(exact(repeated, "7", "#requests"), false);
+    assert.equal(locate(repeated, "7", "#scope"), 3);
+    assert.equal(exact(repeated, "7", "#scope"), true);
+  });
+
+  it("refuses ambiguous duplicate headings and a citation with two tied source lines", () => {
+    const duplicate = ["## 7. Section", "### Requests", statement, "### Requests", statement].join("\n");
+    assert.equal(makeSpecLocator(duplicate)(statement, "7", "#requests"), undefined);
+    assert.equal(makeVerbatimCitationCheck(duplicate)(statement, "7", "#requests"), false);
+    assert.equal(locate(statement, "7", "#scope"), undefined);
   });
 });
