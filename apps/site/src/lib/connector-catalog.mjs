@@ -54,6 +54,15 @@ export function labelsFromManifest(manifest) {
   return [...labels];
 }
 
+/** Validate the identity from one published record. Never use the catalogue's own digests. */
+export function publishedArtifactIdentity(latest) {
+  if (!latest || typeof latest !== "object" || Array.isArray(latest)) return undefined;
+  const { version, digest } = latest;
+  if (typeof version !== "string" || !/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version) ||
+      typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) return undefined;
+  return { version, digest };
+}
+
 /**
  * Pure transform: raw catalogue plus per-connector manifests to the snapshot
  * the page renders. Keeps only what the page needs. Nothing here touches the
@@ -74,8 +83,10 @@ export function buildSnapshot({ catalog, manifests, folders = {}, manifestDigest
     if (!TIERS.has(connector.tier)) {
       throw new Error(`Connector ${connector.connector_key} has unknown tier ${String(connector.tier)}`);
     }
+    const identity = publishedArtifactIdentity(connector.latest);
     return {
       key: connector.connector_key,
+      ...(identity ? { artifact_identity: identity } : {}),
       display_name: connector.display_name,
       tier: connector.tier,
       labels: labelsFromManifest(manifests[connector.connector_key]),
