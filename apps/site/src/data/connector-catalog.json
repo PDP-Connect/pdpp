@@ -1,9 +1,9 @@
 {
   "source": "ghcr.io/pdp-connect/connector-catalog",
-  "manifest_digest": "sha256:8f2bbf967840a52ba05706652a21ed3b8d27530767142ef412e68bcc8e7bba06",
-  "layer_digest": "sha256:270964400378a2aa2824f3dd191406cfae9190bdcc06b64a5663c5cf5d873416",
-  "generated_at": "2026-12-03T18:31:46.000Z",
-  "source_commit": "858a9756ede450ada3775c1e75f84fd5bb7e8355",
+  "manifest_digest": "sha256:142a97b31b42825f51724a1ffe6e0f374f7f84fd12f8734add2f6b787fe3b79f",
+  "layer_digest": "sha256:8ba11f075c11b9017ae7bd183f883cdf72fbd73f5592423598aac901511c8c6b",
+  "generated_at": "2026-12-03T19:13:52.000Z",
+  "source_commit": "33ef7ff860ea8e0266a9ce9fb93c5bcf3a6aceaf",
   "connectors": [
     {
       "key": "amazon",
@@ -15,8 +15,8 @@
         "Your Amazon account"
       ],
       "release": {
-        "version": "0.2.32",
-        "digest": "sha256:fb94f21f7bf0c54ed38ee94e39ab6ba72fdc728e10a04c910e4e6003d2cede0a",
+        "version": "0.2.33",
+        "digest": "sha256:f50c8156e7b5a71f2ad6ce147609682afe072709500b4fdd82e6667a27fd939a",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/amazon"
@@ -25,10 +25,14 @@
       "key": "apple-contacts",
       "display_name": "Apple Contacts",
       "tier": "preview",
-      "labels": ["Your address books", "Your contacts", "Your contact groups"],
+      "labels": [
+        "Your address books",
+        "Your contacts",
+        "Your contact groups"
+      ],
       "release": {
-        "version": "0.1.26",
-        "digest": "sha256:17b9afeabe14b260ed2987f976aea593f6f3a24a38afd62c87ebe6ba7a7f07e2",
+        "version": "0.1.27",
+        "digest": "sha256:ef27ed1b5a9a7be62f6b31071b44f1b6610e9e115b439536b40946d286155870",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/apple_contacts"
@@ -55,8 +59,8 @@
         "What was imported"
       ],
       "release": {
-        "version": "0.2.12",
-        "digest": "sha256:b0c96a5c2571d9a4a6bda0632490a4adcfa2305d38593bbe3a76d5b7be536fbf",
+        "version": "0.2.13",
+        "digest": "sha256:f349bc0e1081eb632c34c62a53494baca37546f0ace48e4775cbf98a418f5d54",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/apple_health"
@@ -65,10 +69,12 @@
       "key": "apple-photos",
       "display_name": "Apple Photos",
       "tier": "development",
-      "labels": ["Your exported photos and videos"],
+      "labels": [
+        "Your exported photos and videos"
+      ],
       "release": {
-        "version": "0.1.30",
-        "digest": "sha256:cc8714d92126aced46dc81e5d4ab39bf3ea57fc82c24d2e04ca2e1a0b6e50681",
+        "version": "0.1.31",
+        "digest": "sha256:b0c25feb93b70ee1ae97d19eba83ea81888cafde251b3e89fd588a6d6379630f",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/apple_photos"
@@ -77,10 +83,12 @@
       "key": "ical",
       "display_name": "Calendar (iCal)",
       "tier": "development",
-      "labels": ["Your calendar events"],
+      "labels": [
+        "Your calendar events"
+      ],
       "release": {
-        "version": "0.1.27",
-        "digest": "sha256:6d8c0e084f6dd1ca0dd9a7ba8618b5be47b3e82dde6094f568cba80e7bdafea0",
+        "version": "0.1.28",
+        "digest": "sha256:9f6ea0efc098ceb86d00576c555c686bec764b861a50a9a5b458f3ee4b34b086",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/ical"
@@ -89,10 +97,13 @@
       "key": "character-ai",
       "display_name": "Character.AI",
       "tier": "development",
-      "labels": ["Your chats", "Your messages"],
+      "labels": [
+        "Your chats",
+        "Your messages"
+      ],
       "release": {
-        "version": "0.1.11",
-        "digest": "sha256:f1118900060d57f75840de4d41073deda5d88d3c8a5579e48f855ffd9ba46bc5",
+        "version": "0.1.12",
+        "digest": "sha256:a68d2f536aaba827adf9ce104c15735513579b0bc9c48b51840ab7a10fcf3af0",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/character_ai"
@@ -109,8 +120,8 @@
         "Your Chase balance snapshots"
       ],
       "release": {
-        "version": "0.2.28",
-        "digest": "sha256:5499eaa3361de1ead7b04aafa952ccc20f7bcc1017068d692674616f8dd63aff",
+        "version": "0.2.29",
+        "digest": "sha256:59fb650f0a49c233ad1969ef1b6ca1f11f1d279ca8b1a7d2e6746e1293c6c70c",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/chase"
@@ -131,8 +142,8 @@
         "Your ChatGPT usage summary"
       ],
       "release": {
-        "version": "0.3.23",
-        "digest": "sha256:339748dd315bb3ef1e5197394037da27265968986204ffe1c541793c7f7a3eea",
+        "version": "0.3.24",
+        "digest": "sha256:29f338d4fc6bf1c41b8e5ed56e5d35f2bbd4b02d0537ebe8a63bccc6d8427941",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/chatgpt"
@@ -150,8 +161,8 @@
         "Your Claude project documents"
       ],
       "release": {
-        "version": "0.2.70",
-        "digest": "sha256:edd2130412e467a7b85e0706038668045e4b96b2adbf0b0c9b4d380a24eac4d4",
+        "version": "0.2.71",
+        "digest": "sha256:46dbfda1003bf7dcb4ebe4cf1d79701c1ff81cd9e5838e8111e0e900650d43fa",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/anthropic"
@@ -167,8 +178,8 @@
         "Your Claude usage limits"
       ],
       "release": {
-        "version": "0.3.25",
-        "digest": "sha256:9899c52b7bbaabb58ee8f5a7a4e28ee0f0ffd7c21fde9735402be95964913104",
+        "version": "0.3.26",
+        "digest": "sha256:9614a872c8286be2c1b5f21716434f28d88d86a494e47dd8b40cf109393737c0",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/anthropic_live"
@@ -187,8 +198,8 @@
         "Your Claude Code usage"
       ],
       "release": {
-        "version": "0.3.32",
-        "digest": "sha256:6e2a180c3898a5f8ef2c3e6ae64f038be3e03b27a33563301ae49b0673c1f5ac",
+        "version": "0.3.33",
+        "digest": "sha256:23418d5365a1e8f92d67a97612d9d4f835dcf2a2dd2431637eba1f55579c66af",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/claude_code"
@@ -204,8 +215,8 @@
         "Your COROS training calendar"
       ],
       "release": {
-        "version": "0.1.4",
-        "digest": "sha256:43fbac25d05a5a95fc2eb7139df94ee13fce88bbbd271ccd61b85e97db1e9c38",
+        "version": "0.1.5",
+        "digest": "sha256:cccb9c7441cd8fa2a2319c51e54da7631bd39d457b5469a75a43263f809385a4",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/coros_browser"
@@ -221,8 +232,8 @@
         "Your messages in servers"
       ],
       "release": {
-        "version": "0.1.22",
-        "digest": "sha256:0057a6ab720527ead647e0edd635d4daddd4e6ba689041e009c2ca99f1601d69",
+        "version": "0.1.23",
+        "digest": "sha256:68a7c93b29d1fec622850f880f1e7b8461b4cffb49873f65cebe9339d07be274",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/discord_browser"
@@ -231,10 +242,13 @@
       "key": "doordash",
       "display_name": "DoorDash",
       "tier": "development",
-      "labels": ["Your DoorDash orders", "Your DoorDash order items"],
+      "labels": [
+        "Your DoorDash orders",
+        "Your DoorDash order items"
+      ],
       "release": {
-        "version": "0.2.33",
-        "digest": "sha256:25ac980cd8493eb3f534278600fe6cfa4bf4e59e4aa1602e49ae7264c5d4f720",
+        "version": "0.2.34",
+        "digest": "sha256:244e9ce1e264d74c0f51d4da6515612fa4ea99aaafadbb1b3952d06a2bd44623",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/doordash"
@@ -252,8 +266,8 @@
         "Your comments"
       ],
       "release": {
-        "version": "0.1.14",
-        "digest": "sha256:05affb7d7e64f6fa1ae8ab6667331b966820941c8dd78775ede2fe05af1aa56c",
+        "version": "0.1.15",
+        "digest": "sha256:3cd1930ade6ce101587c1ebe2afb96f6b9a650e8c3a84f811289856884e6d767",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/facebook"
@@ -268,8 +282,8 @@
         "Your Fitbit sleep"
       ],
       "release": {
-        "version": "0.1.11",
-        "digest": "sha256:258a6ea98f0501cd79ea98680e40f95a5d7274d868e8739d64f8a47a0709f96e",
+        "version": "0.1.12",
+        "digest": "sha256:ac5e1273413d38fe7e36f68eb5338a7b8f6a479307dfb4cc5a1269b97aa878ab",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/fitbit"
@@ -286,8 +300,8 @@
         "Your Garmin activities"
       ],
       "release": {
-        "version": "0.1.11",
-        "digest": "sha256:26c92e032d4f7eb59b6d648e09706b7544d847b9c0d3bea23f1ec23d0cfbb1c4",
+        "version": "0.1.12",
+        "digest": "sha256:d672e350baee32a4971b4837ffdc9a0be52556840efb6c1343902f6dab16f5f1",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/garmin_browser"
@@ -298,8 +312,8 @@
       "tier": "preview",
       "labels": [],
       "release": {
-        "version": "0.3.27",
-        "digest": "sha256:1da2d31a220a6c0ce474b9daf73d0c03a78de057ceec0f77ea1dfaad1094a989",
+        "version": "0.3.28",
+        "digest": "sha256:e07b81d3084353af436c1d011755e1906003edc8dd3e6a873f8a290b8ea54677",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/github_browser"
@@ -316,8 +330,8 @@
         "Your attachments"
       ],
       "release": {
-        "version": "0.2.33",
-        "digest": "sha256:60bdc904391abd5e370af6b5fb7c1c083b05e7d94a975427562d9e1d7436c95a",
+        "version": "0.2.34",
+        "digest": "sha256:1640d8a0f7f9b47a4de2a2000f2a2763c8adfa0c842d4cfa24cc45c109c8a612",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/gmail"
@@ -326,10 +340,13 @@
       "key": "google-calendar",
       "display_name": "Google Calendar",
       "tier": "development",
-      "labels": ["Your Google calendars", "Your Google Calendar events"],
+      "labels": [
+        "Your Google calendars",
+        "Your Google Calendar events"
+      ],
       "release": {
-        "version": "0.1.26",
-        "digest": "sha256:0d87f5fa54806cfe8ef53c58a3ab56a01f2789bb0408338f521ae98cb7a7356e",
+        "version": "0.1.27",
+        "digest": "sha256:7db0f59d4709f702e2a49ba433806c05865358b0c51903397ed5dcd353ebbac0",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/google_calendar"
@@ -338,10 +355,13 @@
       "key": "google-contacts",
       "display_name": "Google Contacts",
       "tier": "development",
-      "labels": ["Your Google contacts", "Your Google contact groups"],
+      "labels": [
+        "Your Google contacts",
+        "Your Google contact groups"
+      ],
       "release": {
-        "version": "0.1.26",
-        "digest": "sha256:34c6a6973a57338f241c26002be7665db5f5b8d070afacce7ebd8292f91ff82a",
+        "version": "0.1.27",
+        "digest": "sha256:47fb4844d5e3eaee5f810f3efeff7dcba1298ba12ec3d9c981ed9a9873440380",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/google_contacts"
@@ -355,8 +375,8 @@
         "Your Google Maps visits and activities"
       ],
       "release": {
-        "version": "0.1.26",
-        "digest": "sha256:56b0c4aa4cff99d4b8e6a965d888f16517729a823c808145a92ebe739dcfd7ab",
+        "version": "0.1.27",
+        "digest": "sha256:517102cc6ff3310749b76c25664ad3291b4193d6f7a7c94c87fe33a0a0581352",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/google_maps"
@@ -372,8 +392,8 @@
         "Your Google photos and videos"
       ],
       "release": {
-        "version": "0.1.31",
-        "digest": "sha256:7926ffd3ff79e522a9ccc7dd961aa4ce63a44b850496831820c1d3975ac7b14e",
+        "version": "0.1.32",
+        "digest": "sha256:bcabf68b390ddffb5b765eb9305b0c2aba0f6b46e46368afc5f323627dc90247",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/google_takeout"
@@ -389,8 +409,8 @@
         "Your GroupMe attachments"
       ],
       "release": {
-        "version": "0.1.27",
-        "digest": "sha256:b107e937ac9762763bab74d639f5c98755a5e43ea3dc3cbb5ed016d51e28587b",
+        "version": "0.1.28",
+        "digest": "sha256:1675e21b14a0c3395a7321f8df034083977834b04fe3ac6fff0e97e734c2a050",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/groupme"
@@ -406,8 +426,8 @@
         "Your H-E-B product nutrition"
       ],
       "release": {
-        "version": "0.6.34",
-        "digest": "sha256:48d8b5facd60772020536942eabaacec708d102ed9e8e6a9007d5b433ce02c2b",
+        "version": "0.6.35",
+        "digest": "sha256:e812a0c7a7266c3c7a4c251262491a10a77eb9f11a488fc232ef971e050cb62a",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/heb"
@@ -422,8 +442,8 @@
         "Your iCloud notes folders"
       ],
       "release": {
-        "version": "0.1.49",
-        "digest": "sha256:5621d3cac20e2b6815ce26c94d0e4322175decee08949001475ced4585629585",
+        "version": "0.1.50",
+        "digest": "sha256:ec7388079d133100e45c28c3eae3c6f4e1ba7265d15603e70d7ff3d5c4e452ef",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/icloud_notes"
@@ -438,8 +458,8 @@
         "Your iMessage attachments"
       ],
       "release": {
-        "version": "0.1.28",
-        "digest": "sha256:e26c111cfc60db5f419b1d9152319ab2bfaf48ea23df3e38aa5763e27b2bd184",
+        "version": "0.1.29",
+        "digest": "sha256:176de07f98b10a4f07bb001009e92ff3c34108b8b8a580c1e59cc96a05e1020a",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/imessage"
@@ -456,8 +476,8 @@
         "Your Instagram ad preferences"
       ],
       "release": {
-        "version": "0.4.45",
-        "digest": "sha256:a5acabc4fc65d69a6f9ea3f7aa06ce17f2391412133a601ae179aad3fb1a5d0e",
+        "version": "0.4.46",
+        "digest": "sha256:cfa9c78c6d1d6ed049262c23599a25405b97e8207947f85b3cfae23fc8b6668e",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/meta"
@@ -477,8 +497,8 @@
         "Your conversations with your agent"
       ],
       "release": {
-        "version": "0.1.12",
-        "digest": "sha256:5030546dbd29091c7831a75a41948655a4628f0adb81e55ee7cd815e0cb9261e",
+        "version": "0.1.13",
+        "digest": "sha256:57a65457313195121c180331e11a0feb7f242778b6107b48fa12196908248c62",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/instinct"
@@ -487,10 +507,13 @@
       "key": "jellyfin",
       "display_name": "Jellyfin",
       "tier": "preview",
-      "labels": ["Your Jellyfin libraries", "Your Jellyfin items"],
+      "labels": [
+        "Your Jellyfin libraries",
+        "Your Jellyfin items"
+      ],
       "release": {
-        "version": "0.2.23",
-        "digest": "sha256:7ef51c87dfe6264e210f89bfc80993be1195f00f8dfe885646de543e02161ec5",
+        "version": "0.2.24",
+        "digest": "sha256:fa783dce9b301bd6070f8d15b314f51b2474bc315609c77ee32d4e201d141215",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/jellyfin"
@@ -508,8 +531,8 @@
         "Your connections"
       ],
       "release": {
-        "version": "0.3.49",
-        "digest": "sha256:bfc84ea2f4201f599f18e6cbcc68d169f9e5220fb662ec93b87144637c7c0766",
+        "version": "0.3.50",
+        "digest": "sha256:e8052300c1f85c04f15875a836193ea42eedd68cc57d78a45351ed3e6024e922",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/linkedin"
@@ -524,8 +547,8 @@
         "Your to-do list"
       ],
       "release": {
-        "version": "0.1.4",
-        "digest": "sha256:3c14a09d031c369eabfb6e16e974fa5580cac3427b811cd75e7e2fe830bf3eb1",
+        "version": "0.1.5",
+        "digest": "sha256:d6b040462c432d0f1a118af14b781d76894eb0454d5e11f4d6ef7da7d41df637",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/mountain_project"
@@ -545,8 +568,8 @@
         "Your Muse connected apps"
       ],
       "release": {
-        "version": "0.1.16",
-        "digest": "sha256:24223c400fbfd12a9c07abf93b4b7fef0b8cfc74095666c3fd37162257d954bf",
+        "version": "0.1.17",
+        "digest": "sha256:70edeca2dbea2005aa1c1e66b62d749ff3bf20fa20478559fbc4991558712ab7",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/muse"
@@ -555,10 +578,12 @@
       "key": "netflix-export",
       "display_name": "Netflix Export",
       "tier": "development",
-      "labels": ["Your Netflix viewing history"],
+      "labels": [
+        "Your Netflix viewing history"
+      ],
       "release": {
-        "version": "0.1.34",
-        "digest": "sha256:1239294cb703366a733c0ae4befe86ad8c09d9f5f51c03cebb568773d644dfff",
+        "version": "0.1.35",
+        "digest": "sha256:b2c5009f280884735b74fa13c231f32264d3a225d63913e1365fe51c50c015a3",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/netflix_export"
@@ -567,10 +592,13 @@
       "key": "notion",
       "display_name": "Notion",
       "tier": "preview",
-      "labels": ["Your Notion pages", "Your Notion databases"],
+      "labels": [
+        "Your Notion pages",
+        "Your Notion databases"
+      ],
       "release": {
-        "version": "0.1.28",
-        "digest": "sha256:5a73938e3439883e9e3a9d6874fbdd0cebd72ced5ccc5feb443fb93fd446db6f",
+        "version": "0.1.29",
+        "digest": "sha256:d26bb83310bace77bc879d84e36475c5c5cac86e4f0eaad212e4e15ccf942a69",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/notion"
@@ -588,8 +616,8 @@
         "Your Codex skills"
       ],
       "release": {
-        "version": "0.3.18",
-        "digest": "sha256:8e460e815201f31f919823a21f3cf374a8d92d9ce1a4dde8f419b821aec3ed7f",
+        "version": "0.3.19",
+        "digest": "sha256:facc9202e80b71e4d79aee4d11bc2325c9bda5f12c73c07224e78c0649d616b5",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/codex"
@@ -598,10 +626,14 @@
       "key": "oura",
       "display_name": "Oura",
       "tier": "development",
-      "labels": ["Your sleep sessions", "Your readiness", "Your activity"],
+      "labels": [
+        "Your sleep sessions",
+        "Your readiness",
+        "Your activity"
+      ],
       "release": {
-        "version": "0.1.30",
-        "digest": "sha256:ea9922ad3e34ead3a76b180ab65d5da01f41a05ed62a173cc9131540686a5188",
+        "version": "0.1.31",
+        "digest": "sha256:1cfcf84a393f2cdb3f46248785071945262cbf6c5d4a0aed3741561de617f854",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/oura"
@@ -610,10 +642,14 @@
       "key": "oura-browser",
       "display_name": "Oura (Browser Sign-In)",
       "tier": "preview",
-      "labels": ["Your sleep sessions", "Your readiness", "Your activity"],
+      "labels": [
+        "Your sleep sessions",
+        "Your readiness",
+        "Your activity"
+      ],
       "release": {
-        "version": "0.1.55",
-        "digest": "sha256:aaaba5bc7c30eeb26045bfe8fcbe1c89cb18369ab87955d9bc7131be5384c540",
+        "version": "0.1.56",
+        "digest": "sha256:caa6a5aab78b8f2c7a7e8880fe05a239302a766651a49976bde890aabba91851",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/oura_browser"
@@ -622,10 +658,13 @@
       "key": "perplexity",
       "display_name": "Perplexity (Browser Sign-In)",
       "tier": "development",
-      "labels": ["Your Perplexity threads", "Your Perplexity messages"],
+      "labels": [
+        "Your Perplexity threads",
+        "Your Perplexity messages"
+      ],
       "release": {
-        "version": "0.1.12",
-        "digest": "sha256:d40faba382b6bda01edc2f9559ef4d4002a92c818ca09112bf787bcdb1f12217",
+        "version": "0.1.13",
+        "digest": "sha256:479e2d7c156c1bc361d5951374867c485c1bd68a45b497c7fc48be45ea88854c",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/perplexity"
@@ -642,8 +681,8 @@
         "Your Polar Nightly Recharge"
       ],
       "release": {
-        "version": "0.1.3",
-        "digest": "sha256:9f40c2c271aa9a19b135b00364485347da77d9d69cc9a46a255b7f870a085386",
+        "version": "0.1.4",
+        "digest": "sha256:d0cc0163dc71c0b219b9c8db2e3702cb1bd27473d3bbc198e8eb0f762387240c",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/polar_flow"
@@ -652,10 +691,13 @@
       "key": "readwise",
       "display_name": "Readwise",
       "tier": "development",
-      "labels": ["Your Readwise sources", "Your Readwise highlights"],
+      "labels": [
+        "Your Readwise sources",
+        "Your Readwise highlights"
+      ],
       "release": {
-        "version": "0.1.2",
-        "digest": "sha256:fefa5b6cc2769afb6fd4a165ab04e70f5fad4fe9fab6608c4fac0c8fb9bd8c6a",
+        "version": "0.1.3",
+        "digest": "sha256:97b418d9d766052da6211d269eddcda9765bc97f9bfc53f56d03623bdc1b575f",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/readwise"
@@ -678,8 +720,8 @@
         "Your hidden Reddit item stats"
       ],
       "release": {
-        "version": "0.4.11",
-        "digest": "sha256:f0683dbffad244f8a018ec4e2359412e969cad9605f40e959fd66827a74e264b",
+        "version": "0.4.12",
+        "digest": "sha256:e6ee9bdba5784db71a2095d049efae788c1a0b47d6689c4dbd0f59e8e73651b9",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/reddit"
@@ -688,10 +730,12 @@
       "key": "shopify",
       "display_name": "Shopify Shop",
       "tier": "preview",
-      "labels": ["Your Shop app orders"],
+      "labels": [
+        "Your Shop app orders"
+      ],
       "release": {
-        "version": "0.2.42",
-        "digest": "sha256:571543a52c89ba361cff9c5b2d62bef8385239e3cd085f8133101992d2c1df15",
+        "version": "0.2.43",
+        "digest": "sha256:1a2437981cc689d540af9bc7412a5144182d88489998777fb0de22ffa31fd91f",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/shopify"
@@ -713,8 +757,8 @@
         "Your starred and saved items"
       ],
       "release": {
-        "version": "0.1.12",
-        "digest": "sha256:b35f1bf98ea10215d79946d9a95ce69b23e3314b638067bd3eccf39d2c28c2ec",
+        "version": "0.1.13",
+        "digest": "sha256:b70d5f361b911315043807ecae8030ff405a4c5dec9d61175c3d81cbb457d40b",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/slack_browser"
@@ -733,8 +777,8 @@
         "Your top tracks"
       ],
       "release": {
-        "version": "0.1.61",
-        "digest": "sha256:a94a791b2c7bf3ad55c3b36f068eafc21e1b7bd8ee3ec0439a3ea2128c5b3f2f",
+        "version": "0.1.62",
+        "digest": "sha256:44d935bcf043f50690106005a52c32ece9cfd17f6e852ceecf61cd59a2a9ff44",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/spotify"
@@ -751,8 +795,8 @@
         "Your Steam level"
       ],
       "release": {
-        "version": "0.1.27",
-        "digest": "sha256:b64cdedac52a673fd4d8e52c843add2fb908f1788232da3886ea69a3fbaf9054",
+        "version": "0.1.28",
+        "digest": "sha256:14bb53568440fb56b0710f7c977369e41ca1e779ecb635671dd01b6b565acaeb",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/steam"
@@ -761,10 +805,12 @@
       "key": "strava",
       "display_name": "Strava",
       "tier": "supported",
-      "labels": ["Your Strava activities"],
+      "labels": [
+        "Your Strava activities"
+      ],
       "release": {
-        "version": "1.0.35",
-        "digest": "sha256:39cd39074642844d26ca8aaac69f588ac6cd2687654dbf70b1cf2ff76ab9bb1e",
+        "version": "1.0.36",
+        "digest": "sha256:d754c9d66d95fb01bc66ab5f8b6299c88aff1728a239989bff4d676741f17077",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/strava"
@@ -773,10 +819,12 @@
       "key": "strava-browser",
       "display_name": "Strava (Browser Sign-In)",
       "tier": "preview",
-      "labels": ["Your Strava activities"],
+      "labels": [
+        "Your Strava activities"
+      ],
       "release": {
-        "version": "0.1.53",
-        "digest": "sha256:75059108a636d174085378ba2adde9cccdc3733baca55a17e96cbeb7cdaac556",
+        "version": "0.1.54",
+        "digest": "sha256:9c03a11c9f1049833324389c71ef3f0d20694e1238e06d32d70bc28e3640680e",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/strava_browser"
@@ -796,8 +844,8 @@
         "Your TikTok followers"
       ],
       "release": {
-        "version": "0.3.16",
-        "digest": "sha256:d133ba7522e1e1afda2fc54031c371ab6e7a153ae337f875c81835fbdff1e579",
+        "version": "0.3.17",
+        "digest": "sha256:8039b96ee8b8b72f3f32c613e320e1aef1807462e065efe79fc959556db3c270",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/tiktok"
@@ -806,10 +854,13 @@
       "key": "twitter-archive",
       "display_name": "Twitter/X Archive",
       "tier": "development",
-      "labels": ["Your tweets", "Your DMs"],
+      "labels": [
+        "Your tweets",
+        "Your DMs"
+      ],
       "release": {
-        "version": "0.1.27",
-        "digest": "sha256:0c8132669d0db152e3a095b2d882dbe828428f50b5c76e30c85bcdae19a0219d",
+        "version": "0.1.28",
+        "digest": "sha256:2caef4b4eec7e898ad3a9c22e224a098afdc01a237bdc774b900d8ebf93d56d6",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/twitter_archive"
@@ -818,10 +869,13 @@
       "key": "uber",
       "display_name": "Uber",
       "tier": "supported",
-      "labels": ["Your Uber trips", "Your Uber receipts"],
+      "labels": [
+        "Your Uber trips",
+        "Your Uber receipts"
+      ],
       "release": {
-        "version": "1.0.33",
-        "digest": "sha256:4d524e8689fb061b39aedd297a5dbfd7c5679814fda9f239729d895cb1aee2ce",
+        "version": "1.0.34",
+        "digest": "sha256:3b005e33e0db0923ab10a514343b9d31bf1c95e4c9ae88823ac7295bd2fe98d9",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/uber"
@@ -840,8 +894,8 @@
         "Your credit card balances (daily)"
       ],
       "release": {
-        "version": "0.2.27",
-        "digest": "sha256:99e00b43726b82eaaa605c576d8ebd89e67a1eb2496c12d6baec034402ad38af",
+        "version": "0.2.28",
+        "digest": "sha256:1a0b7e4f5b53397036dd089a1ef0e69cc01b7cf03daa672647095e022e7b3cc8",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/usaa"
@@ -856,8 +910,8 @@
         "Your Venmo transactions"
       ],
       "release": {
-        "version": "0.2.34",
-        "digest": "sha256:f954345c4719ca47c0bbeda9ddb3f001831136ed9e68c44d5013737930e2ddfb",
+        "version": "0.2.35",
+        "digest": "sha256:4683cb07c82a9d09d081b29ccf95c1abb1ad098c9a0df380bc6de22793981e90",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/venmo"
@@ -872,8 +926,8 @@
         "Your WhatsApp media attachments"
       ],
       "release": {
-        "version": "0.2.30",
-        "digest": "sha256:9baabc825f0b1d9985a42726b5e7bb5c02521bc559f1e9f8e86ebc88764135a9",
+        "version": "0.2.31",
+        "digest": "sha256:482c14477331f465cd4070672b4260d8a87c67ae61c57c320288bd08fd3fb6d0",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/whatsapp"
@@ -889,8 +943,8 @@
         "Your WhatsApp groups"
       ],
       "release": {
-        "version": "0.1.12",
-        "digest": "sha256:a6170a976967cd912cce1783da70b7a01a9cff96a003ee7a461af1b93e69aac7",
+        "version": "0.1.13",
+        "digest": "sha256:e60dd5cc6c23360da578c17f24d37391bc9f3ba4cad38ee31b56abb971711a41",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/whatsapp_web"
@@ -906,8 +960,8 @@
         "Nutrition facts"
       ],
       "release": {
-        "version": "0.3.50",
-        "digest": "sha256:a0c0a46d8529e3e359961dccf58b598658d9ce3af3e77662eb0529db0f1487bd",
+        "version": "0.3.51",
+        "digest": "sha256:61c1405e3e4d30d62028dcd47cd6c8199149fe490ed352233d251f7d4d4288c8",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/wholefoods"
@@ -925,8 +979,8 @@
         "Your WHOOP workouts"
       ],
       "release": {
-        "version": "0.1.32",
-        "digest": "sha256:af475b5e83f835e9433925fc2fb69a40e033e48537482bd31c6dd9d6d5f1154e",
+        "version": "0.1.33",
+        "digest": "sha256:0d643b02346d51027a2cb7df11440d2f30c313445ae700a27b451527303436aa",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/whoop"
@@ -942,8 +996,8 @@
         "Your WHOOP workouts"
       ],
       "release": {
-        "version": "0.1.9",
-        "digest": "sha256:5c98cab75830f88932fad27ee7b7d50816f1737d910245412330dd73aaac74be",
+        "version": "0.1.10",
+        "digest": "sha256:f006f605eb11437786bd2524075ca1f3c0371a55e2d0631bd3dfe19c9036e378",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/whoop_browser"
@@ -959,8 +1013,8 @@
         "Posts you bookmarked on X"
       ],
       "release": {
-        "version": "0.1.25",
-        "digest": "sha256:6535e7135ba29a1cd4354cd120746fca3eefb81a7b7cfacd1ab0d197ec50f394",
+        "version": "0.1.26",
+        "digest": "sha256:399a7843475d2558640e13e7068ecc3e466743cd41028b3e8e6f72d0ec3de163",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/x_browser"
@@ -983,8 +1037,8 @@
         "Monthly category history"
       ],
       "release": {
-        "version": "0.3.28",
-        "digest": "sha256:d92755eea752c3710a0d4caaa15dd072ba2d86cc56787017a95be0a8a2566a9f",
+        "version": "0.3.29",
+        "digest": "sha256:502a0430e1b83df3d95f47279b57bc8c34a85f450495408f04c57ad60f0b6db9",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/ynab"
@@ -1003,8 +1057,8 @@
         "Your watch history"
       ],
       "release": {
-        "version": "0.2.52",
-        "digest": "sha256:3ee4cd81a2bb7e1fa69084dccbcefff1eaf2b2cff5088f5e9ad2eec41058716c",
+        "version": "0.2.53",
+        "digest": "sha256:8a4ed72fd6c7ecac6ecd8e77a4f689c860a7b86c17f3e5fa915944f9c7bc2230",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/youtube"
