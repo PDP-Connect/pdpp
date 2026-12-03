@@ -50,9 +50,21 @@ export async function readConnectorReport(digest: string, siteRoot = process.cwd
   }
 }
 
-export function requiredChecksSummary(report: NonNullable<Awaited<ReturnType<typeof readConnectorReport>>>) {
+export interface RequiredChecksSummary {
+  label: string;
+  outcome: "passed" | "open";
+}
+
+export function requiredChecksSummary(
+  report: Pick<z.infer<typeof reportSchema>, "checks" | "environment">
+): RequiredChecksSummary | undefined {
   const required = report.checks.filter((check) => check.required);
-  return required.length
-    ? `${required.filter(({ verdict }) => verdict === "PASS").length} of ${required.length} required ${report.environment === "fixture" ? "fixture" : "live-provider"} checks passed`
-    : undefined;
+  if (required.length === 0) {
+    return;
+  }
+  const passed = required.filter(({ verdict }) => verdict === "PASS").length;
+  return {
+    label: `${passed} of ${required.length} required ${report.environment === "fixture" ? "fixture" : "live-provider"} checks passed`,
+    outcome: passed === required.length ? "passed" : "open",
+  };
 }

@@ -52,7 +52,7 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
           </Text>
           {summary && (
             <Text as="p" size="lede" weight="semi">
-              {summary}
+              {summary.label}
             </Text>
           )}
           <Text as="p" color="muted" size="small">
@@ -60,7 +60,9 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
           </Text>
           <div className="border-border overflow-hidden rounded-lg border">
             <table className="w-full border-collapse text-left font-sans text-sm" data-slot="pdpp-boxed-table">
-              <caption className="sr-only">{runType} check results for {name}</caption>
+              <caption className="sr-only">
+                {runType} check results for {name}
+              </caption>
               <thead className="border-border bg-muted border-b">
                 <tr>
                   <th className="px-4 py-3" scope="col">
