@@ -194,6 +194,10 @@ export async function executeRecordDetail(
 ): Promise<RecordDetailOutput> {
   const sourceDescriptor = dependencies.getSourceDescriptor();
   const manifest = await dependencies.getManifest();
+  const manifestStream = manifest.streams.find((s) => s.name === input.streamName) ?? null;
+  if (!manifestStream) {
+    throw new RecordDetailVisibilityError(`Stream '${input.streamName}' not found`);
+  }
   let grant = dependencies.getGrant();
 
   if (input.actor.kind === "owner") {
@@ -203,7 +207,6 @@ export async function executeRecordDetail(
   }
 
   const expandOptions: RecordDetailExpandOptions = input.expandOptions ?? {};
-  const manifestStream = manifest.streams.find((s) => s.name === input.streamName) ?? null;
   dependencies.validateRequestFields(expandOptions as Record<string, unknown>, manifestStream);
 
   const rawRecord = await dependencies.getRecord(input.streamName, input.recordId, grant, manifest, expandOptions);

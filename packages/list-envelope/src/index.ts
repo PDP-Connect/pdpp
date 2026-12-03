@@ -69,18 +69,23 @@ function isBlankAfterTrim(value: string): boolean {
  * `inconclusive`) instead of proceeding on a shape they cannot trust.
  */
 export function validateListEnvelope<T>(response: ListEnvelopeLike): ListEnvelopeValidation<T> {
-  if (response.object !== "list") {
-    return { kind: "invalid", reason: `expected object: "list", got ${JSON.stringify(response.object)}` };
+  const candidate: unknown = response;
+  if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return { kind: "invalid", reason: "expected list envelope object" };
   }
-  if (!Array.isArray(response.data)) {
+  const envelope = candidate as ListEnvelopeLike;
+  if (envelope.object !== "list") {
+    return { kind: "invalid", reason: `expected object: "list", got ${JSON.stringify(envelope.object)}` };
+  }
+  if (!Array.isArray(envelope.data)) {
     return { kind: "invalid", reason: "expected data to be an array" };
   }
-  if (typeof response.has_more !== "boolean") {
-    return { kind: "invalid", reason: `expected has_more to be a boolean, got ${JSON.stringify(response.has_more)}` };
+  if (typeof envelope.has_more !== "boolean") {
+    return { kind: "invalid", reason: `expected has_more to be a boolean, got ${JSON.stringify(envelope.has_more)}` };
   }
-  const rawCursor = response.next_cursor;
+  const rawCursor = envelope.next_cursor;
   const cursorIsUsableString = typeof rawCursor === "string" && !isBlankAfterTrim(rawCursor);
-  if (response.has_more) {
+  if (envelope.has_more) {
     if (!cursorIsUsableString) {
       return {
         kind: "invalid",
@@ -94,8 +99,8 @@ export function validateListEnvelope<T>(response: ListEnvelopeLike): ListEnvelop
     };
   }
   return {
-    data: response.data as readonly T[],
-    hasMore: response.has_more,
+    data: envelope.data as readonly T[],
+    hasMore: envelope.has_more,
     kind: "valid",
     nextCursor: cursorIsUsableString ? (rawCursor as string) : undefined,
   };

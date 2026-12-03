@@ -228,6 +228,19 @@ test("withdrawal stops before probing files when its branch is unavailable", asy
   assert.match(result.error?.message ?? "", MISSING_BRANCH_ERROR);
 });
 
+test("withdrawal reports permission, throttling, and server lookup failures as unavailable", async () => {
+  const statuses = [403, 429, 500];
+  const results = await Promise.all(
+    statuses.map((status) => runProvider("withdraw", [200, status, 404, 404, 404, 404, 404], { branch: "signatures" }))
+  );
+  for (const [index, status] of statuses.entries()) {
+    const result = results[index];
+    assert.ok(result);
+    assert.equal(result.error?.name, "SigningUnavailableError");
+    assert.match(result.error?.message ?? "", new RegExp(`responded ${status}`));
+  }
+});
+
 // ------------------------------------------------------ deployment branch guard
 //
 // Each mismatch case asserts an EMPTY call list, not just the error: the point

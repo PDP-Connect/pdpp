@@ -691,7 +691,7 @@ export function parseSearchLexicalParams(query: Record<string, unknown>): Normal
     }
   }
   const q = typeof query.q === "string" ? query.q : "";
-  if (!q) {
+  if (!q.trim()) {
     throw new SearchLexicalRequestError("invalid_request", "q is required", "q");
   }
   const limit = clampLimit(query.limit);
@@ -763,7 +763,12 @@ export function decodeSearchLexicalCursor(cursor: string): CursorPayload | null 
   try {
     const json = Buffer.from(cursor, "base64url").toString("utf8");
     const parsed = JSON.parse(json) as Partial<CursorPayload>;
-    if (typeof parsed.snap !== "string" || typeof parsed.off !== "number") {
+    if (
+      typeof parsed.snap !== "string" ||
+      typeof parsed.off !== "number" ||
+      !Number.isSafeInteger(parsed.off) ||
+      parsed.off < 0
+    ) {
       return null;
     }
     return { off: parsed.off, snap: parsed.snap };
