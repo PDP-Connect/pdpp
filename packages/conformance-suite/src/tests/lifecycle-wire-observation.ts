@@ -52,7 +52,9 @@ const wireCase = (requirementId: string, suffix: string, assertion: string, grou
     if (trace.configuration && (trace.configuration.endpoint !== endpoint || trace.configuration.issuer !== issuer)) {
       return unverified("The records' configured endpoint or issuer differs from live RFC 8414 discovery.");
     }
-    return wireVerdict(evaluateWire(trace, { endpoint, issuer, proofWindowMs: trace.proofWindowMs }, group));
+    return wireVerdict(
+      evaluateWire(trace, { ...trace.configuration, endpoint, issuer, proofWindowMs: trace.proofWindowMs }, group)
+    );
   });
 
 /**

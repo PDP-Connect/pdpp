@@ -14,7 +14,13 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { AsDecision, LifecycleWireTrace, WireClaims, WireGroup } from "../src/harness/lifecycle-wire-trace.ts";
+import type {
+  AsDecision,
+  LifecycleWireTrace,
+  WireClaims,
+  WireExpectations,
+  WireGroup,
+} from "../src/harness/lifecycle-wire-trace.ts";
 import { claimsDigest, evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
@@ -344,8 +350,8 @@ const withForm =
     ...claims,
     form: { ...(claims.form ?? form()), ...over },
   });
-const states = (trace: LifecycleWireTrace, group: WireGroup) =>
-  Object.fromEntries(evaluateWire(trace, EXPECTED, group).findings.map(({ facet, state }) => [facet, state]));
+const states = (trace: LifecycleWireTrace, group: WireGroup, expected: WireExpectations = EXPECTED) =>
+  Object.fromEntries(evaluateWire(trace, expected, group).findings.map(({ facet, state }) => [facet, state]));
 const allIn = (trace: LifecycleWireTrace, group: WireGroup, state: string) =>
   Object.values(states(trace, group)).every((value) => value === state);
 
@@ -382,6 +388,45 @@ it("does not credit a refusal that has no accepted valid request beside it", () 
   });
   assert.equal(states(trace, "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
   assert.equal(states(trace, "dpop-binding")["as-accepts-valid:dpop"], "unobserved");
+});
+
+it("rejects a matching digest attributed to another client or credential", () => {
+  for (const identity of [{ clientId: "other-client" }, { credentialId: "other-credential" }]) {
+    const trace = edit((t) => {
+      Object.assign(t.egress.find((row) => row.transactionId === "ok-assert") ?? {}, identity);
+    });
+    const verdict = evaluateWire(trace, EXPECTED, "assertion");
+    assert.ok(verdict.problems.length > 0);
+    assert.deepEqual(verdict.findings, []);
+  }
+});
+
+it("fails AS acceptance of assertions without a current expiry at receipt", () => {
+  for (const exp of [undefined, T + 1000, Number.POSITIVE_INFINITY]) {
+    const trace = edit((t) => {
+      tweak(t, "ok-assert", (claims) => ({
+        ...claims,
+        assertion: { aud: ISSUER, jti: "as-1", ...(exp === undefined ? {} : { exp }) },
+      }));
+    });
+    const verdicts = states(trace, "assertion", { ...EXPECTED, assertionClockSkewMs: 500 });
+    assert.equal(verdicts["as-refuses:assertion-exp"], "violated");
+    assert.equal(verdicts["as-accepts-valid:assertion"], "unobserved");
+    assert.equal(
+      states(trace, "client-authentication")["client-assertion-audience-and-jti"],
+      exp === T + 1000 ? "unobserved" : "violated"
+    );
+  }
+});
+
+it("uses the AS clock allowance for elapsed assertions and reports unknown allowance as inconclusive", () => {
+  const trace = edit((t) => {
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: ISSUER, jti: "as-1", exp: T + 1000 } }));
+  });
+  const positive = "as-accepts-valid:assertion";
+  assert.equal(states(trace, "assertion")[positive], "unobserved");
+  assert.equal(states(trace, "assertion")["as-refuses:assertion-exp"], undefined);
+  assert.equal(states(trace, "assertion", { ...EXPECTED, assertionClockSkewMs: 2000 })[positive], "verified");
 });
 
 it("leaves each facet unobserved when its isolated refusal was never recorded", () => {
@@ -572,6 +617,27 @@ it("fails recovery that conferred read authority, a refresh token or a data gran
     Object.assign(t.approvals[0] ?? {}, { approvedGrantIds: ["someone-elses-grant"] });
   });
   assert.equal(states(unrelated, "recovery")["recovery-yields-lifecycle-access-only"], "unobserved");
+});
+
+it("fails widened recovery scope and requires a defect-free successful use", () => {
+  const widened = edit((t) => {
+    const [approval] = t.approvals;
+    const control = t.controls.find((entry) => entry.id === "pub-recovery");
+    assert.ok(approval && control);
+    t.approvals.push({ ...approval, approvalId: "later-approval", recoveryCredentialId: "widened-recovery" });
+    t.controls.push({
+      ...control,
+      id: "widened-recovery",
+      grantIds: ["grant-1", "unapproved-grant"],
+    });
+  });
+  const defectiveUse = edit((t) => {
+    tweak(t, "recovered-ok", withForm({ contentType: "text/plain" }));
+  });
+  for (const group of ["client-recovery", "recovery"] as const) {
+    assert.equal(states(widened, group)["recovery-yields-lifecycle-access-only"], "violated");
+    assert.equal(states(defectiveUse, group)["recovery-yields-lifecycle-access-only"], "unobserved");
+  }
 });
 
 it("fails a retry with a revoked credential that recorded a new scope, disposition or report", () => {
