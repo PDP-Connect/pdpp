@@ -268,9 +268,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-30/sparse-fieldset-preserves-frozen-required-data"],
+    caseIds: [
+      "RS-30/sparse-fieldset-preserves-frozen-required-data",
+      "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    ],
     gapNote:
-      "Observes list and single-record responses with a seeded stored floor. Incremental sync and other data response surfaces are unobserved.",
+      "Observes stored required fields in list, single-record, and opening and resumed sync responses. Other data response surfaces remain unobserved.",
   },
   {
     clauseId: "4.3-2",
@@ -287,9 +290,10 @@ const SECTION_4: readonly ClauseEntry[] = [
       "RS-2/field-projection-not-exceeded",
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key",
+      "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
     ],
     gapNote:
-      "Adds an owner detail and sync read for an optional field removed by full replacement. Evidence and other projections require separate cases.",
+      "Observes the exact opening and resumed client sync projection for one field selection. A replacement case also observes a removed optional field. Other projections and evidence require separate cases.",
   },
   {
     clauseId: "4.3-3",
@@ -302,9 +306,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["RS-30/sparse-fieldset-preserves-frozen-required-data"],
+    caseIds: [
+      "RS-30/sparse-fieldset-preserves-frozen-required-data",
+      "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+      "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+    ],
     gapNote:
-      "Observes a stored null and the complete output of two sparse reads. Other data response surfaces are unobserved.",
+      "Observes stored null and withheld members on sparse reads and opening sync. The absence case also observes resumed sync when the write fixture is supplied. Other data response surfaces remain unobserved.",
   },
   {
     clauseId: "4.3-4",
