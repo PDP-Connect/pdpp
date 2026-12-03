@@ -4,12 +4,18 @@
 "use client";
 
 import type { ChangeEvent } from "react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Text } from "@/components/typography/text.tsx";
 import type { ConformancePageData as Data } from "./data.ts";
 import { parseReport } from "./report.ts";
+import { parseSourceReport } from "./source-report.ts";
 
 type Report = ReturnType<typeof parseReport>;
+type SourceReport = ReturnType<typeof parseSourceReport>;
+type OpenReport = { key: string; name: string; filename: string; slot: number } & (
+  | { kind: "core"; report: Report }
+  | { kind: "source"; report: SourceReport }
+);
 const PATH = "packages/conformance-suite";
 const EXERCISE_CONFIG = `${PATH}/examples/projection-target.json`;
 const REPOSITORY = "https://github.com/PDP-Connect/pdpp";
@@ -32,10 +38,10 @@ const CORE_SETUP = {
     link: "Set up a resource server target.",
   },
   client: {
-    path: "my-client-adapter.mjs",
-    firstCase: undefined,
+    path: `${PATH}/examples/my-client-adapter.mjs`,
+    firstCase: "CL-1/authorization-request-names-only-the-accepted-source",
     report: "client",
-    guide: "README.md#run-an-external-accessor-against-loopback-peers",
+    guide: "CLIENT.md",
     lead: "Connect your app’s normal actions to the suite’s controlled server.",
     link: "Set up a client adapter.",
   },
@@ -152,11 +158,17 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
           synthetic account.
         </p>
         <a href={`${base}/SOURCE.md`}>Prepare the source manifest and owner credential</a>
+        <p className="text-sm">
+          Run from the <a href="#install-runner">pinned checkout</a>.
+        </p>
         <Code>
           {
             "pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads > source-report.json"
           }
         </Code>
+        <p className="text-sm">
+          Open <code>source-report.json</code> in the <a href="#report">report viewer</a>.
+        </p>
       </div>
     );
   }
@@ -251,10 +263,247 @@ function CaseSpecLink({ caseId, data }: { caseId: string; data: Data }) {
   return <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md${anchor}`}>Read the Core requirement</a>;
 }
 
+function localArgument(path: string): string | undefined {
+  if (!LOCAL_PATH.test(path)) {
+    return undefined;
+  }
+  return path.startsWith("/") ? path : `./${path}`;
+}
+
+function CoreReportCard({
+  data,
+  filename,
+  name,
+  report,
+  slot,
+}: {
+  data: Data;
+  filename: string;
+  name: string;
+  report: Report;
+  slot: number;
+}) {
+  const uid = useId();
+  const [config, setConfig] = useState("");
+  const [original, setOriginal] = useState(filename);
+  const targetPath = localArgument(config);
+  const reportPath = localArgument(original);
+  const replay = targetPath && reportPath ? `${CLI} --target ${targetPath} --match-report ${reportPath}` : undefined;
+  const output = `pdpp-report-${slot}`;
+  const seen = [...report.cases].sort(
+    (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
+  );
+  const counts = Object.entries(LABELS).flatMap(([outcome, label]) => {
+    const count = seen.filter((item) => item.outcome === outcome).length;
+    return count ? [`${count} ${label.toLowerCase()}`] : [];
+  });
+  return (
+    <article className={PANEL}>
+      <Text as="h3" className="break-words" size="heading">
+        {name} · {report.selected ? "Single case" : "Role run"}
+      </Text>
+      <p className="mt-2 text-sm">
+        {report.roles.join(", ")} · {data.spec.version}
+      </p>
+      <details className="mt-2 text-sm">
+        <summary>Reported build and fixture</summary>
+        <dl className="text-muted-foreground mt-2 space-y-1 text-xs">
+          <dt>Target ID digest</dt>
+          <dd className="font-mono break-all">{report.target}</dd>
+          <dt>Target version digest</dt>
+          <dd className="font-mono break-all">{report.targetVersion}</dd>
+          {report.reviewIdentity ? (
+            <>
+              <dt>Deployment SHA-256</dt>
+              <dd className="font-mono break-all">{report.reviewIdentity.deploymentSha256}</dd>
+              <dt>Adapter fixture SHA-256</dt>
+              <dd className="font-mono break-all">{report.reviewIdentity.adapterFixtureSha256}</dd>
+            </>
+          ) : null}
+        </dl>
+      </details>
+      <p className="mt-3 text-sm">{[...counts, `${report.missing} registered cases absent`].join(" · ")}</p>
+      <p className="mt-1 text-sm">
+        {report.pending.length} MUST clauses lack complete executable evidence. Review procedures and register status
+        have separate evidence.
+      </p>
+      <details className="border-border mt-4 rounded border p-3">
+        <summary>Reproduce this report</summary>
+        <p className="my-2 text-sm">
+          Use the <a href="#install-runner">pinned checkout</a> and the same disposable target configuration.
+          {report.reviewIdentity
+            ? " The runner checks the reported deployment and fixture pins before running cases."
+            : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
+        </p>
+        <div className="mb-3 grid gap-3 sm:grid-cols-2">
+          <label className="min-w-0 text-sm" htmlFor={`${uid}-config`}>
+            Local target path
+            <input
+              className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
+              id={`${uid}-config`}
+              onChange={(event) => setConfig(event.currentTarget.value)}
+              value={config}
+            />
+          </label>
+          <label className="min-w-0 text-sm" htmlFor={`${uid}-original`}>
+            Local path to this report
+            <input
+              className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
+              id={`${uid}-original`}
+              onChange={(event) => setOriginal(event.currentTarget.value)}
+              value={original}
+            />
+          </label>
+        </div>
+        {report.roles.length === 1 && report.roles.includes("resource-server") ? (
+          <button className={`${ACTION} mb-3`} onClick={() => setConfig(EXERCISE_CONFIG)} type="button">
+            Use the local exercise target
+          </button>
+        ) : null}
+        {(config && !targetPath) || (original && !reportPath) ? (
+          <p className="mb-2 text-sm" role="status">
+            Use paths with letters, digits, dots, slashes, hyphens or underscores.
+          </p>
+        ) : null}
+        {replay ? (
+          <>
+            <p className="mb-2 text-sm">Run every case for the target’s reported roles.</p>
+            <Code>{`${replay} --json ${output}-full.json`}</Code>
+          </>
+        ) : null}
+      </details>
+      <ul className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto">
+        {seen.map((item, index) => (
+          <li key={item.id}>
+            <details className="border-border rounded border p-2">
+              <summary className="cursor-pointer text-sm break-words">
+                {LABELS[item.outcome]} · {item.id}
+                {item.statuses.length ? ` (HTTP ${item.statuses.join(", ")})` : ""}
+              </summary>
+              <p className="my-2 text-sm">
+                {item.assertion} <CaseSpecLink caseId={item.id} data={data} />
+              </p>
+              {replay ? (
+                <Code>{`${replay} --case ${item.id} --json ${output}-case-${index + 1}.json --private-diagnostics ${output}-case-${index + 1}.private.json`}</Code>
+              ) : (
+                <p className="text-sm">
+                  Set the two local paths under “Reproduce this report” for the exact case command.
+                </p>
+              )}
+              <p className="mt-2 text-sm">
+                After a fix, use the <a href="#test">role setup</a> for the repaired build and select this case ID. Keep
+                that result separate from this report. Private diagnostics stay on your machine.
+              </p>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+}
+
+function SourceCheck({ check }: { check: Pick<SourceReport["declaration"], "status" | "httpStatus" | "reason"> }) {
+  return (
+    <span>
+      {check.status === "not-tested" ? "Evidence incomplete" : LABELS[check.status]}
+      {check.httpStatus ? ` · HTTP ${check.httpStatus}` : ""}
+      {check.reason ? ` · ${check.reason}` : ""}
+    </span>
+  );
+}
+
+function SourceReportCard({
+  data,
+  name,
+  report,
+  slot,
+}: {
+  data: Data;
+  name: string;
+  report: SourceReport;
+  slot: number;
+}) {
+  return (
+    <article className={PANEL}>
+      <Text as="h3" className="break-words" size="heading">
+        {name} · Source observations
+      </Text>
+      <p className="mt-2 text-sm">
+        <SourceCheck check={report} /> · Core v{report.protocolVersion}
+      </p>
+      <dl className="mt-4 space-y-2 text-sm">
+        <div>
+          <dt className="font-medium">
+            Published declaration{report.declaration.version ? ` v${report.declaration.version}` : ""}
+          </dt>
+          <dd>
+            <SourceCheck check={report.declaration} />
+          </dd>
+          {report.declaration.issueCount ? (
+            <dd>{report.declaration.issueCount} declaration issues in the local report.</dd>
+          ) : null}
+        </div>
+        <div>
+          <dt className="font-medium">Declared endpoints</dt>
+          <dd>
+            <SourceCheck check={report.endpointInventory} /> · {report.endpointInventory.probes.length} probes
+          </dd>
+          {report.endpointInventory.probes.length ? (
+            <dd>
+              <ol className="mt-1 ml-5 list-decimal">
+                {report.endpointInventory.probes.map((probe) => (
+                  <li key={probe.index}>
+                    <SourceCheck check={probe} />
+                  </li>
+                ))}
+              </ol>
+            </dd>
+          ) : null}
+        </div>
+        <div>
+          <dt className="font-medium">Full owner records</dt>
+          <dd>
+            <SourceCheck check={report.records} />
+          </dd>
+          {report.records.streams.length ? (
+            <dd>
+              <ol className="mt-1 ml-5 list-decimal">
+                {report.records.streams.map((stream) => (
+                  <li key={stream.index}>
+                    <SourceCheck check={stream} /> · {stream.recordsChecked} records, {stream.pagesChecked} pages
+                  </li>
+                ))}
+              </ol>
+            </dd>
+          ) : null}
+        </div>
+      </dl>
+      <details className="border-border mt-4 rounded border p-3 text-sm">
+        <summary>Reproduce these Source checks</summary>
+        <dl className="my-2">
+          <dt>Manifest SHA-256</dt>
+          <dd className="font-mono break-all">{report.pins.targetSha256}</dd>
+          <dt>Declaration SHA-256</dt>
+          <dd className="font-mono break-all">{report.pins.declarationSha256}</dd>
+        </dl>
+        <p className="my-2">
+          Use the pinned checkout, the same manifest and a synthetic owner account. Endpoint numbers follow the
+          manifest. Record rows follow the declaration.{" "}
+          <a href={`${REPOSITORY}/blob/${data.revision}/${PATH}/SOURCE.md`}>Read the Source setup and sharing guide.</a>
+        </p>
+        <Code>{`pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads > source-report-${slot}-rerun.json`}</Code>
+      </details>
+      <p className="mt-3 text-sm">
+        Source checks cover publication and served data. Core role, Collection Profile and register evidence are
+        separate.
+      </p>
+    </article>
+  );
+}
+
 function ReportViewer({ data }: { data: Data }) {
-  const [reports, setReports] = useState<{ report: Report; key: string }[]>([]);
+  const [reports, setReports] = useState<OpenReport[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
-  const [config, setConfig] = useState("my-target.json");
   const latestSelection = useRef(0);
   async function openReports(event: ChangeEvent<HTMLInputElement>) {
     latestSelection.current += 1;
@@ -269,18 +518,28 @@ function ReportViewer({ data }: { data: Data }) {
     }
     const results = await Promise.all(
       files.map(async (file, index) => {
-        const key = `Report ${index + 1} · ${file.name}`;
+        const name = `Report ${index + 1} · ${file.name}`;
         try {
           if (file.size > 8 * 1024 * 1024) {
             throw new Error("Choose a report smaller than 8 MiB.");
           }
+          const value: unknown = JSON.parse(await file.text());
+          const entry = { key: `${selection}-${index}`, name, filename: file.name, slot: index + 1 };
+          if (value && typeof value === "object" && "suite" in value && value.suite === "source") {
+            return {
+              ...entry,
+              kind: "source" as const,
+              report: parseSourceReport(value, data.suiteSha, data.spec.sha256),
+            };
+          }
           return {
-            key,
-            report: parseReport(JSON.parse(await file.text()), data.suiteSha, data.spec.sha256, data.plans),
+            ...entry,
+            kind: "core" as const,
+            report: parseReport(value, data.suiteSha, data.spec.sha256, data.plans),
           };
         } catch (error) {
           return {
-            error: `${key} · ${error instanceof SyntaxError ? "Choose a valid JSON report." : (error as Error).message}`,
+            error: `${name} · ${error instanceof SyntaxError ? "Choose a valid JSON report." : (error as Error).message}`,
           };
         }
       })
@@ -288,26 +547,20 @@ function ReportViewer({ data }: { data: Data }) {
     if (selection !== latestSelection.current) {
       return;
     }
-    setReports(
-      results.flatMap((result) =>
-        "report" in result && result.report ? [{ key: result.key, report: result.report }] : []
-      )
-    );
+    setReports(results.flatMap((result) => ("report" in result && result.report ? [result] : [])));
     setErrors(results.flatMap((result) => ("error" in result && result.error ? [result.error] : [])));
   }
-  const validPath = LOCAL_PATH.test(config) && !config.startsWith("-") ? config : "my-target.json";
-  const path = validPath.startsWith("/") ? validPath : `./${validPath}`;
   return (
     <section className="scroll-mt-20" id="report">
       <Text as="h2" size="title">
         Inspect a run
       </Text>
       <p className="text-muted-foreground mt-2 max-w-[68ch]">
-        Open up to three shareable reports from this suite revision. The files are read in this browser. Each report
-        keeps its own scope and verdicts.
+        Open up to three shareable Core or Source reports from this suite revision. The files are read in this browser.
+        Each report keeps its own scope and verdicts.
       </p>
       <label className="mt-4 block font-medium" htmlFor="conformance-report">
-        Shareable report JSON
+        Core or Source report JSON
       </label>
       <input
         accept=".json,application/json"
@@ -324,87 +577,21 @@ function ReportViewer({ data }: { data: Data }) {
           </p>
         ))}
       </div>
-      {reports.length > 0 && (
-        <div className="mt-4 space-y-3">
-          <label className="block font-medium" htmlFor="target-file">
-            Local target configuration or adapter for rerun commands
-          </label>
-          <input
-            className="border-border max-w-full rounded border px-3 py-2 font-mono text-sm"
-            id="target-file"
-            onChange={(event) => setConfig(event.currentTarget.value)}
-            value={config}
-          />
-          <button className={ACTION} onClick={() => setConfig(EXERCISE_CONFIG)} type="button">
-            Use exercise config
-          </button>
-        </div>
-      )}
       <div className="mt-4 grid gap-3">
-        {reports.map(({ key, report }) => {
-          const seen = [...report.cases].sort(
-            (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
-          );
-          const counts = Object.entries(LABELS).map(
-            ([outcome, label]) => `${seen.filter((item) => item.outcome === outcome).length} ${label.toLowerCase()}`
-          );
-          return (
-            <article className={PANEL} key={key}>
-              <Text as="h3" className="break-words" size="heading">
-                {key} · {report.selected ? "Single case" : "Role run"}
-              </Text>
-              <p className="mt-2 text-sm">
-                {report.roles.join(", ")} · {data.spec.version}
-              </p>
-              <dl className="text-muted-foreground mt-1 min-w-0 space-y-1 text-xs">
-                <div>
-                  <dt>Reported target</dt>
-                  <dd className="font-mono break-all">{report.target}</dd>
-                </div>
-                <div>
-                  <dt>Reported target version</dt>
-                  <dd className="font-mono break-all">{report.targetVersion}</dd>
-                </div>
-                {report.reviewIdentity && (
-                  <>
-                    <div>
-                      <dt>Reported deployment SHA-256</dt>
-                      <dd className="font-mono break-all">{report.reviewIdentity.deploymentSha256}</dd>
-                    </div>
-                    <div>
-                      <dt>Reported adapter fixture SHA-256</dt>
-                      <dd className="font-mono break-all">{report.reviewIdentity.adapterFixtureSha256}</dd>
-                    </div>
-                  </>
-                )}
-              </dl>
-              <p className="mt-3 text-sm">
-                {counts.join(" · ")} · {report.missing} registered cases absent
-              </p>
-              <p className="mt-1 text-sm">
-                {report.pending.length} MUST clauses with incomplete executable evidence. See the requirement and review
-                evidence in the original report.
-              </p>
-              <ul className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto">
-                {seen.map((item) => (
-                  <li key={item.id}>
-                    <details className="border-border rounded border p-2">
-                      <summary className="cursor-pointer text-sm break-words">
-                        {LABELS[item.outcome]} · {item.id}
-                        {item.statuses.length ? ` (HTTP ${item.statuses.join(", ")})` : ""}
-                      </summary>
-                      <p className="my-2 text-sm">
-                        {item.assertion} <CaseSpecLink caseId={item.id} data={data} /> Save private diagnostics locally
-                        to see what the target returned.
-                      </p>
-                      <Code>{`${CLI} --target ${path} --case ${item.id} --json rerun.json --private-diagnostics rerun.private.json`}</Code>
-                    </details>
-                  </li>
-                ))}
-              </ul>
-            </article>
-          );
-        })}
+        {reports.map((entry) =>
+          entry.kind === "source" ? (
+            <SourceReportCard data={data} key={entry.key} name={entry.name} report={entry.report} slot={entry.slot} />
+          ) : (
+            <CoreReportCard
+              data={data}
+              filename={entry.filename}
+              key={entry.key}
+              name={entry.name}
+              report={entry.report}
+              slot={entry.slot}
+            />
+          )
+        )}
       </div>
     </section>
   );

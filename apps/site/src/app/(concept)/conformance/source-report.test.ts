@@ -1,0 +1,112 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseSourceReport } from "./source-report.ts";
+
+const SUITE = "a".repeat(64);
+const SPEC = "b".repeat(64);
+const RAW_DATA = /private|fixture-stream|secret record/u;
+const RAW_DIAGNOSTIC = /sensitive response/u;
+const WRONG_PINS = /different suite or Core/u;
+const INVALID_REPORT = /Source report/u;
+
+function emitted() {
+  return {
+    suite: "source",
+    suite_version: "0.1.0",
+    suite_sha256: SUITE,
+    spec_sha256: SPEC,
+    protocol_version: "0.1.0",
+    status: "pass",
+    deployment_revision: "sandbox revision",
+    declaration_sha256: "c".repeat(64),
+    target_sha256: "d".repeat(64),
+    data: "synthetic",
+    declaration: { status: "pass", source_id: "fixture source", declaration_version: "1.0.0" },
+    declaration_evidence: [],
+    endpoint_inventory: { status: "pass", probes: [{ index: 0, status: "pass", http_status: 200 }] },
+    records: {
+      status: "pass",
+      streams: [{ stream: "fixture-stream", status: "pass", pages_checked: 1, records_checked: 2 }],
+    },
+    governance: "review-and-registration-external",
+  };
+}
+
+test("Source import keeps pinned outcome and counts, not raw target metadata", () => {
+  const input = emitted();
+  const selected = parseSourceReport(
+    {
+      ...input,
+      deployment_revision: "private deployment name",
+      declaration: { ...input.declaration, source_id: "https://private.example", body: "secret record body" },
+      endpoint_inventory: {
+        ...input.endpoint_inventory,
+        probes: [
+          { ...input.endpoint_inventory.probes[0], diagnostics: "private endpoint", authorization: "private token" },
+        ],
+      },
+    },
+    SUITE,
+    SPEC
+  );
+  assert.equal(selected.kind, "source");
+  assert.equal(selected.status, "pass");
+  assert.deepEqual(selected.pins, {
+    suiteSha256: SUITE,
+    specSha256: SPEC,
+    declarationSha256: "c".repeat(64),
+    targetSha256: "d".repeat(64),
+  });
+  assert.deepEqual(selected.records.streams, [{ index: 0, status: "pass", pagesChecked: 1, recordsChecked: 2 }]);
+  assert.equal(selected.governance, "review-and-registration-external");
+  assert.doesNotMatch(JSON.stringify(selected), RAW_DATA);
+});
+
+test("Source import distinguishes failed, incomplete and already observed checks", () => {
+  const input = emitted();
+  const selected = parseSourceReport(
+    {
+      ...input,
+      status: "fail",
+      endpoint_inventory: {
+        status: "not-tested",
+        code: "endpoint-inventory-incomplete",
+        probes: input.endpoint_inventory.probes,
+      },
+      records: {
+        status: "fail",
+        streams: [{ ...input.records.streams[0], status: "fail", code: "sensitive response text" }],
+      },
+    },
+    SUITE,
+    SPEC
+  );
+  assert.equal(selected.status, "fail");
+  assert.equal(selected.declaration.status, "pass");
+  assert.equal(selected.endpointInventory.status, "not-tested");
+  assert.equal(selected.endpointInventory.probes[0]?.status, "pass");
+  assert.equal(selected.endpointInventory.inventoryComplete, false);
+  assert.equal(selected.endpointInventory.reason, "The manifest does not attest a complete endpoint inventory.");
+  assert.equal(selected.records.streams[0]?.status, "fail");
+  assert.doesNotMatch(JSON.stringify(selected), RAW_DIAGNOSTIC);
+});
+
+test("Source report rejects mismatched pins, unsupported shape, and false summary rollups", () => {
+  const input = emitted();
+  assert.throws(() => parseSourceReport(input, SPEC, SPEC), WRONG_PINS);
+  assert.throws(() => parseSourceReport(input, SUITE, SUITE), WRONG_PINS);
+  for (const malformed of [
+    { ...input, suite: "core" },
+    { ...input, protocol_version: "0.2.0" },
+    { ...input, governance: "admitted" },
+    { ...input, declaration_sha256: "not a hash" },
+    { ...input, status: "not-tested" },
+    { ...input, endpoint_inventory: { ...input.endpoint_inventory, probes: [{ index: 3, status: "pass" }] } },
+    { ...input, records: { status: "pass", streams: [{ ...input.records.streams[0], pages_checked: -1 }] } },
+  ]) {
+    assert.throws(() => parseSourceReport(malformed, SUITE, SPEC), INVALID_REPORT);
+  }
+});
