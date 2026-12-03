@@ -14,6 +14,32 @@ const PATH = "packages/conformance-suite";
 const EXERCISE_CONFIG = `${PATH}/examples/projection-target.json`;
 const REPOSITORY = "https://github.com/PDP-Connect/pdpp";
 const CLI = `node --import tsx ${PATH}/src/cli.ts`;
+const CORE_SETUP = {
+  "authorization-server": {
+    path: "as-target.ts",
+    firstCase: "AS-19/authorization-code-redemption-is-not-replayable",
+    report: "as",
+    guide: "OPERATORS.md#authorization-server",
+    lead: "Connect the suite to your server’s normal owner approval and token endpoints.",
+    link: "Set up an authorization server target.",
+  },
+  "resource-server": {
+    path: "rs-target.json",
+    firstCase: "RS-2/field-projection-not-exceeded",
+    report: "rs",
+    guide: "OPERATORS.md#resource-server",
+    lead: "Seed a disposable deployment and issue a grant with a known field restriction.",
+    link: "Set up a resource server target.",
+  },
+  client: {
+    path: "my-client-adapter.mjs",
+    firstCase: undefined,
+    report: "client",
+    guide: "README.md#run-an-external-accessor-against-loopback-peers",
+    lead: "Connect your app’s normal actions to the suite’s controlled server.",
+    link: "Set up a client adapter.",
+  },
+};
 const ROLES = {
   "resource-server": "Resource server",
   "authorization-server": "Authorization server",
@@ -135,26 +161,24 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
     );
   }
   const plan = data.plans[role];
-  const config = role === "client" ? "my-client-adapter.mjs" : "my-target.json";
+  const { path, firstCase, report, guide, lead, link } = CORE_SETUP[role];
+  const command = `${CLI} --target ./${path}`;
   return (
     <div className="space-y-4">
       <p>
         {plan.items.length} numbered items · {Object.keys(plan.cases).length} executable cases · {plan.mandatory} MUST
         clauses · {plan.procedures} evidence procedures
       </p>
-      {role === "client" ? (
-        <p>
-          Accessor plan. Connect your app’s normal actions to the suite’s controlled server.{" "}
-          <a href={`${base}/examples/accessor.mjs`}>Start with the client adapter example.</a>
-        </p>
-      ) : (
-        <p>
-          Operator plan. Use a disposable deployment and synthetic records. Put credentials in environment variables.{" "}
-          <a href={`${base}/targets/http-target.example.json`}>See the HTTP configuration.</a> Some cases need
-          target-specific setup.
-        </p>
-      )}
-      <Code>{`${CLI} --plan ${role}\n${CLI} --target ./${config} --json pdpp-report.json`}</Code>
+      <p>
+        {lead} <a href={`${base}/${guide}`}>{link}</a>
+      </p>
+      <p className="text-sm">
+        <a href="#install-runner">Install the pinned runner</a>, then create <code>{path}</code> using the setup guide.
+        The target check runs no conformance cases.
+      </p>
+      <Code>{`${CLI} --plan ${role}\n${command} --check-target ${role}`}</Code>
+      {firstCase ? <Code>{`${command} --case ${firstCase} --json ${report}-case.json`}</Code> : null}
+      <Code>{`${command} --json ${report}-report.json`}</Code>
       <details>
         <summary>Read the numbered items for this role</summary>
         <ul className="mt-2 space-y-3 text-sm">
@@ -418,10 +442,15 @@ export function ConformanceWorkbench({ data }: { data: Data }) {
         <div className={PANEL}>
           <RolePlan data={data} role={role} />
           <p className="mt-4 text-sm">
-            Use the <a href="#checkout">pinned checkout</a> in the local exercise. Collection is a separate profile.{" "}
+            Collection is a separate profile.{" "}
             <a href="/specification/spec-collection-profile">Read the Collection Profile.</a>
           </p>
         </div>
+        <details className="mt-4" id="install-runner">
+          <summary>Install the pinned runner</summary>
+          <p className="my-2 text-sm">Use Node 24.15 or later and pnpm. Run the role commands from this checkout.</p>
+          <Code>{`git clone ${REPOSITORY}.git pdpp-conformance\ncd pdpp-conformance\ngit checkout --detach ${data.revision}\npnpm install --frozen-lockfile`}</Code>
+        </details>
       </section>
       <Demo data={data} />
       <Exercise data={data} />
