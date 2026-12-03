@@ -28,7 +28,7 @@ export default function createTarget(binding = process.env.PDPP_EXAMPLE_BINDING 
   };
   return {
     targetId: "example-python-accessor",
-    targetVersion: "1",
+    targetVersion: "2",
     roles: ["client"],
     capabilities: {
       blobs: false,

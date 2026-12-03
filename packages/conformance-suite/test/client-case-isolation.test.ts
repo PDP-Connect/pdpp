@@ -31,6 +31,7 @@ function named(id: string) {
 }
 const selection = named("5.4-5/client-does-not-override-display-descriptions");
 const provenance = named("CL-8/reads-source-kind-from-grant");
+const unsupportedProcessing = named("CL-18/unadvertised-permission-not-requested");
 const denied = named("CL-2/grant-revocation-stops-further-requests");
 const nextRead = named("CL-32/pins-http-version-through-sync-pagination");
 
@@ -43,6 +44,13 @@ for (const binding of ["query", "form", "par"]) {
       observations.map((r) => r.outcome),
       ["pass", "pass"]
     );
+  });
+
+  it(`the example refuses unsupported processing permissions using ${binding}`, async () => {
+    const make = () => example(binding);
+    const report = await runSuite(make(), [unsupportedProcessing], { createClientTarget: make });
+    const [observed] = report.requirements.flatMap((row) => row.cases);
+    assert.equal(observed?.outcome, "pass", observed?.detail);
   });
 }
 
