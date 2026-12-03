@@ -644,6 +644,22 @@ it("fails recovery that conferred read authority, a refresh token or a data gran
   assert.equal(states(unrelated, "recovery")["recovery-yields-lifecycle-access-only"], "unobserved");
 });
 
+it("matches a recorded recovery refusal regardless of retired credential order", () => {
+  for (const refusedFirst of [false, true]) {
+    const trace = edit((t) => {
+      const refused = t.controls.find(({ id }) => id === "pub-never");
+      assert.ok(refused);
+      const unused = { ...refused, id: "pub-unused", tokenSha256: sha("sentinel-unused") };
+      if (refusedFirst) {
+        t.controls.push(unused);
+      } else {
+        t.controls.unshift(unused);
+      }
+    });
+    assert.equal(states(trace, "recovery")["recovery-yields-lifecycle-access-only"], "verified");
+  }
+});
+
 it("fails widened recovery scope and requires a defect-free successful use", () => {
   const widened = edit((t) => {
     const [approval] = t.approvals;
