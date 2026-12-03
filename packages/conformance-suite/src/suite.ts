@@ -233,6 +233,7 @@ export async function runSuite(
     readonly reviewEvidence?: ReviewEvidenceInput;
     readonly createClientTarget?: ClientTargetFactory;
     readonly selectedCaseId?: string;
+    readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
   } = {}
 ): Promise<ConformanceReport> {
   const roles = [...validateTargetRoles(adapter.roles)];
@@ -241,6 +242,7 @@ export async function runSuite(
   const fixedTime = sourceDateEpoch ? new Date(Number(sourceDateEpoch) * 1000).toISOString() : undefined;
   const startedAt = fixedTime ?? new Date().toISOString();
 
+  let failed = false;
   try {
     const { streams } = await adapter.setup();
     const reviewIdentity = readTargetReviewIdentity(adapter.reviewIdentity);
@@ -251,6 +253,7 @@ export async function runSuite(
       roles,
       ...(reviewIdentity && { reviewIdentity }),
     };
+    options.verifyTarget?.(target);
     const context = makeContext(adapter, streams);
     const client = roles.includes("client") ? adapter.clientUnderTest : undefined;
     const planned = roles.includes("client")
@@ -272,7 +275,17 @@ export async function runSuite(
       },
       cases: results,
     });
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await adapter.teardown();
+    if (failed) {
+      // Keep the original diagnostic if the adapter cannot clean up.
+      await Promise.resolve()
+        .then(() => adapter.teardown())
+        .catch(() => undefined);
+    } else {
+      await adapter.teardown();
+    }
   }
 }

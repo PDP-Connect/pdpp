@@ -14,12 +14,85 @@ const run = promisify(execFile);
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const server = new URL("../examples/projection-server.mjs", import.meta.url);
 const fixture = new URL("../examples/projection-target.json", import.meta.url);
+const accessor = fileURLToPath(new URL("../examples/accessor.mjs", import.meta.url));
 const httpAdapter = new URL("../src/targets/http-target.ts", import.meta.url);
 const UNKNOWN = /Unknown case/u;
 const WRONG_ROLE = /does not match a role/u;
 const WRONG_SETUP_ROLE = /does not declare the authorization-server role/u;
 const OWNER_TOKEN_ENV = "PDPP_PREFLIGHT_TEST_OWNER_TOKEN";
+const RERUN_TARGET = /do not identify the same target/u;
+const DESTINATION_ALIAS = /distinct from each other and from inputs/u;
 const caseId = "RS-2/field-projection-not-exceeded";
+
+test("can check a client adapter before its disposable peer has started", async () => {
+  const checked = await run(process.execPath, [
+    "--import",
+    "tsx",
+    cli,
+    "--target",
+    accessor,
+    "--check-target",
+    "client",
+  ]);
+  assert.equal(checked.stderr, "");
+  assert.deepEqual(JSON.parse(checked.stdout), {
+    roles: ["client"],
+    arrangement: { ownerApproval: false, selectionFixture: false, clientActions: true },
+    casesRun: 0,
+  });
+});
+
+test("a report-bound rerun refuses a different target before executing its case", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-rerun-target-cli-"));
+  try {
+    const target = join(directory, "target.mjs");
+    const invoked = join(directory, "case-invoked");
+    const before = join(directory, "before.json");
+    const after = join(directory, "after.json");
+    const writeTarget = (version: string) =>
+      writeFile(
+        target,
+        `
+        import { writeFile } from "node:fs/promises";
+        export default () => ({
+          targetId: "same-test-target",
+          targetVersion: ${JSON.stringify(version)},
+          roles: ["resource-server"],
+          baseUrl: "http://127.0.0.1:1",
+          capabilities: {},
+          reviewIdentity: { deploymentSha256: "a".repeat(64), adapterFixtureSha256: "b".repeat(64) },
+          async setup() { return { streams: [{ name: "notes", fields: ["id", "title"], primaryKey: ["id"] }] }; },
+          async issueGrant() {
+            await writeFile(${JSON.stringify(invoked)}, "case");
+            return null;
+          },
+          async teardown() {},
+        });
+      `
+      );
+    const args = ["--import", "tsx", cli, "--target", target, "--case", caseId];
+    await writeTarget("original");
+    await assert.rejects(run(process.execPath, [...args, "--json", before]), { code: 2 });
+    await rm(invoked);
+    await assert.rejects(run(process.execPath, [...args, "--match-report", before, "--json", before]), {
+      code: 1,
+      stderr: DESTINATION_ALIAS,
+    });
+    await writeTarget("changed");
+    await assert.rejects(run(process.execPath, [...args, "--match-report", before, "--json", after]), {
+      code: 1,
+      stderr: RERUN_TARGET,
+    });
+    await assert.rejects(stat(invoked), { code: "ENOENT" });
+    await assert.rejects(stat(after), { code: "ENOENT" });
+    await writeTarget("original");
+    await assert.rejects(run(process.execPath, [...args, "--match-report", before, "--json", after]), { code: 2 });
+    assert.equal(await readFile(invoked, "utf8"), "case");
+    assert.equal(JSON.parse(await readFile(after, "utf8")).run.selectedCaseId, caseId);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("checks the role and environment before probing a disposable target", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdpp-check-target-cli-"));

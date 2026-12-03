@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { CaseResult, ConformanceReport } from "./result.ts";
+import { validateTargetRoles } from "./result.ts";
 import type { ReviewEvidence, ReviewScope } from "./review-evidence.ts";
 import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
@@ -26,6 +27,72 @@ function digest(value: string): string {
 
 function shareableTarget({ id, version, baseUrl }: ReviewEvidence["target"] | ConformanceReport["target"]) {
   return { id: digest(id), version: digest(version), baseUrl: digest(baseUrl) };
+}
+
+const SHA256 = /^[a-f0-9]{64}$/u;
+const SHAREABLE_DIGEST = /^sha256:[a-f0-9]{64}$/u;
+
+function rerunObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Choose a valid shareable Core report for the rerun.");
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Bind a local rerun to its original shareable report without revealing target settings. */
+export function assertRerunTarget(
+  report: unknown,
+  expected: { suiteSha256: string; specSha256: string; target: ConformanceReport["target"] }
+): { fixturePinned: boolean } {
+  const original = rerunObject(report);
+  if (original.disclosure !== "shareable" || original.reportVersion !== "2") {
+    throw new Error("Choose a supported shareable Core report for the rerun.");
+  }
+  if (
+    !(SHA256.test(expected.suiteSha256) && SHA256.test(expected.specSha256)) ||
+    rerunObject(original.suite).sha256 !== expected.suiteSha256 ||
+    rerunObject(original.spec).sha256 !== expected.specSha256
+  ) {
+    throw new Error("The report uses a different suite or Core revision.");
+  }
+
+  const target = rerunObject(original.target);
+  // The runtime validator checks membership and rejects repeats before the cast is used.
+  const originalRoles = validateTargetRoles(target.roles as ConformanceReport["target"]["roles"]);
+  const roles = validateTargetRoles(expected.target.roles);
+  if (originalRoles.length !== roles.length || originalRoles.some((role) => !roles.includes(role))) {
+    throw new Error("The rerun and report do not identify the same complete role scope.");
+  }
+
+  const { id, version, baseUrl } = expected.target;
+  if (![id, version, baseUrl].every((value) => typeof value === "string" && value.trim())) {
+    throw new Error("The rerun target identity is incomplete.");
+  }
+  const local = shareableTarget(expected.target);
+  const clientOnly = roles.length === 1 && roles[0] === "client";
+  if (
+    target.id !== local.id ||
+    target.version !== local.version ||
+    typeof target.baseUrl !== "string" ||
+    !SHAREABLE_DIGEST.test(target.baseUrl) ||
+    (!clientOnly && target.baseUrl !== local.baseUrl)
+  ) {
+    throw new Error("The rerun and report do not identify the same target.");
+  }
+
+  const originalIdentity = readTargetReviewIdentity(target.reviewIdentity);
+  if (!originalIdentity) {
+    return { fixturePinned: false };
+  }
+  const localIdentity = readTargetReviewIdentity(expected.target.reviewIdentity);
+  if (
+    !localIdentity ||
+    originalIdentity.deploymentSha256 !== localIdentity.deploymentSha256 ||
+    originalIdentity.adapterFixtureSha256 !== localIdentity.adapterFixtureSha256
+  ) {
+    throw new Error("The rerun does not match the report's deployment and adapter fixture pins.");
+  }
+  return { fixturePinned: true };
 }
 
 function shareableCase(result: CaseResult): CaseResult {

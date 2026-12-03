@@ -42,6 +42,14 @@ pnpm --silent --filter @pdpp/conformance-suite conformance:source \
 
 Core §5 defines no endpoint inventory. List every endpoint declared by the submitted deployment and its claimed profiles. Use an empty list when there are none. The declaration URL is checked independently, and the runner constructs each Core record read from the query base and the declared stream name. Set `complete` to `false` when you cannot account for the full inventory. The report binds the normalized manifest to the declaration digest and deployment revision. Keep the manifest with the report so someone else can reproduce the observations and match probe indexes to addresses.
 
+Save the exact published declaration bytes as `declaration.json`. Compute the manifest's `declaration_sha256` before editing or reformatting the file.
+
+```sh
+node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' declaration.json
+```
+
+Open the JSON result in the conformance preview from the same suite revision. The Source card separates the declaration, endpoint inventory and full-record observations. For a repeat run, keep the original report and use a new output file. Compare the declaration and normalized manifest digests before deciding whether the observations describe the same fixture.
+
 Use `HEAD` or `GET` for each endpoint. A 2xx response confirms reachability for that request. With `public: true`, a 404 or 410 fails the probe. Authentication, redirects, unsupported methods and transport errors can leave a probe untested. Use a directly reachable URL for the declaration and query base. The runner uses HTTPS or literal loopback HTTP, sends the bearer only on record requests, and follows no redirects. It sends no writes and includes no record bodies, bearer values, or cursors in reports.
 
 The JSON on stdout includes the deployment revision label, source ID, declaration version, stream names, and the schema or declaration paths associated with issues. Review those labels and paths before sharing the report. Endpoint addresses are represented by indexes into the inventory in your local manifest.

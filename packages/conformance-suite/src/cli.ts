@@ -19,12 +19,14 @@ import { rolePlan } from "./plan.ts";
 import { inspectReportClassification } from "./report/classification.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
+import type { ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
-import { shareableReport } from "./report/shareable.ts";
-import { isCoreRole } from "./requirements/catalog.ts";
+import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
+import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "./suite.ts";
+import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
@@ -42,6 +44,9 @@ Options:
                      Validate local target configuration and role before running cases.
                      Requires --target. A module factory can start resources when loaded.
   --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
+  --match-report <path>
+                     Check the target against an earlier shareable Core report before cases run.
+                     Reproduce the same target and fixture. After a repair, run the new build separately.
   --target <t>       One of:
                        "reference"  the bundled in-process target (self-test)
                        a .json path  an HTTP target config (see README)
@@ -175,15 +180,18 @@ async function checkTarget(target: string | undefined, role: string, options: re
     if (![candidate.targetId, candidate.targetVersion].every((value) => typeof value === "string" && value.trim())) {
       throw new CliError("Provide a target ID and the deployment revision in the target configuration.");
     }
-    const base = URL.parse(candidate.baseUrl);
-    if (
-      !(base && ["http:", "https:"].includes(base.protocol)) ||
-      base.username ||
-      base.password ||
-      base.search ||
-      base.hash
-    ) {
-      throw new CliError("Provide an HTTP target base without credentials, query parameters or a fragment.");
+    // A client-only adapter can allocate its controlled peer inside setup.
+    if (candidate.roles.some((claimed) => claimed !== "client")) {
+      const base = URL.parse(candidate.baseUrl);
+      if (
+        !(base && ["http:", "https:"].includes(base.protocol)) ||
+        base.username ||
+        base.password ||
+        base.search ||
+        base.hash
+      ) {
+        throw new CliError("Provide an HTTP target base without credentials, query parameters or a fragment.");
+      }
     }
     if (!candidate.capabilities || typeof candidate.setup !== "function" || typeof candidate.teardown !== "function") {
       throw new CliError("Provide the target capabilities, setup and teardown before running the suite.");
@@ -192,7 +200,7 @@ async function checkTarget(target: string | undefined, role: string, options: re
   const arrangement = {
     ownerApproval: typeof adapter.stageApproval === "function",
     selectionFixture: typeof adapter.selectionFixture === "function",
-    clientActions: Boolean(adapter.clientUnderTest || adapter.createClientTarget),
+    clientActions: "clientUnderTest" in adapter || typeof adapter.createClientTarget === "function",
   };
   try {
     await adapter.teardown();
@@ -232,7 +240,7 @@ function checkDestinations(paths: readonly string[], inputs: readonly string[]):
 }
 
 function executionFailure(error: unknown, privatePath?: string): never {
-  if (error instanceof ReviewEvidenceError) {
+  if (error instanceof CliError || error instanceof ReviewEvidenceError) {
     throw error;
   }
   if (privatePath) {
@@ -295,11 +303,27 @@ function selectCase(caseId: string | undefined, reviewEvidencePath: string | und
   return selectedCase;
 }
 
-async function main(): Promise<number> {
-  const { values } = parseArgs({
+function verifyRerunTarget(original: unknown, target: ConformanceReport["target"]): void {
+  try {
+    const { fixturePinned } = assertRerunTarget(original, {
+      suiteSha256: SUITE_SHA256,
+      specSha256: SPEC_SOURCE.sha256,
+      target,
+    });
+    if (!fixturePinned) {
+      process.stderr.write("The earlier report has no deployment or fixture pins. Verify them separately.\n");
+    }
+  } catch (cause) {
+    throw new CliError(cause instanceof Error ? cause.message : "The rerun target did not match.", { cause });
+  }
+}
+
+function parseCli() {
+  return parseArgs({
     options: {
       target: { type: "string" },
       case: { type: "string" },
+      "match-report": { type: "string" },
       plan: { type: "string" },
       "check-target": { type: "string" },
       "check-classification": { type: "string" },
@@ -312,7 +336,10 @@ async function main(): Promise<number> {
       help: { type: "boolean", default: false },
     },
   });
+}
 
+async function main(): Promise<number> {
+  const { values } = parseCli();
   if (values.help) {
     process.stdout.write(USAGE);
     return 0;
@@ -330,13 +357,23 @@ async function main(): Promise<number> {
     process.stdout.write(USAGE);
     return 1;
   }
+  return await runTarget({ ...values, target: values.target });
+}
 
+async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
   const selectedCase = selectCase(values.case, values["review-evidence"]);
+  const originalPath = values["match-report"];
+  const original =
+    originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
 
   const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(
     (path) => path !== undefined
   );
-  checkDestinations(paths, [values.target, ...(values["review-evidence"] ? [values["review-evidence"]] : [])]);
+  checkDestinations(paths, [
+    values.target,
+    ...(values["review-evidence"] ? [values["review-evidence"]] : []),
+    ...(originalPath === undefined ? [] : [originalPath]),
+  ]);
   const spec = readSpecText();
   const targetPath = values.target;
   const adapter = await loadPreparedTarget(targetPath, (candidate) => {
@@ -355,6 +392,7 @@ async function main(): Promise<number> {
   const diagnostics = await runSuite(adapter, selectedCase ? [selectedCase] : ALL_CASES, {
     ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
     ...(reviewEvidence ? { reviewEvidence } : {}),
+    ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
     ...(adapter.roles.length === 1 && adapter.roles.includes("client")
       ? { createClientTarget: () => loadAdapter(targetPath) }
       : {}),
