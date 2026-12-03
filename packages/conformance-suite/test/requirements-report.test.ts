@@ -210,6 +210,13 @@ test("numbered result shows a registered case omitted from a passing run", () =>
   assert.ok(renderMarkdown(report).includes(`Missing cases: \`${caseId}\``));
 });
 
+const UNKNOWN_MANIFEST_CASE = /ZZ-9\/fixture-omitted/u;
+
+test("rejects an omitted manifest entry that names no known item or standalone clause", () => {
+  const caseId = "ZZ-9/fixture-omitted";
+  assert.throws(() => reportWith(() => "pass", [], [{ caseId }]), UNKNOWN_MANIFEST_CASE);
+});
+
 test("numbered result requires complete in-role MUST evidence even when all its cases pass", () => {
   const report = reportWith(() => "pass");
   const result = report.requirements.find(({ requirement }) => requirement.id === "AS-4");
