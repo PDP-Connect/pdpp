@@ -5,7 +5,7 @@ import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
 import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
-import { hasKeywordFamily, normalizeSpecText, scanNormativeBlocks, specHeadingRanges } from "./spec-scan.ts";
+import { hasKeywordFamily, makeSpecCitationLocator, normalizeSpecText, scanNormativeBlocks } from "./spec-scan.ts";
 
 interface FamilyCoverage {
   readonly sentences: number;
@@ -30,7 +30,7 @@ function familyCoverage(
   clauses: readonly ClauseEntry[],
   blocks: readonly NormativeBlock[],
   family: KeywordFamily,
-  headings: ReturnType<typeof specHeadingRanges>
+  locate: ReturnType<typeof makeSpecCitationLocator>
 ): FamilyCoverage {
   const selected = blocks.flatMap(({ sentences }) =>
     sentences.filter(({ sentence }) => hasKeywordFamily(sentence.text, family))
@@ -38,8 +38,8 @@ function familyCoverage(
   const quotes = clauses
     .filter((clause) => clause.level === family && clause.clauseId.split(".")[0] === section)
     .flatMap((clause) => {
-      const heading = headings.get(clause.specAnchor);
-      return heading?.section === section ? [{ text: clause.text, ...heading }] : [];
+      const locations = locate(clause.text, section, clause.specAnchor);
+      return locations ? [{ text: clause.text, locations }] : [];
     });
   return {
     sentences: selected.length,
@@ -53,7 +53,7 @@ export function checkNormativeCompleteness(
   clauses: readonly ClauseEntry[]
 ): readonly SectionCoverage[] {
   const sections = new Map<string, NormativeBlock[]>();
-  const headings = specHeadingRanges(specText);
+  const locate = makeSpecCitationLocator(specText);
   for (const block of scanNormativeBlocks(specText)) {
     if (block.section !== "9") {
       const bucket = sections.get(block.section) ?? [];
@@ -65,7 +65,7 @@ export function checkNormativeCompleteness(
     .filter(([, blocks]) => blocks.some(({ sentences }) => sentences.some(({ sentence }) => sentence.family)))
     .map(([section, blocks]) => ({
       section,
-      must: familyCoverage(section, clauses, blocks, "must", headings),
-      should: familyCoverage(section, clauses, blocks, "should", headings),
+      must: familyCoverage(section, clauses, blocks, "must", locate),
+      should: familyCoverage(section, clauses, blocks, "should", locate),
     }));
 }
