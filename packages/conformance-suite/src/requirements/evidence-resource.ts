@@ -240,6 +240,21 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Archive effective contexts and show the original page and horizon tokens identify working sessions.",
   },
   {
+    id: "paginated-sync-session-horizon",
+    clauseIds: ["8.12-16"],
+    method: "mixed-evidence",
+    setup:
+      "Seed records with known visible values and force a multi-page sync session. After page one, update an unseen record on a mutable stream and insert a new eligible record. Keep the updated record's key, sort position and eligibility unchanged.",
+    controls:
+      "Drain an unchanged session against the independently seeded inventory. Verify that both fixture writes committed before continuing the changed session.",
+    observe:
+      "Drain the original session and confirm the unseen record retains its old projected value and the new record stays absent. Resume from its terminal token under the same authorization and query. Drain the next session and compare both records' exact new projected values and instance identities with the committed writes.",
+    applicabilityEvidence:
+      "Record the available stream semantics, effective fields, query and stable credential alias. Exercise insertion on append-only streams and repeat under owner credentials where supported. Retain the evidence used to decide applicability for each path.",
+    review:
+      "Where the adapter cannot perform a write, use the deployment's disposable operator fixture. An independent reviewer compares sanitized write acknowledgements and complete first and resumed pages, including the original and terminal continuation tokens. Record any unavailable path as incomplete.",
+  },
+  {
     id: "owner-view-sync-field-change",
     clauseIds: ["8.12-25", "8.12-26"],
     method: "executable-coverage",

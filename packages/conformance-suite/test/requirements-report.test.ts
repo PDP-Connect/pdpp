@@ -421,6 +421,7 @@ test("existing list and sync cases leave the unobserved §8.12 variants incomple
   for (const id of [
     "8.12-9",
     "8.12-11",
+    "8.12-16",
     "8.12-17",
     "8.12-20",
     "8.12-23",
