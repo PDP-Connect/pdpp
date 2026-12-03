@@ -21,6 +21,11 @@ const WRONG_ROLE = /does not match a role/u;
 const WRONG_SETUP_ROLE = /does not declare the authorization-server role/u;
 const OWNER_TOKEN_ENV = "PDPP_PREFLIGHT_TEST_OWNER_TOKEN";
 const RERUN_TARGET = /do not identify the same target/u;
+const RERUN_PINS = /does not match the report's deployment and adapter fixture pins/u;
+const MATCH_SCOPE = /Matched declared target identity, role scope, suite and Core revision/u;
+const MATCH_PINS = /Matched reported deployment and adapter fixture pins/u;
+const NO_PINS = /earlier report has no deployment or fixture pins/u;
+const NO_PEER = /client-only rerun did not verify the peer endpoint/u;
 const DESTINATION_ALIAS = /distinct from each other and from inputs/u;
 const caseId = "RS-2/field-projection-not-exceeded";
 
@@ -49,7 +54,8 @@ test("a report-bound rerun refuses a different target before executing its case"
     const invoked = join(directory, "case-invoked");
     const before = join(directory, "before.json");
     const after = join(directory, "after.json");
-    const writeTarget = (version: string) =>
+    const unpinned = join(directory, "unpinned.json");
+    const writeTarget = (version: string, fixturePin = "b") =>
       writeFile(
         target,
         `
@@ -60,7 +66,7 @@ test("a report-bound rerun refuses a different target before executing its case"
           roles: ["resource-server"],
           baseUrl: "http://127.0.0.1:1",
           capabilities: {},
-          reviewIdentity: { deploymentSha256: "a".repeat(64), adapterFixtureSha256: "b".repeat(64) },
+          reviewIdentity: { deploymentSha256: "a".repeat(64), adapterFixtureSha256: ${JSON.stringify(fixturePin)}.repeat(64) },
           async setup() { return { streams: [{ name: "notes", fields: ["id", "title"], primaryKey: ["id"] }] }; },
           async issueGrant() {
             await writeFile(${JSON.stringify(invoked)}, "case");
@@ -85,10 +91,71 @@ test("a report-bound rerun refuses a different target before executing its case"
     });
     await assert.rejects(stat(invoked), { code: "ENOENT" });
     await assert.rejects(stat(after), { code: "ENOENT" });
+    await writeTarget("original", "c");
+    await assert.rejects(run(process.execPath, [...args, "--match-report", before, "--json", after]), {
+      code: 1,
+      stderr: RERUN_PINS,
+    });
+    await assert.rejects(stat(invoked), { code: "ENOENT" });
+    await assert.rejects(stat(after), { code: "ENOENT" });
+
     await writeTarget("original");
-    await assert.rejects(run(process.execPath, [...args, "--match-report", before, "--json", after]), { code: 2 });
+    await assert.rejects(
+      run(process.execPath, [...args, "--match-report", before, "--json", after]),
+      (error: { code?: number; stdout: string; stderr: string }) => {
+        assert.equal(error.code, 2);
+        assert.match(error.stderr, MATCH_SCOPE);
+        assert.match(error.stderr, MATCH_PINS);
+        assert.doesNotMatch(error.stderr, NO_PEER);
+        assert.doesNotMatch(error.stdout, MATCH_SCOPE);
+        return true;
+      }
+    );
     assert.equal(await readFile(invoked, "utf8"), "case");
     assert.equal(JSON.parse(await readFile(after, "utf8")).run.selectedCaseId, caseId);
+
+    const detached = JSON.parse(await readFile(before, "utf8"));
+    detached.target.reviewIdentity = undefined;
+    await writeFile(unpinned, JSON.stringify(detached));
+    await assert.rejects(
+      run(process.execPath, [...args, "--match-report", unpinned]),
+      (error: { code?: number; stderr: string }) => {
+        assert.equal(error.code, 2);
+        assert.match(error.stderr, MATCH_SCOPE);
+        assert.match(error.stderr, NO_PINS);
+        assert.doesNotMatch(error.stderr, MATCH_PINS);
+        return true;
+      }
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("client-only report matching does not claim to verify its disposable peer endpoint", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-client-rerun-cli-"));
+  try {
+    const original = join(directory, "original.json");
+    const args = [
+      "--import",
+      "tsx",
+      cli,
+      "--target",
+      accessor,
+      "--case",
+      "CL-2/grant-revocation-stops-further-requests",
+    ];
+    await assert.rejects(run(process.execPath, [...args, "--json", original]), { code: 2 });
+    await assert.rejects(
+      run(process.execPath, [...args, "--match-report", original]),
+      (error: { code?: number; stdout: string; stderr: string }) => {
+        assert.equal(error.code, 2);
+        assert.match(error.stderr, MATCH_SCOPE);
+        assert.match(error.stderr, NO_PEER);
+        assert.doesNotMatch(error.stdout, NO_PEER);
+        return true;
+      }
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
