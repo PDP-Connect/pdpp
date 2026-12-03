@@ -409,6 +409,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "6.15-16",
       "6.15-17",
       "6.15-18",
+      "6.15-19",
     ],
     method: "executable-coverage",
     setup:

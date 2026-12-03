@@ -206,6 +206,34 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
     .filter((s) => s.family !== undefined);
 }
 
+/** Positions within each normalized Markdown unit, including intervening prose. */
+export interface NormativeBlock {
+  readonly section: string;
+  readonly sentences: readonly { readonly sentence: SpecSentence; readonly offset: number }[];
+  readonly text: string;
+}
+
+export function scanNormativeBlocks(specText: string): readonly NormativeBlock[] {
+  return collectUnits(specText.split("\n")).map((unit) => {
+    const text = normalizeSpecText(unit.lines.map((line) => line.text).join(" "));
+    let end = 0;
+    const sentences = unitSentences(unit).map((sentence) => {
+      const offset = text.indexOf(sentence.text, end);
+      if (offset < 0) {
+        throw new Error(`Cannot locate scoped sentence at line ${sentence.line}: ${sentence.text}`);
+      }
+      end = offset + sentence.text.length;
+      return { sentence, offset };
+    });
+    return { section: unit.section, text, sentences };
+  });
+}
+
+export function keywordSpans(text: string, family: KeywordFamily): readonly (readonly [number, number])[] {
+  const pattern = family === "must" ? MUST_KEYWORD_GLOBAL : SHOULD_KEYWORD_GLOBAL;
+  return [...text.matchAll(pattern)].map(({ 0: keyword, index }) => [index, index + keyword.length]);
+}
+
 export interface Section9Entry {
   readonly id: string;
   readonly line: number;
@@ -435,7 +463,7 @@ function wordStarts(text: string): readonly number[] {
   return [0, ...[...text.matchAll(WORD_BREAK)].map((m) => (m.index ?? 0) + 1)];
 }
 
-function occurrences(haystack: string, needle: string): readonly number[] {
+export function occurrences(haystack: string, needle: string): readonly number[] {
   const found: number[] = [];
   let from = haystack.indexOf(needle);
   while (needle && from !== -1) {
