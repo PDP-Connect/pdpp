@@ -4595,9 +4595,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    caseIds: [],
+    partial: true,
+    caseIds: ["AS-53/instant-minimum-keeps-exact-window"],
     gapNote:
-      "Exercise precision on the explicit minimum itself. Hold the outer request fixed and compare exact approval with selections one fractional unit inside the minimum at either bound.",
+      "Checks a matched exact approval and refusal one nanosecond inside either bound of a required stream. Other date-time forms, calendar windows and optional minima remain unobserved. Verify lexical preservation with an independent read of the retained minimum.",
   },
   {
     clauseId: "6.16-1",
