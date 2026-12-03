@@ -458,8 +458,23 @@ function buildTransactions(
   expected: WireExpectations,
   problems: string[]
 ): readonly Transaction[] {
-  const controls = new Map(trace.controls.map((control) => [control.id, control]));
-  const egress = new Map(trace.egress.map((row) => [row.transactionId, row]));
+  const controls = new Map<string, CredentialControl>();
+  for (const control of trace.controls) {
+    if (controls.has(control.id)) {
+      problems.push(`Duplicate credential control ${control.id}.`);
+    }
+    controls.set(control.id, control);
+  }
+  const egress = new Map<string, ClientEgress>();
+  for (const row of trace.egress) {
+    if (egress.has(row.transactionId)) {
+      problems.push(`Duplicate client request ${row.transactionId}.`);
+    }
+    egress.set(row.transactionId, row);
+  }
+  if (problems.length) {
+    return [];
+  }
   const seen = new Set<string>();
   const out: Transaction[] = [];
   for (const decision of trace.decisions) {
@@ -744,16 +759,25 @@ function recoveryRequestFacet(trace: LifecycleWireTrace): WireFinding {
     : unobserved(facet, "No captured client recovery request.");
 }
 
-const same = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item) => b.includes(item));
+function sameGrantScope(retried: readonly string[], retained: readonly string[]): boolean {
+  const retriedIds = new Set(retried);
+  return (
+    retriedIds.size === retried.length &&
+    retriedIds.size === retained.length &&
+    new Set(retained).size === retained.length &&
+    retained.every((id) => retriedIds.has(id))
+  );
+}
 
 function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   const facet = "retry-with-revoked-credential-authorizes-nothing-new";
   const findings: WireFinding[] = [];
-  let matchingAccepted = false;
-  let mismatchRefused = false;
+  let pairedControls = false;
   for (const revocation of trace.revocations) {
+    let matchingAccepted = false;
+    let mismatchRefused = false;
     const matches = (retry: RevocationRetry) =>
-      same(retry.grantIds, revocation.scopeGrantIds) &&
+      sameGrantScope(retry.grantIds, revocation.scopeGrantIds) &&
       retry.disposition === revocation.disposition &&
       retry.reportedAt === revocation.reportedAt &&
       retry.report === undefined;
@@ -788,6 +812,7 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
         mismatchRefused = true;
       }
     }
+    pairedControls ||= matchingAccepted && mismatchRefused;
   }
   if (findings.length) {
     return findings;
@@ -795,16 +820,13 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   if (!trace.revocations.length) {
     return [unobserved(facet, "No retained revocation request with applied effects was recorded.")];
   }
-  if (!matchingAccepted) {
-    return [unobserved(facet, "No matching retry completed the retained operation, so the control is missing.")];
-  }
   return [
-    mismatchRefused
+    pairedControls
       ? verified(
           facet,
           "A matching retry completed the recorded operation and a differing retry was refused without a new record."
         )
-      : unobserved(facet, "No retry with a differing scope, disposition or report was recorded."),
+      : unobserved(facet, "No retained operation had both an accepted matching retry and a refused differing retry."),
   ];
 }
 

@@ -27,6 +27,8 @@ const T = 1_000_000_000_000;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const NO_CLIENT_CAPTURE = /no capture from the client side/u;
 const CREDENTIAL_MATERIAL = /credential material/u;
+const DUPLICATE_CONTROL = /Duplicate credential control/u;
+const DUPLICATE_CLIENT_REQUEST = /Duplicate client request/u;
 const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
 
 interface Row {
@@ -626,6 +628,48 @@ it("leaves the retry obligation unobserved without its matching control or a dif
     t.revocations = [];
   });
   assert.equal(states(noRevocation, "revocation-retry")[retry], "unobserved");
+});
+
+it("treats a retry that repeats one grant and drops another as changed scope", () => {
+  const facet = "retry-with-revoked-credential-authorizes-nothing-new";
+  const trace = edit((t) => {
+    Object.assign(t.revocations[0] ?? {}, { scopeGrantIds: ["grant-1", "grant-2"] });
+    Object.assign(t.retries[0] ?? {}, { grantIds: ["grant-1", "grant-1"] });
+  });
+  assert.equal(states(trace, "revocation-retry")[facet], "violated");
+  Object.assign(trace.retries[0] ?? {}, { grantIds: ["grant-2", "grant-1"] });
+  assert.equal(states(trace, "revocation-retry")[facet], "verified");
+});
+
+it("needs both retry controls on the same retained operation", () => {
+  const trace = edit((t) => {
+    const [retained] = t.revocations;
+    assert.ok(retained);
+    t.revocations.push({ ...retained, credentialId: "other-refresh", requestId: "rev-2" });
+    Object.assign(t.retries[1] ?? {}, { credentialId: "other-refresh" });
+  });
+  assert.equal(states(trace, "revocation-retry")["retry-with-revoked-credential-authorizes-nothing-new"], "unobserved");
+});
+
+it("rejects repeated independent trace keys in either input order", () => {
+  for (const reverse of [false, true]) {
+    const trace = edit((t) => {
+      const [control] = t.controls;
+      const [sent] = t.egress;
+      assert.ok(control);
+      assert.ok(sent);
+      t.controls.push({ ...control, clientId: "other-client" });
+      t.egress.push({ ...sent, claimsSha256: "0".repeat(64) });
+      if (reverse) {
+        t.controls.reverse();
+        t.egress.reverse();
+      }
+    });
+    const evaluation = evaluateWire(trace, EXPECTED, "dpop-binding");
+    assert.equal(evaluation.findings.length, 0);
+    assert.match(evaluation.problems.join(" "), DUPLICATE_CONTROL);
+    assert.match(evaluation.problems.join(" "), DUPLICATE_CLIENT_REQUEST);
+  }
 });
 
 it("verifies each isolated invalid_request rejection and credits none that has another departure or code", () => {
