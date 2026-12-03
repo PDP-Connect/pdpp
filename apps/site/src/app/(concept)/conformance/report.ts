@@ -122,7 +122,11 @@ export function parseReport(value: unknown, suiteSha: string, specSha: string, p
   const known = new Map(typedRoles.flatMap((role) => Object.entries(plans[role]?.cases ?? {})));
   const rows = array(report.requirements).flatMap((item) => array(object(item).cases));
   rows.push(...array(report.clauseCases));
+  if (rows.length === 0) {
+    throw new Error("This report contains no case results. Run a Core case or role and import its shareable JSON.");
+  }
   const seen = new Set<string>();
+  const counts: Record<Outcome, number> = { pass: 0, fail: 0, skip: 0, unsupported: 0, advisory: 0, "not-tested": 0 };
   const cases = rows.map((item) => {
     const { caseId, outcome, httpStatuses } = object(item);
     if (
@@ -134,6 +138,7 @@ export function parseReport(value: unknown, suiteSha: string, specSha: string, p
       throw new Error("This report contains a case or verdict outside its declared plan.");
     }
     seen.add(caseId);
+    counts[outcome as Outcome] += 1;
     const statuses = Array.isArray(httpStatuses)
       ? httpStatuses.filter((code): code is number => Number.isInteger(code) && code >= 100 && code <= 599)
       : [];
@@ -152,6 +157,12 @@ export function parseReport(value: unknown, suiteSha: string, specSha: string, p
     ...(reviewIdentity ? { reviewIdentity } : {}),
     roles: typedRoles,
     cases,
+    caseCounts: {
+      passed: counts.pass,
+      failed: counts.fail,
+      advisory: counts.advisory,
+      inconclusive: counts.skip + counts.unsupported + counts["not-tested"],
+    },
     missing: known.size - seen.size,
     selected,
     openClauses,

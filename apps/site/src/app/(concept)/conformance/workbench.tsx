@@ -298,7 +298,7 @@ function OpenEvidence({ data, report }: { data: Data; report: Report }) {
   const procedures = new Map(Object.values(data.plans).flatMap((plan) => Object.entries(plan.evidence)));
   return (
     <details className="border-border mt-3 rounded border p-3 text-sm">
-      <summary>Required evidence by role · {report.openClauses.length} failed or incomplete clauses</summary>
+      <summary>Reported clause evidence · {report.openClauses.length} failed or incomplete clauses</summary>
       <ul className="mt-3 space-y-1">
         {report.readiness.map(({ role, tested, reviewed, pending, failed, notApplicable }) => (
           <li key={role}>
@@ -437,10 +437,7 @@ function CoreReportCard({
   const seen = [...report.cases].sort(
     (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
   );
-  const counts = Object.entries(LABELS).flatMap(([outcome, label]) => {
-    const count = seen.filter((item) => item.outcome === outcome).length;
-    return count ? [`${count} ${label.toLowerCase()}`] : [];
-  });
+  const { passed, failed, advisory, inconclusive } = report.caseCounts;
   return (
     <article className={PANEL}>
       <Text as="h3" className="break-words" size="heading">
@@ -469,7 +466,10 @@ function CoreReportCard({
           ) : null}
         </dl>
       </details>
-      <p className="mt-3 text-sm">{[...counts, `${report.missing} registered cases absent`].join(" · ")}</p>
+      <p className="mt-3 text-sm">
+        Case results · {passed} passed · {failed} failed · {inconclusive} inconclusive · {report.missing} absent
+        {advisory ? ` · ${advisory} advisory` : ""}
+      </p>
       <OpenEvidence data={data} report={report} />
       <details className="border-border mt-4 rounded border p-3">
         <summary>Reproduce this report</summary>

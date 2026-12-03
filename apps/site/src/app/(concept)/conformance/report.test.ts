@@ -14,6 +14,7 @@ const TARGET_VERSION = /reported target version digest/u;
 const REVIEW_IDENTITY = /reported deployment and adapter fixture digests/u;
 const UNKNOWN_CLAUSE = /MUST clause outside its declared plan/u;
 const BAD_READINESS = /invalid evidence readiness/u;
+const NO_CASES = /no case results/u;
 const digest = "a".repeat(64);
 const roles = {
   "resource-server": {
@@ -54,6 +55,43 @@ test("report import preserves the selected case and displays the canonical asser
   ]);
   assert.equal(parsed.missing, 1);
   assert.equal(parsed.selected, "RS-2/example");
+  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 1, advisory: 0, inconclusive: 0 });
+});
+
+test("rejects a clean-looking role report with no case results", () => {
+  assert.throws(
+    () =>
+      parseReport(
+        {
+          ...input,
+          run: {},
+          requirements: [{ cases: [] }],
+          summary: { failedMustClauses: [], incompleteMustClauses: [] },
+          evidenceReadiness: [
+            { role: "resource-server", tested: 2, reviewed: 0, pending: 0, failed: 0, notApplicable: 0 },
+          ],
+        },
+        digest,
+        digest,
+        roles
+      ),
+    NO_CASES
+  );
+});
+
+test("keeps inconclusive cases separate from registered cases absent from a partial run", () => {
+  const parsed = parseReport(
+    {
+      ...input,
+      run: {},
+      requirements: [{ cases: [{ caseId: "RS-2/example", outcome: "skip" }] }],
+    },
+    digest,
+    digest,
+    roles
+  );
+  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 0, advisory: 0, inconclusive: 1 });
+  assert.equal(parsed.missing, 1);
 });
 
 test("pending and failed obligations use canonical clauses and retain separate role evidence", () => {
