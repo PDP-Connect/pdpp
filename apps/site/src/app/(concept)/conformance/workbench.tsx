@@ -451,6 +451,9 @@ function CoreReportCard({
       </p>
       <details className="mt-2 text-sm">
         <summary>Reported build and fixture</summary>
+        <p className="mt-2">
+          These digests come from the report. Confirm the deployment and who ran it with the person who shared it.
+        </p>
         <dl className="text-muted-foreground mt-2 space-y-1 text-xs">
           <dt>Target ID digest</dt>
           <dd className="font-mono break-all">{report.target}</dd>
@@ -475,6 +478,9 @@ function CoreReportCard({
           {report.reviewIdentity
             ? " The runner checks the reported deployment and fixture pins before running cases."
             : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
+          {report.roles.length === 1 && report.roles.includes("client")
+            ? " For a client-only run, verify the peer endpoint separately."
+            : null}
         </p>
         <ReplayPaths original={original} setOriginal={setOriginal} setTarget={setConfig} target={config} />
         {report.roles.length === 1 && report.roles.includes("resource-server") ? (
