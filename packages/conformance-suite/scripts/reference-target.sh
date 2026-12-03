@@ -30,7 +30,7 @@
 # actual data-connect version.
 #
 # Usage:
-#   reference-target.sh run [--out DIR]
+#   reference-target.sh run [--out DIR] [--case ID] [--match-report FILE]
 #                               # ONE command: install if needed (network), then
 #                               # boot -> seed -> suite -> stop inside one
 #                               # `test-sandbox --net none` invocation; writes
@@ -708,6 +708,16 @@ PY
 # always stop the owned process, and return the suite's exit code.
 cmd_run_inner() {
   local out="$1" rc=0
+  shift
+  local -a suite_options=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --case|--match-report)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+        suite_options+=("$1" "$2"); shift 2 ;;
+      *) die "unknown internal run option: $1" ;;
+    esac
+  done
   OUT_DIR="$out"
   mkdir -p "$STATE_ROOT"
   RUN_DIR="$(mktemp -d "$STATE_ROOT/run.XXXXXX")"
@@ -736,7 +746,7 @@ cmd_run_inner() {
   # of after the suite finishes; one exec'd process, so SUITE_PID is the suite.
   (
     cd "$PACKAGE_DIR"
-    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" \
+    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" \
       --json "$out/report.json" --markdown "$out/report.md" --requirements-json "$out/requirements.json" > "$out/suite.stdout" 2> "$out/suite.stderr"
   ) &
   SUITE_PID=$!
@@ -756,36 +766,71 @@ OUT_FILES=(results.json target.json report.json report.md requirements.json suit
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),
 # then remove only the files a run owns.
+reject_match_report_overlap() {
+  local out="$1" report="$2" f
+  [ -n "$report" ] || return 0
+  case "$report" in
+    "$out"/*) die "--match-report must be outside and distinct from the run output" ;;
+  esac
+  # Test inode identity too: an outside symlink or hard link can name a managed path.
+  for f in "${OUT_FILES[@]}" .run.lock; do
+    if [ "$report" -ef "$out/$f" ]; then
+      die "--match-report must be outside and distinct from the run output"
+    fi
+  done
+}
+
 claim_out_dir() {
-  local out="$1" f
+  local out="$1" report="${2:-}" f
   command -v flock >/dev/null 2>&1 || die "missing prerequisite: flock; install flock before running the reference target."
-  exec 7>"$out/.run.lock"
+  reject_match_report_overlap "$out" "$report"
+  exec 7>>"$out/.run.lock"
   flock -n 7 || die "output directory $out is in use by another run; choose a different --out or wait."
+  reject_match_report_overlap "$out" "$report"
   for f in "${OUT_FILES[@]}"; do
-    rm -f "$out/$f"
+    rm -f -- "$out/$f"
   done
 }
 
 cmd_run() {
   # Unless --out / PDPP_CONF_OUT names a directory, every run gets its own, so
   # two ordinary invocations from one directory cannot overwrite each other.
-  local out="${PDPP_CONF_OUT:-}" explicit=0
+  local out="${PDPP_CONF_OUT:-}" explicit=0 case_id="" match_report=""
+  local -a selectors=()
   [ -z "$out" ] || explicit=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --out) [ $# -ge 2 ] || die "--out needs a directory"; out="$2"; explicit=1; shift 2 ;;
+      --case)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$case_id" ] || die "--case needs one nonempty case ID"
+        case_id="$2"; shift 2 ;;
+      --match-report)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$match_report" ] || die "--match-report needs one existing report file"
+        IFS= read -r -d '' match_report < <(realpath -e -z -- "$2") ||
+          die "--match-report needs an existing report file"
+        [ -f "$match_report" ] || die "--match-report needs an existing report file"
+        shift 2 ;;
       *) die "unknown run option: $1" ;;
     esac
   done
+  if [ -n "$match_report" ]; then
+    local original_as="${PDPP_REF_AS_PORT:-}" original_rs="${PDPP_REF_RS_PORT:-}"
+    if ! [[ "$original_as" =~ ^[1-9][0-9]{0,4}$ && "$original_rs" =~ ^[1-9][0-9]{0,4}$ ]] ||
+       (( original_as > 65535 || original_rs > 65535 || original_as == original_rs )); then
+      die "Replay needs the original PDPP_REF_AS_PORT and PDPP_REF_RS_PORT settings as distinct loopback ports."
+    fi
+  fi
   require_checkout
   check_pin
   if [ "$explicit" = 0 ]; then
     mkdir -p ./conformance-ri-out
     out="$(mktemp -d ./conformance-ri-out/run.XXXXXX)"
   fi
-  mkdir -p "$out"
-  out="$(cd "$out" && pwd)"
-  claim_out_dir "$out"
+  mkdir -p -- "$out"
+  out="$(cd -- "$out" && pwd -P)"
+  claim_out_dir "$out" "$match_report"
+  if [ -n "$case_id" ]; then selectors+=(--case "$case_id"); fi
+  if [ -n "$match_report" ]; then selectors+=(--match-report "$match_report"); fi
   log "output directory: $out"
 
   # Installing needs the network, so it happens before the sandbox is entered.
@@ -796,10 +841,10 @@ cmd_run() {
   if command -v test-sandbox >/dev/null 2>&1; then
     log "running boot -> suite -> stop inside one test-sandbox --net none invocation"
     test-sandbox --net none --receipt "$out/sandbox-receipt.json" -- \
-      bash "$SCRIPT_PATH" _run-inner "$out" || rc=$?
+      bash "$SCRIPT_PATH" _run-inner "$out" "${selectors[@]}" || rc=$?
   else
     log "NOTE: test-sandbox is not on PATH; running the same sequence WITHOUT network isolation or cgroup limits"
-    bash "$SCRIPT_PATH" _run-inner "$out" || rc=$?
+    bash "$SCRIPT_PATH" _run-inner "$out" "${selectors[@]}" || rc=$?
   fi
   log "reports: $out/report.json $out/report.md (exit $rc: 0 complete pass, 1 failures, 2 incomplete coverage)"
   return "$rc"
@@ -812,7 +857,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     _run-inner) shift; cmd_run_inner "$@" ;;
     install) cmd_install ;;
     *)
-      printf 'usage: %s {run [--out DIR]|install}\n' "$0" >&2
+      printf 'usage: %s {run [--out DIR] [--case ID] [--match-report FILE]|install}\n' "$0" >&2
       exit 2
       ;;
   esac

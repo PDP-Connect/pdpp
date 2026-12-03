@@ -14,7 +14,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -442,6 +451,76 @@ describe("output directories: concurrent runs cannot share one", () => {
     assert.equal(existsSync(join(out, "adapter-fixture-manifest.json")), false);
     assert.equal(existsSync(join(out, "server.log")), false);
     assert.equal(readFileSync(join(out, "notes.txt"), "utf8"), "mine");
+  });
+});
+
+describe("reference launcher exact case and saved-result options", () => {
+  const caseId = "AS-19/authorization-code-redemption-is-not-replayable";
+  it("requires the original loopback ports before starting a saved-run replay", () => {
+    const out = join(scratch, "missing-ports");
+    const saved = join(scratch, "old-report.json");
+    writeFileSync(saved, "original");
+    const result = sh(
+      `
+      require_checkout() { echo "checkout should not run"; exit 88; }
+      unset PDPP_REF_AS_PORT PDPP_REF_RS_PORT
+      cmd_run --out "$FIXTURE_OUT" --match-report "$FIXTURE_SAVED"
+    `,
+      { FIXTURE_OUT: out, FIXTURE_SAVED: saved }
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes("original PDPP_REF_AS_PORT and PDPP_REF_RS_PORT"));
+    assert.equal(readFileSync(saved, "utf8"), "original");
+    assert.equal(existsSync(out), false);
+  });
+
+  it("passes exact selectors through sandbox as arguments and keeps the runner exit code", () => {
+    const out = join(scratch, "out exact case");
+    const saved = join(scratch, "original report [one].json");
+    writeFileSync(saved, "original");
+    const result = sh(
+      `
+      require_checkout() { :; }; check_pin() { :; }; cmd_install() { :; }
+      test-sandbox() { printf '<%s>\\n' "$@"; return 2; }
+      PDPP_REF_AS_PORT=4401 PDPP_REF_RS_PORT=4402 cmd_run --out "$FIXTURE_OUT" --case "$FIXTURE_CASE" --match-report "$FIXTURE_SAVED"
+    `,
+      { FIXTURE_OUT: out, FIXTURE_CASE: caseId, FIXTURE_SAVED: saved }
+    );
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n").slice(-4), [
+      "<--case>",
+      `<${caseId}>`,
+      "<--match-report>",
+      `<${saved}>`,
+    ]);
+    assert.equal(readFileSync(saved, "utf8"), "original");
+  });
+
+  it("refuses direct, symlink and hard-link aliases of an owned report before clearing output", () => {
+    const out = join(scratch, "out protection");
+    mkdirSync(out, { recursive: true });
+    const original = join(out, "report.json");
+    const symlink = join(scratch, "alias to report.json");
+    const hardlink = join(scratch, "hard link to report.json");
+    writeFileSync(original, "original");
+    symlinkSync(original, symlink);
+    linkSync(original, hardlink);
+    for (const input of [original, symlink, hardlink]) {
+      const result = sh(
+        `
+        require_checkout() { :; }; check_pin() { :; }
+        cmd_install() { echo "install should not run"; exit 88; }
+        PDPP_REF_AS_PORT=4401 PDPP_REF_RS_PORT=4402 cmd_run --out "$FIXTURE_OUT" --match-report "$FIXTURE_SAVED"
+      `,
+        { FIXTURE_OUT: out, FIXTURE_SAVED: input }
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.ok(
+        result.stderr.includes("--match-report must be outside and distinct from the run output"),
+        result.stderr
+      );
+      assert.equal(readFileSync(original, "utf8"), "original");
+    }
   });
 });
 
