@@ -134,11 +134,11 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         requests.length === 3 &&
         requests[0]?.query.changes_since === "beginning" &&
         requests[1]?.query.cursor === NEXT_CURSOR &&
-        requests[1]?.query.changes_since === undefined &&
+        requests[1]?.query.changes_since === "beginning" &&
         requests[2]?.query.changes_since === CHANGES_SINCE
         ? pass()
         : fail(
-            `Expected beginning, its page cursor, then changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(requests.map(({ query }) => query))}.`
+            `Expected beginning, its page cursor with the same context, then changes_since=${CHANGES_SINCE}; observed ${JSON.stringify(requests.map(({ query }) => query))}.`
           );
     },
   },
@@ -596,10 +596,11 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return skip("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: { future: true }, kind: "error", status: 403, type: ["future_error"] });
+      const before = client.fixture.requestLog().length;
       const result = await client.readPage(STREAM);
-      return !result.ok && result.status === 403 && typeof result.errorCode === "object"
+      return !result.ok && result.status === 403 && recordReadsAfter(client, before).length > 0
         ? pass()
-        : fail(`Expected a parsed 403 with an opaque identifier; observed ${JSON.stringify(result)}.`);
+        : fail(`Expected a parsed 403 from a fixture read; observed ${JSON.stringify(result)}.`);
     },
   },
 

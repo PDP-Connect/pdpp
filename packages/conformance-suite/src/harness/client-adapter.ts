@@ -160,6 +160,7 @@ type ClientDefect =
   | "resolve-view-identifier"
   | "merge-sync-records"
   | "omit-beginning-on-recovery"
+  | "omit-sync-context-on-continuation"
   | "omit-http-version"
   | "omit-version-on-continuation"
   | "retain-old-baseline"
@@ -650,7 +651,10 @@ export async function createPdppClientUnderTest(
       }
       pageCursors.add(cursor);
       // biome-ignore lint/performance/noAwaitInLoops: each response supplies the cursor for the next page.
-      response = await getPage(stream, { cursor });
+      response = await getPage(stream, {
+        ...(defectSet.has("omit-sync-context-on-continuation") ? {} : query),
+        cursor,
+      });
     }
     return actionResult(response);
   }

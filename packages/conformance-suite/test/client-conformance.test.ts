@@ -52,6 +52,25 @@ describe("client cases pass against the synthetic client adapter and fail inject
   }
 });
 
+it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () => {
+  const client = await createPdppClientUnderTest();
+  try {
+    const result = await runCase(caseById("CL-7/unknown-error-identifiers-do-not-break-parser"), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: {
+        ...client,
+        readPage: async (stream) => {
+          const observed = await client.readPage(stream);
+          return { ok: observed.ok, status: observed.status };
+        },
+      },
+    });
+    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
 it("CL-8/reads-source-kind-from-grant is unsupported for a client with no provenance-dependent policy", async () => {
   const client = await createPdppClientUnderTest([], { declaresProvenancePolicy: false });
   const target = new ReferenceTargetAdapter();
