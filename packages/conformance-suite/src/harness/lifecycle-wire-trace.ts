@@ -247,18 +247,20 @@ const DPOP_BINDING: readonly ProofDefect[] = ["dpop-missing", "dpop-key", "dpop-
 const DPOP_CHECKS: readonly ProofDefect[] = ["dpop-jti", "dpop-alg", "dpop-stale"];
 const ASSERTION: readonly ProofDefect[] = ["assertion-aud", "assertion-jti"];
 
-const JWT_SHAPE = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/u;
+const JWT_SHAPE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/u;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
-  "access_token",
-  "accessToken",
-  "client_secret",
-  "clientSecret",
-  "refresh_token",
-  "refreshToken",
+  "accesstoken",
+  "apikey",
+  "bearer",
+  "clientassertion",
+  "clientsecret",
+  "refreshtoken",
+  "secret",
   "token",
   "password",
 ]);
+const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -285,6 +287,16 @@ export function canonicalJson(value: unknown): string {
 
 export const claimsDigest = (claims: WireClaims): string => sha256(canonicalJson(claims));
 
+function credentialFieldPath(key: string, value: unknown, parentPath: string, memberPath: string): string | null {
+  if (JWT_SHAPE.test(key)) {
+    return parentPath;
+  }
+  const field = key.toLowerCase().replaceAll(/[-_]/gu, "");
+  return FORBIDDEN_KEYS.has(field) || (typeof value === "string" && STRUCTURED_EVIDENCE_KEYS.has(field))
+    ? memberPath
+    : null;
+}
+
 /** Name the first credential-shaped value, or return null. Traces carry digests only. */
 export function findCredentialMaterial(value: unknown, path = "trace"): string | null {
   if (typeof value === "string") {
@@ -301,10 +313,8 @@ export function findCredentialMaterial(value: unknown, path = "trace"): string |
   }
   if (value !== null && typeof value === "object") {
     for (const [key, member] of Object.entries(value)) {
-      if (FORBIDDEN_KEYS.has(key)) {
-        return `${path}.${key}`;
-      }
-      const found = findCredentialMaterial(member, `${path}.${key}`);
+      const memberPath = `${path}.${key}`;
+      const found = credentialFieldPath(key, member, path, memberPath) ?? findCredentialMaterial(member, memberPath);
       if (found) {
         return found;
       }
