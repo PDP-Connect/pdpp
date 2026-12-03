@@ -18,11 +18,38 @@ import { SUITE_SHA256 } from "../../../packages/conformance-suite/src/suite-iden
 
 import { httpTargetFromConfig } from "../../../packages/conformance-suite/src/targets/http-target.ts";
 
+const publishedRunner = process.env.PDPP_CONFORMANCE_RUNNER_REVISION;
+if (publishedRunner && process.env.PDPP_CONFORMANCE_RUNNER_SHA256 !== SUITE_SHA256) {
+  throw new Error("The published runner pin must match the suite built into this preview.");
+}
 const revision =
-  process.env.VERCEL_GIT_COMMIT_SHA || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  publishedRunner ||
+  process.env.VERCEL_GIT_COMMIT_SHA ||
+  execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/u.test(revision)) {
   throw new Error("Conformance needs the full checkout commit.");
 }
+const guides = {
+  "authorization-server": "OPERATORS.md",
+  "resource-server": "OPERATORS.md",
+  client: "CLIENT.md",
+  source: "SOURCE.md",
+};
+const setups = Object.fromEntries(
+  await Promise.all(
+    Object.entries(guides).map(async ([role, file]) => {
+      const guide = await readFile(new URL(`../../../packages/conformance-suite/${file}`, import.meta.url), "utf8");
+      const marker = `<!-- conformance-setup:${role} -->`;
+      const sections = guide.split(marker);
+      const body = sections[1]?.split(`<!-- /conformance-setup:${role} -->`);
+      if (sections.length !== 2 || body?.length !== 2 || !body[0].trim()) {
+        throw new Error(`Missing or ambiguous ${role} target setup in ${file}.`);
+      }
+      return [role, { file, markdown: body[0].trim() }];
+    })
+  )
+);
+
 const caseId = "RS-2/field-projection-not-exceeded";
 const cases = ALL_CASES.filter((entry) => entry.caseId === caseId);
 if (cases.length !== 1) {
@@ -105,5 +132,5 @@ const output = new URL("../src/generated/", import.meta.url);
 await mkdir(output, { recursive: true });
 await writeFile(
   new URL("conformance.json", output),
-  JSON.stringify({ revision, spec: SPEC_SOURCE, suiteSha: SUITE_SHA256, demo, plans })
+  JSON.stringify({ revision, spec: SPEC_SOURCE, suiteSha: SUITE_SHA256, demo, plans, setups })
 );

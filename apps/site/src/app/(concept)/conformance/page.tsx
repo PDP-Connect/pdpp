@@ -17,25 +17,14 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <PdppConceptPage>
-      <PdppConceptDoc>
-        <header className="mb-12 flex flex-col items-start gap-4">
-          <Text as="p" color="primary" family="mono" size="stamp">
-            PDPP Core · Developer preview
-          </Text>
+      <PdppConceptDoc className="mx-auto w-full max-w-[52rem]">
+        <header className="mb-5 flex flex-col items-start gap-3">
           <Text as="h1" size="display">
             Test your PDPP implementation
           </Text>
           <Text as="p" className="max-w-[54ch]" size="lede">
-            Find the checks that apply, run them against a test deployment, and follow a failure back to the protocol.
+            Run the PDPP Core v0.1.0 checks against your implementation and inspect the evidence.
           </Text>
-          <nav aria-label="Get started" className="mt-2 flex flex-wrap gap-3">
-            <a className="bg-primary text-primary-foreground rounded-md px-4 py-2 font-medium" href="#test">
-              Test my implementation
-            </a>
-            <a className="border-border rounded-md border px-4 py-2 font-medium" href="#demo">
-              See how it works
-            </a>
-          </nav>
         </header>
         <ConformanceWorkbench data={data satisfies ConformancePageData} />
       </PdppConceptDoc>

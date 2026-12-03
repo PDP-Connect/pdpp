@@ -17,6 +17,8 @@ The fixture runs the bundled Python reader. If its observed cases pass and other
 
 ## 2. Bind the client you built
 
+<!-- conformance-setup:client -->
+
 Copy the adapter beside the example to preserve its relative imports.
 
 ```sh
@@ -43,6 +45,8 @@ const invoke = async (action, input) => {
 The existing `clientUnderTest` getter wires `authorize(selection)` to `invoke("authorize", selection)`, and `readPage(stream, cursor)` to `invoke("read", { stream, cursor })`. The executable should return the real action result from the app, e.g. `{ "ok": true, "status": 200 }` if that is what happened; return an actual local refusal or HTTP outcome when it fails. Its stdout must be a single JSON result. The fixture independently observes `requestLog()` and its own issued authorizations. A successful action result by itself cannot prove the client sent or redeemed the correct selection. If the app can expose a held copy, that is separate evidence; do not substitute the fixture's stored records for the app's output.
 
 Every factory instance must launch a fresh app process or use an isolated app namespace and credential/sync cache for `directory`. Teardown must close the app and peer and remove only that case's scratch state. Keep real provider sessions and credentials out of this setup. Leave sync hooks unavailable unless wired to the app's actual operations.
+
+<!-- /conformance-setup:client -->
 
 ## 3. Run, diagnose, and hand off
 

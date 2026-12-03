@@ -6,12 +6,16 @@ Use the pinned PDPP checkout from the conformance page, Node 24.15 or later and 
 
 ## Authorization server
 
+<!-- conformance-setup:authorization-server -->
+
 Take the route that can exercise your deployment's normal approval and token endpoints.
 
 - For your own deployment, create `as-target.ts` as a module that default-exports a factory returning a [TargetAdapter](src/harness/adapter.ts). Declare `roles: ["authorization-server"]`. Bind the approval, token and fixture actions to your implementation.
 - For the pinned DataConnect reference, use the [reference target and boot instructions](targets/reference-implementation.json). Its automated owner approval and client registration use reference-specific routes. A run against it measures DataConnect.
 
 For a first case with your own adapter, seed one declared stream for the synthetic owner. Return its fields in `setup`. Use `stageApproval` to open the normal owner review for the requested stream. Capture the actual issued result through `approve`. Preserve the original OAuth redemption inputs within the adapter and implement `replayLastCode` to observe the target's second token-endpoint response in that same disposable transaction. The case expects the first approval and redemption to work and the second redemption to be refused. Return observed responses without filling in missing fields. Implement `teardown` so it is safe to call before setup and cleans up any resources the factory allocated.
+
+<!-- /conformance-setup:authorization-server -->
 
 ```sh
 node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts --check-target authorization-server
@@ -58,9 +62,13 @@ own disposable reference target and records machine reports in its output direct
 
 ## Resource server
 
+<!-- conformance-setup:resource-server -->
+
 Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, or provide a module adapter if the fixture requires other setup. Remove sample streams and capabilities you did not provision. Configure the deployed base URL, target ID, version and query base. Use `${VARIABLE}` placeholders for credentials supplied through the environment.
 
 For the first projection case, seed one stream with an independently known record and at least one field outside its primary key and first declared field. Describe its full field list in `streams`. Request the primary-key fields plus the first field from your normal grant authority. Verify that the actual issued grant leaves a field out. Supply the grant and its raw issued artifact in `grants.preprovisioned`, or use the adapter to arrange it. See [the one-stream configuration shape](examples/projection-target.json). Its token and data belong to the exercise. Replace them with your own disposable grant.
+
+<!-- /conformance-setup:resource-server -->
 
 ```sh
 node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --check-target resource-server

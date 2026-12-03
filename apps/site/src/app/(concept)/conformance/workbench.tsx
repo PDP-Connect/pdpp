@@ -5,7 +5,9 @@
 
 import Link from "next/link";
 import type { ChangeEvent } from "react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { PdppTerminal } from "@/components/elements/terminal.tsx";
 import { Text } from "@/components/typography/text.tsx";
 import type { ConformancePageData as Data } from "./data.ts";
 import { parseReport } from "./report.ts";
@@ -26,25 +28,16 @@ const CORE_SETUP = {
     path: "as-target.ts",
     firstCase: "AS-19/authorization-code-redemption-is-not-replayable",
     report: "as",
-    guide: "OPERATORS.md#authorization-server",
-    lead: "Connect the suite to your server’s normal owner approval and token endpoints.",
-    link: "Set up an authorization server target.",
   },
   "resource-server": {
     path: "rs-target.json",
     firstCase: "RS-2/field-projection-not-exceeded",
     report: "rs",
-    guide: "OPERATORS.md#resource-server",
-    lead: "Seed a disposable deployment and issue a grant with a known field restriction.",
-    link: "Set up a resource server target.",
   },
   client: {
     path: `${PATH}/examples/my-client-adapter.mjs`,
     firstCase: "CL-1/authorization-request-names-only-the-accepted-source",
     report: "client",
-    guide: "CLIENT.md",
-    lead: "Connect your app’s normal actions to the suite’s controlled server.",
-    link: "Set up a client adapter.",
   },
 };
 const ROLES = {
@@ -66,31 +59,48 @@ const ACTION = "rounded-md border border-border px-3 py-1.5 text-sm font-medium 
 const LOCAL_PATH = /^[a-zA-Z0-9_./-]+$/u;
 const PANEL = "min-w-0 rounded-xl border border-border bg-background p-5 sm:p-7";
 
-function Code({ children }: { children: string }) {
-  const [status, setStatus] = useState("");
+function Code({ children, label = "Run in a terminal" }: { children: string; label?: string }) {
   return (
-    <div className="border-border bg-muted/25 min-w-0 overflow-hidden rounded-lg border">
-      <div className="border-border flex items-center justify-between border-b px-3 py-2">
-        <span className="text-muted-foreground font-mono text-xs">Terminal</span>
-        <button
-          className={ACTION}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(children);
-              setStatus("Copied");
-            } catch {
-              setStatus("Select and copy the command below");
-            }
-          }}
-          type="button"
-        >
-          {status || "Copy"}
-        </button>
-      </div>
-      <pre className="m-0! overflow-x-auto p-3 text-sm">
-        <code>{children}</code>
-      </pre>
+    <div className="min-w-0 [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap!">
+      <PdppTerminal command={children} label={label} />
     </div>
+  );
+}
+
+function InstallRunner({ data }: { data: Data }) {
+  return (
+    <div className="space-y-3">
+      <p>
+        <a className={ACTION} href={`${REPOSITORY}/archive/${data.revision}.tar.gz`}>
+          Download the runner
+        </a>
+      </p>
+      <p className="text-muted-foreground text-sm">
+        Extract the archive and open a terminal in the extracted folder. Use Node 24.15 or later and pnpm.
+      </p>
+      <Code label="Install dependencies">{"pnpm --filter @pdpp/conformance-suite... install --frozen-lockfile"}</Code>
+      <details className="text-sm">
+        <summary className="cursor-pointer">Runner version and source</summary>
+        <p className="mt-2">
+          This page and its reports use the suite from the downloaded snapshot.{" "}
+          <a href={`${REPOSITORY}/tree/${data.revision}/${PATH}`}>Browse this revision</a>.
+        </p>
+        <p className="break-all">
+          Suite SHA-256 <code>{data.suiteSha}</code>
+        </p>
+      </details>
+    </div>
+  );
+}
+
+function Step({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <li className="border-border min-w-0 border-t pt-5">
+      <Text as="h3" size="heading">
+        {title}
+      </Text>
+      <div className="mt-3 min-w-0 space-y-3">{children}</div>
+    </li>
   );
 }
 
@@ -133,7 +143,6 @@ function Demo({ data }: { data: Data }) {
         <button className={ACTION} onClick={() => setCorrected(!corrected)} type="button">
           {corrected ? "Show the failing replay" : "Show the replay after the fix"}
         </button>
-        <a href="#exercise">Reproduce both runs locally</a>
       </div>
       <details className="mt-4 text-sm">
         <summary>Run provenance</summary>
@@ -149,117 +158,98 @@ function Demo({ data }: { data: Data }) {
   );
 }
 
-function RolePlan({ data, role }: { data: Data; role: Role }) {
-  const base = `${REPOSITORY}/blob/${data.revision}/${PATH}`;
-  if (role === "source") {
-    return (
-      <div className="space-y-3">
+function TargetSetup({ data, role }: { data: Data; role: Role }) {
+  const setup = data.setups[role];
+  const origin = `${REPOSITORY}/blob/${data.revision}/${PATH}/${setup.file}`;
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium">How to prepare this target</summary>
+      <div className="mt-3 space-y-3 text-sm [&_li]:ml-5 [&_ol]:list-decimal [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_ul]:list-disc">
+        <ReactMarkdown
+          urlTransform={(url) => {
+            const safe = defaultUrlTransform(url);
+            return safe ? new URL(safe, origin).href : safe;
+          }}
+        >
+          {setup.markdown}
+        </ReactMarkdown>
         <p>
-          Use the separate Source suite to check a published declaration, its endpoint inventory and full records from a
-          synthetic account.
-        </p>
-        <a href={`${base}/SOURCE.md`}>Prepare the Source target and owner credential</a>
-        <p className="text-sm">
-          Run from the root of the <a href="#install-runner">pinned PDPP checkout</a>. Use the deployment’s{" "}
-          <code>source-target.json</code> as input.
-        </p>
-        <Code>
-          {
-            "node --import tsx packages/conformance-suite/src/source-cli.ts --target source-target.json --allow-target-reads --json source-report.json"
-          }
-        </Code>
-        <p className="text-sm">
-          Open <code>source-report.json</code> in the <a href="#report">report viewer</a>.
+          <a href={origin}>Full setup reference on GitHub</a>
         </p>
       </div>
-    );
-  }
-  const plan = data.plans[role];
-  const { path, firstCase, report, guide, lead, link } = CORE_SETUP[role];
-  const command = `${CLI} --target ./${path}`;
+    </details>
+  );
+}
+
+function RolePlan({ data, role }: { data: Data; role: Role }) {
+  const setup = role === "source" ? undefined : CORE_SETUP[role];
+  const path = setup?.path ?? "source-target.json";
+  const report = `${setup?.report ?? "source"}-report.json`;
+  const target = `${CLI} --target ./${path}`;
+  const run = setup
+    ? `${target} \\\n  --json ${report}`
+    : `node --import tsx ${PATH}/src/source-cli.ts \\\n  --target ${path} --allow-target-reads --json ${report}`;
   return (
-    <div className="space-y-4">
-      <p>
-        {plan.items.length} numbered items · {Object.keys(plan.cases).length} executable cases · {plan.mandatory} MUST
-        clauses · {plan.procedures} evidence procedures
-      </p>
-      <p>
-        {lead} <a href={`${base}/${guide}`}>{link}</a>
-      </p>
-      <p className="text-sm">
-        <a href="#install-runner">Install the pinned runner</a>, then create <code>{path}</code> using the setup guide.
-        The target check runs no conformance cases.
-      </p>
-      {role === "authorization-server" ? (
-        <p className="text-sm">
-          <a href={`${base}/OPERATORS.md#reproduce-the-reference-as-case`}>
-            Run the first case on the pinned reference server.
-          </a>
+    <ol className="my-6 space-y-6">
+      <Step title="Get the runner">
+        <InstallRunner data={data} />
+      </Step>
+      <Step title="Prepare your target">
+        <p>
+          Use a disposable deployment and synthetic records. Save the target as <code>{path}</code>.
         </p>
-      ) : null}
-      <Code>{`${CLI} --plan ${role}\n${command} --check-target ${role}`}</Code>
-      {firstCase ? <Code>{`${command} --case ${firstCase} --json ${report}-case.json`}</Code> : null}
-      <Code>{`${command} --json ${report}-report.json`}</Code>
-      <details>
-        <summary>Read the numbered items for this role</summary>
-        <ul className="mt-2 space-y-3 text-sm">
-          {plan.items.map((item) => (
-            <li key={item.id}>
-              <a className="font-mono" href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md${item.specAnchor}`}>
-                {item.id}
-              </a>{" "}
-              {item.statement}
-              {item.appliesWhen ? <p>Applies when {item.appliesWhen}.</p> : null}
-            </li>
-          ))}
-        </ul>
-      </details>
-    </div>
+        <TargetSetup data={data} role={role} />
+      </Step>
+      <Step title="Run the checks">
+        <Code label="Run and save a report">{run}</Code>
+        <p>
+          Open <code>{report}</code> in <a href="#report">Read a report</a>.
+        </p>
+        {setup ? (
+          <details className="text-sm">
+            <summary className="cursor-pointer">Check setup or run just one case</summary>
+            <div className="mt-3 space-y-3">
+              <Code label="Check target setup (no cases)">{`${target} \\\n  --check-target ${role}`}</Code>
+              <Code label="Run one case">{`${target} \\\n  --case ${setup.firstCase} \\\n  --json ${setup.report}-case.json`}</Code>
+              <Code label="List all cases and review procedures">{`${CLI} --plan ${role}`}</Code>
+            </div>
+          </details>
+        ) : null}
+      </Step>
+    </ol>
   );
 }
 
 function Exercise({ data }: { data: Data }) {
-  const target = EXERCISE_CONFIG;
-  const server = `${PATH}/examples/projection-server.mjs`;
-  const run = `${CLI} --target ${target}`;
+  const run = `${CLI} --target ${EXERCISE_CONFIG}`;
   return (
-    <section className={`${PANEL} scroll-mt-20`} id="exercise">
-      <Text as="h2" size="title">
-        Try a resource server on your machine
-      </Text>
-      <p className="mt-2">
-        Use Node 24.15 or later and pnpm. The exercise binds to localhost and uses one synthetic note. Keep the server
-        running while you test it.
-      </p>
-      <ol className="mt-5 space-y-5 pl-5">
-        <li className="scroll-mt-20 list-decimal" id="checkout">
-          <p className="mb-2">
-            Check out the same revision as this page, install dependencies and start the server in one terminal.
+    <details className="border-border mt-6 border-t pt-4" id="exercise">
+      <summary className="cursor-pointer font-medium">Run the example on your machine</summary>
+      <ol className="mt-4 space-y-6">
+        <Step title="Install and start the example">
+          <InstallRunner data={data} />
+          <Code label="Start the synthetic resource server">{`node ${PATH}/examples/projection-server.mjs`}</Code>
+        </Step>
+        <Step title="Run the field check">
+          <p>
+            Leave the server running. In a second terminal at the same checkout, run the check and look for the
+            unexpected field in the local diagnostic.
           </p>
-          <Code>{`git clone ${REPOSITORY}.git pdpp-conformance && cd pdpp-conformance\ngit checkout --detach ${data.revision}\npnpm install --frozen-lockfile\nnode ${server}`}</Code>
-        </li>
-        <li className="list-decimal">
-          <p className="mb-2">
-            From the checkout root in a second terminal, run the case. Expect a failed verdict. Open
-            <code>before.private.json</code>, find the case ID, and read its detail to see which field was disclosed.
+          <Code label="Reproduce the failure">{`${run} \\\n  --case ${data.demo.caseId} \\\n  --json before.json --private-diagnostics before.private.json`}</Code>
+        </Step>
+        <Step title="Repair and rerun">
+          <p>
+            Edit the example server to return only approved fields, restart it and rerun the case. Open{" "}
+            <code>after.json</code> in <a href="#report">Read a report</a>.
           </p>
-          <Code>{`${run} --case ${data.demo.caseId} --json before.json --private-diagnostics before.private.json`}</Code>
-        </li>
-        <li className="list-decimal">
-          <p className="mb-2">
-            Edit the server’s projection so it returns only fields in the issued grant. Restart it in the first
-            terminal, then rerun the case. Exit 2 means the run still has incomplete evidence. Check the case verdict in
-            the report.
+          <Code label="Run the same case after the repair">{`${run} \\\n  --case ${data.demo.caseId} --json after.json`}</Code>
+          <p className="text-muted-foreground text-sm">
+            A passing case can exit 2 because it leaves the rest of the role incomplete. Keep the private diagnostic on
+            your machine. Stop the server with Ctrl+C.
           </p>
-          <Code>{`${run} --case ${data.demo.caseId} --json after.json\n${run} --json role-report.json`}</Code>
-          <p className="mt-2">
-            The role run still fails resource metadata because this exercise server only implements the record read.
-            Other cases need more setup. Stop the server with Ctrl+C and open both single-case reports below. Keep{" "}
-            <code>before.private.json</code> on your machine.
-          </p>
-        </li>
+        </Step>
       </ol>
-    </section>
+    </details>
   );
 }
 
@@ -755,63 +745,77 @@ function ReportViewer({ data }: { data: Data }) {
   );
 }
 
+const VIEWS = {
+  test: "Run tests",
+  report: "Read a report",
+  demo: "Try an example",
+} as const;
+
+function activeView(): keyof typeof VIEWS {
+  const hash = location.hash.slice(1);
+  if (hash === "report") {
+    return "report";
+  }
+  if (hash === "demo" || hash === "exercise") {
+    return "demo";
+  }
+  return "test";
+}
+
+function subscribeToView(change: () => void) {
+  addEventListener("hashchange", change);
+  return () => removeEventListener("hashchange", change);
+}
+
 export function ConformanceWorkbench({ data }: { data: Data }) {
   const [role, setRole] = useState<Role>("resource-server");
+  const view = useSyncExternalStore(subscribeToView, activeView, () => "test" as const);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-14">
-      <section className="scroll-mt-20" id="test">
-        <Text as="h2" size="title">
-          Test my implementation
-        </Text>
-        <p className="text-muted-foreground mt-2">
-          Choose the part you built. Each result covers that role and the Core revision shown here.
-        </p>
-        <fieldset className="my-4 flex flex-wrap gap-2">
-          <legend className="sr-only">What did you build?</legend>
+    <div className="min-w-0">
+      <nav
+        aria-label="Conformance tasks"
+        className="border-border mb-7 flex flex-wrap gap-x-5 gap-y-2 border-b font-sans text-sm"
+      >
+        {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((option) => (
+          <a
+            aria-current={view === option ? "location" : undefined}
+            className="text-foreground hover:text-primary aria-[current=location]:border-primary border-b-2 border-transparent py-2 no-underline aria-[current=location]:font-semibold"
+            href={`#${option}`}
+            key={option}
+          >
+            {VIEWS[option]}
+          </a>
+        ))}
+      </nav>
+      <section className="scroll-mt-20" hidden={view !== "test"} id="test">
+        <label className="mb-2 block font-medium" htmlFor="conformance-role">
+          What are you testing?
+        </label>
+        <select
+          className="border-border bg-background text-foreground max-w-full rounded-md border px-3 py-2 font-sans"
+          id="conformance-role"
+          onChange={(event) => setRole(event.target.value as Role)}
+          value={role}
+        >
           {(Object.keys(ROLES) as Role[]).map((option) => (
-            <label
-              className={`${ACTION} has-checked:border-primary has-checked:bg-primary has-checked:text-primary-foreground cursor-pointer has-focus-visible:outline-2`}
-              key={option}
-            >
-              <input
-                checked={role === option}
-                className="sr-only"
-                name="role"
-                onChange={() => setRole(option)}
-                type="radio"
-              />
+            <option key={option} value={option}>
               {ROLES[option]}
-            </label>
+            </option>
           ))}
-        </fieldset>
-        <div className={PANEL}>
-          <RolePlan data={data} role={role} />
-          <p className="mt-4 text-sm">
-            Collection is a separate profile.{" "}
-            <a href="/specification/spec-collection-profile">Read the Collection Profile.</a>
-          </p>
-        </div>
-        <details className="mt-4" id="install-runner">
-          <summary>Install the pinned runner</summary>
-          <p className="my-2 text-sm">Use Node 24.15 or later and pnpm. Run the role commands from this checkout.</p>
-          <Code>{`git clone ${REPOSITORY}.git pdpp-conformance\ncd pdpp-conformance\ngit checkout --detach ${data.revision}\npnpm install --frozen-lockfile`}</Code>
-        </details>
+        </select>
+        <RolePlan data={data} role={role} />
       </section>
-      <Demo data={data} />
-      <Exercise data={data} />
-      <ReportViewer data={data} />
-      <section className="border-border border-t pt-5">
-        <Text as="h2" size="heading">
-          What you can claim
-        </Text>
-        <p className="mt-2 max-w-[68ch]">
-          A result describes the observations for the identified build, role and suite revision. Manual procedures and
-          gaps remain open until the required evidence exists. Register status follows the separate admissions process.
+      <div hidden={view !== "demo"}>
+        <Demo data={data} />
+        <Exercise data={data} />
+      </div>
+      <div hidden={view !== "report"}>
+        <ReportViewer data={data} />
+        <p className="text-muted-foreground mt-6 text-sm">
+          Results describe the recorded build and role. Additional evidence and a separate review determine register
+          status. <Link href="/specification#5-conformance">Admission rules</Link>
         </p>
-        <p className="mt-2">
-          <Link href="/specification#5-conformance">Read the admissions rules</Link>
-        </p>
-      </section>
+      </div>
     </div>
   );
 }
