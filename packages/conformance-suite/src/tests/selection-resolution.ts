@@ -1127,6 +1127,87 @@ export const SELECTION_RESOLUTION_CASES = [
     }
   ),
   selectionCase(
+    "AS-51",
+    "two-stream-floors-bind-owner-approval",
+    "One ordinary owner approval binds the exact fields and distinct schema-required floors of two retained streams.",
+    async (fixture) => {
+      const declaration = await fixture.readTwoStreamFloorDeclaration?.();
+      const { stream: edition, primaryKey, required: editionRequired, removable } = DECLARATION.fieldFloor;
+      const main = declaration?.streams.find(({ name }) => name === FIXTURE.stream);
+      const second = declaration?.streams.find(({ name }) => name === edition);
+      if (
+        declaration?.source !== FIXTURE.source ||
+        declaration.revision !== FIXTURE.revision ||
+        declaration.streams.filter(({ name }) => name === FIXTURE.stream || name === edition).length !== 2 ||
+        !main ||
+        !second ||
+        !exactStrings(main.primaryKey, [FIXTURE.floor]) ||
+        !exactStrings(main.required, [FIXTURE.floor]) ||
+        !exactStrings(second.primaryKey, primaryKey) ||
+        !exactStrings(second.required, editionRequired)
+      ) {
+        return skip("Requires independent readback of the retained declaration and its two valid distinct floors.");
+      }
+
+      const secondChoice = { name: edition, fields: [...editionRequired], instance_ids: [fixture.instanceId] };
+      const approval = await finish(
+        await select(fixture, detail([{ ...secondChoice, fields: [...editionRequired, removable] }, required]), {
+          streams: [exactMinimum, secondChoice],
+        })
+      );
+      if ("verdict" in approval) {
+        return approval.verdict;
+      }
+      if (!(approval.review && accepted(approval.decision.outcome))) {
+        return fail("The valid two-stream choice did not produce an ordinary approval.");
+      }
+      const exactStreams = (value: unknown): boolean => {
+        if (!Array.isArray(value) || value.length !== 2) {
+          return false;
+        }
+        const a = value.map(object).find((row) => row?.name === FIXTURE.stream);
+        const b = value.map(object).find((row) => row?.name === edition);
+        return Boolean(
+          a &&
+            b &&
+            exactStrings(a.fields, [...main.required, FIXTURE.minimum]) &&
+            exactStrings(a.required_fields, main.required) &&
+            exactStrings(b.fields, second.required) &&
+            exactStrings(b.required_fields, second.required)
+        );
+      };
+      const grant = grantFrom(approval.decision);
+      if (
+        approval.decision.outcome.body !== undefined &&
+        !(
+          issuedFromFixtureDeclaration(grant) &&
+          typeof grant?.grant_id === "string" &&
+          grant.grant_id.length > 0 &&
+          object(grant.client)?.client_id === fixture.clientId &&
+          exactStreams(grant.streams)
+        )
+      ) {
+        return fail(
+          "The raw issued grant omitted or changed either stream, its required floor, or the approval binding."
+        );
+      }
+      const { shown, artifact, revision } = approval.review;
+      return (
+        checkCapturedTerms(
+          [
+            ["final owner review", shown],
+            ["approval artifact", artifact],
+            ["revision input", revision],
+            ["persisted consent evidence", approval.decision.retained],
+            ["raw issued grant", grant ? { streams: grant.streams } : undefined],
+          ],
+          (terms) => exactStreams(terms.streams),
+          "either of the two exact field sets or distinct schema-required floors"
+        ) ?? pass()
+      );
+    }
+  ),
+  selectionCase(
     "AS-7",
     "reviewed-client-display-bindings-match-issued-links",
     "The artifact binds the metadata actually rendered in consent, and the grant retains exactly the policy and terms link targets that review showed.",

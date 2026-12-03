@@ -36,6 +36,12 @@ export const DECLARATION_SELECTION_FIXTURE = {
   instants: { stream: "fixture_sort_instants", cursor: "edited_at", consent: "created_at", format: "date-time" },
   period: { stream: "fixture_statements", field: "statement_day", meaning: "The statement's posted day." },
   compound: { stream: "fixture_editions", key: ["id", "edition"], components: ["Catalogue A", "Second"] },
+  fieldFloor: {
+    stream: "fixture_required_editions",
+    primaryKey: ["entry_id"],
+    required: ["entry_id", "edition"],
+    removable: "edition_notes",
+  },
 } as const;
 
 /** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
@@ -354,6 +360,17 @@ export interface SelectionFixture {
   readonly publishNextDeclaration?: () => Promise<{
     readonly version: string;
     readonly required: readonly string[];
+  } | null>;
+  /** Add the fieldFloor stream under the main fixture source and connection, and independently read the retained
+   * declaration. Omit the hook or return null when this fixture cannot be arranged. */
+  readonly readTwoStreamFloorDeclaration?: () => Promise<{
+    readonly source: string;
+    readonly revision: string;
+    readonly streams: readonly {
+      readonly name: string;
+      readonly primaryKey: readonly string[];
+      readonly required: readonly string[];
+    }[];
   } | null>;
   /** Applicable versioned terms and expiry policy, read from this client's authority before consent. */
   readonly recipientAuthority?: { readonly id: string; readonly version: string; readonly expiresAt: string };

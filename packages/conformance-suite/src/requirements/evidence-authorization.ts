@@ -290,7 +290,7 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
     controls:
       "Compare with a grant issued against an unchanged declaration. For declaration admission, compare a valid key-only floor against an empty key or a key omitted from schema.required. Use an explicit empty required_fields array versus an omitted member in a synthetic context to check wire representation separately.",
     observe:
-      "Capture the retained schema, resolved fields and required_fields per stream in the final review, approval artifact and revision, retained evidence, client grant, authenticated RS context and later grant results.",
+      "Capture the retained schema, resolved fields and required_fields per stream in the final review, approval artifact and revision, retained evidence, and raw client grant (AS-51/two-stream-floors-bind-owner-approval when independently arranged). Authenticated RS context and later grant results require separate observations.",
     applicabilityEvidence:
       "Record the source revisions, keys, schema-required sets, minima and necessity. Core §§4–6 require a nonempty primary key in schema.required, so valid declaration-derived issuance cannot produce an empty floor. Tie observations to the same grant lineage and label the isolated empty-array check as representation evidence.",
   },
