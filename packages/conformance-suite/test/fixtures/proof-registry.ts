@@ -699,6 +699,7 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-2/grant-revocation-stops-further-requests", defect: "retry-revoked-grant" },
   { caseId: "CL-3/changes-since-does-not-reuse-next-cursor", defect: "reuse-next-cursor-as-changes-since" },
   { caseId: "CL-4/stores-terminal-next-changes-since", defect: "reuse-next-cursor-as-changes-since" },
+  { caseId: "CL-4/stores-terminal-next-changes-since", defect: "omit-sync-context-on-continuation" },
   { caseId: "CL-5/full-resync-after-cursor-expired", defect: "retry-expired-cursor" },
   { caseId: "CL-5/full-resync-after-cursor-expired", defect: "omit-beginning-on-recovery" },
   { caseId: "CL-5/endpoint-cursor-expiry-also-full-resyncs", defect: "retry-expired-cursor" },
