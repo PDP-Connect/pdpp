@@ -26,10 +26,11 @@ For the separate owner choice procedure, stage a normal request and observe the 
 
 Use a clean public DataConnect checkout at the reference launcher's default pin
 (`59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113` for this guide). Install this repository's
-workspace dependencies with its pinned pnpm. The launcher needs Bash, Git,
-Node, npm, pnpm, Python 3, curl, GNU realpath and flock. Use `test-sandbox` on PATH for the
-offline execution phase; the first target install/build can need network access.
-Run from the PDPP repository root:
+workspace dependencies with its pinned pnpm. On Linux, the launcher needs
+Bash, Git, Node, npm, pnpm, Python 3, curl, GNU realpath and flock. The first
+install and build can need network access. If `test-sandbox` is on your PATH,
+the launcher uses it to isolate the run from the network. Otherwise it runs
+the loopback fixture directly. Run from the PDPP repository root:
 
 ```sh
 export PDPP_DC_REF=/absolute/path/to/clean/pinned/data-connect
@@ -44,7 +45,10 @@ bash "$LAUNCHER" run --out ./reference-full
 ```
 
 The exact case can exit 2 because it leaves the rest of the role unassessed.
-The last command runs the full pinned reference suite. Keep the original report
+The last command runs the full pinned reference suite. It can exit 1 because
+the [reviewed baseline](targets/reference-implementation.expected.json) includes
+failures in the reference implementation. Open `report.md` to see the findings.
+Keep the original report
 outside the replay output directory. The launcher refuses an input that aliases
 an output. Choose two free loopback ports for the first run and use the same
 pair for the replay. If the first run chose ports automatically, its local
