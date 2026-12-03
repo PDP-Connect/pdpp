@@ -13,6 +13,8 @@ interface ProcedureGuide {
   controls: string;
   method: string;
   observe: string;
+  profileScope?: string;
+  review?: string;
   setup: string;
 }
 

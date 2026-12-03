@@ -78,10 +78,12 @@ const plans = Object.fromEntries(
           })
         ),
         evidence: Object.fromEntries(
-          plan.evidenceProcedures.map(({ id, method, setup, controls, observe, applicabilityEvidence }) => [
-            id,
-            { method, setup, controls, observe, applicabilityEvidence },
-          ])
+          plan.evidenceProcedures.map(
+            ({ id, method, setup, controls, observe, applicabilityEvidence, review, profileScope }) => [
+              id,
+              { method, setup, controls, observe, applicabilityEvidence, review, profileScope },
+            ]
+          )
         ),
         items: plan.items
           .filter((item) => !item.retired)

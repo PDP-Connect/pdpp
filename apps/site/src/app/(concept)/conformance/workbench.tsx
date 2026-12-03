@@ -339,6 +339,18 @@ function OpenEvidence({ data, report }: { data: Data; report: Report }) {
                         <dd>{procedure.observe}</dd>
                         <dt className="font-medium">Confirm applicability</dt>
                         <dd>{procedure.applicabilityEvidence}</dd>
+                        {procedure.profileScope ? (
+                          <>
+                            <dt className="font-medium">Profile scope</dt>
+                            <dd>{procedure.profileScope}</dd>
+                          </>
+                        ) : null}
+                        {procedure.review ? (
+                          <>
+                            <dt className="font-medium">Independent review</dt>
+                            <dd>{procedure.review}</dd>
+                          </>
+                        ) : null}
                       </dl>
                     </details>
                   ) : null}
@@ -640,8 +652,8 @@ function ReportViewer({ data }: { data: Data }) {
         Inspect a run
       </Text>
       <p className="text-muted-foreground mt-2 max-w-[68ch]">
-        Open up to three shareable Core or Source reports from this suite revision. The files are read in this browser.
-        Each report keeps its own scope and verdicts.
+        Select up to three shareable Core or Source reports from this suite revision together. The files are read in
+        this browser, and each report keeps its own scope and verdicts. A new selection replaces the previous one.
       </p>
       <label className="mt-4 block font-medium" htmlFor="conformance-report">
         Core or Source report JSON
