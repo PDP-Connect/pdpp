@@ -320,7 +320,7 @@ function ReportViewer({ data }: { data: Data }) {
           );
           return (
             <article className={PANEL} key={key}>
-              <Text as="h3" size="heading">
+              <Text as="h3" className="break-words" size="heading">
                 {key} · {report.selected ? "Single case" : "Role run"}
               </Text>
               <p className="mt-2 text-sm">
@@ -362,7 +362,7 @@ function ReportViewer({ data }: { data: Data }) {
 export function ConformanceWorkbench({ data }: { data: Data }) {
   const [role, setRole] = useState<Role>("resource-server");
   return (
-    <div className="grid gap-14">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-14">
       <section className="scroll-mt-20" id="test">
         <Text as="h2" size="title">
           Test my implementation
