@@ -12,9 +12,22 @@ const CASE = /selected case/u;
 const DUPLICATE_ROLE = /duplicate Core role/u;
 const TARGET_VERSION = /reported target version digest/u;
 const REVIEW_IDENTITY = /reported deployment and adapter fixture digests/u;
+const UNKNOWN_CLAUSE = /MUST clause outside its declared plan/u;
+const BAD_READINESS = /invalid evidence readiness/u;
 const digest = "a".repeat(64);
 const roles = {
-  "resource-server": { cases: { "RS-2/example": "Suite-authored assertion", "RS-2/other": "Other assertion" } },
+  "resource-server": {
+    cases: { "RS-2/example": "Suite-authored assertion", "RS-2/other": "Other assertion" },
+    clauses: {
+      "4.2-1": { statement: "Canonical requirement", line: 312, applicability: "always" },
+      "8.3-8": {
+        statement: "Canonical separated-deployment requirement",
+        line: 1989,
+        applicability: "the deployment separates AS and RS",
+        procedure: "separated-introspection",
+      },
+    },
+  },
 };
 const input = {
   disclosure: "shareable",
@@ -27,8 +40,11 @@ const input = {
     { cases: [{ caseId: "RS-2/example", outcome: "fail", assertion: "Untrusted report copy", httpStatuses: [200] }] },
   ],
   clauseCases: [],
-  summary: { incompleteMustClauses: [{ result: "partial" }] },
-  evidenceReadiness: [],
+  summary: {
+    incompleteMustClauses: [{ clauseId: "8.3-8", result: "partial", text: "untrusted explanation" }],
+    failedMustClauses: ["4.2-1"],
+  },
+  evidenceReadiness: [{ role: "resource-server", tested: 0, reviewed: 0, pending: 1, failed: 1, notApplicable: 0 }],
 };
 
 test("report import preserves the selected case and displays the canonical assertion", () => {
@@ -38,6 +54,33 @@ test("report import preserves the selected case and displays the canonical asser
   ]);
   assert.equal(parsed.missing, 1);
   assert.equal(parsed.selected, "RS-2/example");
+});
+
+test("pending and failed obligations use canonical clauses and retain separate role evidence", () => {
+  const result = parseReport(input, digest, digest, roles);
+  assert.deepEqual(result.openClauses, [
+    { id: "4.2-1", outcome: "fail", ...roles["resource-server"].clauses["4.2-1"] },
+    { id: "8.3-8", outcome: "partial", ...roles["resource-server"].clauses["8.3-8"] },
+  ]);
+  assert.deepEqual(result.readiness, input.evidenceReadiness);
+});
+
+test("refuses a clause outside the locked role and readiness counts that drop obligations", () => {
+  assert.throws(
+    () =>
+      parseReport({ ...input, summary: { ...input.summary, failedMustClauses: ["7.99-99"] } }, digest, digest, roles),
+    UNKNOWN_CLAUSE
+  );
+  assert.throws(
+    () =>
+      parseReport(
+        { ...input, evidenceReadiness: [{ ...input.evidenceReadiness[0], pending: 0 }] },
+        digest,
+        digest,
+        roles
+      ),
+    BAD_READINESS
+  );
 });
 
 test("report import refuses private, stale and inconsistent artifacts", () => {

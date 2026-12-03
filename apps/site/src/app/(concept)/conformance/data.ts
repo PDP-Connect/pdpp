@@ -1,8 +1,25 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-interface Plan {
+export interface ClauseGuide {
+  applicability: string;
+  line: number;
+  procedure?: string;
+  statement: string;
+}
+
+interface ProcedureGuide {
+  applicabilityEvidence: string;
+  controls: string;
+  method: string;
+  observe: string;
+  setup: string;
+}
+
+export interface CorePlan {
   cases: Record<string, string>;
+  clauses: Record<string, ClauseGuide>;
+  evidence: Record<string, ProcedureGuide>;
   items: { id: string; statement: string; specAnchor: string; appliesWhen?: string }[];
   mandatory: number;
   procedures: number;
@@ -17,7 +34,7 @@ interface Capture {
 
 export interface ConformancePageData {
   demo: { caseId: string; fixtureDigest: string; approvedFields: string[]; before: Capture; after: Capture };
-  plans: Record<"resource-server" | "authorization-server" | "client", Plan>;
+  plans: Record<"resource-server" | "authorization-server" | "client", CorePlan>;
   revision: string;
   spec: { revision: string; sha256: string; version: string };
   suiteSha: string;

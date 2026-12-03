@@ -270,6 +270,93 @@ function localArgument(path: string): string | undefined {
   return path.startsWith("/") ? path : `./${path}`;
 }
 
+const OPEN_EVIDENCE_LABELS = {
+  fail: "Observed contradiction",
+  partial: "Partial evidence",
+  skip: "Needs a fixture or capture",
+  "not-tested": "Unobserved",
+  untestable: "Executable proof unavailable",
+};
+const EVIDENCE_PAGE_SIZE = 12;
+
+function OpenEvidence({ data, report }: { data: Data; report: Report }) {
+  const id = useId();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(EVIDENCE_PAGE_SIZE);
+  const search = query.trim().toLowerCase();
+  const visible = report.openClauses.filter(
+    (clause) => clause.id.toLowerCase().includes(search) || clause.statement.toLowerCase().includes(search)
+  );
+  const procedures = new Map(Object.values(data.plans).flatMap((plan) => Object.entries(plan.evidence)));
+  return (
+    <details className="border-border mt-3 rounded border p-3 text-sm">
+      <summary>Required evidence by role · {report.openClauses.length} failed or incomplete clauses</summary>
+      <ul className="mt-3 space-y-1">
+        {report.readiness.map(({ role, tested, reviewed, pending, failed, notApplicable }) => (
+          <li key={role}>
+            <strong>{role}</strong> · {tested} tested · {reviewed} reviewed · {pending} pending · {failed} failed ·{" "}
+            {notApplicable} inapplicable
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2">These are reported evidence counts. Register admission uses a separate review.</p>
+      {report.openClauses.length ? (
+        <div className="mt-3">
+          <label htmlFor={id}>Find an obligation by clause or wording</label>
+          <input
+            className="border-border mt-1 block w-full rounded border px-2 py-1"
+            id={id}
+            onChange={(event) => {
+              setQuery(event.currentTarget.value);
+              setLimit(EVIDENCE_PAGE_SIZE);
+            }}
+            type="search"
+            value={query}
+          />
+          {visible.length === 0 ? <p className="mt-2">No obligations match that search.</p> : null}
+          <ul className="mt-3 space-y-2">
+            {visible.slice(0, limit).map((clause) => {
+              const procedure = clause.procedure ? procedures.get(clause.procedure) : undefined;
+              return (
+                <li className="border-border border-t pt-2" key={clause.id}>
+                  <a href={`${REPOSITORY}/blob/${data.spec.revision}/spec-core.md?plain=1#L${clause.line}`}>
+                    Core {clause.id}
+                  </a>{" "}
+                  · {OPEN_EVIDENCE_LABELS[clause.outcome]}
+                  <p className="mt-1">{clause.statement}</p>
+                  {clause.applicability === "always" ? null : (
+                    <p className="mt-1">Applies when {clause.applicability}.</p>
+                  )}
+                  {procedure ? (
+                    <details className="mt-2">
+                      <summary>Evidence procedure</summary>
+                      <dl className="mt-2 ml-3 space-y-1">
+                        <dt className="font-medium">Set up</dt>
+                        <dd>{procedure.setup}</dd>
+                        <dt className="font-medium">Controls</dt>
+                        <dd>{procedure.controls}</dd>
+                        <dt className="font-medium">Observe</dt>
+                        <dd>{procedure.observe}</dd>
+                        <dt className="font-medium">Confirm applicability</dt>
+                        <dd>{procedure.applicabilityEvidence}</dd>
+                      </dl>
+                    </details>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {visible.length > limit ? (
+            <button className={`${ACTION} mt-3`} onClick={() => setLimit(limit + EVIDENCE_PAGE_SIZE)} type="button">
+              Show {Math.min(EVIDENCE_PAGE_SIZE, visible.length - limit)} more obligations
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
 function CoreReportCard({
   data,
   filename,
@@ -323,10 +410,7 @@ function CoreReportCard({
         </dl>
       </details>
       <p className="mt-3 text-sm">{[...counts, `${report.missing} registered cases absent`].join(" · ")}</p>
-      <p className="mt-1 text-sm">
-        {report.pending.length} MUST clauses lack complete executable evidence. Review procedures and register status
-        have separate evidence.
-      </p>
+      <OpenEvidence data={data} report={report} />
       <details className="border-border mt-4 rounded border p-3">
         <summary>Reproduce this report</summary>
         <p className="my-2 text-sm">

@@ -1,9 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ClauseGuide } from "./data.ts";
+
 const HASH = /^[a-f0-9]{64}$/u;
 const OUTCOMES = ["pass", "fail", "skip", "unsupported", "advisory", "not-tested"] as const;
 type Outcome = (typeof OUTCOMES)[number];
+const PENDING = ["partial", "skip", "not-tested", "untestable"] as const;
+type Pending = (typeof PENDING)[number];
+type ReportPlans = Record<string, { cases: Record<string, string>; clauses: Record<string, ClauseGuide> }>;
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -19,12 +24,63 @@ function array(value: unknown): unknown[] {
   return value;
 }
 
-export function parseReport(
-  value: unknown,
-  suiteSha: string,
-  specSha: string,
-  plans: Record<string, { cases: Record<string, string> }>
-) {
+function readClauseResults(summary: Record<string, unknown>, known: ReadonlyMap<string, ClauseGuide>) {
+  const seen = new Set<string>();
+  function row(clauseId: unknown, outcome: "fail" | Pending) {
+    const clause = typeof clauseId === "string" ? known.get(clauseId) : undefined;
+    if (typeof clauseId !== "string" || !clause || seen.has(clauseId)) {
+      throw new Error("This report lists a repeated MUST clause or a MUST clause outside its declared plan.");
+    }
+    seen.add(clauseId);
+    return { ...clause, id: clauseId, outcome };
+  }
+  return [
+    ...array(summary.failedMustClauses).map((id) => row(id, "fail")),
+    ...array(summary.incompleteMustClauses).map((entry) => {
+      const { clauseId, result } = object(entry);
+      if (!PENDING.includes(result as Pending)) {
+        throw new Error("This report has an invalid verdict for incomplete MUST evidence.");
+      }
+      return row(clauseId, result as Pending);
+    }),
+  ];
+}
+
+function readReadiness(value: unknown, roles: readonly string[], plans: ReportPlans) {
+  const seen = new Set<string>();
+  const invalid = () => new Error("This report gives an invalid evidence readiness count or scope.");
+  const readiness = array(value).map((entry) => {
+    const { role, tested, reviewed, pending, failed, notApplicable } = object(entry);
+    const counts = [tested, reviewed, pending, failed, notApplicable];
+    if (
+      typeof role !== "string" ||
+      !roles.includes(role) ||
+      seen.has(role) ||
+      !counts.every((count): count is number => typeof count === "number" && Number.isSafeInteger(count) && count >= 0)
+    ) {
+      throw invalid();
+    }
+    const plan = plans[role];
+    if (!plan || counts.reduce((left, right) => left + right, 0) !== Object.keys(plan.clauses).length) {
+      throw invalid();
+    }
+    seen.add(role);
+    return {
+      role,
+      tested: tested as number,
+      reviewed: reviewed as number,
+      pending: pending as number,
+      failed: failed as number,
+      notApplicable: notApplicable as number,
+    };
+  });
+  if (seen.size !== roles.length) {
+    throw invalid();
+  }
+  return readiness;
+}
+
+export function parseReport(value: unknown, suiteSha: string, specSha: string, plans: ReportPlans) {
   const report = object(value);
   if (report.disclosure !== "shareable" || report.reportVersion !== "2") {
     throw new Error("Choose the shareable report written by --json. Private diagnostics stay in your terminal.");
@@ -87,8 +143,9 @@ export function parseReport(
   if (selected !== undefined && (typeof selected !== "string" || cases.length !== 1 || cases[0]?.id !== selected)) {
     throw new Error("The report’s selected case does not match its observations.");
   }
-  const pending = array(object(report.summary).incompleteMustClauses).map((entry) => object(entry).result);
-  const review = array(report.evidenceReadiness).map(object);
+  const knownClauses = new Map(typedRoles.flatMap((role) => Object.entries(plans[role]?.clauses ?? {})));
+  const openClauses = readClauseResults(object(report.summary), knownClauses);
+  const readiness = readReadiness(report.evidenceReadiness, typedRoles, plans);
   return {
     target: target.id,
     targetVersion,
@@ -97,7 +154,7 @@ export function parseReport(
     cases,
     missing: known.size - seen.size,
     selected,
-    pending,
-    review: review.length,
+    openClauses,
+    readiness,
   };
 }

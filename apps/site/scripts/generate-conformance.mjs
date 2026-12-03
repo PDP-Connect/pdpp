@@ -10,7 +10,9 @@ import {
 } from "../../../packages/conformance-suite/examples/projection-server.mjs";
 import config from "../../../packages/conformance-suite/examples/projection-target.json" with { type: "json" };
 import { rolePlan } from "../../../packages/conformance-suite/src/plan.ts";
+import { readSpecText } from "../../../packages/conformance-suite/src/report/requirements.ts";
 import { CORE_ROLES, SPEC_SOURCE } from "../../../packages/conformance-suite/src/requirements/catalog.ts";
+import { makeSpecLocator } from "../../../packages/conformance-suite/src/requirements/spec-scan.ts";
 import { ALL_CASES, runSuite } from "../../../packages/conformance-suite/src/suite.ts";
 import { SUITE_SHA256 } from "../../../packages/conformance-suite/src/suite-identity.ts";
 
@@ -57,17 +59,34 @@ const fixtureDigest = createHash("sha256")
   .update(await readFile(new URL("projection-server.mjs", example)))
   .update(await readFile(new URL("projection-target.json", example)))
   .digest("hex");
+const locateClause = makeSpecLocator(readSpecText());
 const plans = Object.fromEntries(
   CORE_ROLES.map((role) => {
     const plan = rolePlan(role);
+    const mandatory = plan.clauses.filter((clause) => clause.level === "must");
     return [
       role,
       {
         cases: Object.fromEntries(plan.cases.map(({ id, assertion }) => [id, assertion])),
+        clauses: Object.fromEntries(
+          mandatory.map(({ id, text, procedure, applicability }) => {
+            const line = locateClause(text, id.split(".")[0]);
+            if (line === undefined) {
+              throw new Error(`Cannot locate Core clause ${id} in the locked specification.`);
+            }
+            return [id, { statement: text, line, procedure, applicability }];
+          })
+        ),
+        evidence: Object.fromEntries(
+          plan.evidenceProcedures.map(({ id, method, setup, controls, observe, applicabilityEvidence }) => [
+            id,
+            { method, setup, controls, observe, applicabilityEvidence },
+          ])
+        ),
         items: plan.items
           .filter((item) => !item.retired)
           .map(({ id, statement, specAnchor, appliesWhen }) => ({ id, statement, specAnchor, appliesWhen })),
-        mandatory: plan.clauses.filter((clause) => clause.level === "must").length,
+        mandatory: mandatory.length,
         procedures: plan.evidenceProcedures.length,
       },
     ];
