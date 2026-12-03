@@ -80,6 +80,23 @@ function readReadiness(value: unknown, roles: readonly string[], plans: ReportPl
   return readiness;
 }
 
+function validateClauseCounts(
+  openClauses: ReturnType<typeof readClauseResults>,
+  readiness: ReturnType<typeof readReadiness>,
+  plans: ReportPlans
+) {
+  const includes = (role: string, id: string) => Object.hasOwn(plans[role]?.clauses ?? {}, id);
+  const failedClauses = openClauses.filter(({ outcome }) => outcome === "fail");
+  // Review can add role failures, and several roles can share a clause.
+  if (
+    failedClauses.length > readiness.reduce((total, role) => total + role.failed, 0) ||
+    failedClauses.some(({ id }) => !readiness.some(({ role, failed }) => failed > 0 && includes(role, id))) ||
+    readiness.some(({ role, pending }) => pending > openClauses.filter(({ id }) => includes(role, id)).length)
+  ) {
+    throw new Error("The reported readiness counts contradict the listed Core clauses.");
+  }
+}
+
 export function parseReport(value: unknown, suiteSha: string, specSha: string, plans: ReportPlans) {
   const report = object(value);
   if (report.disclosure !== "shareable" || report.reportVersion !== "2") {
@@ -151,6 +168,7 @@ export function parseReport(value: unknown, suiteSha: string, specSha: string, p
   const knownClauses = new Map(typedRoles.flatMap((role) => Object.entries(plans[role]?.clauses ?? {})));
   const openClauses = readClauseResults(object(report.summary), knownClauses);
   const readiness = readReadiness(report.evidenceReadiness, typedRoles, plans);
+  validateClauseCounts(openClauses, readiness, plans);
   return {
     target: target.id,
     targetVersion,

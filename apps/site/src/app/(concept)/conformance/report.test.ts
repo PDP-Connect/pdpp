@@ -15,6 +15,7 @@ const REVIEW_IDENTITY = /reported deployment and adapter fixture digests/u;
 const UNKNOWN_CLAUSE = /MUST clause outside its declared plan/u;
 const BAD_READINESS = /invalid evidence readiness/u;
 const NO_CASES = /no case results/u;
+const CONTRADICTORY_COUNTS = /readiness counts contradict/u;
 const digest = "a".repeat(64);
 const roles = {
   "resource-server": {
@@ -101,6 +102,27 @@ test("pending and failed obligations use canonical clauses and retain separate r
     { id: "8.3-8", outcome: "partial", ...roles["resource-server"].clauses["8.3-8"] },
   ]);
   assert.deepEqual(result.readiness, input.evidenceReadiness);
+});
+
+test("refuses reported failed clauses with no corresponding role failures", () => {
+  assert.throws(
+    () =>
+      parseReport(
+        { ...input, evidenceReadiness: [{ ...input.evidenceReadiness[0], tested: 1, failed: 0 }] },
+        digest,
+        digest,
+        roles
+      ),
+    CONTRADICTORY_COUNTS
+  );
+});
+
+test("refuses role counts that claim pending evidence without a reported open clause", () => {
+  assert.throws(
+    () =>
+      parseReport({ ...input, summary: { failedMustClauses: [], incompleteMustClauses: [] } }, digest, digest, roles),
+    CONTRADICTORY_COUNTS
+  );
 });
 
 test("refuses a clause outside the locked role and readiness counts that drop obligations", () => {
