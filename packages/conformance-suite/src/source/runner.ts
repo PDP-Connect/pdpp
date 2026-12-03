@@ -252,6 +252,20 @@ async function checkServedDeclaration(target: SourceTarget): Promise<{
   };
 }
 
+export function sourceReportPins(target: SourceTarget) {
+  return {
+    suite: "source",
+    protocol_version: "0.1.0",
+    suite_sha256: SUITE_SHA256,
+    spec_sha256: SPEC_SOURCE.sha256,
+    suite_version: suitePackage.version,
+    deployment_revision: target.deploymentRevision,
+    declaration_sha256: target.declarationSha256,
+    target_sha256: sha256(JSON.stringify(target)),
+    data: target.data,
+  } as const;
+}
+
 export async function runSourceSuite(target: SourceTarget, ownerToken?: string): Promise<SourceReport> {
   const { check: declaration, streams } = await checkServedDeclaration(target);
   const probes: SourceReport["endpoint_inventory"]["probes"] = [];
@@ -274,16 +288,8 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
       ? { status: outcome(recordChecks), streams: recordChecks }
       : { status: "not-tested", code: "declaration-unavailable-for-record-check", streams: recordChecks };
   return {
-    suite: "source",
-    suite_version: suitePackage.version,
-    suite_sha256: SUITE_SHA256,
-    spec_sha256: SPEC_SOURCE.sha256,
-    protocol_version: "0.1.0",
+    ...sourceReportPins(target),
     status: outcome([declaration, endpoint_inventory, records]),
-    deployment_revision: target.deploymentRevision,
-    declaration_sha256: target.declarationSha256,
-    target_sha256: sha256(JSON.stringify(target)),
-    data: target.data,
     declaration,
     declaration_evidence: declarationEvidence(declaration),
     endpoint_inventory,

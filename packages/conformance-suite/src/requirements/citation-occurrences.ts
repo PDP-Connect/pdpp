@@ -3,7 +3,7 @@
 
 // biome-ignore-all lint/suspicious/noBitwiseOperators: BigInt masks represent sets of physical keyword positions.
 
-import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
+import type { CitationLines, KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
 import { clauseFragments, keywordSpans, occurrences } from "./spec-scan.ts";
 
 interface CitationPosition {
@@ -14,8 +14,7 @@ interface CitationPosition {
 }
 
 interface ScopedQuote {
-  readonly after: number;
-  readonly first: number;
+  readonly locations: readonly CitationLines[];
   readonly text: string;
 }
 
@@ -24,21 +23,29 @@ function quoteChoices(
   quote: ScopedQuote,
   keywords: readonly (readonly CitationPosition[])[]
 ): readonly bigint[] {
-  const scoped = blocks.flatMap(({ line, text }, block) =>
-    line >= quote.first && line < quote.after ? [{ text, block }] : []
-  );
-  const fragments = clauseFragments(quote.text).map((fragment) =>
-    scoped.flatMap(({ text, block }) =>
-      occurrences(text, fragment).map((start) => {
+  const fragments = clauseFragments(quote.text).map((fragment, index) => {
+    const location = quote.locations[index];
+    if (!location) {
+      return [];
+    }
+    return blocks.flatMap(({ lines, text }, block) => {
+      if (!lines.some(({ line }) => line === location.first)) {
+        return [];
+      }
+      const lineAt = (offset: number) => lines.findLast((line) => line.offset <= offset)?.line;
+      return occurrences(text, fragment).flatMap((start) => {
         const end = start + fragment.length;
+        if (lineAt(start) !== location.first || lineAt(end - 1) !== location.last) {
+          return [];
+        }
         const mask = (keywords[block] ?? []).reduce(
           (covered, keyword) => (start <= keyword.start && keyword.end <= end ? covered | keyword.mask : covered),
           0n
         );
-        return { block, start, end, mask };
-      })
-    )
-  );
+        return [{ block, start, end, mask }];
+      });
+    });
+  });
   const [first = [], ...rest] = fragments;
   let placements = first;
   for (const candidates of rest) {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -990,4 +990,49 @@ test("CLI requires an explicit read opt-in and produces a JSON report for a loop
   assert.ok(stderr.join("").includes("--allow-target-reads"));
   assert.equal(await runSourceCli([...args, "--allow-target-reads"], OWNER_TOKEN, output), 0);
   assert.equal(JSON.parse(stdout.join("")).status, "pass");
+});
+
+test("Source exact rerun preserves the original and refuses changed local pins before any probe", async (t) => {
+  const fixture = await sourceFixture(t);
+  const scratch = await mkdtemp(join(tmpdir(), "source-rerun-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const target = join(scratch, "target.json");
+  const original = join(scratch, "original.json");
+  const replay = join(scratch, "replay.json");
+  const args = ["--target", target, "--allow-target-reads"];
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const output = {
+    stdout: (message: string) => stdout.push(message),
+    stderr: (message: string) => stderr.push(message),
+  };
+  await writeFile(target, JSON.stringify(fixture.manifest));
+  assert.equal(await runSourceCli([...args, "--json", original], OWNER_TOKEN, output), 0);
+  const originalBytes = await readFile(original, "utf8");
+  const originalReport = JSON.parse(originalBytes);
+  const before = fixture.requests.length;
+  assert.equal(await runSourceCli([...args, "--match-report", original, "--json", replay], OWNER_TOKEN, output), 0);
+  const replayReport = JSON.parse(await readFile(replay, "utf8"));
+  assert.equal(replayReport.status, "pass");
+  assert.equal(replayReport.target_sha256, originalReport.target_sha256);
+  assert.ok(fixture.requests.length > before);
+
+  const observed = fixture.requests.length;
+  await writeFile(target, JSON.stringify({ ...fixture.manifest, deployment_revision: "different-fixture" }));
+  assert.equal(await runSourceCli([...args, "--match-report", original, "--json", replay], OWNER_TOKEN, output), 2);
+  assert.ok(stderr.pop()?.includes("different Source target"));
+
+  await writeFile(target, JSON.stringify(fixture.manifest));
+  const stale = join(scratch, "stale.json");
+  await writeFile(stale, JSON.stringify({ ...originalReport, suite_sha256: "0".repeat(64) }));
+  assert.equal(await runSourceCli([...args, "--match-report", stale, "--json", replay], OWNER_TOKEN, output), 2);
+  assert.ok(stderr.pop()?.includes("suite or Core revision"));
+
+  const aliasedDirectory = join(scratch, "alias");
+  await symlink(scratch, aliasedDirectory);
+  const alias = join(aliasedDirectory, "original.json");
+  assert.equal(await runSourceCli([...args, "--match-report", original, "--json", alias], OWNER_TOKEN, output), 2);
+  assert.ok(stderr.pop()?.includes("distinct"));
+  assert.equal(await readFile(original, "utf8"), originalBytes);
+  assert.equal(fixture.requests.length, observed, "local replay checks must happen before probing a Source");
 });

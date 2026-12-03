@@ -251,7 +251,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         event.kind === "owner-eligibility-explained" && event.text?.trim() ? [event.text] : []
       );
       if (
-        ineligible.some(
+        [...declined, ...ineligible].some(
           (event) =>
             event.kind === "client" &&
             diagnostics.some(

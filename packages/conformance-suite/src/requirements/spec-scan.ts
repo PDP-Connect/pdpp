@@ -211,7 +211,7 @@ export function scanSpecSentences(specText: string): readonly SpecSentence[] {
 
 /** Positions within each normalized Markdown unit, including intervening prose. */
 export interface NormativeBlock {
-  readonly line: number;
+  readonly lines: readonly { readonly line: number; readonly offset: number }[];
   readonly section: string;
   readonly sentences: readonly { readonly sentence: SpecSentence; readonly offset: number }[];
   readonly text: string;
@@ -219,7 +219,19 @@ export interface NormativeBlock {
 
 export function scanNormativeBlocks(specText: string): readonly NormativeBlock[] {
   return collectUnits(specText.split("\n")).map((unit) => {
-    const text = normalizeSpecText(unit.lines.map((line) => line.text).join(" "));
+    let text = "";
+    const lines = unit.lines.flatMap(({ line, text: raw }) => {
+      const part = normalizeSpecText(raw);
+      if (!part) {
+        return [];
+      }
+      if (text) {
+        text += " ";
+      }
+      const offset = text.length;
+      text += part;
+      return [{ line, offset }];
+    });
     let end = 0;
     const sentences = unitSentences(unit).map((sentence) => {
       const offset = text.indexOf(sentence.text, end);
@@ -229,7 +241,7 @@ export function scanNormativeBlocks(specText: string): readonly NormativeBlock[]
       end = offset + sentence.text.length;
       return { sentence, offset };
     });
-    return { line: unit.lines[0]?.line ?? 0, section: unit.section, text, sentences };
+    return { lines, section: unit.section, text, sentences };
   });
 }
 
@@ -394,9 +406,13 @@ export function makeVerbatimCitationCheck(
   };
 }
 
+export interface CitationLines {
+  readonly first: number;
+  readonly last: number;
+}
+
 /**
- * Locates the first fragment of a quote after checking that every fragment
- * appears in the requested section, in order.
+ * Locate the ordered fragment spans in the requested section.
  *
  * Fragments separated by "[...]" must match as a non-overlapping sequence in
  * the order quoted; fragments that only occur in reverse order do not locate.
@@ -407,9 +423,9 @@ export function makeVerbatimCitationCheck(
  * window of MAX_LOCATOR_WIDTH consecutive lines, as before. With an anchor,
  * all fragments must lie in its subtree and tied start lines are ambiguous.
  */
-export function makeSpecLocator(
+export function makeSpecCitationLocator(
   specText: string
-): (quote: string, section?: string, anchor?: string) => number | undefined {
+): (quote: string, section?: string, anchor?: string) => readonly CitationLines[] | undefined {
   const lines = specText.split("\n");
   const headings = specHeadingRanges(specText);
   let currentSection = "";
@@ -479,6 +495,7 @@ export function makeSpecLocator(
   // fragment gives the shortest completion. Each fragment has fixed length.
   const complete = (first: Occurrence, remaining: readonly (readonly Occurrence[])[], section?: string) => {
     const requiredBoundary = section === undefined ? undefined : sections[first.startLine]?.boundary;
+    const placements = [first];
     let last = first;
     for (const matches of remaining) {
       const after = last.end;
@@ -490,9 +507,10 @@ export function makeSpecLocator(
       if (!next) {
         return;
       }
+      placements.push(next);
       last = next;
     }
-    return last;
+    return { placements, last };
   };
   return (quote, section, anchor) => {
     const heading = anchor === undefined ? undefined : headings.get(anchor);
@@ -505,10 +523,19 @@ export function makeSpecLocator(
       )
     );
     const choices = starts.flatMap((first) => {
-      const last = complete(first, remaining, section);
-      return last
-        ? [{ line: first.startLine + 1, lineSpan: last.endLine - first.startLine, charSpan: last.end - first.start }]
-        : [];
+      const found = complete(first, remaining, section);
+      if (!found) {
+        return [];
+      }
+      const { placements, last } = found;
+      return [
+        {
+          placements,
+          line: first.startLine + 1,
+          lineSpan: last.endLine - first.startLine,
+          charSpan: last.end - first.start,
+        },
+      ];
     });
     choices.sort((left, right) => left.lineSpan - right.lineSpan || left.charSpan - right.charSpan);
     const [best] = choices;
@@ -521,8 +548,17 @@ export function makeSpecLocator(
       choices.some(
         ({ line, lineSpan, charSpan }) => line !== best.line && lineSpan === best.lineSpan && charSpan === best.charSpan
       );
-    return tiedLines ? undefined : best.line;
+    return tiedLines
+      ? undefined
+      : best.placements.map(({ startLine, endLine }) => ({ first: startLine + 1, last: endLine + 1 }));
   };
+}
+
+export function makeSpecLocator(
+  specText: string
+): (quote: string, section?: string, anchor?: string) => number | undefined {
+  const locate = makeSpecCitationLocator(specText);
+  return (quote, section, anchor) => locate(quote, section, anchor)?.[0]?.first;
 }
 
 /**

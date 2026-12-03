@@ -22,6 +22,36 @@ node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts 
 
 For the separate owner choice procedure, stage a normal request and observe the rendered review against the known fixture, record the decision, then read the grant issued for that same request. Capture the refusal on a fresh request. The code-redemption case above exercises issuance and token behavior. The consent screen and the owner's choices need their own observations.
 
+### Reproduce the reference AS case
+
+Use a clean public DataConnect checkout at the reference launcher's default pin
+(`59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113` for this guide). Install this repository's
+workspace dependencies with its pinned pnpm. The launcher needs Bash, Git,
+Node, npm, pnpm, Python 3, curl, GNU realpath and flock. Use `test-sandbox` on PATH for the
+offline execution phase; the first target install/build can need network access.
+Run from the PDPP repository root:
+
+```sh
+export PDPP_DC_REF=/absolute/path/to/clean/pinned/data-connect
+export PDPP_REF_AS_PORT=4401 PDPP_REF_RS_PORT=4402
+LAUNCHER=packages/conformance-suite/scripts/reference-target.sh
+bash "$LAUNCHER" run --out ./reference-as-original \
+  --case AS-19/authorization-code-redemption-is-not-replayable
+bash "$LAUNCHER" run --out ./reference-as-replay \
+  --case AS-19/authorization-code-redemption-is-not-replayable \
+  --match-report ./reference-as-original/report.json
+bash "$LAUNCHER" run --out ./reference-full
+```
+
+The exact case can exit 2 because it leaves the rest of the role unassessed.
+The last command runs the full pinned reference suite. Keep the original report
+outside the replay output directory. The launcher refuses an input that aliases
+an output. Choose two free loopback ports for the first run and use the same
+pair for the replay. If the first run chose ports automatically, its local
+`target.json` records the pair in `asUrl` and `rsUrl`. Share the port numbers
+with the report and keep the full configuration local. Each run boots, seeds and stops its
+own disposable reference target and records machine reports in its output directory.
+
 ## Resource server
 
 Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, or provide a module adapter if the fixture requires other setup. Remove sample streams and capabilities you did not provision. Configure the deployed base URL, target ID, version and query base. Use `${VARIABLE}` placeholders for credentials supplied through the environment.

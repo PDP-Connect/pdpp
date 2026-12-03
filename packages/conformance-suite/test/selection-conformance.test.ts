@@ -811,8 +811,11 @@ it("private review requires a captured diagnostic and rejects every misplaced or
   const adapter: TargetAdapter = new ReferenceTargetAdapter();
   const declined = [before, authenticated, completed, denied];
   const good = [before, authenticated, explained, completed, denied];
-  const run = (ineligible: readonly AuthorizationReviewEvent[]) => {
-    adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined, ineligible } });
+  const run = (
+    ineligible: readonly AuthorizationReviewEvent[],
+    decline: readonly AuthorizationReviewEvent[] = declined
+  ) => {
+    adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined: decline, ineligible } });
     return runCase(testCase, makeContext(adapter, []));
   };
   assert.equal((await run(declined)).outcome, "skip", "requires an observed diagnostic");
@@ -829,6 +832,11 @@ it("private review requires a captured diagnostic and rejects every misplaced or
     (await run([authenticated, explained, completed, leaked])).outcome,
     "fail",
     "observed leakage fails even when the pre-authentication capture is missing"
+  );
+  assert.equal(
+    (await run(good, [before, authenticated, completed, leaked])).outcome,
+    "fail",
+    "the private diagnostic must stay out of both client transcripts"
   );
 });
 

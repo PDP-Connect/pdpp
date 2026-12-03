@@ -20,6 +20,7 @@ import {
   everyKeywordQuoted,
   hasKeywordFamily,
   leadInGaps,
+  makeSpecLocator,
   normalizeSpecText,
   scanLeadIns,
   scanSection9,
@@ -75,6 +76,36 @@ describe("normative citation occurrences", () => {
     return checkNormativeCompleteness(spec, clauses)[0]?.must.unquoted.length ?? -1;
   }
 
+  it("gives no coverage to identical rows whose report links are ambiguous", () => {
+    const quote = "The AS MUST keep the original.";
+    const spec = `## 7. Section {#section}\n\n${quote}\n\n${quote}`;
+    const entries = [clause(quote, 0), clause(quote, 1)];
+    const locate = makeSpecLocator(spec);
+    assert.ok(entries.every((entry) => locate(entry.text, "7", entry.specAnchor) === undefined));
+    assert.deepEqual(
+      checkNormativeCompleteness(spec, entries)
+        .flatMap(({ must }) => must.unquoted)
+        .map(({ line }) => line),
+      [3, 5]
+    );
+  });
+
+  it("accounts for the same occurrences as the report when later fragments repeat", () => {
+    const quote = "The AS MUST keep the original.";
+    const first = `${quote} First instance.`;
+    const intro = "A published rule applies.";
+    const spec = `## 7. Section {#section}\n\n${intro}\n\n${first}\n\n${quote} Second instance.`;
+    const elided = clause(`${intro} [...] ${quote}`, 1);
+    assert.equal(makeSpecLocator(spec)(elided.text, "7", elided.specAnchor), 3);
+    const entries = [clause(first, 0), elided];
+    assert.deepEqual(
+      checkNormativeCompleteness(spec, entries)
+        .flatMap(({ must }) => must.unquoted)
+        .map(({ line }) => line),
+      [7]
+    );
+  });
+
   it("two citations under Requests cannot account for a statement under Minima", () => {
     const quote = "The AS MUST keep the original.";
     const spec = `## 7. Section {#section}\n\n### Requests {#requests}\n\n${quote}\n\n### Minima {#minima}\n\n${quote}`;
@@ -111,7 +142,7 @@ describe("normative citation occurrences", () => {
 ${sentence}`,
         sentence
       ),
-      1
+      2
     );
     assert.equal(missing("The AS MUST keep the original and MUST keep the original.", "MUST keep the original"), 1);
   });
@@ -149,8 +180,8 @@ ${sentence}`,
   it("assigns independent citations across more than ten indistinguishable occurrences", () => {
     const statement = "The AS MUST keep the original.";
     const entries = Array.from({ length: 12 }, () => statement);
-    assert.equal(missing(entries.join("\n\n"), ...entries.slice(1)), 1);
-    assert.equal(missing(entries.join("\n\n"), ...entries), 0);
+    assert.equal(missing(entries.join(" "), ...entries.slice(1)), 1);
+    assert.equal(missing(entries.join(" "), ...entries), 0);
   });
 });
 

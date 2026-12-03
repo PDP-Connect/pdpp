@@ -163,7 +163,7 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
         </p>
         <Code>
           {
-            "pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads > source-report.json"
+            "pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads --json source-report.json"
           }
         </Code>
         <p className="text-sm">
@@ -188,6 +188,13 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
         <a href="#install-runner">Install the pinned runner</a>, then create <code>{path}</code> using the setup guide.
         The target check runs no conformance cases.
       </p>
+      {role === "authorization-server" ? (
+        <p className="text-sm">
+          <a href={`${base}/OPERATORS.md#reproduce-the-reference-as-case`}>
+            Run the first case on the pinned reference server.
+          </a>
+        </p>
+      ) : null}
       <Code>{`${CLI} --plan ${role}\n${command} --check-target ${role}`}</Code>
       {firstCase ? <Code>{`${command} --case ${firstCase} --json ${report}-case.json`}</Code> : null}
       <Code>{`${command} --json ${report}-report.json`}</Code>
@@ -369,6 +376,44 @@ function OpenEvidence({ data, report }: { data: Data; report: Report }) {
   );
 }
 
+function ReplayPaths({
+  target,
+  original,
+  setTarget,
+  setOriginal,
+  targetLabel = "Local target path",
+}: {
+  target: string;
+  original: string;
+  setTarget: (path: string) => void;
+  setOriginal: (path: string) => void;
+  targetLabel?: string;
+}) {
+  const uid = useId();
+  return (
+    <div className="mb-3 grid gap-3 sm:grid-cols-2">
+      <label className="min-w-0 text-sm" htmlFor={`${uid}-config`}>
+        {targetLabel}
+        <input
+          className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
+          id={`${uid}-config`}
+          onChange={(event) => setTarget(event.currentTarget.value)}
+          value={target}
+        />
+      </label>
+      <label className="min-w-0 text-sm" htmlFor={`${uid}-original`}>
+        Local path to this report
+        <input
+          className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
+          id={`${uid}-original`}
+          onChange={(event) => setOriginal(event.currentTarget.value)}
+          value={original}
+        />
+      </label>
+    </div>
+  );
+}
+
 function CoreReportCard({
   data,
   filename,
@@ -382,7 +427,6 @@ function CoreReportCard({
   report: Report;
   slot: number;
 }) {
-  const uid = useId();
   const [config, setConfig] = useState("");
   const [original, setOriginal] = useState(filename);
   const targetPath = localArgument(config);
@@ -431,26 +475,7 @@ function CoreReportCard({
             ? " The runner checks the reported deployment and fixture pins before running cases."
             : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
         </p>
-        <div className="mb-3 grid gap-3 sm:grid-cols-2">
-          <label className="min-w-0 text-sm" htmlFor={`${uid}-config`}>
-            Local target path
-            <input
-              className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
-              id={`${uid}-config`}
-              onChange={(event) => setConfig(event.currentTarget.value)}
-              value={config}
-            />
-          </label>
-          <label className="min-w-0 text-sm" htmlFor={`${uid}-original`}>
-            Local path to this report
-            <input
-              className="border-border mt-1 block w-full rounded border px-2 py-1 font-mono"
-              id={`${uid}-original`}
-              onChange={(event) => setOriginal(event.currentTarget.value)}
-              value={original}
-            />
-          </label>
-        </div>
+        <ReplayPaths original={original} setOriginal={setOriginal} setTarget={setConfig} target={config} />
         {report.roles.length === 1 && report.roles.includes("resource-server") ? (
           <button className={`${ACTION} mb-3`} onClick={() => setConfig(EXERCISE_CONFIG)} type="button">
             Use the local exercise target
@@ -510,15 +535,21 @@ function SourceCheck({ check }: { check: Pick<SourceReport["declaration"], "stat
 
 function SourceReportCard({
   data,
+  filename,
   name,
   report,
   slot,
 }: {
   data: Data;
+  filename: string;
   name: string;
   report: SourceReport;
   slot: number;
 }) {
+  const [target, setTarget] = useState("source-target.json");
+  const [original, setOriginal] = useState(filename);
+  const targetPath = localArgument(target);
+  const reportPath = localArgument(original);
   return (
     <article className={PANEL}>
       <Text as="h3" className="break-words" size="heading">
@@ -587,7 +618,23 @@ function SourceReportCard({
           manifest. Record rows follow the declaration.{" "}
           <a href={`${REPOSITORY}/blob/${data.revision}/${PATH}/SOURCE.md`}>Read the Source setup and sharing guide.</a>
         </p>
-        <Code>{`pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads > source-report-${slot}-rerun.json`}</Code>
+        <p className="mb-2">
+          The runner compares the original report’s pins with the manifest before it contacts the source.
+        </p>
+        <ReplayPaths
+          original={original}
+          setOriginal={setOriginal}
+          setTarget={setTarget}
+          target={target}
+          targetLabel="Local Source manifest path"
+        />
+        {targetPath && reportPath ? (
+          <Code>{`pnpm --silent --filter @pdpp/conformance-suite conformance:source --target ${targetPath} --allow-target-reads --match-report ${reportPath} --json source-report-${slot}-rerun.json`}</Code>
+        ) : (
+          <p className="text-sm" role="status">
+            Use paths with letters, digits, dots, slashes, hyphens or underscores.
+          </p>
+        )}
       </details>
       <p className="mt-3 text-sm">
         Source checks cover publication and served data. Core role, Collection Profile and register evidence are
@@ -676,7 +723,14 @@ function ReportViewer({ data }: { data: Data }) {
       <div className="mt-4 grid gap-3">
         {reports.map((entry) =>
           entry.kind === "source" ? (
-            <SourceReportCard data={data} key={entry.key} name={entry.name} report={entry.report} slot={entry.slot} />
+            <SourceReportCard
+              data={data}
+              filename={entry.filename}
+              key={entry.key}
+              name={entry.name}
+              report={entry.report}
+              slot={entry.slot}
+            />
           ) : (
             <CoreReportCard
               data={data}
