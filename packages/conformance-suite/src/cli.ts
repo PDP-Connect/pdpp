@@ -140,11 +140,19 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
 
 async function loadTargetForCase(target: string, testCase: (typeof ALL_CASES)[number] | undefined) {
   const adapter = await loadAdapter(target);
-  if (testCase && !adapter.roles.includes(assertCaseScope(testCase))) {
-    await adapter.teardown();
-    throw new CliError("The selected case does not match a role in this target configuration.");
+  try {
+    if (testCase && !adapter.roles.includes(assertCaseScope(testCase))) {
+      throw new CliError("The selected case does not match a role in this target configuration.");
+    }
+    return adapter;
+  } catch (error) {
+    try {
+      await adapter.teardown();
+    } catch {
+      // Preserve the error that tells the operator how to fix the selection.
+    }
+    throw error;
   }
-  return adapter;
 }
 
 function reportFilePath(path: string): string {

@@ -19,6 +19,42 @@ const UNKNOWN = /Unknown case/u;
 const WRONG_ROLE = /does not match a role/u;
 const caseId = "RS-2/field-projection-not-exceeded";
 
+test("a cleanup failure does not hide an incompatible case selection", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-case-selection-cli-"));
+  try {
+    const target = join(directory, "target.mjs");
+    const cleaned = join(directory, "cleanup-attempted");
+    await writeFile(
+      target,
+      `
+      import { writeFile } from "node:fs/promises";
+      export default () => ({
+        roles: ["resource-server"],
+        async teardown() {
+          await writeFile(${JSON.stringify(cleaned)}, "attempted");
+          throw new Error("cleanup failed");
+        },
+      });
+    `
+    );
+    await assert.rejects(
+      run(process.execPath, [
+        "--import",
+        "tsx",
+        cli,
+        "--target",
+        target,
+        "--case",
+        "CL-2/grant-revocation-stops-further-requests",
+      ]),
+      { code: 1, stderr: WRONG_ROLE }
+    );
+    assert.equal(await readFile(cleaned, "utf8"), "attempted");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the exact-case CLI rerun reproduces a real HTTP failure and keeps a passing case partial", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdpp-projection-cli-"));
   try {
