@@ -35,20 +35,13 @@
 //     `observable` is `review-only` and `gapNote` says why. Ambiguity is
 //     recorded, not resolved by guessing.
 //  5. `caseIds` are real registered case IDs. The self-tests reject a typo.
-//  6. Every entry names spec version 0.1 and quotes spec-core.md at v0.1.0,
-//     anchored to its headings. The matrix records no clauses from other drafts.
+//  6. The matrix quotes the adopted spec-core.md v0.1.0, anchored to its
+//     headings. DEFAULT_SPEC_VERSION names the version for every entry.
 
 import type { Applicability, NormativeLevel, Role } from "./catalog.ts";
 
 export type SpecVersion = "0.1";
 export const DEFAULT_SPEC_VERSION: SpecVersion = "0.1";
-
-export function parseSpecVersion(value: string): SpecVersion {
-  if (value !== "0.1") {
-    throw new Error(`Unknown spec version "${value}". Known versions: 0.1.`);
-  }
-  return value;
-}
 
 /** An obligation can bind a publisher or other actor outside Core wire conformance. */
 export type ExternalClauseActor =
@@ -85,7 +78,6 @@ export interface ClauseEntry {
   readonly role: readonly ClauseRole[];
   readonly specAnchor: string;
   readonly specFile?: string;
-  readonly specVersion: SpecVersion;
   readonly text: string;
 }
 
@@ -97,7 +89,6 @@ export function specFileOf(clause: ClauseEntry): string {
 const SECTION_2: readonly ClauseEntry[] = [
   {
     clauseId: "2.2-1",
-    specVersion: "0.1",
     requirementIds: ["RS-3", "AS-18"],
     level: "must",
     role: ["resource-server"],
@@ -115,7 +106,6 @@ const SECTION_2: readonly ClauseEntry[] = [
   },
   {
     clauseId: "2.2-2",
-    specVersion: "0.1",
     requirementIds: ["RS-3"],
     level: "must",
     role: ["resource-server"],
@@ -130,7 +120,6 @@ const SECTION_2: readonly ClauseEntry[] = [
   },
   {
     clauseId: "2.2-3",
-    specVersion: "0.1",
     requirementIds: ["AS-8"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -148,7 +137,6 @@ const SECTION_2: readonly ClauseEntry[] = [
   },
   {
     clauseId: "2.5-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -166,7 +154,6 @@ const SECTION_2: readonly ClauseEntry[] = [
 const SECTION_3: readonly ClauseEntry[] = [
   {
     clauseId: "3.0-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -181,7 +168,6 @@ const SECTION_3: readonly ClauseEntry[] = [
   },
   {
     clauseId: "3.0-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -199,7 +185,6 @@ const SECTION_3: readonly ClauseEntry[] = [
 const SECTION_4: readonly ClauseEntry[] = [
   {
     clauseId: "4.2-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -217,7 +202,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.2-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -232,7 +216,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.2-3",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["authorization-server"],
@@ -244,7 +227,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.2-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -259,7 +241,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-1",
-    specVersion: "0.1",
     requirementIds: ["RS-30"],
     level: "must",
     role: ["resource-server"],
@@ -277,7 +258,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-2",
-    specVersion: "0.1",
     requirementIds: ["RS-26"],
     level: "must",
     role: ["resource-server"],
@@ -297,7 +277,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -316,7 +295,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-4",
-    specVersion: "0.1",
     requirementIds: ["CL-14"],
     level: "must",
     role: ["client"],
@@ -331,7 +309,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -346,7 +323,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -361,7 +337,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-7",
-    specVersion: "0.1",
     requirementIds: ["RS-26"],
     level: "must",
     role: ["resource-server"],
@@ -376,7 +351,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.3-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -391,7 +365,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-0",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "must",
     role: ["resource-server"],
@@ -410,7 +383,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -425,7 +397,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -440,7 +411,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-3",
-    specVersion: "0.1",
     requirementIds: ["RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -455,7 +425,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-4",
-    specVersion: "0.1",
     requirementIds: ["RS-7", "RS-20"],
     level: "must",
     role: ["resource-server"],
@@ -477,7 +446,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -497,7 +465,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-6",
-    specVersion: "0.1",
     requirementIds: ["RS-20"],
     level: "must",
     role: ["resource-server"],
@@ -516,7 +483,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -531,7 +497,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-8",
-    specVersion: "0.1",
     requirementIds: ["CL-10"],
     level: "must",
     role: ["client"],
@@ -543,7 +508,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-9",
-    specVersion: "0.1",
     requirementIds: ["CL-5"],
     level: "must",
     role: ["client"],
@@ -558,7 +522,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-10",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "may",
     role: ["resource-server"],
@@ -570,7 +533,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-11",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "must",
     role: ["resource-server"],
@@ -582,7 +544,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-12",
-    specVersion: "0.1",
     requirementIds: ["CL-5"],
     level: "must",
     role: ["client"],
@@ -594,7 +555,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-13",
-    specVersion: "0.1",
     requirementIds: ["CL-3"],
     level: "must",
     role: ["client"],
@@ -606,7 +566,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-14",
-    specVersion: "0.1",
     requirementIds: ["RS-8"],
     level: "must",
     role: ["resource-server"],
@@ -618,7 +577,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-15",
-    specVersion: "0.1",
     requirementIds: ["RS-8"],
     level: "must",
     role: ["resource-server"],
@@ -633,7 +591,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-16",
-    specVersion: "0.1",
     requirementIds: ["CL-4"],
     level: "must",
     role: ["client"],
@@ -646,7 +603,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.4-17",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "must",
     role: ["resource-server"],
@@ -661,7 +617,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -679,7 +634,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration", "resource-server"],
@@ -694,7 +648,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -708,7 +661,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -721,7 +673,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -736,7 +687,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -751,7 +701,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-7",
-    specVersion: "0.1",
     requirementIds: ["AS-11"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -766,7 +715,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-8",
-    specVersion: "0.1",
     requirementIds: ["AS-11"],
     level: "must",
     role: ["authorization-server"],
@@ -781,7 +729,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -800,7 +747,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -815,7 +761,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-11",
-    specVersion: "0.1",
     requirementIds: ["CL-10"],
     level: "must",
     role: ["client"],
@@ -830,7 +775,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-12",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -845,7 +789,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -859,7 +802,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -871,7 +813,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -886,7 +827,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -901,7 +841,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -916,7 +855,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -930,7 +868,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -942,7 +879,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -954,7 +890,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -969,7 +904,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -984,7 +918,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -999,7 +932,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1014,7 +946,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-12",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -1029,7 +960,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-13",
-    specVersion: "0.1",
     requirementIds: ["RS-30"],
     level: "must",
     role: ["resource-server"],
@@ -1047,7 +977,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-14",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1062,7 +991,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-15",
-    specVersion: "0.1",
     requirementIds: ["RS-31", "RS-32"],
     level: "must",
     role: ["resource-server"],
@@ -1080,7 +1008,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-16",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1094,7 +1021,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-17",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1109,7 +1035,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-18",
-    specVersion: "0.1",
     requirementIds: ["RS-32"],
     level: "must",
     role: ["resource-server"],
@@ -1124,7 +1049,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-19",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1142,7 +1066,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-20",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1157,7 +1080,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-21",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1172,7 +1094,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-22",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1187,7 +1108,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-23",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1205,7 +1125,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-24",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1220,7 +1139,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-25",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1235,7 +1153,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-26",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1250,7 +1167,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-27",
-    specVersion: "0.1",
     requirementIds: ["RS-28"],
     level: "may",
     role: ["resource-server"],
@@ -1265,7 +1181,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-28",
-    specVersion: "0.1",
     requirementIds: ["RS-28"],
     level: "must",
     role: ["resource-server", "client", "profile-publisher"],
@@ -1286,7 +1201,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-29",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1301,7 +1215,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-30",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -1315,7 +1228,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.7-31",
-    specVersion: "0.1",
     requirementIds: ["CL-16"],
     level: "must",
     role: ["client"],
@@ -1330,7 +1242,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.8-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["source-declaration"],
@@ -1342,7 +1253,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.10-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1357,7 +1267,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1372,7 +1281,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1387,7 +1295,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -1402,7 +1309,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1417,7 +1323,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1431,7 +1336,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1445,7 +1349,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-7",
-    specVersion: "0.1",
     requirementIds: ["RS-23"],
     level: "must",
     role: ["resource-server"],
@@ -1460,7 +1363,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1474,7 +1376,6 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.11-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -1493,7 +1394,6 @@ const SECTION_4: readonly ClauseEntry[] = [
 const SECTION_5: readonly ClauseEntry[] = [
   {
     clauseId: "5.3-1",
-    specVersion: "0.1",
     requirementIds: ["AS-16"],
     level: "must",
     role: ["authorization-server"],
@@ -1507,7 +1407,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1519,7 +1418,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1533,7 +1431,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-4",
-    specVersion: "0.1",
     requirementIds: ["AS-13"],
     level: "must",
     role: ["authorization-server"],
@@ -1545,7 +1442,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1559,7 +1455,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-6",
-    specVersion: "0.1",
     requirementIds: ["AS-27"],
     level: "must",
     role: ["authorization-server"],
@@ -1571,7 +1466,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-7",
-    specVersion: "0.1",
     requirementIds: ["AS-2"],
     level: "must",
     role: ["authorization-server"],
@@ -1589,7 +1483,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "source-declaration"],
@@ -1604,7 +1497,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -1616,7 +1508,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1630,7 +1521,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.4-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["source-declaration"],
@@ -1642,7 +1532,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.4-2",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "should",
     role: ["authorization-server"],
@@ -1656,7 +1545,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.4-3",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "may",
     role: ["authorization-server"],
@@ -1668,7 +1556,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.4-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration", "authorization-server"],
@@ -1682,7 +1569,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.4-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -1697,7 +1583,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-1",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1709,7 +1594,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-2",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1721,7 +1605,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-3",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1733,7 +1616,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-4",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1747,7 +1629,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-5",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["authorization-server"],
@@ -1762,7 +1643,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-6",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1774,7 +1654,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-7",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["authorization-server"],
@@ -1789,7 +1668,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-1",
-    specVersion: "0.1",
     requirementIds: ["RS-33"],
     level: "must",
     role: ["source-declaration"],
@@ -1803,7 +1681,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1815,7 +1692,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-3",
-    specVersion: "0.1",
     requirementIds: ["AS-27"],
     level: "must",
     role: ["authorization-server"],
@@ -1830,7 +1706,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1844,7 +1719,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-5",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
@@ -1859,7 +1733,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-6",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
@@ -1874,7 +1747,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-7",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -1892,7 +1764,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-8",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "may",
     role: ["authorization-server"],
@@ -1907,7 +1778,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -1922,7 +1792,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-10",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
@@ -1937,7 +1806,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-11",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
@@ -1952,7 +1820,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-12",
-    specVersion: "0.1",
     requirementIds: ["AS-28"],
     level: "must",
     role: ["authorization-server"],
@@ -1970,7 +1837,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -1982,7 +1848,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.8-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["source-declaration"],
@@ -1994,7 +1859,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.8-2",
-    specVersion: "0.1",
     requirementIds: ["AS-12"],
     level: "must",
     role: ["authorization-server"],
@@ -2006,7 +1870,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.8-3",
-    specVersion: "0.1",
     requirementIds: ["AS-13"],
     level: "must",
     role: ["authorization-server"],
@@ -2021,7 +1884,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.8-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server", "client"],
@@ -2040,7 +1902,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-1",
-    specVersion: "0.1",
     requirementIds: ["CL-1"],
     level: "must",
     role: ["client"],
@@ -2055,7 +1916,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-2",
-    specVersion: "0.1",
     requirementIds: ["AS-16"],
     level: "must",
     role: ["authorization-server"],
@@ -2067,7 +1927,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-3",
-    specVersion: "0.1",
     requirementIds: ["AS-16"],
     level: "must",
     role: ["authorization-server"],
@@ -2081,7 +1940,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-4",
-    specVersion: "0.1",
     requirementIds: ["AS-16"],
     level: "must",
     role: ["authorization-server"],
@@ -2093,7 +1951,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-5",
-    specVersion: "0.1",
     requirementIds: ["AS-16", "AS-48"],
     level: "must",
     role: ["authorization-server"],
@@ -2108,7 +1965,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-6",
-    specVersion: "0.1",
     requirementIds: ["AS-16", "AS-48"],
     level: "must",
     role: ["authorization-server"],
@@ -2123,7 +1979,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-7",
-    specVersion: "0.1",
     requirementIds: ["AS-7", "AS-16", "AS-49"],
     level: "must",
     role: ["authorization-server"],
@@ -2139,7 +1994,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2155,7 +2009,6 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.10-9",
-    specVersion: "0.1",
     requirementIds: ["AS-16", "RS-15"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -2179,7 +2032,6 @@ const SECTION_5: readonly ClauseEntry[] = [
 const SECTION_6: readonly ClauseEntry[] = [
   {
     clauseId: "6.0-1",
-    specVersion: "0.1",
     requirementIds: ["AS-1"],
     level: "must",
     role: ["authorization-server"],
@@ -2194,7 +2046,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-1",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "may",
     role: ["authorization-server"],
@@ -2206,7 +2057,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-2",
-    specVersion: "0.1",
     requirementIds: ["AS-7", "AS-50"],
     level: "must",
     role: ["authorization-server"],
@@ -2218,7 +2068,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["authorization-server"],
@@ -2230,7 +2079,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-4",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2242,7 +2090,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-5",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2257,7 +2104,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-6",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2271,7 +2117,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-7",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "should",
     role: ["authorization-server"],
@@ -2283,7 +2128,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2298,7 +2142,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-9",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2313,7 +2156,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-10",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2327,7 +2169,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-11",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2342,7 +2183,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.1-12",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "should",
     role: ["authorization-server"],
@@ -2354,7 +2194,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.2-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["authorization-server"],
@@ -2366,7 +2205,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.2-2",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2378,7 +2216,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.3-1",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2393,7 +2230,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.3-2",
-    specVersion: "0.1",
     requirementIds: ["AS-15"],
     level: "must",
     role: ["authorization-server"],
@@ -2408,7 +2244,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.3-3",
-    specVersion: "0.1",
     requirementIds: ["AS-3"],
     level: "should",
     role: ["authorization-server", "client"],
@@ -2420,7 +2255,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.4-1",
-    specVersion: "0.1",
     requirementIds: ["AS-7"],
     level: "must",
     role: ["authorization-server"],
@@ -2435,7 +2269,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.5-1",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "must",
     role: ["authorization-server"],
@@ -2450,7 +2283,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.5-2",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "should",
     role: ["authorization-server"],
@@ -2462,7 +2294,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.5-3",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "must",
     role: ["authorization-server"],
@@ -2477,7 +2308,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.5-4",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "should",
     role: ["authorization-server"],
@@ -2489,7 +2319,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.5-5",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "should",
     role: ["authorization-server"],
@@ -2501,7 +2330,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -2516,7 +2344,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-2",
-    specVersion: "0.1",
     requirementIds: ["AS-6"],
     level: "must",
     role: ["authorization-server"],
@@ -2531,7 +2358,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-3",
-    specVersion: "0.1",
     requirementIds: ["AS-7", "CL-27"],
     level: "must",
     role: ["authorization-server", "client"],
@@ -2549,7 +2375,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -2563,7 +2388,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2578,7 +2402,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.6-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2590,7 +2413,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.7-1",
-    specVersion: "0.1",
     requirementIds: ["CL-8", "AS-22"],
     level: "must",
     role: ["client", "authorization-server"],
@@ -2605,7 +2427,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.7-2",
-    specVersion: "0.1",
     requirementIds: ["AS-22"],
     level: "must",
     role: ["authorization-server"],
@@ -2617,7 +2438,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.7-3",
-    specVersion: "0.1",
     requirementIds: ["RS-17"],
     level: "must",
     role: ["resource-server"],
@@ -2632,7 +2452,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.7-4",
-    specVersion: "0.1",
     requirementIds: ["CL-8"],
     level: "must",
     role: ["client"],
@@ -2647,7 +2466,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.7-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2661,7 +2479,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-1",
-    specVersion: "0.1",
     requirementIds: ["AS-14"],
     level: "must",
     role: ["authorization-server"],
@@ -2681,7 +2498,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-2",
-    specVersion: "0.1",
     requirementIds: ["AS-14"],
     level: "must",
     role: ["authorization-server"],
@@ -2701,7 +2517,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-3",
-    specVersion: "0.1",
     requirementIds: ["AS-14"],
     level: "must",
     role: ["authorization-server"],
@@ -2716,7 +2531,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -2728,7 +2542,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["registry-maintainer"],
@@ -2742,7 +2555,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2756,7 +2568,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2770,7 +2581,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["registry-maintainer"],
@@ -2784,7 +2594,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2798,7 +2607,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2810,7 +2618,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2824,7 +2631,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-12",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2838,7 +2644,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2852,7 +2657,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-14",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2864,7 +2668,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-15",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2876,7 +2679,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-16",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2890,7 +2692,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-17",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2902,7 +2703,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-18",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -2916,7 +2716,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-19",
-    specVersion: "0.1",
     requirementIds: ["CL-18"],
     level: "must",
     role: ["client"],
@@ -2930,7 +2729,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-20",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2944,7 +2742,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-21",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2958,7 +2755,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-22",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2972,7 +2768,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-23",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -2986,7 +2781,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-24",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3000,7 +2794,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.8-25",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3014,7 +2807,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-1",
-    specVersion: "0.1",
     requirementIds: ["CL-17"],
     level: "must",
     role: ["client"],
@@ -3029,7 +2821,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-2",
-    specVersion: "0.1",
     requirementIds: ["CL-17"],
     level: "must",
     role: ["authorization-server"],
@@ -3043,7 +2834,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-3",
-    specVersion: "0.1",
     requirementIds: ["CL-17"],
     level: "must",
     role: ["client"],
@@ -3057,7 +2847,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-4",
-    specVersion: "0.1",
     requirementIds: ["CL-17"],
     level: "must",
     role: ["client"],
@@ -3072,7 +2861,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-5",
-    specVersion: "0.1",
     requirementIds: ["CL-17"],
     level: "must",
     role: ["client"],
@@ -3084,7 +2872,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-6",
-    specVersion: "0.1",
     requirementIds: ["CL-17", "AS-38", "RS-29"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -3098,7 +2885,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.9-7",
-    specVersion: "0.1",
     requirementIds: ["AS-14"],
     level: "must",
     role: ["authorization-server"],
@@ -3113,7 +2899,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-1",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["client"],
@@ -3128,7 +2913,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-2",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3142,7 +2926,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-3",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3156,7 +2939,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-4",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3170,7 +2952,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-5",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3184,7 +2965,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-6",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3198,7 +2978,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-7",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3212,7 +2991,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-8",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3226,7 +3004,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-9",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3240,7 +3017,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.10-10",
-    specVersion: "0.1",
     requirementIds: ["AS-36"],
     level: "must",
     role: ["authorization-server"],
@@ -3254,7 +3030,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3270,7 +3045,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3282,7 +3056,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-3",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-5"],
     level: "must",
     role: ["authorization-server"],
@@ -3297,7 +3070,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3309,7 +3081,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3321,7 +3092,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3339,7 +3109,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3357,7 +3126,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3375,7 +3143,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3395,7 +3162,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3413,7 +3179,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3431,7 +3196,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-12",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3449,7 +3213,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3464,7 +3227,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-14",
-    specVersion: "0.1",
     requirementIds: ["AS-2"],
     level: "must",
     role: ["authorization-server"],
@@ -3482,7 +3244,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-15",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3501,7 +3262,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-16",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3516,7 +3276,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-17",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3535,7 +3294,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-18",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -3554,7 +3312,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-19",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-4"],
     level: "must",
     role: ["authorization-server"],
@@ -3566,7 +3323,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-20",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-5"],
     level: "must",
     role: ["authorization-server"],
@@ -3581,7 +3337,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-21",
-    specVersion: "0.1",
     requirementIds: ["CL-1"],
     level: "should",
     role: ["client"],
@@ -3593,7 +3348,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.11-22",
-    specVersion: "0.1",
     requirementIds: ["AS-5"],
     level: "must",
     role: ["authorization-server"],
@@ -3605,7 +3359,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-1",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3624,7 +3377,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-2",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3639,7 +3391,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-3",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3659,7 +3410,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-4",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3674,7 +3424,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-5",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3689,7 +3438,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-6",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3704,7 +3452,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-7",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3722,7 +3469,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-8",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3740,7 +3486,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-9",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3755,7 +3500,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-10",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3770,7 +3514,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-11",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3785,7 +3528,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-12",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3800,7 +3542,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-13",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3815,7 +3556,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-14",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3834,7 +3574,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-15",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3852,7 +3591,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-16",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3867,7 +3605,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-17",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-57"],
     level: "must",
     role: ["authorization-server"],
@@ -3885,7 +3622,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-18",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3900,7 +3636,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-19",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3915,7 +3650,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-20",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3930,7 +3664,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-21",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3945,7 +3678,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-22",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-55"],
     level: "must",
     role: ["authorization-server"],
@@ -3965,7 +3697,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-23",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3980,7 +3711,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-24",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -3995,7 +3725,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-25",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4010,7 +3739,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-26",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4025,7 +3753,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-27",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4040,7 +3767,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-28",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4055,7 +3781,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-29",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-54"],
     level: "must",
     role: ["authorization-server"],
@@ -4074,7 +3799,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-30",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-55"],
     level: "must",
     role: ["authorization-server"],
@@ -4088,7 +3812,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-31",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-54", "AS-57"],
     level: "must",
     role: ["authorization-server"],
@@ -4106,7 +3829,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-32",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4121,7 +3843,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-33",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52"],
     level: "must",
     role: ["authorization-server"],
@@ -4136,7 +3857,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.12-34",
-    specVersion: "0.1",
     requirementIds: ["AS-2", "AS-27", "AS-52", "AS-57"],
     level: "must",
     role: ["authorization-server"],
@@ -4155,7 +3875,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.13-1",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4170,7 +3889,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.13-2",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4185,7 +3903,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.13-3",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4200,7 +3917,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-1",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4218,7 +3934,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-2",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4236,7 +3951,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-3",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-51"],
     level: "must",
     role: ["authorization-server"],
@@ -4254,7 +3968,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-4",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4269,7 +3982,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-5",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4284,7 +3996,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-6",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4296,7 +4007,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-7",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4311,7 +4021,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-8",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4329,7 +4038,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.14-9",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4344,7 +4052,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-1",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4356,7 +4063,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-2",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4368,7 +4074,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-3",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4380,7 +4085,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-4",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4399,7 +4103,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-5",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4417,7 +4120,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-6",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4429,7 +4131,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-7",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4447,7 +4148,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-8",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4459,7 +4159,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-9",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4477,7 +4176,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-10",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4496,7 +4194,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-11",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-53"],
     level: "must",
     role: ["authorization-server"],
@@ -4508,7 +4205,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-12",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4520,7 +4216,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-13",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4535,7 +4230,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-14",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4547,7 +4241,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-15",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -4562,7 +4255,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-16",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4579,7 +4271,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-17",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4599,7 +4290,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-18",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4614,7 +4304,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.15-19",
-    specVersion: "0.1",
     requirementIds: ["AS-30"],
     level: "must",
     role: ["authorization-server"],
@@ -4629,7 +4318,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-1",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4644,7 +4332,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-2",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45", "AS-31"],
     level: "must",
     role: ["authorization-server"],
@@ -4659,7 +4346,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-3",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4674,7 +4360,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-4",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4689,7 +4374,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-5",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4704,7 +4388,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-6",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4719,7 +4402,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-7",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["profile-publisher"],
@@ -4733,7 +4415,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-8",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4748,7 +4429,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-9",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4763,7 +4443,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-10",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4775,7 +4454,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-11",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4790,7 +4468,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-12",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4802,7 +4479,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-13",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4817,7 +4493,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-14",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4831,7 +4506,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-15",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45", "AS-56"],
     level: "must",
     role: ["authorization-server"],
@@ -4847,7 +4521,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-16",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4863,7 +4536,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-17",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45", "AS-56"],
     level: "must",
     role: ["authorization-server"],
@@ -4879,7 +4551,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-18",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4895,7 +4566,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-19",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4914,7 +4584,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-20",
-    specVersion: "0.1",
     requirementIds: ["AS-30", "AS-45"],
     level: "must",
     role: ["authorization-server"],
@@ -4929,7 +4598,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.16-21",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -4944,7 +4612,6 @@ const SECTION_6: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.17-1",
-    specVersion: "0.1",
     requirementIds: ["AS-2"],
     level: "must",
     role: ["authorization-server"],
@@ -4960,7 +4627,6 @@ const SECTION_6: readonly ClauseEntry[] = [
 const SECTION_7: readonly ClauseEntry[] = [
   {
     clauseId: "7.0-1",
-    specVersion: "0.1",
     requirementIds: ["AS-24"],
     level: "must",
     role: ["authorization-server"],
@@ -4972,7 +4638,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.0-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -4984,7 +4649,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.0-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -4998,7 +4662,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.1-1",
-    specVersion: "0.1",
     requirementIds: ["AS-3", "AS-11"],
     level: "must",
     role: ["authorization-server"],
@@ -5014,7 +4677,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-1",
-    specVersion: "0.1",
     requirementIds: ["AS-11"],
     level: "must",
     role: ["authorization-server"],
@@ -5033,7 +4695,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-2",
-    specVersion: "0.1",
     requirementIds: ["AS-3"],
     level: "must",
     role: ["authorization-server"],
@@ -5048,7 +4709,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5066,7 +4726,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5081,7 +4740,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-5",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5100,7 +4758,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-6",
-    specVersion: "0.1",
     requirementIds: ["AS-15", "AS-4"],
     level: "must",
     role: ["authorization-server"],
@@ -5115,7 +4772,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-7",
-    specVersion: "0.1",
     requirementIds: ["AS-15"],
     level: "must",
     role: ["authorization-server"],
@@ -5135,7 +4791,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-8",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5147,7 +4802,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-9",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5162,7 +4816,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-10",
-    specVersion: "0.1",
     requirementIds: ["AS-7", "AS-15"],
     level: "must",
     role: ["authorization-server"],
@@ -5177,7 +4830,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-11",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "must",
     role: ["authorization-server"],
@@ -5192,7 +4844,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-12",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "must",
     role: ["authorization-server"],
@@ -5207,7 +4858,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5222,7 +4872,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-14",
-    specVersion: "0.1",
     requirementIds: ["AS-34"],
     level: "must",
     role: ["authorization-server"],
@@ -5240,7 +4889,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-15",
-    specVersion: "0.1",
     requirementIds: ["AS-15"],
     level: "must",
     role: ["authorization-server"],
@@ -5252,7 +4900,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-16",
-    specVersion: "0.1",
     requirementIds: ["AS-3", "AS-15"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -5267,7 +4914,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-17",
-    specVersion: "0.1",
     requirementIds: ["AS-15"],
     level: "must",
     role: ["authorization-server"],
@@ -5282,7 +4928,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.2-18",
-    specVersion: "0.1",
     requirementIds: ["AS-3"],
     level: "must",
     role: ["authorization-server"],
@@ -5297,7 +4942,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-1",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5318,7 +4962,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-2",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5339,7 +4982,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-3",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5359,7 +5001,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-4",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5379,7 +5020,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-5",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5394,7 +5034,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-6",
-    specVersion: "0.1",
     requirementIds: ["CL-13", "CL-33"],
     level: "must",
     role: ["client"],
@@ -5415,7 +5054,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-7",
-    specVersion: "0.1",
     requirementIds: ["AS-32", "CL-13"],
     level: "must",
     role: ["client"],
@@ -5430,7 +5068,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-8",
-    specVersion: "0.1",
     requirementIds: ["CL-13"],
     level: "must",
     role: ["client"],
@@ -5450,7 +5087,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-9",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5468,7 +5104,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-10",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5486,7 +5121,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-11",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["profile-publisher"],
@@ -5500,7 +5134,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-12",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5519,7 +5152,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-13",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5534,7 +5166,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.3-14",
-    specVersion: "0.1",
     requirementIds: ["AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -5549,7 +5180,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-1",
-    specVersion: "0.1",
     requirementIds: ["AS-29"],
     level: "must",
     role: ["authorization-server"],
@@ -5564,7 +5194,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5579,7 +5208,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5593,7 +5221,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5608,7 +5235,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -5623,7 +5249,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.4-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -5638,7 +5263,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.5-1",
-    specVersion: "0.1",
     requirementIds: ["AS-23"],
     level: "must",
     role: ["authorization-server"],
@@ -5660,7 +5284,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.7-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server", "client"],
@@ -5681,7 +5304,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.7-2",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -5699,7 +5321,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.7-3",
-    specVersion: "0.1",
     requirementIds: ["AS-21"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -5721,7 +5342,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.8-1",
-    specVersion: "0.1",
     requirementIds: ["AS-10"],
     level: "must",
     role: ["authorization-server"],
@@ -5733,7 +5353,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.8-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -5747,7 +5366,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.8-3",
-    specVersion: "0.1",
     requirementIds: ["AS-10"],
     level: "must",
     role: ["authorization-server"],
@@ -5762,7 +5380,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.8-4",
-    specVersion: "0.1",
     requirementIds: ["AS-10"],
     level: "must",
     role: ["authorization-server"],
@@ -5777,7 +5394,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.8-5",
-    specVersion: "0.1",
     requirementIds: ["AS-35"],
     level: "should",
     role: ["authorization-server"],
@@ -5795,7 +5411,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.9-1",
-    specVersion: "0.1",
     requirementIds: ["AS-37"],
     level: "must",
     role: ["authorization-server"],
@@ -5809,7 +5424,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.9-2",
-    specVersion: "0.1",
     requirementIds: ["AS-37"],
     level: "must",
     role: ["authorization-server"],
@@ -5823,7 +5437,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.9-3",
-    specVersion: "0.1",
     requirementIds: ["AS-37", "AS-42"],
     level: "must",
     role: ["authorization-server"],
@@ -5837,7 +5450,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.9-4",
-    specVersion: "0.1",
     requirementIds: ["AS-37"],
     level: "must",
     role: ["authorization-server"],
@@ -5851,7 +5463,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.10-1",
-    specVersion: "0.1",
     requirementIds: ["RS-22"],
     level: "must",
     role: ["resource-server"],
@@ -5871,7 +5482,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.10-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -5893,7 +5503,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.10-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["resource-server"],
@@ -5907,7 +5516,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.12-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -5919,7 +5527,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.12-2",
-    specVersion: "0.1",
     requirementIds: ["AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -5933,7 +5540,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.12-3",
-    specVersion: "0.1",
     requirementIds: ["AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -5947,7 +5553,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.13-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["client"],
@@ -5961,7 +5566,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.13-2",
-    specVersion: "0.1",
     requirementIds: ["CL-19"],
     level: "must",
     role: ["client"],
@@ -5975,7 +5579,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "client"],
@@ -5994,7 +5597,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-2",
-    specVersion: "0.1",
     requirementIds: ["CL-23"],
     level: "must",
     role: ["client"],
@@ -6009,7 +5611,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-3",
-    specVersion: "0.1",
     requirementIds: ["CL-23"],
     level: "must",
     role: ["client"],
@@ -6032,7 +5633,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -6044,7 +5644,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -6056,7 +5655,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.14-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -6068,7 +5666,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-1",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6086,7 +5683,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-2",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -6104,7 +5700,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-3",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-25"],
     level: "should",
     role: ["client"],
@@ -6116,7 +5711,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-4",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -6128,7 +5722,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-5",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -6143,7 +5736,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-6",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -6155,7 +5747,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-7",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -6169,7 +5760,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-8",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6184,7 +5774,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-9",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6198,7 +5787,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-10",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6212,7 +5800,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-11",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6226,7 +5813,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-12",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6240,7 +5826,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-13",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6255,7 +5840,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-14",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6270,7 +5854,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-15",
-    specVersion: "0.1",
     requirementIds: ["AS-41", "AS-42"],
     level: "must",
     role: ["authorization-server"],
@@ -6282,7 +5865,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-16",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6297,7 +5879,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-17",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6309,7 +5890,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.15-18",
-    specVersion: "0.1",
     requirementIds: ["AS-41"],
     level: "must",
     role: ["authorization-server"],
@@ -6324,7 +5904,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.16-1",
-    specVersion: "0.1",
     requirementIds: ["CL-25"],
     level: "must",
     role: ["client"],
@@ -6338,7 +5917,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.16-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -6350,7 +5928,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-1",
-    specVersion: "0.1",
     requirementIds: ["CL-21", "AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -6368,7 +5945,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-2",
-    specVersion: "0.1",
     requirementIds: ["CL-21", "AS-40"],
     level: "must",
     role: ["authorization-server"],
@@ -6383,7 +5959,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-3",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6403,7 +5978,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-4",
-    specVersion: "0.1",
     requirementIds: ["CL-21", "CL-20"],
     level: "must",
     role: ["client"],
@@ -6418,7 +5992,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-5",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6433,7 +6006,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-6",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6445,7 +6017,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-7",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6465,7 +6036,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-8",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6482,7 +6052,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.17-9",
-    specVersion: "0.1",
     requirementIds: ["CL-21"],
     level: "must",
     role: ["client"],
@@ -6494,7 +6063,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-1",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6512,7 +6080,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-2",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "AS-44"],
     level: "must",
     role: ["authorization-server", "client"],
@@ -6531,7 +6098,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-3",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6550,7 +6116,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-4",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6568,7 +6133,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-5",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6588,7 +6152,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-6",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6600,7 +6163,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-7",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6612,7 +6174,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-8",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-24"],
     level: "must",
     role: ["client"],
@@ -6636,7 +6197,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-9",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6648,7 +6208,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-10",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6663,7 +6222,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-11",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6675,7 +6233,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-12",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6691,7 +6248,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-13",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6710,7 +6266,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-14",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6725,7 +6280,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-15",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6740,7 +6294,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-16",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6759,7 +6312,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-17",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6780,7 +6332,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-18",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6795,7 +6346,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-19",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6809,7 +6359,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-20",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6823,7 +6372,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-21",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["client"],
@@ -6837,7 +6385,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-22",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6852,7 +6399,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-23",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6867,7 +6413,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-24",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6882,7 +6427,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-25",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6897,7 +6441,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-26",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6912,7 +6455,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-27",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6927,7 +6469,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-28",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-19"],
     level: "must",
     role: ["authorization-server"],
@@ -6941,7 +6482,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-29",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6955,7 +6495,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-30",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "AS-25", "AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -6971,7 +6510,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-31",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -6989,7 +6527,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.18-32",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26"],
     level: "must",
     role: ["authorization-server"],
@@ -7004,7 +6541,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-1",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7019,7 +6555,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-2",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7034,7 +6569,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-3",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7049,7 +6583,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-4",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26", "CL-30"],
     level: "must",
     role: ["client"],
@@ -7064,7 +6597,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-5",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7082,7 +6614,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-6",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7098,7 +6629,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.19-7",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-24", "CL-26"],
     level: "must",
     role: ["client"],
@@ -7117,7 +6647,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-1",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-29", "CL-30"],
     level: "must",
     role: ["client"],
@@ -7141,7 +6670,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-2",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-29"],
     level: "must",
     role: ["client"],
@@ -7155,7 +6683,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-3",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-31"],
     level: "must",
     role: ["client"],
@@ -7177,7 +6704,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-4",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-31"],
     level: "must",
     role: ["client"],
@@ -7192,7 +6718,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-5",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-29"],
     level: "may",
     role: ["client"],
@@ -7207,7 +6732,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-6",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "AS-56"],
     level: "may",
     role: ["client"],
@@ -7221,7 +6745,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-7",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "RS-2"],
     level: "may",
     role: ["resource-server"],
@@ -7233,7 +6756,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-8",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-31"],
     level: "must",
     role: ["client"],
@@ -7248,7 +6770,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.20-9",
-    specVersion: "0.1",
     requirementIds: ["AS-43", "CL-22", "CL-23", "CL-26", "CL-31"],
     level: "must",
     role: ["client"],
@@ -7266,7 +6787,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-1",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7281,7 +6801,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-2",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -7293,7 +6812,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-3",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7308,7 +6826,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-4",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7323,7 +6840,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-5",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7338,7 +6854,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-6",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-43", "AS-20"],
     level: "must",
     role: ["authorization-server"],
@@ -7357,7 +6872,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-7",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7372,7 +6886,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-8",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server", "client"],
@@ -7387,7 +6900,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-9",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7402,7 +6914,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-10",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7417,7 +6928,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-11",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7432,7 +6942,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-12",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7447,7 +6956,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-13",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7462,7 +6970,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-14",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7477,7 +6984,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-15",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7492,7 +6998,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-16",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7504,7 +7009,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-17",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
     role: ["client"],
@@ -7519,7 +7023,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-18",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7534,7 +7037,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-19",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7548,7 +7050,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-20",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7560,7 +7061,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-21",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7572,7 +7072,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-22",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7584,7 +7083,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-23",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7596,7 +7094,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-24",
-    specVersion: "0.1",
     requirementIds: ["AS-39"],
     level: "must",
     role: ["authorization-server"],
@@ -7608,7 +7105,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-25",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-42"],
     level: "must",
     role: ["authorization-server"],
@@ -7620,7 +7116,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-26",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-42", "AS-43"],
     level: "must",
     role: ["authorization-server"],
@@ -7635,7 +7130,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.21-27",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-42"],
     level: "must",
     role: ["authorization-server"],
@@ -7647,7 +7141,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-1",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7666,7 +7159,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-2",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server", "client"],
@@ -7685,7 +7177,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-3",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7697,7 +7188,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-4",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7709,7 +7199,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-5",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7721,7 +7210,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-6",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7733,7 +7221,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-7",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7745,7 +7232,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-8",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7757,7 +7243,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-9",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -7775,7 +7260,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.22-10",
-    specVersion: "0.1",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",
     role: ["authorization-server"],
@@ -7790,7 +7274,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-1",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7805,7 +7288,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-2",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7819,7 +7301,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-3",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7838,7 +7319,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-4",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7856,7 +7336,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-5",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7881,7 +7360,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-6",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7900,7 +7378,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-7",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7918,7 +7395,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-8",
-    specVersion: "0.1",
     requirementIds: ["AS-44", "RS-3"],
     level: "must",
     role: ["resource-server"],
@@ -7941,7 +7417,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-9",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7955,7 +7430,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-10",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7976,7 +7450,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-11",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -7994,7 +7467,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-12",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8009,7 +7481,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-13",
-    specVersion: "0.1",
     requirementIds: ["AS-44", "RS-3"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -8029,7 +7500,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-14",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8048,7 +7518,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-15",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8063,7 +7532,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-16",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8082,7 +7550,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-17",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8097,7 +7564,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-18",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8112,7 +7578,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-19",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8127,7 +7592,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-20",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8149,7 +7613,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-21",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8161,7 +7624,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-22",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8176,7 +7638,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-23",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8191,7 +7652,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-24",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8206,7 +7666,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-25",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8221,7 +7680,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-26",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8236,7 +7694,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-27",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8251,7 +7708,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-28",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8265,7 +7721,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-29",
-    specVersion: "0.1",
     requirementIds: ["AS-44", "AS-46"],
     level: "must",
     role: ["authorization-server"],
@@ -8283,7 +7738,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-30",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8297,7 +7751,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-31",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8311,7 +7764,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-32",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8325,7 +7777,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-33",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8340,7 +7791,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-34",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8355,7 +7805,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-35",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8370,7 +7819,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-36",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8385,7 +7833,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.23-37",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -8400,7 +7847,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-1",
-    specVersion: "0.1",
     requirementIds: ["CL-6"],
     level: "must",
     role: ["client"],
@@ -8414,7 +7860,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-2",
-    specVersion: "0.1",
     requirementIds: ["AS-31"],
     level: "must",
     role: ["authorization-server"],
@@ -8429,7 +7874,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-3",
-    specVersion: "0.1",
     requirementIds: ["AS-31"],
     level: "must",
     role: ["authorization-server"],
@@ -8441,7 +7885,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-4",
-    specVersion: "0.1",
     requirementIds: ["CL-23"],
     level: "must",
     role: ["client"],
@@ -8456,7 +7899,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-5",
-    specVersion: "0.1",
     requirementIds: ["CL-23", "CL-29", "CL-6"],
     level: "must",
     role: ["client"],
@@ -8475,7 +7917,6 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.24-6",
-    specVersion: "0.1",
     requirementIds: ["CL-23"],
     level: "must",
     role: ["client"],
@@ -8491,7 +7932,6 @@ const SECTION_7: readonly ClauseEntry[] = [
 const SECTION_8: readonly ClauseEntry[] = [
   {
     clauseId: "8.0-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8511,7 +7951,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.1-1",
-    specVersion: "0.1",
     requirementIds: ["RS-3"],
     level: "must",
     role: ["resource-server"],
@@ -8523,7 +7962,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.1-2",
-    specVersion: "0.1",
     requirementIds: ["RS-5"],
     level: "must",
     role: ["resource-server"],
@@ -8543,7 +7981,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.1-3",
-    specVersion: "0.1",
     requirementIds: ["RS-2", "RS-15"],
     level: "must",
     role: ["resource-server"],
@@ -8555,7 +7992,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.1-4",
-    specVersion: "0.1",
     requirementIds: ["RS-4"],
     level: "must",
     role: ["resource-server"],
@@ -8567,7 +8003,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.1-5",
-    specVersion: "0.1",
     requirementIds: ["RS-2"],
     level: "must",
     role: ["resource-server"],
@@ -8589,7 +8024,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-1",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8604,7 +8038,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-2",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8619,7 +8052,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-3",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8634,7 +8066,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-4",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8649,7 +8080,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-5",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8664,7 +8094,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-6",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8679,7 +8108,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-7",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8694,7 +8122,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-8",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8709,7 +8136,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-9",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8724,7 +8150,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-10",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8739,7 +8164,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.2-11",
-    specVersion: "0.1",
     requirementIds: ["RS-27"],
     level: "must",
     role: ["resource-server"],
@@ -8754,7 +8178,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-1",
-    specVersion: "0.1",
     requirementIds: ["RS-3", "AS-18"],
     level: "must",
     role: ["resource-server"],
@@ -8769,7 +8192,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8784,7 +8206,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8802,7 +8223,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -8817,7 +8237,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -8831,7 +8250,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -8849,7 +8267,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8864,7 +8281,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-8",
-    specVersion: "0.1",
     requirementIds: ["AS-18", "RS-3"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -8884,7 +8300,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-9",
-    specVersion: "0.1",
     requirementIds: ["AS-3", "AS-32"],
     level: "must",
     role: ["authorization-server"],
@@ -8903,7 +8318,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8918,7 +8332,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8933,7 +8346,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-12",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8948,7 +8360,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-13",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8963,7 +8374,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-14",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8978,7 +8388,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-15",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -8993,7 +8402,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-16",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9008,7 +8416,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-17",
-    specVersion: "0.1",
     requirementIds: ["RS-24"],
     level: "must",
     role: ["resource-server"],
@@ -9023,7 +8430,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-18",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -9037,7 +8443,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-19",
-    specVersion: "0.1",
     requirementIds: ["RS-4"],
     level: "must",
     role: ["resource-server"],
@@ -9052,7 +8457,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-20",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["profile-publisher"],
@@ -9066,7 +8470,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-21",
-    specVersion: "0.1",
     requirementIds: ["RS-3"],
     level: "must",
     role: ["resource-server"],
@@ -9081,7 +8484,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.3-22",
-    specVersion: "0.1",
     requirementIds: ["AS-9"],
     level: "must",
     role: ["authorization-server"],
@@ -9100,7 +8502,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.4-1",
-    specVersion: "0.1",
     requirementIds: ["CL-12", "AS-33"],
     level: "must",
     role: ["authorization-server"],
@@ -9115,7 +8516,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.4-2",
-    specVersion: "0.1",
     requirementIds: ["CL-12"],
     level: "must",
     role: ["client"],
@@ -9130,7 +8530,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.4-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -9145,7 +8544,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.4-4",
-    specVersion: "0.1",
     requirementIds: ["RS-12"],
     level: "must",
     role: ["resource-server"],
@@ -9157,7 +8555,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.4-5",
-    specVersion: "0.1",
     requirementIds: ["RS-13"],
     level: "should",
     role: ["resource-server"],
@@ -9169,7 +8566,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-1",
-    specVersion: "0.1",
     requirementIds: ["RS-16"],
     level: "must",
     role: ["resource-server"],
@@ -9187,7 +8583,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-2",
-    specVersion: "0.1",
     requirementIds: ["RS-16"],
     level: "must",
     role: ["resource-server"],
@@ -9207,7 +8602,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9219,7 +8613,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9234,7 +8627,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-5",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9246,7 +8638,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -9261,7 +8652,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-7",
-    specVersion: "0.1",
     requirementIds: ["CL-32"],
     level: "must",
     role: ["client"],
@@ -9276,7 +8666,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-8",
-    specVersion: "0.1",
     requirementIds: ["RS-16"],
     level: "should",
     role: ["resource-server"],
@@ -9290,7 +8679,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-9",
-    specVersion: "0.1",
     requirementIds: ["RS-16"],
     level: "must",
     role: ["resource-server"],
@@ -9308,7 +8696,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.5-10",
-    specVersion: "0.1",
     requirementIds: ["CL-28"],
     level: "must",
     role: ["client"],
@@ -9327,7 +8714,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.6-1",
-    specVersion: "0.1",
     requirementIds: ["CL-15"],
     level: "must",
     role: ["client"],
@@ -9342,7 +8728,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.6-2",
-    specVersion: "0.1",
     requirementIds: ["CL-15"],
     level: "must",
     role: ["resource-server"],
@@ -9357,7 +8742,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.8-1",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -9371,7 +8755,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.9-1",
-    specVersion: "0.1",
     requirementIds: ["RS-15"],
     level: "must",
     role: ["resource-server"],
@@ -9386,7 +8769,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-1",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "may",
     role: ["resource-server"],
@@ -9398,7 +8780,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-2",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9413,7 +8794,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-3",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9428,7 +8808,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-4",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9446,7 +8825,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-5",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9458,7 +8836,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-6",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9473,7 +8850,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-7",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9492,7 +8868,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-8",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9506,7 +8881,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-9",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9521,7 +8895,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -9534,7 +8907,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-11",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9549,7 +8921,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.10-12",
-    specVersion: "0.1",
     requirementIds: ["RS-25"],
     level: "must",
     role: ["resource-server"],
@@ -9563,7 +8934,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.11-1",
-    specVersion: "0.1",
     requirementIds: ["CL-11"],
     level: "must",
     role: ["client"],
@@ -9578,7 +8948,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-1",
-    specVersion: "0.1",
     requirementIds: ["CL-3"],
     level: "must",
     role: ["client"],
@@ -9590,7 +8959,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-2",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "must",
     role: ["resource-server"],
@@ -9605,7 +8973,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-3",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "must",
     role: ["resource-server"],
@@ -9620,7 +8987,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9635,7 +9001,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-5",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "must",
     role: ["resource-server"],
@@ -9647,7 +9012,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-6",
-    specVersion: "0.1",
     requirementIds: ["RS-9", "RS-10"],
     level: "must",
     role: ["resource-server"],
@@ -9659,7 +9023,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-7",
-    specVersion: "0.1",
     requirementIds: ["RS-14"],
     level: "must",
     role: ["resource-server", "source-declaration"],
@@ -9671,7 +9034,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-8",
-    specVersion: "0.1",
     requirementIds: ["RS-10"],
     level: "must",
     role: ["resource-server"],
@@ -9689,7 +9051,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-9",
-    specVersion: "0.1",
     requirementIds: ["RS-10"],
     level: "must",
     role: ["resource-server"],
@@ -9703,7 +9064,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-10",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "must",
     role: ["resource-server"],
@@ -9718,7 +9078,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-11",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "must",
     role: ["resource-server"],
@@ -9733,7 +9092,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-12",
-    specVersion: "0.1",
     requirementIds: ["RS-6", "RS-21", "CL-3", "CL-32"],
     level: "must",
     role: ["resource-server", "client"],
@@ -9754,7 +9112,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-13",
-    specVersion: "0.1",
     requirementIds: ["CL-5"],
     level: "must",
     role: ["client"],
@@ -9766,7 +9123,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-14",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "must",
     role: ["resource-server"],
@@ -9785,7 +9141,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-15",
-    specVersion: "0.1",
     requirementIds: ["RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -9804,7 +9159,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-16",
-    specVersion: "0.1",
     requirementIds: ["RS-7", "RS-8"],
     level: "must",
     role: ["resource-server"],
@@ -9816,7 +9170,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-17",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -9834,7 +9187,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-18",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -9846,7 +9198,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-19",
-    specVersion: "0.1",
     requirementIds: ["RS-8"],
     level: "must",
     role: ["resource-server"],
@@ -9858,7 +9209,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-20",
-    specVersion: "0.1",
     requirementIds: ["RS-1", "RS-33"],
     level: "must",
     role: ["resource-server"],
@@ -9873,7 +9223,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-21",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -9888,7 +9237,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-22",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -9902,7 +9250,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-23",
-    specVersion: "0.1",
     requirementIds: ["RS-1", "RS-11", "RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -9923,7 +9270,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-24",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -9935,7 +9281,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-25",
-    specVersion: "0.1",
     requirementIds: ["RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -9947,7 +9292,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-26",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -9959,7 +9303,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-27",
-    specVersion: "0.1",
     requirementIds: ["RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -9973,7 +9316,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-28",
-    specVersion: "0.1",
     requirementIds: ["RS-7"],
     level: "must",
     role: ["resource-server"],
@@ -9991,7 +9333,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-29",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10006,7 +9347,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-30",
-    specVersion: "0.1",
     requirementIds: ["RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -10024,7 +9364,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-31",
-    specVersion: "0.1",
     requirementIds: ["RS-33"],
     level: "must",
     role: ["resource-server"],
@@ -10039,7 +9378,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-32",
-    specVersion: "0.1",
     requirementIds: ["RS-21", "RS-33"],
     level: "must",
     role: ["resource-server"],
@@ -10054,7 +9392,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-33",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -10066,7 +9403,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-34",
-    specVersion: "0.1",
     requirementIds: ["RS-9"],
     level: "may",
     role: ["resource-server"],
@@ -10078,7 +9414,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.12-35",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -10090,7 +9425,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -10102,7 +9436,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-2",
-    specVersion: "0.1",
     requirementIds: ["RS-23"],
     level: "must",
     role: ["resource-server"],
@@ -10120,7 +9453,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-3",
-    specVersion: "0.1",
     requirementIds: ["RS-23"],
     level: "must",
     role: ["resource-server"],
@@ -10138,7 +9470,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-4",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -10158,7 +9489,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-5",
-    specVersion: "0.1",
     requirementIds: ["RS-23"],
     level: "may",
     role: ["resource-server"],
@@ -10173,7 +9503,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-6",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10187,7 +9516,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10202,7 +9530,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.13-7a",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -10217,7 +9544,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.14-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10236,7 +9562,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.14-2",
-    specVersion: "0.1",
     requirementIds: ["RS-23"],
     level: "must",
     role: ["resource-server"],
@@ -10256,7 +9581,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.14-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10275,7 +9599,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.14-4",
-    specVersion: "0.1",
     requirementIds: [],
     level: "may",
     role: ["resource-server"],
@@ -10288,7 +9611,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10300,7 +9622,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10312,7 +9633,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10324,7 +9644,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-4",
-    specVersion: "0.1",
     requirementIds: ["RS-1", "RS-2", "RS-18"],
     level: "must",
     role: ["resource-server"],
@@ -10344,7 +9663,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-5",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -10359,7 +9677,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-6",
-    specVersion: "0.1",
     requirementIds: ["RS-1"],
     level: "must",
     role: ["resource-server"],
@@ -10374,7 +9691,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-7",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -10389,7 +9705,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-8",
-    specVersion: "0.1",
     requirementIds: ["RS-18"],
     level: "must",
     role: ["resource-server"],
@@ -10404,7 +9719,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-9",
-    specVersion: "0.1",
     requirementIds: ["RS-18"],
     level: "must",
     role: ["resource-server"],
@@ -10422,7 +9736,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.15-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -10437,7 +9750,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-1",
-    specVersion: "0.1",
     requirementIds: ["CL-7"],
     level: "must",
     role: ["client"],
@@ -10455,7 +9767,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-2",
-    specVersion: "0.1",
     requirementIds: ["CL-7"],
     level: "may",
     role: ["client"],
@@ -10467,7 +9778,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-3",
-    specVersion: "0.1",
     requirementIds: ["CL-7"],
     level: "must",
     role: ["client"],
@@ -10485,7 +9795,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-4",
-    specVersion: "0.1",
     requirementIds: ["CL-7"],
     level: "must",
     role: ["client"],
@@ -10497,7 +9806,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-5",
-    specVersion: "0.1",
     requirementIds: ["CL-7"],
     level: "may",
     role: ["client"],
@@ -10509,7 +9817,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-6",
-    specVersion: "0.1",
     requirementIds: ["RS-19"],
     level: "may",
     role: ["resource-server"],
@@ -10521,7 +9828,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-7",
-    specVersion: "0.1",
     requirementIds: ["RS-19"],
     level: "must",
     role: ["resource-server"],
@@ -10536,7 +9842,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-8",
-    specVersion: "0.1",
     requirementIds: ["RS-6", "RS-21"],
     level: "must",
     role: ["resource-server"],
@@ -10561,7 +9866,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.16-9",
-    specVersion: "0.1",
     requirementIds: ["RS-6"],
     level: "must",
     role: ["resource-server"],
@@ -10576,7 +9880,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-1",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10588,7 +9891,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-2",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["profile-publisher"],
@@ -10602,7 +9904,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-3",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server", "client"],
@@ -10621,7 +9922,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-4",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server", "client"],
@@ -10639,7 +9939,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-5",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server", "client"],
@@ -10657,7 +9956,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-6",
-    specVersion: "0.1",
     requirementIds: ["CL-32"],
     level: "must",
     role: ["client"],
@@ -10672,7 +9970,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-7",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10687,7 +9984,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-8",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10702,7 +9998,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-9",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10717,7 +10012,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-10",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10732,7 +10026,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-11",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10751,7 +10044,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-12",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10770,7 +10062,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-13",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10789,7 +10080,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-14",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10804,7 +10094,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-15",
-    specVersion: "0.1",
     requirementIds: ["CL-32"],
     level: "must",
     role: ["client"],
@@ -10822,7 +10111,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-16",
-    specVersion: "0.1",
     requirementIds: ["CL-32"],
     level: "must",
     role: ["client"],
@@ -10840,7 +10128,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-17",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10858,7 +10145,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-18",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10873,7 +10159,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-19",
-    specVersion: "0.1",
     requirementIds: ["CL-32"],
     level: "must",
     role: ["client"],
@@ -10885,7 +10170,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-20",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10900,7 +10184,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-21",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10915,7 +10198,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-22",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["resource-server"],
@@ -10930,7 +10212,6 @@ const SECTION_8: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.17-23",
-    specVersion: "0.1",
     requirementIds: ["RS-11"],
     level: "must",
     role: ["profile-publisher"],
@@ -10948,7 +10229,6 @@ const SECTION_8: readonly ClauseEntry[] = [
 const SECTION_9: readonly ClauseEntry[] = [
   {
     clauseId: "9.1-18",
-    specVersion: "0.1",
     requirementIds: ["AS-18"],
     level: "must",
     role: ["authorization-server"],
@@ -10966,7 +10246,6 @@ const SECTION_9: readonly ClauseEntry[] = [
   },
   {
     clauseId: "9.4-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["conformance-report-publisher"],
@@ -10980,7 +10259,6 @@ const SECTION_9: readonly ClauseEntry[] = [
   },
   {
     clauseId: "9.5-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["conformance-report-publisher"],
@@ -10998,7 +10276,6 @@ const SECTION_9: readonly ClauseEntry[] = [
 const SECTION_10: readonly ClauseEntry[] = [
   {
     clauseId: "10.1-1",
-    specVersion: "0.1",
     requirementIds: ["AS-16"],
     level: "should",
     role: ["authorization-server"],
@@ -11012,7 +10289,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-1",
-    specVersion: "0.1",
     requirementIds: ["RS-3", "AS-18"],
     level: "must",
     role: ["resource-server"],
@@ -11027,7 +10303,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-2",
-    specVersion: "0.1",
     requirementIds: ["AS-8"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -11045,7 +10320,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],
@@ -11067,7 +10341,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-4",
-    specVersion: "0.1",
     requirementIds: ["AS-9", "AS-20"],
     level: "must",
     role: ["authorization-server"],
@@ -11082,7 +10355,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-5",
-    specVersion: "0.1",
     requirementIds: ["AS-9"],
     level: "must",
     role: ["authorization-server"],
@@ -11094,7 +10366,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-6",
-    specVersion: "0.1",
     requirementIds: ["AS-19"],
     level: "must",
     role: ["authorization-server"],
@@ -11106,7 +10377,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-7",
-    specVersion: "0.1",
     requirementIds: ["AS-20"],
     level: "must",
     role: ["authorization-server"],
@@ -11121,7 +10391,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-8",
-    specVersion: "0.1",
     requirementIds: ["AS-20", "AS-8"],
     level: "must",
     role: ["authorization-server"],
@@ -11136,7 +10405,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-9",
-    specVersion: "0.1",
     requirementIds: ["AS-21"],
     level: "must",
     role: ["authorization-server"],
@@ -11151,7 +10419,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-10",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["resource-server", "authorization-server"],
@@ -11165,7 +10432,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.2-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["specification-publisher"],
@@ -11179,7 +10445,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.3-1",
-    specVersion: "0.1",
     requirementIds: ["AS-3"],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -11197,7 +10462,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.3-2",
-    specVersion: "0.1",
     requirementIds: ["AS-1"],
     level: "should",
     role: ["authorization-server", "client"],
@@ -11209,7 +10473,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.4-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["collection-runtime"],
@@ -11223,7 +10486,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.5-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["resource-server"],
@@ -11235,7 +10497,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.6-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11247,7 +10508,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-1",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11267,7 +10527,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-2",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11279,7 +10538,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-3",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11291,7 +10549,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-4",
-    specVersion: "0.1",
     requirementIds: ["AS-26"],
     level: "must",
     role: ["authorization-server"],
@@ -11303,7 +10560,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-5",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11315,7 +10571,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-6",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -11333,7 +10588,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-7",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11345,7 +10599,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-8",
-    specVersion: "0.1",
     requirementIds: ["AS-25"],
     level: "must",
     role: ["authorization-server"],
@@ -11357,7 +10610,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-9",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -11375,7 +10627,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-10",
-    specVersion: "0.1",
     requirementIds: ["AS-44"],
     level: "must",
     role: ["authorization-server"],
@@ -11393,7 +10644,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-11",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -11408,7 +10658,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-12",
-    specVersion: "0.1",
     requirementIds: ["AS-8"],
     level: "must",
     role: ["authorization-server"],
@@ -11420,7 +10669,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-12a",
-    specVersion: "0.1",
     requirementIds: ["RS-19"],
     level: "must",
     role: ["resource-server"],
@@ -11435,7 +10683,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-13",
-    specVersion: "0.1",
     requirementIds: ["CL-9"],
     level: "must",
     role: ["client"],
@@ -11450,7 +10697,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-14",
-    specVersion: "0.1",
     requirementIds: ["CL-2", "CL-9"],
     level: "must",
     role: ["client"],
@@ -11465,7 +10711,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-15",
-    specVersion: "0.1",
     requirementIds: ["CL-9"],
     level: "must",
     role: ["client"],
@@ -11480,7 +10725,6 @@ const SECTION_10: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.8-16",
-    specVersion: "0.1",
     requirementIds: ["CL-9"],
     level: "must",
     role: ["client"],
@@ -11503,7 +10747,6 @@ const SECTION_10: readonly ClauseEntry[] = [
 const SECTION_12: readonly ClauseEntry[] = [
   {
     clauseId: "12.3-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -11517,7 +10760,6 @@ const SECTION_12: readonly ClauseEntry[] = [
   },
   {
     clauseId: "12.4-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -11535,7 +10777,6 @@ const SECTION_12: readonly ClauseEntry[] = [
   },
   {
     clauseId: "12.4-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server"],
@@ -11554,7 +10795,6 @@ const SECTION_12: readonly ClauseEntry[] = [
   },
   {
     clauseId: "12.4-3",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["client"],
@@ -11576,7 +10816,6 @@ const SECTION_12: readonly ClauseEntry[] = [
 const SECTION_A: readonly ClauseEntry[] = [
   {
     clauseId: "A.0-1",
-    specVersion: "0.1",
     requirementIds: ["AS-6"],
     level: "must",
     role: ["authorization-server"],
@@ -11595,7 +10834,6 @@ const SECTION_A: readonly ClauseEntry[] = [
 const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   {
     clauseId: "4.L274-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["resource-server"],
@@ -11608,7 +10846,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.L856-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["source-declaration"],
@@ -11621,7 +10858,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.L877-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["source-declaration"],
@@ -11634,7 +10870,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1032-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11647,7 +10882,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1034-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11660,7 +10894,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1090-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11673,7 +10906,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1090-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11686,7 +10918,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1091-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11699,7 +10930,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1483-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11712,7 +10942,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1582-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11725,7 +10954,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1608-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11738,7 +10966,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1648-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11751,7 +10978,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1648-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11764,7 +10990,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1808-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11778,7 +11003,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1808-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11791,7 +11015,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "8.L2232-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11804,7 +11027,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.L2779-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11817,7 +11039,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "11.L2799-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["client"],
@@ -11830,7 +11051,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "11.L2799-2",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["authorization-server"],
@@ -11843,7 +11063,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "12.L2890-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "should",
     role: ["source-declaration"],
@@ -11856,7 +11075,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "6.L1156-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["authorization-server"],
@@ -11870,7 +11088,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "10.L2732-1",
-    specVersion: "0.1",
     requirementIds: [],
     level: "must",
     role: ["resource-server"],

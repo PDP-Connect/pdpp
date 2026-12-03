@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { caseRole } from "../src/report/requirements.ts";
 import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
-import { CLAUSE_MATRIX, parseSpecVersion } from "../src/requirements/matrix.ts";
+import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION } from "../src/requirements/matrix.ts";
 import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
 import { ALL_CASES } from "../src/suite.ts";
 
@@ -69,9 +69,8 @@ function normativeSpecLines(): readonly { line: number; text: string }[] {
 
 const clauses = CLAUSE_MATRIX;
 
-test("the matrix names only the adopted spec revision", () => {
-  assert.equal(parseSpecVersion("0.1"), "0.1");
-  assert.ok(clauses.every((clause) => clause.specVersion === "0.1"));
+test("the clause inventory uses the adopted Core revision", () => {
+  assert.equal(DEFAULT_SPEC_VERSION, "0.1");
 });
 
 test("every catalogue requirement traces to at least one clause", () => {

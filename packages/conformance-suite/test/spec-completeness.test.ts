@@ -57,7 +57,6 @@ test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or
 describe("normative citation occurrences", () => {
   function clause(text: string, index: number, specAnchor = "#section"): ClauseEntry {
     return {
-      specVersion: "0.1",
       clauseId: `7.1-${index + 1}`,
       requirementIds: [],
       role: ["authorization-server"],
