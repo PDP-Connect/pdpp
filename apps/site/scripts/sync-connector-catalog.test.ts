@@ -87,6 +87,22 @@ test("buildSnapshot keeps only what the page needs, sorted by display name", () 
   });
 });
 
+test("a connector's published identity is kept per snapshot, never inferred", () => {
+  const digestA = `sha256:${"a".repeat(64)}`;
+  const digestB = `sha256:${"b".repeat(64)}`;
+  const snapshot = (latest: unknown) => buildSnapshot({
+    catalog: { ...CATALOG, connectors: [{ ...CATALOG.connectors[0], latest }] },
+    manifests: {},
+    manifestDigest: digestA,
+    layerDigest: digestB,
+  }).connectors[0];
+  assert.deepEqual(snapshot({ version: "1.0.0", digest: digestA })?.artifact_identity, { version: "1.0.0", digest: digestA });
+  assert.deepEqual(snapshot({ version: "1.1.0-rc.2", digest: digestB })?.artifact_identity, { version: "1.1.0-rc.2", digest: digestB });
+  for (const latest of [undefined, { version: "bad", digest: digestA }, { version: "1.0.0", digest: "sha256:00" }]) {
+    assert.ok(!Object.hasOwn(snapshot(latest) ?? {}, "artifact_identity"));
+  }
+});
+
 test("buildSnapshot treats a manifest that was never fetched as no labels", () => {
   const snapshot = buildSnapshot({
     catalog: CATALOG,
