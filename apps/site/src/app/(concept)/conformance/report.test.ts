@@ -56,7 +56,7 @@ test("report import preserves the selected case and displays the canonical asser
   ]);
   assert.equal(parsed.missing, 1);
   assert.equal(parsed.selected, "RS-2/example");
-  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 1, advisory: 0, inconclusive: 0 });
+  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 1, advisory: 0, skipped: 0, unsupported: 0, notTested: 0 });
 });
 
 test("rejects a clean-looking role report with no case results", () => {
@@ -80,7 +80,7 @@ test("rejects a clean-looking role report with no case results", () => {
   );
 });
 
-test("keeps inconclusive cases separate from registered cases absent from a partial run", () => {
+test("keeps skipped and unsupported cases separate from cases absent from a run", () => {
   const parsed = parseReport(
     {
       ...input,
@@ -91,8 +91,17 @@ test("keeps inconclusive cases separate from registered cases absent from a part
     digest,
     roles
   );
-  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 0, advisory: 0, inconclusive: 1 });
+  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 0, advisory: 0, skipped: 1, unsupported: 0, notTested: 0 });
   assert.equal(parsed.missing, 1);
+  const unsupported = parseReport(
+    { ...input, run: {}, requirements: [{ cases: [{ caseId: "RS-2/example", outcome: "unsupported" }] }] },
+    digest,
+    digest,
+    roles
+  );
+  assert.equal(unsupported.caseCounts.unsupported, 1);
+  assert.equal(unsupported.caseCounts.skipped, 0);
+  assert.equal(unsupported.missing, 1);
 });
 
 test("pending and failed obligations use canonical clauses and retain separate role evidence", () => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PdppConceptDoc, PdppConceptPage } from "@/components/layout/concept-page.tsx";
 import { Text } from "@/components/typography/text.tsx";
 import data from "@/generated/conformance.json" with { type: "json" };
@@ -26,6 +27,9 @@ export default function Page() {
             Run the PDPP Core v0.1.0 checks against your implementation and inspect the evidence.
           </Text>
         </header>
+        <Link className="mb-6 inline-block text-sm" href="/conformance/review">
+          Review results and release evidence
+        </Link>
         <ConformanceWorkbench data={data satisfies ConformancePageData} />
       </PdppConceptDoc>
     </PdppConceptPage>

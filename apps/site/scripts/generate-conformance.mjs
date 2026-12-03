@@ -40,6 +40,7 @@ if (archiveSha) {
   const guideFiles = [
     "CLIENT.md",
     "OPERATORS.md",
+    "REVIEW.md",
     "SOURCE.md",
     "src/harness/adapter.ts",
     "targets/http-target.example.json",

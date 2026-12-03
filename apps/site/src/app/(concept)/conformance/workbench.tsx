@@ -50,10 +50,10 @@ type Role = keyof typeof ROLES;
 const LABELS = {
   pass: "Passed",
   fail: "Failed",
-  skip: "Needs setup or evidence",
-  unsupported: "Reported unsupported",
+  skip: "Skipped",
+  unsupported: "Unsupported",
   advisory: "Advisory",
-  "not-tested": "Unverified",
+  "not-tested": "Not tested",
 };
 const ACTION = "rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:border-primary";
 const LOCAL_PATH = /^[a-zA-Z0-9_./-]+$/u;
@@ -296,10 +296,10 @@ function localArgument(path: string): string | undefined {
 }
 
 const OPEN_EVIDENCE_LABELS = {
-  fail: "Observed contradiction",
+  fail: "Failed",
   partial: "Partial evidence",
-  skip: "Needs a fixture or capture",
-  "not-tested": "Unobserved",
+  skip: "Skipped",
+  "not-tested": "Not tested",
   untestable: "Executable proof unavailable",
 };
 const EVIDENCE_PAGE_SIZE = 12;
@@ -320,7 +320,7 @@ function OpenEvidence({ data, report }: { data: Data; report: Report }) {
         {report.readiness.map(({ role, tested, reviewed, pending, failed, notApplicable }) => (
           <li key={role}>
             <strong>{role}</strong> · {tested} tested · {reviewed} reviewed · {pending} pending · {failed} failed ·{" "}
-            {notApplicable} inapplicable
+            {notApplicable} not applicable
           </li>
         ))}
       </ul>
@@ -458,7 +458,7 @@ function CoreReportCard({
   const seen = [...report.cases].sort(
     (left, right) => Number(right.outcome === "fail") - Number(left.outcome === "fail")
   );
-  const { passed, failed, advisory, inconclusive } = report.caseCounts;
+  const { passed, failed, advisory, skipped, unsupported, notTested } = report.caseCounts;
   return (
     <article className={PANEL}>
       <Text as="h3" className="break-words" size="heading">
@@ -488,9 +488,14 @@ function CoreReportCard({
         </dl>
       </details>
       <p className="mt-3 text-sm">
-        Case results · {passed} passed · {failed} failed · {inconclusive} inconclusive · {report.missing} absent
+        Case results · {passed} passed · {failed} failed · {skipped} skipped · {unsupported} unsupported
+        {notTested ? ` · ${notTested} not tested` : ""}
+        {report.missing ? ` · ${report.missing} missing from report` : ""}
         {advisory ? ` · ${advisory} advisory` : ""}
       </p>
+      <Link className="mt-1 inline-block text-sm" href="/conformance/review#results">
+        What each result means
+      </Link>
       <OpenEvidence data={data} report={report} />
       <details className="border-border mt-4 rounded border p-3">
         <summary>Reproduce this report</summary>
@@ -554,7 +559,7 @@ function CoreReportCard({
 function SourceCheck({ check }: { check: Pick<SourceReport["declaration"], "status" | "httpStatus" | "reason"> }) {
   return (
     <span>
-      {check.status === "not-tested" ? "Evidence incomplete" : LABELS[check.status]}
+      {LABELS[check.status]}
       {check.httpStatus ? ` · HTTP ${check.httpStatus}` : ""}
       {check.reason ? ` · ${check.reason}` : ""}
     </span>
@@ -583,6 +588,9 @@ function SourceReportCard({
       <Text as="h3" className="break-words" size="heading">
         {name} · Source observations
       </Text>
+      <Link className="mt-1 inline-block text-sm" href="/conformance/review#results">
+        What each result means
+      </Link>
       <p className="mt-2 text-sm">
         <SourceCheck check={report} /> · Core v{report.protocolVersion}
       </p>

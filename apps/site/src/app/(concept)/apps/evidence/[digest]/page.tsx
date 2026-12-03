@@ -13,7 +13,7 @@ const labels = {
   PASS: "Passed",
   FAIL: "Failed",
   UNKNOWN: "Needs evidence",
-  WEAK: "Partially tested",
+  WEAK: "Partial evidence",
   ADVISORY: "Advisory",
   SKIP: "Skipped",
 };
@@ -57,6 +57,10 @@ export default async function Page({ params }: { params: Promise<{ digest: strin
           )}
           <Text as="p" color="muted" size="small">
             {report.scope}.
+          </Text>
+          <Text as="p" color="muted" size="small">
+            A failed check found a problem. A skipped check could not run. Required checks need a pass for this fixture
+            result to be complete. <Link href="/conformance/review#connector-results">Read the result key</Link>.
           </Text>
           <div className="border-border overflow-hidden rounded-lg border">
             <table className="w-full border-collapse text-left font-sans text-sm" data-slot="pdpp-boxed-table">
