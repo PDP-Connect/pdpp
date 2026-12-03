@@ -801,7 +801,7 @@ export function ConformanceWorkbench({ data }: { data: Data }) {
           gaps remain open until the required evidence exists. Register status follows the separate admissions process.
         </p>
         <p className="mt-2">
-          <a href="/specification/governance#5-conformance">Read the admissions rules</a>
+          <a href="/specification#5-conformance">Read the admissions rules</a>
         </p>
       </section>
     </div>
