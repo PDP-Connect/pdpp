@@ -100,7 +100,7 @@ test("test evidence follows a connector's artifact and collection profile", () =
     );
   assert.deepEqual(entry(release).testEvidence, {
     label: "Test evidence · Fixture · 3 Dec 2026",
-    url: `/conformance/connector-evidence/${reportSha256}.json`,
+    url: `/apps/evidence/${reportSha256}`,
   });
   assert.equal(entry(release).status, "");
   assert.equal(entry({ ...release, digest: `sha256:${"c".repeat(64)}` }).testEvidence, undefined);

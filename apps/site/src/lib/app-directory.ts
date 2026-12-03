@@ -254,7 +254,7 @@ export function buildDirectory({
       ...(report && {
         testEvidence: {
           label: `Test evidence · ${report.environment === "fixture" ? "Fixture" : "Provider-live"} · ${formatDate(report.run_date)}`,
-          url: `/conformance/connector-evidence/${report.report_sha256}.json`,
+          url: `/apps/evidence/${report.report_sha256}`,
         },
       }),
       // The page says once, above the list, that companies have not signed
