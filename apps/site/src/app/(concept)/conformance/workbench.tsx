@@ -4,7 +4,7 @@
 "use client";
 
 import type { ChangeEvent } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text } from "@/components/typography/text.tsx";
 import type { ConformancePageData as Data } from "./data.ts";
 import { parseReport } from "./report.ts";
@@ -231,7 +231,10 @@ function ReportViewer({ data }: { data: Data }) {
   const [reports, setReports] = useState<{ report: Report; key: string }[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [config, setConfig] = useState("my-target.json");
+  const latestSelection = useRef(0);
   async function openReports(event: ChangeEvent<HTMLInputElement>) {
+    latestSelection.current += 1;
+    const selection = latestSelection.current;
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = "";
     setErrors([]);
@@ -258,6 +261,9 @@ function ReportViewer({ data }: { data: Data }) {
         }
       })
     );
+    if (selection !== latestSelection.current) {
+      return;
+    }
     setReports(
       results.flatMap((result) =>
         "report" in result && result.report ? [{ key: result.key, report: result.report }] : []
