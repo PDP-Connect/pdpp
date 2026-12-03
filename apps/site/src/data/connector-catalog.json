@@ -1,9 +1,9 @@
 {
   "source": "ghcr.io/pdp-connect/connector-catalog",
-  "manifest_digest": "sha256:cc8852d433c31e2e572f31bfe02bd9ad3ef82611a7eef44cdf569b25947ae9ab",
-  "layer_digest": "sha256:a6b6d3a2f17dd0a60328ea7e4c1f9635d6754a0bc0f389bbfaa1e38a8fe33d47",
-  "generated_at": "2026-12-03T21:47:49.000Z",
-  "source_commit": "68f564a1f956a59b1807da3c52fa20a5fea3c002",
+  "manifest_digest": "sha256:efa7a0854d5003b5609792c22ff4febdec0e3ea414bdf47c221b4d628f18efc5",
+  "layer_digest": "sha256:43bbab0a229098a2cceec4ba3755a38bad876616cf5a0725415e98d0a071f801",
+  "generated_at": "2026-12-03T22:39:49.000Z",
+  "source_commit": "7089b355e698c06b2643a77ff0b19118f5f20d4c",
   "connectors": [
     {
       "key": "amazon",
@@ -1058,8 +1058,8 @@
         "Your watch history"
       ],
       "release": {
-        "version": "0.2.53",
-        "digest": "sha256:8a4ed72fd6c7ecac6ecd8e77a4f689c860a7b86c17f3e5fa915944f9c7bc2230",
+        "version": "0.2.59",
+        "digest": "sha256:5c733d3d297e00b42b278de5d11a35b0b6339682fff012cc3c167db6a619aad1",
         "collection_profile_version": "0.1.0"
       },
       "source_path": "connectors/youtube"
