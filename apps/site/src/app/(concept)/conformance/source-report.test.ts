@@ -110,3 +110,37 @@ test("Source report rejects mismatched pins, unsupported shape, and false summar
     assert.throws(() => parseSourceReport(malformed, SUITE, SPEC), INVALID_REPORT);
   }
 });
+
+test("Source import requires record observations for a passing verdict", () => {
+  const input = emitted();
+  assert.throws(
+    () => parseSourceReport({ ...input, records: { status: "pass", streams: [] } }, SUITE, SPEC),
+    INVALID_REPORT
+  );
+  const unchecked = parseSourceReport(
+    { ...input, status: "not-tested", records: { status: "not-tested", streams: [] } },
+    SUITE,
+    SPEC
+  );
+  assert.equal(unchecked.status, "not-tested");
+  assert.equal(unchecked.records.status, "not-tested");
+});
+
+test("Source import preserves complete empty endpoint inventories and failed declarations", () => {
+  const input = emitted();
+  const noEndpoints = { ...input, endpoint_inventory: { status: "pass", probes: [] } };
+  assert.equal(parseSourceReport(noEndpoints, SUITE, SPEC).status, "pass");
+
+  const rejected = parseSourceReport(
+    {
+      ...noEndpoints,
+      status: "fail",
+      declaration: { status: "fail", code: "declaration-digest-mismatch" },
+      records: { status: "not-tested", streams: [] },
+    },
+    SUITE,
+    SPEC
+  );
+  assert.equal(rejected.status, "fail");
+  assert.equal(rejected.records.status, "not-tested");
+});

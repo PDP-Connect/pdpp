@@ -92,7 +92,7 @@ function outcome(statuses: readonly Status[]): Status {
   if (statuses.includes("fail")) {
     return "fail";
   }
-  return statuses.every((status) => status === "pass") ? "pass" : "not-tested";
+  return statuses.length > 0 && statuses.every((status) => status === "pass") ? "pass" : "not-tested";
 }
 
 function readDeclaration(report: Record<string, unknown>) {
