@@ -9,12 +9,14 @@ Run the source suite against an authorized deployment with synthetic or explicit
 
 ## Run it
 
+Install the pinned runner and run these commands from the root of the `PDP-Connect/pdpp` checkout. If you are starting with a connector, keep its manifest in the connector checkout. Create a separate Source target file for the server that publishes the declaration and serves the records.
+
 1. Prepare the deployment and owner credential. Use a test account with at least one full record in every stream. Obtain a source-scoped **owner** token through the deployment's normal flow. Export it as `PDPP_SOURCE_OWNER_TOKEN`.
-2. Save a local manifest like the one below. Set the digest to the SHA-256 of the exact, approved declaration file bytes and use the absolute URL for the deployment's advertised Core query base. Pin the manifest to the deployment revision you intend to test.
+2. Save a local file named `source-target.json` like the one below. Set the digest to the SHA-256 of the exact, approved declaration file bytes and use the absolute URL for the deployment's advertised Core query base. Pin the manifest to the deployment revision you intend to test.
 3. Write the report to a local file.
 
 ```sh
-pnpm --silent --filter @pdpp/conformance-suite conformance:source \
+node --import tsx packages/conformance-suite/src/source-cli.ts \
   --target source-target.json --allow-target-reads --json source-report.json
 ```
 
@@ -81,7 +83,7 @@ The package's [source suite test](test/source-suite.test.ts) starts a loopback f
 Use the same runner checkout, manifest and source-scoped test owner. The rerun compares the normalized manifest and the deployment, declaration, suite and Core pins before sending any request. Use a new output file so the original result remains available.
 
 ```sh
-pnpm --silent --filter @pdpp/conformance-suite conformance:source \
+node --import tsx packages/conformance-suite/src/source-cli.ts \
   --target source-target.json --allow-target-reads \
   --match-report source-report.json --json source-rerun.json
 ```

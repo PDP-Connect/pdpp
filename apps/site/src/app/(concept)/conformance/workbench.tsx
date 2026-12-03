@@ -158,13 +158,14 @@ function RolePlan({ data, role }: { data: Data; role: Role }) {
           Use the separate Source suite to check a published declaration, its endpoint inventory and full records from a
           synthetic account.
         </p>
-        <a href={`${base}/SOURCE.md`}>Prepare the source manifest and owner credential</a>
+        <a href={`${base}/SOURCE.md`}>Prepare the Source target and owner credential</a>
         <p className="text-sm">
-          Run from the <a href="#install-runner">pinned checkout</a>.
+          Run from the root of the <a href="#install-runner">pinned PDPP checkout</a>. Use the deployment’s{" "}
+          <code>source-target.json</code> as input.
         </p>
         <Code>
           {
-            "pnpm --silent --filter @pdpp/conformance-suite conformance:source --target source-target.json --allow-target-reads --json source-report.json"
+            "node --import tsx packages/conformance-suite/src/source-cli.ts --target source-target.json --allow-target-reads --json source-report.json"
           }
         </Code>
         <p className="text-sm">
@@ -636,7 +637,7 @@ function SourceReportCard({
           targetLabel="Local Source manifest path"
         />
         {targetPath && reportPath ? (
-          <Code>{`pnpm --silent --filter @pdpp/conformance-suite conformance:source --target ${targetPath} --allow-target-reads --match-report ${reportPath} --json source-report-${slot}-rerun.json`}</Code>
+          <Code>{`node --import tsx packages/conformance-suite/src/source-cli.ts --target ${targetPath} --allow-target-reads --match-report ${reportPath} --json source-report-${slot}-rerun.json`}</Code>
         ) : (
           <p className="text-sm" role="status">
             Use paths with letters, digits, dots, slashes, hyphens or underscores.
