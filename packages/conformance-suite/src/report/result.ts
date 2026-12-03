@@ -366,6 +366,7 @@ export function buildReport(input: {
   const byRequirement = new Map<string, CaseResult[]>();
   const casesById = new Map<string, CaseResult>();
   const clauseCases: CaseResult[] = [];
+  const registeredIds = input.registeredCases && new Set(input.registeredCases.map(registeredCaseId));
   for (const c of input.cases) {
     const role = assertCaseScope(c);
     if (!scopedRoles.has(role)) {
@@ -524,6 +525,9 @@ export function buildReport(input: {
       notTestedRequirements: notTested.map((r) => r.requirement.id),
       allApplicableMustsTestedAndPassed:
         !input.run.selectedCaseId &&
+        registeredIds !== undefined &&
+        [...casesById.keys()].every((caseId) => registeredIds.has(caseId)) &&
+        applicableMusts.length > 0 &&
         applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
         incompleteMustClauses.length === 0 &&
         failedMustClauses.length === 0 &&
@@ -608,6 +612,12 @@ function assertRequirementExists(requirementId: string): Requirement {
     );
   }
   return requirement;
+}
+
+function registeredCaseId({ caseId }: { readonly caseId: string }): string {
+  const scope = caseId.split("/", 1)[0] ?? "";
+  assertCaseScope(requirementById(scope) ? { caseId, requirementId: scope } : { caseId, clauseId: scope });
+  return caseId;
 }
 
 /** Run a case within its numbered item or its standalone clause's wire role. */
