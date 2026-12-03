@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
-import type { KeywordFamily, SpecSentence } from "./spec-scan.ts";
-import { everyKeywordQuoted, hasKeywordFamily, normalizeSpecText, scanSpecSentences } from "./spec-scan.ts";
+import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
+import { hasKeywordFamily, normalizeSpecText, scanNormativeBlocks } from "./spec-scan.ts";
 
 interface FamilyCoverage {
   readonly sentences: number;
@@ -27,16 +28,18 @@ function isExcluded(text: string, family: KeywordFamily): boolean {
 function familyCoverage(
   section: string,
   clauses: readonly ClauseEntry[],
-  sentences: readonly SpecSentence[],
+  blocks: readonly NormativeBlock[],
   family: KeywordFamily
 ): FamilyCoverage {
-  const selected = sentences.filter((sentence) => hasKeywordFamily(sentence.text, family));
+  const selected = blocks.flatMap(({ sentences }) =>
+    sentences.filter(({ sentence }) => hasKeywordFamily(sentence.text, family))
+  );
   const quotes = clauses
     .filter((clause) => clause.level === family && clause.clauseId.split(".")[0] === section)
     .map((clause) => clause.text);
   return {
     sentences: selected.length,
-    unquoted: selected.filter(({ text }) => !(isExcluded(text, family) || everyKeywordQuoted(text, quotes, family))),
+    unquoted: uncitedSentences(blocks, quotes, family, ({ text }) => isExcluded(text, family)),
   };
 }
 
@@ -45,17 +48,19 @@ export function checkNormativeCompleteness(
   specText: string,
   clauses: readonly ClauseEntry[]
 ): readonly SectionCoverage[] {
-  const sections = new Map<string, SpecSentence[]>();
-  for (const sentence of scanSpecSentences(specText)) {
-    if (sentence.section !== "9") {
-      const bucket = sections.get(sentence.section) ?? [];
-      bucket.push(sentence);
-      sections.set(sentence.section, bucket);
+  const sections = new Map<string, NormativeBlock[]>();
+  for (const block of scanNormativeBlocks(specText)) {
+    if (block.section !== "9") {
+      const bucket = sections.get(block.section) ?? [];
+      bucket.push(block);
+      sections.set(block.section, bucket);
     }
   }
-  return [...sections].map(([section, sentences]) => ({
-    section,
-    must: familyCoverage(section, clauses, sentences, "must"),
-    should: familyCoverage(section, clauses, sentences, "should"),
-  }));
+  return [...sections]
+    .filter(([, blocks]) => blocks.some(({ sentences }) => sentences.some(({ sentence }) => sentence.family)))
+    .map(([section, blocks]) => ({
+      section,
+      must: familyCoverage(section, clauses, blocks, "must"),
+      should: familyCoverage(section, clauses, blocks, "should"),
+    }));
 }

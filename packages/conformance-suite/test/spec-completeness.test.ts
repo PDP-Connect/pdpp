@@ -13,6 +13,7 @@ import { describe, it, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
+import type { ClauseEntry } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import {
@@ -50,6 +51,82 @@ test("every MUST-family sentence in spec-core.md is quoted by a matrix clause or
     [],
     `MUST-family sentences with no matrix clause and no exclusion:\n${unmapped.join("\n")}`
   );
+});
+
+describe("normative citation occurrences", () => {
+  function missing(text: string, ...quotes: string[]): number {
+    const clauses: ClauseEntry[] = quotes.map((quote, index) => ({
+      specVersion: "0.1",
+      clauseId: `7.1-${index + 1}`,
+      requirementIds: [],
+      role: ["authorization-server"],
+      level: "must",
+      specAnchor: "#section",
+      text: quote,
+      applicability: "always",
+      observable: "review-only",
+      caseIds: [],
+    }));
+    return (
+      checkNormativeCompleteness(
+        `## 7. Section
+
+${text}`,
+        clauses
+      )[0]?.must.unquoted.length ?? -1
+    );
+  }
+
+  it("counts one fragment occurrence only once even when its text repeats", () => {
+    const sentence = "The AS MUST keep the original.";
+    assert.equal(
+      missing(
+        `${sentence}
+
+${sentence}`,
+        sentence
+      ),
+      1
+    );
+    assert.equal(missing("The AS MUST keep the original and MUST keep the original.", "MUST keep the original"), 1);
+  });
+
+  it("counts several obligations when the citation physically spans them", () => {
+    const first = "The AS MUST keep the original.";
+    const second = "The AS MUST keep the copy.";
+    assert.equal(missing(`${first} ${second}`, `${first} ${second}`), 0);
+    assert.equal(missing(first, "The AS [...] MUST keep [...] the original."), 0);
+    assert.equal(missing(first, "the original. [...] MUST keep"), 1);
+  });
+
+  it("finds ordered placements even when the first option blocks another citation", () => {
+    const text = "First: The AS MUST keep a copy. The AS MUST keep a copy. The AS MUST keep a copy.";
+    const pair = "The AS MUST keep a copy. The AS MUST keep a copy.";
+    assert.equal(missing(text, pair, "First: The AS MUST keep a copy."), 0);
+  });
+
+  it("accounts for requested and minimum time bounds separately in locked Core", () => {
+    for (const [removed, line] of [
+      ["6.11-18", 1202],
+      ["6.15-19", 1262],
+    ] as const) {
+      const remaining = CLAUSE_MATRIX.filter(({ clauseId }) => clauseId !== removed);
+      const unquoted = checkNormativeCompleteness(SPEC, remaining)
+        .flatMap(({ must }) => must.unquoted)
+        .filter(({ text }) => text === "The AS MUST NOT convert or round a bound.");
+      assert.deepEqual(
+        unquoted.map((sentence) => sentence.line),
+        [line]
+      );
+    }
+  });
+
+  it("assigns independent citations across more than ten indistinguishable occurrences", () => {
+    const statement = "The AS MUST keep the original.";
+    const entries = Array.from({ length: 12 }, () => statement);
+    assert.equal(missing(entries.join("\n\n"), ...entries.slice(1)), 1);
+    assert.equal(missing(entries.join("\n\n"), ...entries), 0);
+  });
 });
 
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {

@@ -36,17 +36,18 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **774**.
+Clauses enumerated: **775**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **705** |
+| Total | **706** |
 | With an AS, RS or client case | **629** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
 | Without a case · deployment-review | **33** |
+| Without a case · executable-coverage | **1** |
 | Without a case · mixed-evidence | **1** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
@@ -57,20 +58,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 369 | 93 | 254 | 22 |
+| authorization-server | 370 | 93 | 254 | 23 |
 | resource-server | 201 | 23 | 173 | 5 |
 | client | 119 | 30 | 84 | 5 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 705 |
+| MUST | 706 |
 | MAY | 28 |
 | SHOULD | 41 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 223 |
-| authorization-server | 393 |
+| authorization-server | 394 |
 | client | 139 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -84,7 +85,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 386 |
+| black-box-http | 387 |
 | adapter-observed | 156 |
 | review-only | 85 |
 | declaration-static | 23 |
@@ -523,6 +524,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.15-16` | 1270 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-53/minimum-validates-time-window-and-capability`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | — | — |
 | `6.15-17` | 1270 | MUST | black-box-http | `AS-52/private-review-finishes-before-client-denial`<br>`AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | Covers public minimum syntax and separate authenticated ineligibility. Use a privately accepted declaration whose minimum cannot be met to observe this combined path. | [authorization-minima](#authorization-minima) |
 | `6.15-18` | 1270 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately. | [authorization-minima](#authorization-minima) |
+| `6.15-19` | 1262 | MUST | black-box-http | — | Exercise precision on the explicit minimum itself. Hold the outer request fixed and compare exact approval with selections one fractional unit inside the minimum at either bound. | [authorization-minima](#authorization-minima) |
 | `6.16-1` | 1274 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
 | `6.16-2` | 1274 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Uses recipient terms from the current request and observes final review. Repeat with independently authorized, versioned standing terms and conflicting request terms. | [recipient-authority](#recipient-authority) |
 | `6.16-3` | 1274 | MUST | adapter-observed | `AS-45/retained-versioned-recipient-terms` | Reads the terms identity and version retained for one approved selection. Other acceptance and persistence paths need separate captures. | [recipient-authority](#recipient-authority) |
@@ -3280,6 +3282,7 @@ own evidence record and leaves the automated result unchanged.
 - [`6.15-10` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-17` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-18` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
+- [`6.15-19` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server (the condition the clause states holds)
 
 ### client-application-sufficiency
 

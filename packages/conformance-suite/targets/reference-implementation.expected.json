@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "3ad18032d123542e6c95e07fe0bca565b02b607c327b128a35a6d7f30c8db160",
+    "suiteSha256": "16813025b213d804ee8e6daffadaff81fbe10e0183bcfefacb7c12101fe60c3d",
     "reportVersion": "2"
   },
   "numbered": {
@@ -876,6 +876,7 @@
     "6.15-16": "skip",
     "6.15-17": "skip",
     "6.15-18": "skip",
+    "6.15-19": "not-tested",
     "6.15-2": "skip",
     "6.15-3": "skip",
     "6.15-4": "skip",
@@ -1601,6 +1602,7 @@
     "authorization-server/6.15-16": "skip",
     "authorization-server/6.15-17": "skip",
     "authorization-server/6.15-18": "skip",
+    "authorization-server/6.15-19": "not-tested",
     "authorization-server/6.15-2": "skip",
     "authorization-server/6.15-3": "skip",
     "authorization-server/6.15-4": "skip",
