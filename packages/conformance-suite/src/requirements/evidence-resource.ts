@@ -84,7 +84,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     setup:
       "Serve a separated RS an authenticated valid resolved grant, then variants with missing, non-array, duplicate, non-string and ungranted required_fields. Repeat through co-located state loading where available.",
     controls:
-      "Use an unchanged grant and a grant with an explicit empty required set. Change current declaration and data to have a different required set.",
+      "Use an unchanged valid grant. Compare synthetic contexts with an explicit empty required_fields array and an omitted member. Verify that the explicit array adds no fields. Change the current declaration and data independently.",
     observe:
       "Capture AS response and the authoritative context used by each RS, status/code, record access and actual projections for every variant.",
     applicabilityEvidence:

@@ -86,6 +86,17 @@ function without(target: Record<string, unknown>, ...keys: readonly string[]): v
   }
 }
 
+it("distinguishes an explicitly encoded empty required set from a missing member", () => {
+  const wire = conformingGrant();
+  const stream = firstStream(wire);
+  // Isolated wire shape control. A valid Core declaration always requires its key.
+  stream.required_fields = [];
+  assert.deepEqual(grantSchemaViolations(wire), []);
+
+  without(stream, "required_fields");
+  assert.ok(grantSchemaViolations(wire).some(({ path }) => path === "streams[0].required_fields"));
+});
+
 /**
  * Each row states the Section 7 rule broken, the mutation, and the artifact path
  * the validator must name. `path` is asserted so a validator that rejects the
