@@ -748,21 +748,21 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
     if (recovery?.kind !== "recovery" || recovery.clientId !== approval.clientId) {
       continue;
     }
-    const lost = disabled.find(
-      (control) =>
+    const refusedLost = disabled.some((control) => {
+      const disabledAt = control.disabledAt ?? Number.POSITIVE_INFINITY;
+      return (
         control.clientId === approval.clientId &&
         control.grantIds.some((id) => approval.approvedGrantIds.includes(id)) &&
-        (control.disabledAt ?? Number.POSITIVE_INFINITY) <= approval.issuedAt
-    );
-    const refusedLost =
-      lost &&
-      transactions.some(
-        (tx) =>
-          tx.decision.credentialId === lost.id &&
-          tx.decision.status === 401 &&
-          tx.decision.receivedAt >= (lost.disabledAt ?? Number.POSITIVE_INFINITY) &&
-          tx.decision.receivedAt <= approval.issuedAt
+        disabledAt <= approval.issuedAt &&
+        transactions.some(
+          (tx) =>
+            tx.decision.credentialId === control.id &&
+            tx.decision.status === 401 &&
+            tx.decision.receivedAt >= disabledAt &&
+            tx.decision.receivedAt <= approval.issuedAt
+        )
       );
+    });
     if (!refusedLost) {
       continue;
     }
