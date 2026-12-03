@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -17,7 +17,40 @@ const fixture = new URL("../examples/projection-target.json", import.meta.url);
 const httpAdapter = new URL("../src/targets/http-target.ts", import.meta.url);
 const UNKNOWN = /Unknown case/u;
 const WRONG_ROLE = /does not match a role/u;
+const WRONG_SETUP_ROLE = /does not declare the authorization-server role/u;
+const OWNER_TOKEN_ENV = "PDPP_PREFLIGHT_TEST_OWNER_TOKEN";
 const caseId = "RS-2/field-projection-not-exceeded";
+
+test("checks the role and environment before probing a disposable target", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-check-target-cli-"));
+  try {
+    const target = join(directory, "target.json");
+    const report = join(directory, "report.json");
+    const config = JSON.parse(await readFile(fixture, "utf8"));
+    config.baseUrl = "http://127.0.0.1:1";
+    config.ownerToken = `\${${OWNER_TOKEN_ENV}}`;
+    await writeFile(target, JSON.stringify(config));
+    const args = ["--import", "tsx", cli, "--target", target, "--check-target"];
+    const env = { ...process.env, PDPP_PREFLIGHT_TEST_OWNER_TOKEN: "" };
+    await assert.rejects(run(process.execPath, [...args, "resource-server"], { env }), {
+      code: 1,
+      stderr: new RegExp(OWNER_TOKEN_ENV, "u"),
+    });
+    env.PDPP_PREFLIGHT_TEST_OWNER_TOKEN = "synthetic-preflight-value";
+    await assert.rejects(run(process.execPath, [...args, "authorization-server"], { env }), {
+      code: 1,
+      stderr: WRONG_SETUP_ROLE,
+    });
+    const checked = await run(process.execPath, [...args, "resource-server"], { env });
+    assert.equal(checked.stderr, "");
+    assert.deepEqual(JSON.parse(checked.stdout).roles, ["resource-server"]);
+    assert.equal(checked.stdout.includes(env.PDPP_PREFLIGHT_TEST_OWNER_TOKEN), false);
+    await assert.rejects(run(process.execPath, [...args, "resource-server", "--json", report], { env }), { code: 1 });
+    await assert.rejects(stat(report), { code: "ENOENT" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("a cleanup failure does not hide an incompatible case selection", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pdpp-case-selection-cli-"));
