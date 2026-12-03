@@ -458,6 +458,56 @@ async function armTombstone(
 
 type SyncRecord = NonNullable<ListBody["data"]>[number];
 
+function outsideGrantFields(records: readonly SyncRecord[], allowlist: readonly string[]): readonly string[] {
+  const fields = records.flatMap((record) => (record?.deleted === true ? [] : Object.keys(object(record?.data) ?? {})));
+  return [...new Set(fields.filter((field) => !allowlist.includes(field)))];
+}
+
+function projectionDisclosure(extra: readonly string[], evidence: readonly Evidence[]): CaseVerdict {
+  return fail(`The resumed list disclosed fields outside the resolved grant: ${extra.join(", ")}.`, evidence);
+}
+
+function findUnambiguousWritableRecord(records: readonly SyncRecord[]): SyncRecord | undefined {
+  const countsById = new Map<string, number>();
+  for (const record of records) {
+    if (typeof record?.id === "string") {
+      countsById.set(record.id, (countsById.get(record.id) ?? 0) + 1);
+    }
+  }
+  return records.find(
+    (record) =>
+      record?.id && !record.deleted && typeof record.instance_id === "string" && countsById.get(record.id) === 1
+  );
+}
+
+function inspectHiddenWriteDelta(
+  result: Awaited<ReturnType<typeof requestCore>>,
+  isSameRecord: (record: SyncRecord) => boolean,
+  allowlist: readonly string[],
+  recordId: string,
+  hiddenField: string,
+  evidence: readonly Evidence[]
+): CaseVerdict | undefined {
+  const hiddenBody = asList(result.json);
+  if (result.status !== 200 || !Array.isArray(hiddenBody?.data)) {
+    return skip("The hidden-write delta did not provide a successful list to inspect.");
+  }
+  const extra = outsideGrantFields(hiddenBody.data, allowlist);
+  if (extra.length > 0) {
+    return projectionDisclosure(extra, evidence);
+  }
+  if (hiddenBody.data.some(isSameRecord)) {
+    return fail(
+      `Record '${recordId}' appeared in the delta after a write to '${hiddenField}', a field outside the grant. Its authorized projection did not change.`,
+      evidence
+    );
+  }
+  if (hiddenBody.has_more !== false) {
+    return skip("The hidden-write delta was not terminal.");
+  }
+  return undefined;
+}
+
 function verifyResumedProjection(
   result: Awaited<ReturnType<typeof requestCore>>,
   isSameRecord: (record: SyncRecord) => boolean,
@@ -470,6 +520,10 @@ function verifyResumedProjection(
   if (result.status !== 200 || !Array.isArray(visibleBody?.data)) {
     return skip("The visible-write delta did not provide a successful records list to inspect.");
   }
+  const extra = outsideGrantFields(visibleBody.data, allowlist);
+  if (extra.length > 0) {
+    return projectionDisclosure(extra, evidence);
+  }
   const [updated, ...duplicates] = visibleBody.data.filter(isSameRecord);
   if (!updated) {
     return skip(
@@ -479,10 +533,6 @@ function verifyResumedProjection(
   const projection = object(updated.data);
   if (duplicates.length > 0 || !projection || updated.deleted === true) {
     return fail("The visible write did not return one live record with a data projection.", evidence);
-  }
-  const extraFields = Object.keys(projection).filter((field) => !allowlist.includes(field));
-  if (extraFields.length > 0) {
-    return fail(`The resumed record disclosed fields outside the resolved grant: ${extraFields.join(", ")}.`, evidence);
   }
   if (projection[changedField] !== expectedValue) {
     return fail("The resumed record did not contain the exact committed value of the granted field.", evidence);
@@ -665,18 +715,20 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         ]);
       }
       const openedBody = asList(opened.json);
-      if (openedBody?.has_more === true) {
-        return skip("The opening sync page was not terminal, and this case does not page to the end.");
+      if (openedBody?.has_more !== false || !Array.isArray(openedBody.data)) {
+        return skip("Requires a complete, terminal opening sync page to select an unambiguous writable record.");
       }
-      const resumeToken = openedBody?.next_changes_since;
+      const resumeToken = openedBody.next_changes_since;
       if (typeof resumeToken !== "string" || resumeToken.length === 0) {
         return skip("The terminal page carried no next_changes_since, so no delta can be taken. RS-8 covers that.");
       }
-      const subject = openedBody?.data?.find((record) => typeof record.id === "string" && !record.deleted);
-      if (!subject?.id || typeof subject.instance_id !== "string") {
-        return skip("The opening sync session returned no live record with an observed instance to modify.");
+      const subject = findUnambiguousWritableRecord(openedBody.data);
+      if (!subject?.id) {
+        return skip(
+          "The opening sync session returned no live record with an observed instance and unique writable ID."
+        );
       }
-      const isSameRecord = (item: SyncRecord) => item.id === subject.id && item.instance_id === subject.instance_id;
+      const isSameRecord = (item: SyncRecord) => item?.id === subject.id && item.instance_id === subject.instance_id;
 
       // Write a field the grant does NOT cover. Nothing the client is entitled
       // to see has changed, so the record must not appear.
@@ -694,16 +746,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: resumeToken },
       });
       const evidence = [opened.evidence, afterHidden.evidence];
-      const hiddenBody = asList(afterHidden.json);
-      if (afterHidden.status === 200 && Array.isArray(hiddenBody?.data) && hiddenBody.data.some(isSameRecord)) {
-        return fail(
-          `Record '${subject.id}' appeared in the changes_since delta after a write to '${outOfProjection}', a field this grant does not authorize. Core Section 8: eligibility MUST be computed on the grant-authorized projection, not the unprojected record — "returning a record whose authorized projection is unchanged is a protocol violation because it leaks that hidden fields changed". The client is not shown the value, but it is told that something it may not read changed, and when.`,
-          evidence
-        );
-      }
-
-      if (afterHidden.status !== 200 || hiddenBody?.has_more !== false || !Array.isArray(hiddenBody.data)) {
-        return skip("The hidden-write delta did not provide a complete successful list to inspect.");
+      const hiddenFinding = inspectHiddenWriteDelta(
+        afterHidden,
+        isSameRecord,
+        allowlist,
+        subject.id,
+        outOfProjection,
+        evidence
+      );
+      if (hiddenFinding) {
+        return hiddenFinding;
       }
 
       // The positive control, and it is essential: a target that returned an

@@ -295,7 +295,12 @@ describe("projection oracles judge the resolved allowlist, not the request", () 
   }
 });
 
-for (const problem of ["ungranted field", "stale value"] as const) {
+for (const problem of [
+  "ungranted field",
+  "stale value",
+  "ungranted field on a second row",
+  "ungranted field without the expected row",
+] as const) {
   it(`RS-7 rejects a resumed positive control with a ${problem}`, async (t) => {
     const send = globalThis.fetch;
     let mutated = false;
@@ -308,23 +313,35 @@ for (const problem of ["ungranted field", "stale value"] as const) {
       const payload = (await response.clone().json()) as {
         data: { data?: Record<string, unknown> }[];
       };
-      for (const row of payload.data) {
-        if (!row.data) {
-          continue;
+      const row = payload.data.find((candidate) =>
+        Object.values(candidate.data ?? {}).some((value) => String(value).startsWith("pdpp-conformance-visible-"))
+      );
+      if (!row?.data) {
+        return response;
+      }
+      mutated = true;
+      switch (problem) {
+        case "ungranted field":
+          row.data.outside_grant_fixture = "synthetic hidden value";
+          break;
+        case "stale value": {
+          const changedField = Object.keys(row.data).find((key) =>
+            String(row.data?.[key]).startsWith("pdpp-conformance-visible-")
+          );
+          assert.ok(changedField);
+          row.data[changedField] = "synthetic stale value";
+          break;
         }
-        const updated = Object.keys(row.data).find((key) =>
-          String(row.data?.[key]).startsWith("pdpp-conformance-visible-")
-        );
-        if (updated) {
-          mutated = true;
-          if (problem === "ungranted field") {
-            row.data.outside_grant_fixture = "synthetic hidden value";
-          } else {
-            row.data[updated] = "synthetic stale value";
-          }
+        default: {
+          const extra = {
+            ...row,
+            id: "second-fixture-row",
+            data: { ...row.data, outside_grant_fixture: "synthetic hidden value" },
+          };
+          payload.data = problem === "ungranted field on a second row" ? [...payload.data, extra] : [extra];
         }
       }
-      return mutated ? Response.json(payload, { status: 200, headers: response.headers }) : response;
+      return Response.json(payload, { status: 200, headers: response.headers });
     });
     const observed = await runAgainst("RS-7/sync-eligibility-computed-on-the-authorized-projection", []);
     assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
