@@ -73,6 +73,40 @@ test("a connector alone shows its data and no company line", () => {
   assert.equal(spotify.tierLabel, "Preview");
 });
 
+test("test evidence follows a connector's artifact and collection profile", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const reportSha256 = "b".repeat(64);
+  const release = { digest, version: "1.0.0", collection_profile_version: "0.1.0" };
+  const report = {
+    artifact_digest: digest,
+    collection_profile_version: "0.1.0",
+    connector_key: "spotify",
+    environment: "fixture" as const,
+    report_sha256: reportSha256,
+    run_date: "2026-12-03",
+  };
+  const entry = (subject: typeof release) =>
+    find(
+      buildDirectory({
+        evidence: [report],
+        register: [],
+        snapshot: {
+          ...SNAPSHOT,
+          connectors: SNAPSHOT.connectors.map((c) => (c.key === "spotify" ? { ...c, release: subject } : c)),
+        },
+        supporters: [],
+      }).entries,
+      "Spotify"
+    );
+  assert.deepEqual(entry(release).testEvidence, {
+    label: "Test evidence · Fixture · 3 Dec 2026",
+    url: `/conformance/connector-evidence/${reportSha256}.json`,
+  });
+  assert.equal(entry(release).status, "");
+  assert.equal(entry({ ...release, digest: `sha256:${"c".repeat(64)}` }).testEvidence, undefined);
+  assert.equal(entry({ ...release, collection_profile_version: "0.2.0" }).testEvidence, undefined);
+});
+
 test("a supported connector carries no tier label", () => {
   assert.equal(TIER_LABELS.supported, null);
 });

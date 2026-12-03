@@ -22,6 +22,7 @@ export interface ConnectorSnapshot {
     display_name: string;
     key: string;
     labels: readonly string[];
+    release?: { version: string; digest: string; collection_profile_version: string };
     /** Folder in PDP-Connect/data-connectors, e.g. "connectors/spotify"; null when no manifest was found. */
     source_path?: string | null;
     tier: ConnectorTier;
@@ -31,6 +32,15 @@ export interface ConnectorSnapshot {
   manifest_digest: string;
   source: string;
   source_commit: string;
+}
+
+export interface ConnectorTestEvidence {
+  artifact_digest: string;
+  collection_profile_version: string;
+  connector_key: string;
+  environment: "fixture" | "provider-live";
+  report_sha256: string;
+  run_date: string;
 }
 
 /** One row of the conformance register (public/register/index.json). */
@@ -108,6 +118,7 @@ export interface DirectoryEntry {
   name: string;
   /** The connector's source on GitHub, pinned to the catalogue's commit. Null for a company row or an unknown folder. */
   sourceUrl: string | null;
+  testEvidence?: { label: string; url: string };
   /** Muted line. On a connector row, the company's status only when a register names it; else empty. */
   status: string;
   tier: ConnectorTier | null;
@@ -201,12 +212,14 @@ function collectCompanies(
   return companies;
 }
 
-/** Joins the three lists into the rows the page shows. */
+/** Joins the published inputs into the rows the page shows. */
 export function buildDirectory({
+  evidence = [],
   register,
   snapshot,
   supporters,
 }: {
+  evidence?: readonly ConnectorTestEvidence[];
   register: readonly RegisterEntry[];
   snapshot: ConnectorSnapshot;
   supporters: readonly PublicSupporter[];
@@ -217,6 +230,12 @@ export function buildDirectory({
 
   for (const connector of snapshot.connectors) {
     const name = appName(connector.display_name);
+    const report = evidence.find(
+      (item) =>
+        item.connector_key === connector.key &&
+        item.artifact_digest === connector.release?.digest &&
+        item.collection_profile_version === connector.release.collection_profile_version
+    );
     const match = companyNames(connector.display_name).find((candidate) => companies.has(candidate));
     const company = match ? companies.get(match) : undefined;
     if (match) {
@@ -232,6 +251,12 @@ export function buildDirectory({
       sourceUrl: connector.source_path
         ? `${CONNECTORS_REPO}/tree/${snapshot.source_commit}/${connector.source_path}`
         : null,
+      ...(report && {
+        testEvidence: {
+          label: `Test evidence · ${report.environment === "fixture" ? "Fixture" : "Provider-live"} · ${formatDate(report.run_date)}`,
+          url: `/conformance/connector-evidence/${report.report_sha256}.json`,
+        },
+      }),
       // The page says once, above the list, that companies have not signed
       // unless a row says so; repeating it on every row is noise.
       status: company ? statusLine(company.name, company) : "",

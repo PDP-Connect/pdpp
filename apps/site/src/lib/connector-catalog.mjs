@@ -30,6 +30,7 @@ const CATALOG_MEDIA_TYPE = "application/vnd.pdpp.connector-catalog.v1+json";
 const MANIFEST_ACCEPT = "application/vnd.oci.image.manifest.v1+json";
 const CONNECTOR_MANIFEST_BASE = "https://raw.githubusercontent.com/PDP-Connect/data-connectors";
 const TIERS = new Set(["supported", "preview", "development"]);
+export const CONNECTOR_ARTIFACT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
 // Per request. A slow registry must not hold up a build or a page regeneration.
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -74,11 +75,24 @@ export function buildSnapshot({ catalog, manifests, folders = {}, manifestDigest
     if (!TIERS.has(connector.tier)) {
       throw new Error(`Connector ${connector.connector_key} has unknown tier ${String(connector.tier)}`);
     }
+    const manifest = manifests[connector.connector_key];
+    const { latest } = connector;
+    const release =
+      typeof latest?.version === "string" &&
+      latest.version.length > 0 &&
+      typeof latest.digest === "string" &&
+      CONNECTOR_ARTIFACT_DIGEST.test(latest.digest) &&
+      manifest?.version === latest.version &&
+      typeof manifest.protocol_version === "string" &&
+      manifest.protocol_version.length > 0
+        ? { version: latest.version, digest: latest.digest, collection_profile_version: manifest.protocol_version }
+        : undefined;
     return {
       key: connector.connector_key,
       display_name: connector.display_name,
       tier: connector.tier,
-      labels: labelsFromManifest(manifests[connector.connector_key]),
+      labels: labelsFromManifest(manifest),
+      ...(release && { release }),
       source_path: folders[connector.connector_key] ? `connectors/${folders[connector.connector_key]}` : null,
     };
   });

@@ -60,17 +60,24 @@ function AppCard({ entry }: { entry: DirectoryEntry }) {
           {entry.status}
         </Text>
       )}
-      {entry.sourceUrl && (
-        <Text as="p" className="mt-auto pt-2" size="small">
-          <a
-            aria-label={`Source code for the ${entry.name} connector on GitHub`}
-            className="text-primary hover:text-foreground"
-            href={entry.sourceUrl}
-            rel="noopener"
-            target="_blank"
-          >
-            Source on GitHub ↗
-          </a>
+      {(entry.sourceUrl || entry.testEvidence) && (
+        <Text as="p" className="mt-auto flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-2" size="small">
+          {entry.sourceUrl && (
+            <a
+              aria-label={`Source code for the ${entry.name} connector on GitHub`}
+              className="text-primary hover:text-foreground"
+              href={entry.sourceUrl}
+              rel="noopener"
+              target="_blank"
+            >
+              Source on GitHub ↗
+            </a>
+          )}
+          {entry.testEvidence && (
+            <a className="text-primary hover:text-foreground" href={entry.testEvidence.url}>
+              {entry.testEvidence.label}
+            </a>
+          )}
         </Text>
       )}
     </li>

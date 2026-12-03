@@ -10,10 +10,11 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
-import type { ConnectorSnapshot, RegisterEntry } from "./app-directory.ts";
-import { loadConnectorSnapshot } from "./connector-catalog.mjs";
+import type { ConnectorSnapshot, ConnectorTestEvidence, RegisterEntry } from "./app-directory.ts";
+import { CONNECTOR_ARTIFACT_DIGEST, loadConnectorSnapshot } from "./connector-catalog.mjs";
 
 const SNAPSHOT_PATH = ["src", "data", "connector-catalog.json"] as const;
+const EVIDENCE_PATH = ["public", "conformance", "connector-evidence", "index.json"] as const;
 const REGISTER_PATH = ["public", "register", "index.json"] as const;
 // The catalogue changes when a connector is published, a few times a week at
 // most. An hour keeps the page close to it at about 60 requests an hour.
@@ -25,6 +26,13 @@ const snapshotSchema = z.object({
       display_name: z.string(),
       key: z.string(),
       labels: z.array(z.string()),
+      release: z
+        .object({
+          version: z.string().min(1),
+          digest: z.string().regex(CONNECTOR_ARTIFACT_DIGEST),
+          collection_profile_version: z.string().min(1),
+        })
+        .optional(),
       source_path: z.string().nullable(),
       tier: z.enum(["supported", "preview", "development"]),
     })
@@ -34,6 +42,15 @@ const snapshotSchema = z.object({
   manifest_digest: z.string(),
   source: z.string(),
   source_commit: z.string(),
+});
+
+const connectorEvidenceSchema = z.object({
+  artifact_digest: z.string().regex(CONNECTOR_ARTIFACT_DIGEST),
+  collection_profile_version: z.string().min(1),
+  connector_key: z.string().min(1),
+  environment: z.enum(["fixture", "provider-live"]),
+  report_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  run_date: z.iso.date(),
 });
 
 const registerSchema = z.array(
@@ -81,6 +98,20 @@ export async function readConnectorSnapshot(options: ReadConnectorSnapshotOption
     // Same rule as the Supporters reader: no payloads or messages in the log.
     console.warn("Unable to load the live connector catalogue; using the copy in the repo.");
     return await readBundled();
+  }
+}
+
+/** Optional index generated with the published, digest-named reports. */
+export async function readConnectorEvidence(siteRoot = process.cwd()): Promise<readonly ConnectorTestEvidence[]> {
+  try {
+    const file = await readFile(path.join(siteRoot, ...EVIDENCE_PATH), "utf8");
+    const rows = z.array(z.unknown()).parse(JSON.parse(file));
+    return rows.flatMap((row) => {
+      const parsed = connectorEvidenceSchema.safeParse(row);
+      return parsed.success ? [parsed.data] : [];
+    });
+  } catch {
+    return [];
   }
 }
 
