@@ -3322,9 +3322,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
+      "Checks distinct floors against a retained declaration read before final review. Review authorization traces when the deployment can change the source declaration during consent.",
   },
   {
     clauseId: "6.11-7",
@@ -3337,9 +3340,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
+      "Checks the exact allowlist of two retained streams with different floors. Review other declared selection capabilities and field ceilings when applicable.",
   },
   {
     clauseId: "6.11-8",
@@ -3352,9 +3358,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Covers a non-empty required-field floor from one synthetic schema. Repeat with multiple retained streams whose required fields differ.",
+      "Checks the actual grant for both a key-only floor and a floor with a required property outside the key. The synthetic empty-floor wire representation is assessed separately.",
   },
   {
     clauseId: "6.11-9",
@@ -3369,11 +3378,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     partial: true,
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
       "AS-53/empty-stream-permission-minimum",
       "AS-51/staged-review-uses-retained-declaration",
     ],
     gapNote:
-      "Distinguishes an explicit field minimum, an observed empty stream, and a replacement declaration. Repeat for optional versus required necessity with differently shaped floors.",
+      "Distinguishes the declared floor from a primary key, the client minimum, an observed empty stream and a later revision. Repeat with the same floor under both stream-necessity settings.",
   },
   {
     clauseId: "6.11-10",
@@ -3386,9 +3396,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Captures the displayed floor on the exercised consent surface. Review the rendered explanation that every projected record retains this set when present.",
+      "Captures the displayed floors on the exercised consent surface. Review the rendered explanation that every projected record retains these fields.",
   },
   {
     clauseId: "6.11-11",
@@ -3401,9 +3414,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ.",
+      "Checks the exact floors on the approval artifact and revision input for two streams. Review how the deployed mutation validates the retained revision and detects stale approvals.",
   },
   {
     clauseId: "6.11-12",
@@ -3416,9 +3432,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
     partial: true,
-    caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
+    caseIds: [
+      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-51/two-stream-floors-bind-owner-approval",
+    ],
     gapNote:
-      "Binds a non-empty required-field floor for one retained stream. Repeat for approvals spanning streams whose required fields differ.",
+      "Checks both floors in the consent evidence retained by the issuing transaction. Verify the deployment's separately declared restore paths.",
   },
   {
     clauseId: "6.11-13",

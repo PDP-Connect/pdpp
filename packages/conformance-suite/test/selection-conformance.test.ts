@@ -196,6 +196,9 @@ function fixture(defect?: string): SelectionFixture {
         if (choice.proposedRetention && defect !== "accept-owner-terms") {
           return { refusal: REFUSED };
         }
+        const twoStreamApproval =
+          choice.streams.some(({ name }) => name === FIXTURE.stream) &&
+          choice.streams.some(({ name }) => name === DECLARATION.fieldFloor.stream);
         const streams = choice.streams.flatMap<Json>((stream) => {
           const ordered = orderingDeclarations.find(({ stream: name }) => stream.name === name);
           if (ordered) {
@@ -205,6 +208,18 @@ function fixture(defect?: string): SelectionFixture {
                 fields: stream.fields,
                 sort_field: defect === "sort-by-consent-date" ? ordered.consent : ordered.cursor,
               },
+            ];
+          }
+          if (stream.name === DECLARATION.fieldFloor.stream) {
+            let fieldsRequired: readonly string[] = DECLARATION.fieldFloor.required;
+            if (defect === "reuse-first-floor") {
+              fieldsRequired = [FIXTURE.floor];
+            }
+            if (defect === "floor-equals-primary-key") {
+              fieldsRequired = DECLARATION.fieldFloor.primaryKey;
+            }
+            return [
+              { name: stream.name, fields: stream.fields, required_fields: fieldsRequired, instance_ids: [INSTANCE] },
             ];
           }
           if (stream.name === DECLARATION.compound.stream) {
@@ -324,7 +339,8 @@ function fixture(defect?: string): SelectionFixture {
               ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
             },
             ...(defect !== "unread-approval-artifact" &&
-              defect !== "unread-artifact-wrong-revision" && {
+              defect !== "unread-artifact-wrong-revision" &&
+              !(twoStreamApproval && defect === "missing-artifact-wrong-floor") && {
                 artifact: {
                   ...terms,
                   ...(instant && {
@@ -339,12 +355,27 @@ function fixture(defect?: string): SelectionFixture {
             revision: {
               ...terms,
               expiresAt: authority.expiresAt,
+              ...(twoStreamApproval &&
+                (defect === "replace-floor-with-minimum" || defect === "missing-artifact-wrong-floor") && {
+                  streams: streams.map((stream) =>
+                    stream.name === FIXTURE.stream ? { ...stream, required_fields: [FIXTURE.minimum] } : stream
+                  ),
+                }),
               ...((defect === "wrong-revision-binding" || defect === "unread-artifact-wrong-revision") && {
                 streams: [],
               }),
             },
             async approve(): Promise<SelectionDecision> {
               let result: Json = { ...grant(refused ? [row] : streams), access_mode: request.access_mode };
+              if (twoStreamApproval && defect === "omit-second-floor-stream") {
+                result = { ...result, streams: streams.filter(({ name }) => name !== DECLARATION.fieldFloor.stream) };
+              }
+              if (twoStreamApproval && defect === "duplicate-second-floor-stream") {
+                result = {
+                  ...result,
+                  streams: [...streams, ...streams.filter(({ name }) => name === DECLARATION.fieldFloor.stream)],
+                };
+              }
               if (clientDisplay) {
                 result = {
                   ...result,
@@ -426,6 +457,20 @@ function fixture(defect?: string): SelectionFixture {
     temporalSortDeclarations: orderingDeclarations,
     statementDeclaration: statement,
     compoundResource: DECLARATION.compound,
+    ...(defect !== "unarranged-two-stream" && {
+      readTwoStreamFloorDeclaration: async () => ({
+        source: FIXTURE.source,
+        revision: FIXTURE.revision,
+        streams: [
+          { name: FIXTURE.stream, primaryKey: [FIXTURE.floor], required: [FIXTURE.floor] },
+          {
+            name: DECLARATION.fieldFloor.stream,
+            primaryKey: DECLARATION.fieldFloor.primaryKey,
+            required: DECLARATION.fieldFloor.required,
+          },
+        ],
+      }),
+    }),
     declaredSourceKind: async () => SOURCE_KIND,
     representativeReview: async () =>
       defect === "show-before-authority"
@@ -586,6 +631,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "declining-all-optional-streams-denies": "issue-denied-choice",
   "optional-unmet-minimum-omits-whole-stream": "weaken-optional",
   "floor-and-recipient-terms-bind-review-and-retained-evidence": "wrong-revision-binding",
+  "two-stream-floors-bind-owner-approval": "reuse-first-floor",
   "staged-review-uses-retained-declaration": "read-new-declaration",
   "reviewed-client-display-bindings-match-issued-links": "retain-unshown-link",
   "refresh-keeps-frozen-floor": "change-refreshed-floor",
@@ -635,6 +681,29 @@ it("an explicit instant minimum rejects a one-nanosecond loss at either end", as
   }
   const incomplete = await runCase(testCase, makeContext(new ReferenceTargetAdapter(), []));
   assert.equal(incomplete.outcome, "skip");
+});
+
+it("two-stream approval distinguishes malformed evidence from an unarranged or unread control", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/two-stream-floors-bind-owner-approval")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  for (const [defect, outcome, evidence] of [
+    ["omit-second-floor-stream", "fail", "issued grant"],
+    ["duplicate-second-floor-stream", "fail", "issued grant"],
+    ["floor-equals-primary-key", "fail", "issued grant"],
+    ["replace-floor-with-minimum", "fail", "revision input"],
+    ["missing-artifact-wrong-floor", "fail", "revision input"],
+    ["unread-approval-artifact", "skip", "approval artifact"],
+    ["unarranged-two-stream", "skip", "retained declaration"],
+  ] as const) {
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, outcome, result.detail ?? "");
+    assert.ok(result.detail?.includes(evidence), result.detail ?? "");
+  }
 });
 
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {

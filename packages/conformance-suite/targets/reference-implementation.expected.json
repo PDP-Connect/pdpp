@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "7e458d6fd1b2b3f498d6c1873156aa27bb3267b3cc276ba97b760fcf29a6f5bb",
+    "suiteSha256": "eedd1d4d408db446a216957364793236bb557c81fb8d00d8fc5b83a72ce2632b",
     "reportVersion": "2"
   },
   "numbered": {
@@ -418,6 +418,7 @@
     "AS-51/refresh-keeps-frozen-floor": "skip",
     "AS-51/separated-context-keeps-floor-after-declaration-change": "skip",
     "AS-51/staged-review-uses-retained-declaration": "skip",
+    "AS-51/two-stream-floors-bind-owner-approval": "skip",
     "AS-52/noninteractive-captures-require-owner-interaction": "skip",
     "AS-52/private-review-finishes-before-client-denial": "skip",
     "AS-52/public-capability-decision-before-owner-entry": "skip",
