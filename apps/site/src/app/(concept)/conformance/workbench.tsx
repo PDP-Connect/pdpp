@@ -3,6 +3,7 @@
 
 "use client";
 
+import Link from "next/link";
 import type { ChangeEvent } from "react";
 import { useId, useRef, useState } from "react";
 import { Text } from "@/components/typography/text.tsx";
@@ -801,7 +802,7 @@ export function ConformanceWorkbench({ data }: { data: Data }) {
           gaps remain open until the required evidence exists. Register status follows the separate admissions process.
         </p>
         <p className="mt-2">
-          <a href="/specification#5-conformance">Read the admissions rules</a>
+          <Link href="/specification#5-conformance">Read the admissions rules</Link>
         </p>
       </section>
     </div>
