@@ -846,10 +846,26 @@ function invalidRequestFacet(transactions: readonly Transaction[], defect: FormD
   return asFacet(facet, transactions, "form", defect);
 }
 
-const invalidRequestFindings = (transactions: readonly Transaction[]) => [
-  ...FORM_DEFECTS.map((defect) => invalidRequestFacet(transactions, defect)),
-  asAcceptsValid("form", transactions, 0),
-];
+function invalidRequestFindings(transactions: readonly Transaction[]): WireFinding[] {
+  // The AS form assessment uses independent client type and operation, not the
+  // client capture's shape verdict. Keep this projection local to this group.
+  const forms = transactions.map((tx): Transaction => {
+    const { form, operation } = tx.decision.claims;
+    if (!form || tx.defects.includes("form-malformed")) return tx;
+    const count = form.grantIdCount;
+    // Zero already belongs to form-missing-parameter; don't create a second
+    // defect and lose existing isolated invalid-request refusal controls.
+    const invalid =
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      (count > 1 && (tx.control.clientType === "public" || operation === "write"));
+    return invalid ? { ...tx, defects: [...tx.defects, "form-malformed"] } : tx;
+  });
+  return [
+    ...FORM_DEFECTS.map((defect) => invalidRequestFacet(forms, defect)),
+    asAcceptsValid("form", forms, 0),
+  ];
+}
 
 /** Requests the client really sent, judged by its own capture and the independent credential records. */
 function clientFacet(
