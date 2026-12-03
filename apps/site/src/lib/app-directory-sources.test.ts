@@ -51,3 +51,19 @@ test("an empty or malformed live catalogue falls back too", async (t) => {
     assert.equal(result, BUNDLED);
   }
 });
+
+test("a pinned preview catalogue uses the assessed snapshot without a live fetch", async () => {
+  const live = snapshot(["Later release"]);
+  const loadLive = test.mock.fn(() => Promise.resolve(live));
+  const result = await readConnectorSnapshot({ loadLive, pinnedRevision: BUNDLED.source_commit, readBundled });
+  assert.equal(result, BUNDLED);
+  assert.equal(loadLive.mock.callCount(), 0);
+});
+
+test("a pinned preview rejects a different bundled revision", async () => {
+  const loadLive = test.mock.fn(() => Promise.resolve(snapshot(["Other release"])));
+  await assert.rejects(readConnectorSnapshot({ loadLive, pinnedRevision: "different", readBundled }), {
+    message: "Pinned connector catalogue revision does not match the bundled snapshot.",
+  });
+  assert.equal(loadLive.mock.callCount(), 0);
+});

@@ -66,6 +66,7 @@ const registerSchema = z.array(
 
 interface ReadConnectorSnapshotOptions {
   loadLive?: () => Promise<unknown>;
+  pinnedRevision?: string;
   readBundled?: () => Promise<ConnectorSnapshot>;
 }
 
@@ -88,6 +89,13 @@ const loadLiveCached = unstable_cache(() => loadConnectorSnapshot(), ["connector
 // copy in the repo: the page always renders.
 export async function readConnectorSnapshot(options: ReadConnectorSnapshotOptions = {}): Promise<ConnectorSnapshot> {
   const readBundled = options.readBundled ?? readBundledConnectorSnapshot;
+  if (options.pinnedRevision !== undefined) {
+    const pinned = await readBundled();
+    if (pinned.source_commit !== options.pinnedRevision) {
+      throw new Error("Pinned connector catalogue revision does not match the bundled snapshot.");
+    }
+    return pinned;
+  }
   try {
     const live = snapshotSchema.parse(await (options.loadLive ?? loadLiveCached)());
     if (live.connectors.length === 0) {
