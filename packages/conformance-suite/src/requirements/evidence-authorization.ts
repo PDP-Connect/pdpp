@@ -409,7 +409,6 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "6.15-16",
       "6.15-17",
       "6.15-18",
-      "6.15-19",
     ],
     method: "executable-coverage",
     setup:
@@ -420,6 +419,21 @@ export const AUTHORIZATION_PROCEDURES: readonly EvidenceProcedure[] = [
       "Capture preflight validation, authenticated owner review, granted fields and interval, errors and lookup traces for records or collection state.",
     applicabilityEvidence:
       "Record declared capabilities, original selection, owner-approved constraints and data presence separately.",
+  },
+  {
+    id: "exact-authorization-minimum-bounds",
+    clauseIds: ["6.15-19"],
+    method: "mixed-evidence",
+    setup:
+      "Submit a required date-time stream with a broad request and a strictly smaller minimum. Use an offset and enough fractional digits to expose normalization or rounding.",
+    controls:
+      "Run AS-53/instant-minimum-keeps-exact-window. Compare an exact approval with both narrower choices; keep the outer request fixed.",
+    observe:
+      "Save the submitted minimum, the same transaction's retained minimum at resolution, the owner-selected bounds and the resulting grant or client refusal.",
+    applicabilityEvidence:
+      "Record the stream's declared consent time field and type, and which minimum forms and owner paths were exercised.",
+    review:
+      "For the same authorization and review revision, compare both retained minimum strings with the received bounds, including the offset and fractional digits. A target can compare instants correctly while changing the originals. Record missing captures as incomplete.",
   },
   {
     id: "client-application-sufficiency",

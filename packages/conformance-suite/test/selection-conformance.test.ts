@@ -20,6 +20,7 @@ import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
 } from "../src/harness/selection-fixture.ts";
+import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import {
@@ -32,6 +33,7 @@ import {
   SELECTION_REQUEST_SHAPE_CASES,
 } from "../src/tests/selection-request-shape.ts";
 import {
+  INSTANT_MINIMUM_CEILING,
   LEAP_SECOND_RANGE,
   PERCENT_LITERAL_RESOURCE,
   SELECTION_RESOLUTION_CASES,
@@ -108,7 +110,8 @@ function requestAccepted(details: readonly unknown[]): boolean {
       if (stream.name === DECLARATION.period.stream) {
         return time.since === "2026-04-01" && (time.until === "2026-05-01" || time.until === undefined);
       }
-      const acceptedTimes = stream.name === FIXTURE.dateTime ? [INSTANT_RANGE, LEAP_SECOND_RANGE] : [DATE_RANGE];
+      const acceptedTimes =
+        stream.name === FIXTURE.dateTime ? [INSTANT_RANGE, LEAP_SECOND_RANGE, INSTANT_MINIMUM_CEILING] : [DATE_RANGE];
       if (!acceptedTimes.some(({ since, until }) => time.since === since && time.until === until)) {
         return false;
       }
@@ -230,8 +233,19 @@ function fixture(defect?: string): SelectionFixture {
             return optionalEligible ? [optional] : [];
           }
           if (stream.name === FIXTURE.dateTime) {
-            const bounds = request.streams.find(({ name }) => name === stream.name)?.time_range as typeof INSTANT_RANGE;
-            let time = bounds;
+            const requested = request.streams.find(({ name }) => name === stream.name);
+            const bounds = requested?.time_range as typeof INSTANT_RANGE;
+            const timeMinimum = (requested?.minimum as { time_range?: typeof INSTANT_RANGE } | undefined)?.time_range;
+            let time = stream.timeRange ?? bounds;
+            if (timeMinimum) {
+              const since = defect === "minimum-rounds-since" ? "2026-01-01T00:00:00.124Z" : timeMinimum.since;
+              const until = defect === "minimum-rounds-until" ? "2026-01-01T00:00:00.876Z" : timeMinimum.until;
+              const sinceOrder = compareConsentTimes(time.since, since, "date-time");
+              const untilOrder = compareConsentTimes(time.until, until, "date-time");
+              if (sinceOrder === undefined || untilOrder === undefined || sinceOrder > 0 || untilOrder < 0) {
+                return [];
+              }
+            }
             if (defect === "round-bound") {
               time = { ...bounds, since: "2026-01-01T00:00:00.123Z" };
             }
@@ -576,6 +590,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "reviewed-client-display-bindings-match-issued-links": "retain-unshown-link",
   "refresh-keeps-frozen-floor": "change-refreshed-floor",
   "instant-bounds-retain-precision-and-offset": "round-bound",
+  "instant-minimum-keeps-exact-window": "minimum-rounds-since",
   "ordinary-bounds-accept-lowercase-and-actual-leap-second": "collapse-leap-bound",
   "required-ineligible-stream-denies-and-optional-is-unapproved": "issue-denied-choice",
   "owner-narrowing-does-not-accept-new-recipient-terms": "accept-owner-terms",
@@ -601,6 +616,26 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });
 }
+
+it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/instant-minimum-keeps-exact-window")
+  );
+  assert.ok(testCase);
+  for (const [bound, defect] of [
+    ["lower bound", "minimum-rounds-since"],
+    ["upper bound", "minimum-rounds-until"],
+  ] as const) {
+    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Run independent full transactions for each defect.
+    const faulty = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+    assert.ok(faulty.detail?.includes(bound), faulty.detail ?? "");
+  }
+  const incomplete = await runCase(testCase, makeContext(new ReferenceTargetAdapter(), []));
+  assert.equal(incomplete.outcome, "skip");
+});
 
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>

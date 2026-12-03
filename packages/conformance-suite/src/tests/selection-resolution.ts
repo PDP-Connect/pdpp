@@ -35,6 +35,15 @@ const required = { ...mainStream, necessity: "required" };
 export const both = detail([required, optional]);
 export const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
 
+export const INSTANT_MINIMUM_CEILING = {
+  since: "2026-01-01T00:00:00Z",
+  until: "2026-01-02T00:00:00Z",
+};
+const instantMinimum = {
+  since: "2026-01-01T01:00:00.123456789+01:00",
+  until: "2026-01-01T00:00:00.876543219Z",
+};
+
 // IERS Bulletin C 52 inserted 23:59:60 UTC on 2016-12-31.
 export const LEAP_SECOND_RANGE = {
   since: "2017-01-01t00:59:60.125+01:00",
@@ -1236,6 +1245,59 @@ export const SELECTION_RESOLUTION_CASES = [
         : fail(
             "The normal refresh did not return the same grant with its original field floor and declaration revision."
           );
+    }
+  ),
+  selectionCase(
+    "AS-53",
+    "instant-minimum-keeps-exact-window",
+    "An exact date-time minimum can be approved. Narrowing either bound by one nanosecond within the wider request is refused.",
+    async (fixture) => {
+      const stream = {
+        name: FIXTURE.dateTime,
+        fields: [FIXTURE.minimum],
+        time_range: INSTANT_MINIMUM_CEILING,
+        minimum: { time_range: instantMinimum },
+        necessity: "required",
+      };
+      const request = detail([stream]);
+      const chooseWindow = (timeRange: typeof instantMinimum) =>
+        select(fixture, request, { streams: [{ name: stream.name, fields: stream.fields, timeRange }] });
+      const control = await finish(await chooseWindow(instantMinimum));
+      if ("verdict" in control) {
+        return control.verdict;
+      }
+      const row = singleStream(grantFrom(control.decision)?.streams);
+      if (
+        row?.name !== stream.name ||
+        !isDeepStrictEqual(row.time_constraint, {
+          field: FIXTURE.instantField,
+          type: "date-time",
+          ...instantMinimum,
+        })
+      ) {
+        return fail("The owner chose the exact minimum, but the AS did not issue that exact typed window.");
+      }
+      let incomplete: CaseVerdict | undefined;
+      for (const [label, timeRange] of [
+        ["lower bound", { ...instantMinimum, since: "2026-01-01T00:00:00.123456790Z" }],
+        ["upper bound", { ...instantMinimum, until: "2026-01-01T00:00:00.876543218Z" }],
+      ] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each bound needs a separate approved request.
+        const result = await finish(await chooseWindow(timeRange));
+        if ("verdict" in result) {
+          if (result.verdict.outcome === "fail") {
+            return result.verdict;
+          }
+          incomplete = result.verdict;
+        } else if (
+          !refusedWithoutGrant(result.decision) ||
+          object(result.decision.outcome.body)?.code !== undefined ||
+          (result.decision.issuance?.length ?? 0) > 0
+        ) {
+          return fail(`The AS failed to refuse a required stream that lost one nanosecond at the ${label}.`);
+        }
+      }
+      return incomplete ?? pass();
     }
   ),
   selectionCase(

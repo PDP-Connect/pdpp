@@ -41,16 +41,15 @@ Clauses enumerated: **775**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **706** |
-| With an AS, RS or client case | **629** |
+| With an AS, RS or client case | **630** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
 | Without a case · deployment-review | **33** |
-| Without a case · executable-coverage | **1** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **484** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +57,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 370 | 93 | 254 | 23 |
+| authorization-server | 370 | 93 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
 | client | 119 | 30 | 84 | 5 |
 
@@ -524,7 +523,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.15-16` | 1270 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-53/minimum-validates-time-window-and-capability`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | — | — |
 | `6.15-17` | 1270 | MUST | black-box-http | `AS-52/private-review-finishes-before-client-denial`<br>`AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-53/unmet-required-field-minimum-denies`<br>`AS-53/unmet-required-time-minimum-denies` | Covers public minimum syntax and separate authenticated ineligibility. Use a privately accepted declaration whose minimum cannot be met to observe this combined path. | [authorization-minima](#authorization-minima) |
 | `6.15-18` | 1270 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately. | [authorization-minima](#authorization-minima) |
-| `6.15-19` | 1262 | MUST | black-box-http | — | Exercise precision on the explicit minimum itself. Hold the outer request fixed and compare exact approval with selections one fractional unit inside the minimum at either bound. | [authorization-minima](#authorization-minima) |
+| `6.15-19` | 1262 | MUST | black-box-http | `AS-53/instant-minimum-keeps-exact-window` | Checks a matched exact approval and refusal one nanosecond inside either bound of a required stream. Other date-time forms, calendar windows and optional minima remain unobserved. Verify lexical preservation with an independent read of the retained minimum. | [exact-authorization-minimum-bounds](#exact-authorization-minimum-bounds) |
 | `6.16-1` | 1274 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
 | `6.16-2` | 1274 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | Uses recipient terms from the current request and observes final review. Repeat with independently authorized, versioned standing terms and conflicting request terms. | [recipient-authority](#recipient-authority) |
 | `6.16-3` | 1274 | MUST | adapter-observed | `AS-45/retained-versioned-recipient-terms` | Reads the terms identity and version retained for one approved selection. Other acceptance and persistence paths need separate captures. | [recipient-authority](#recipient-authority) |
@@ -3282,6 +3281,21 @@ own evidence record and leaves the automated result unchanged.
 - [`6.15-10` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-17` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-18` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
+
+### exact-authorization-minimum-bounds
+
+**Method.** mixed-evidence. **Profile scope.** Core 0.1.
+
+**Setup.** Submit a required date-time stream with a broad request and a strictly smaller minimum. Use an offset and enough fractional digits to expose normalization or rounding.
+
+**Controls.** Run AS-53/instant-minimum-keeps-exact-window. Compare an exact approval with both narrower choices; keep the outer request fixed.
+
+**Observe.** Save the submitted minimum, the same transaction's retained minimum at resolution, the owner-selected bounds and the resulting grant or client refusal.
+
+**Review.** For the same authorization and review revision, compare both retained minimum strings with the received bounds, including the offset and fractional digits. A target can compare instants correctly while changing the originals. Record missing captures as incomplete.
+
+**Applicability evidence.** Record the stream's declared consent time field and type, and which minimum forms and owner paths were exercised.
+
 - [`6.15-19` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server (the condition the clause states holds)
 
 ### client-application-sufficiency
