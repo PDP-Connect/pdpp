@@ -13,6 +13,7 @@
 //
 // Cases that require destructive setup run only on adapter-declared disposable records.
 
+import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -127,7 +128,11 @@ async function drainSyncSession(options: {
   return { fail: `The synchronization session did not finish within ${MAX_SYNC_HOPS} continuation requests.` };
 }
 
-/** Obtain a grant over the whole stream, or a reason the case must skip. */
+function issueStreamGrant(adapter: TargetAdapter, stream: SeededStream) {
+  return adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+}
+
+/** Obtain a grant over the first seeded stream, or a reason the case must skip. */
 async function grantForFirstStream(
   adapter: Parameters<ConformanceCase["run"]>[0]["adapter"],
   streams: Parameters<ConformanceCase["run"]>[0]["streams"]
@@ -136,9 +141,7 @@ async function grantForFirstStream(
   if (!stream) {
     return { skip: "The adapter seeded no streams." as const };
   }
-  const grant = await adapter.issueGrant({
-    streams: [{ name: stream.name, fields: [...stream.fields] }],
-  });
+  const grant = await issueStreamGrant(adapter, stream);
   if (!grant) {
     return { skip: "The target could not issue a grant for a seeded stream." as const };
   }
@@ -204,18 +207,15 @@ function markDeliveredRecords(page: ListBody, stream: string, missing: Set<strin
   }
 }
 
-async function checkBeginningSync(
-  { adapter, streams, path }: Parameters<ConformanceCase["run"]>[0],
+async function checkStreamBeginningSync(
+  { adapter, path }: Parameters<ConformanceCase["run"]>[0],
+  { stream, grant }: { stream: SeededStream; grant: IssuedGrant },
   obligation: "checkpoint-placement" | "record-enumeration"
 ): Promise<CaseVerdict> {
   const evidence: Evidence[] = [];
   const incomplete = (detail: string): CaseVerdict => ({ outcome: "skip", detail, evidence });
-  const got = await grantForFirstStream(adapter, streams);
-  if ("skip" in got) {
-    return skip(got.skip);
-  }
-  const { beginningSyncInventory, accessToken: token } = got.grant;
-  const inventory = beginningSyncInventory?.stream === got.stream.name ? beginningSyncInventory.records : [];
+  const { beginningSyncInventory, accessToken: token } = grant;
+  const inventory = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
   const missing = new Set(
     inventory
       .filter(({ id, instanceId }) => id && instanceId)
@@ -227,10 +227,10 @@ async function checkBeginningSync(
   }
 
   const checkPage = (page: ListBody, number: number) => {
-    markDeliveredRecords(page, got.stream.name, missing);
+    markDeliveredRecords(page, stream.name, missing);
     return obligation === "checkpoint-placement" && page.has_more ? prematureSyncToken(page, number) : undefined;
   };
-  const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
+  const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
   const walk = await walkBeginningSync({ adapter, recordsPath, token, evidence, checkPage });
   if ("fail" in walk) {
     return walk.violatedCheck ? fail(walk.fail, evidence) : incomplete(walk.fail);
@@ -245,6 +245,51 @@ async function checkBeginningSync(
   const gap =
     obligation === "checkpoint-placement" ? checkpointPlacementGap(paged, inventoryKnown, terminalToken) : undefined;
   return gap ? incomplete(gap) : pass(evidence);
+}
+
+async function checkCheckpointPlacement(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
+  const first = await grantForFirstStream(context.adapter, context.streams);
+  return "skip" in first ? skip(first.skip) : checkStreamBeginningSync(context, first, "checkpoint-placement");
+}
+
+async function checkStreamEnumeration(
+  context: Parameters<ConformanceCase["run"]>[0],
+  stream: SeededStream
+): Promise<CaseVerdict> {
+  try {
+    const grant = await issueStreamGrant(context.adapter, stream);
+    return grant
+      ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
+      : skip("The target could not issue a grant for this stream.");
+  } catch (error) {
+    if (error instanceof PreconditionFailed) {
+      return skip(error.message);
+    }
+    throw error;
+  }
+}
+
+async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
+  if (!context.streams.length) {
+    return skip("The adapter seeded no streams.");
+  }
+  const evidence: Evidence[] = [];
+  let failure: string | undefined;
+  let incomplete: string | undefined;
+  for (const stream of context.streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each stream gets its own grant and beginning session on the shared fixture.
+    const result = await checkStreamEnumeration(context, stream);
+    evidence.push(...(result.evidence ?? []));
+    if (result.outcome === "fail") {
+      failure ??= `Stream "${stream.name}": ${result.detail}`;
+    } else if (result.outcome === "skip") {
+      incomplete ??= `Stream "${stream.name}": ${result.detail}`;
+    }
+  }
+  if (failure) {
+    return fail(failure, evidence);
+  }
+  return incomplete ? { outcome: "skip", detail: incomplete, evidence } : pass(evidence);
 }
 
 /**
@@ -1046,13 +1091,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     caseId: "RS-8/no-sync-token-before-terminal-page",
     requirementId: "RS-8",
     assertion: "Every non-terminal page in a complete synchronization walk omits next_changes_since.",
-    run: (context) => checkBeginningSync(context, "checkpoint-placement"),
+    run: checkCheckpointPlacement,
   },
   {
     caseId: "RS-7/beginning-sync-returns-known-visible-records",
     requirementId: "RS-7",
     assertion: "A completed beginning synchronization returns every independently known visible record for the grant.",
-    run: (context) => checkBeginningSync(context, "record-enumeration"),
+    run: checkRecordEnumeration,
   },
 
   // ---------------------------------------------------------------- RS-6 ---

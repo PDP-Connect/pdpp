@@ -10,6 +10,7 @@
 // scan knows nothing about the matrix: the completeness test compares the two.
 
 const SECTION_HEADING = /^## (?:(?<number>\d+)\.|Appendix (?<appendix>[A-Z])\b)/u;
+const SECTION_BOUNDARY = /^## [^\r\n]*/gmu;
 const SUBSECTION_HEADING = /^#{3,6} (?<heading>.+?)(?: \{#[^}]+\})?$/u;
 const LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+/u;
 const QUOTE_MARKER = /^\s*>\s?/u;
@@ -266,6 +267,42 @@ export function verbatimClauseFragments(text: string): readonly string[] {
 
 export function missingVerbatimCitations(specText: string, clauseText: string): readonly string[] {
   return verbatimClauseFragments(clauseText).filter((fragment) => !specText.includes(fragment));
+}
+
+/** Check exact citation bytes, in quoted order inside one occurrence of the claimed section. */
+export function makeVerbatimCitationCheck(specText: string): (quote: string, section: string) => boolean {
+  const sections = new Map<string, string[]>();
+  let previousSection = "";
+  let start = 0;
+  function save(end: number) {
+    const blocks = sections.get(previousSection) ?? [];
+    blocks.push(specText.slice(start, end));
+    sections.set(previousSection, blocks);
+  }
+  for (const heading of specText.matchAll(SECTION_BOUNDARY)) {
+    save(heading.index);
+    const match = SECTION_HEADING.exec(heading[0]);
+    previousSection = match?.groups?.number ?? match?.groups?.appendix ?? "";
+    start = heading.index;
+  }
+  save(specText.length);
+  return (quote, section) => {
+    const fragments = verbatimClauseFragments(quote);
+    if (!fragments.length) {
+      return false;
+    }
+    return (sections.get(section) ?? []).some((text) => {
+      let cursor = 0;
+      for (const fragment of fragments) {
+        const found = text.indexOf(fragment, cursor);
+        if (found < 0) {
+          return false;
+        }
+        cursor = found + fragment.length;
+      }
+      return true;
+    });
+  };
 }
 
 /**

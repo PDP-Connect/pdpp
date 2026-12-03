@@ -395,7 +395,7 @@ CI compares the reference run with [the checked-in results](targets/reference-im
 1. Identify the clause in the locked text, its role, and its applicability condition. For a proposed protocol or profile change, use a separately named candidate plan and retain the locked run as a control.
 2. Exercise the case against a working fixture and a fixture with the relevant defect. Test permitted alternatives as well as denials. Check that an absent hook or a blanket refusal cannot satisfy the assertion.
 3. Register the case and its fault proof, map only the clauses it demonstrates, and run `pnpm --filter @pdpp/conformance-suite matrix:md`. Review the generated diff and the pinned target run before updating expected outcomes.
-4. Use `pnpm --filter @pdpp/conformance-suite spec:delta /path/to/candidate.md` for a deterministic JSON comparison against the locked Core file. It shows MUST and SHOULD gaps by section, missing citations, and changed, missing, or new §9 items, scenarios, and procedures. The output is a proposed-spec delta with both file digests.
+4. Use `pnpm --filter @pdpp/conformance-suite spec:delta /path/to/candidate.md` for a deterministic JSON comparison against the locked Core file. It shows MUST and SHOULD gaps by section and changes to §9 items, scenarios and procedures. The version 2 output includes both file digests. A citation is `missing` when exact text has disappeared and `displaced` when its fragments no longer appear in the claimed section in their original order.
 
 ## What the evidence establishes
 

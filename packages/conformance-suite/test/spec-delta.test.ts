@@ -31,8 +31,10 @@ interface DeltaResult {
   readonly missingCitations: readonly {
     readonly clauseId: string;
     readonly fragments: readonly { readonly frozenLine: number }[];
+    readonly reason: "missing" | "displaced";
   }[];
   readonly proposedSha256: string;
+  readonly reportVersion: string;
   readonly section9: Readonly<
     Record<
       "items" | "scenarios" | "procedures",
@@ -58,11 +60,46 @@ async function runDelta(path: string): Promise<{ readonly report: DeltaResult; r
 test("the locked file yields no proposed-spec delta", async () => {
   const { report } = await runDelta(lockedPath);
   assert.equal(report.kind, "proposed-core-spec-delta");
+  assert.equal(report.reportVersion, "2");
   assert.equal(report.frozenSha256, report.proposedSha256);
   assert.deepEqual(report.missingCitations, []);
   assert.ok(report.sections.every((row) => !(row.must.proposedUnquoted.length || row.should.proposedUnquoted.length)));
   for (const change of Object.values(report.section9)) {
     assert.deepEqual(change, UNCHANGED_DELTA);
+  }
+});
+
+test("the delta catches moved and reordered citations even when each fragment still exists verbatim", async () => {
+  const frozen = await readFile(lockedPath, "utf8");
+  const first =
+    "Client-token list reads use the grant's frozen `sort_field` when present, followed by `instance_id` and primary key.";
+  const second =
+    "When the grant has no `sort_field`, client list reads use `instance_id` and canonical key string, in the direction `order` selects.";
+  const section10 = "### Declaration retrieval hygiene\n";
+  assert.equal(frozen.split(first).length, 2);
+  assert.equal(frozen.split(second).length, 2);
+  assert.ok(frozen.includes(section10));
+  const elsewhere = `${section10}\n${second}\n`;
+  const scratch = await mkdtemp(join(tmpdir(), "pdpp-spec-citations-"));
+  try {
+    const file = join(scratch, "candidate.md");
+    for (const { proposed, expected } of [
+      { proposed: frozen.replace(second, "").replace(section10, elsewhere), expected: "displaced" },
+      { proposed: frozen.replace(second, "").replace(first, `${second} ${first}`), expected: "displaced" },
+      { proposed: frozen.replace(second, second.replace("canonical key", "canonical\nkey")), expected: "missing" },
+      { proposed: frozen.replace(section10, elsewhere), expected: undefined },
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each mutation replaces the same scratch input after its CLI run completes.
+      await writeFile(file, proposed);
+      const { report } = await runDelta(file);
+      const mapped = report.missingCitations.find(({ clauseId }) => clauseId === "8.12-20");
+      assert.equal(mapped?.reason, expected);
+      if (mapped) {
+        assert.ok(mapped.fragments.every(({ frozenLine }) => frozenLine > 0));
+      }
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 });
 

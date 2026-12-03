@@ -292,3 +292,138 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     }
   });
 }
+
+// Each synthetic stream has an independent pre-request inventory and grant.
+const TWO_STREAM_RECORD_ROUTE = /^\/v1\/streams\/(?<name>[ab])\/records$/u;
+for (const [order, missing, omitInventory, expected] of [
+  [["a", "b"], "b", null, "fail"],
+  [["b", "a"], "b", null, "fail"],
+  [["a", "b"], null, null, "pass"],
+  [["a", "b"], null, "b", "skip"],
+  [["b", "a"], "a", "b", "fail"],
+] as const) {
+  it(`RS-7 checks all seeded streams (${order.join(",")}; missing=${missing}; unknown=${omitInventory})`, async (t) => {
+    const streams: SeededStream[] = order.map((name) => ({
+      name,
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: 1,
+      semantics: "append_only",
+    }));
+    const identities = new Map([
+      ["a", { instanceId: "first-instance", id: "first-key" }],
+      ["b", { instanceId: "second-instance", id: "second-key" }],
+    ]);
+    const grants: string[] = [];
+    const reads: string[] = [];
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://fixture.invalid");
+      const name = TWO_STREAM_RECORD_ROUTE.exec(url.pathname)?.groups?.name;
+      const row = name ? identities.get(name) : undefined;
+      response.setHeader("PDPP-Version", "0.1");
+      response.setHeader("Content-Type", "application/json");
+      url.searchParams.sort();
+      if (
+        !(name && row) ||
+        request.method !== "GET" ||
+        request.headers.authorization !== `Bearer grant-${name}` ||
+        url.searchParams.toString() !== "changes_since=beginning&limit=1"
+      ) {
+        response.writeHead(400).end(JSON.stringify({ error: { code: "invalid_request" } }));
+        return;
+      }
+      reads.push(name);
+      response.end(
+        JSON.stringify({
+          object: "list",
+          url: url.pathname,
+          data:
+            missing === name
+              ? []
+              : [{ object: "record", stream: name, instance_id: row.instanceId, id: row.id, data: { id: row.id } }],
+          freshness: [{ instance_id: row.instanceId, last_success_at: null }],
+          has_more: false,
+          next_changes_since: `checkpoint-${name}`,
+        })
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter: TargetAdapter = {
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      targetId: "rs-7-two-stream-fixture",
+      targetVersion: "1",
+      roles: ["resource-server"],
+      capabilities: {
+        blobs: false,
+        incrementalSync: true,
+        ownerTokens: false,
+        refreshTokens: false,
+        selfExport: false,
+        separatedDeployment: false,
+        singleUseGrants: false,
+        views: false,
+      },
+      setup: () => Promise.resolve({ streams }),
+      teardown: () => Promise.resolve(),
+      ownerToken: () => Promise.resolve(null),
+      revokeGrant: () => Promise.resolve(),
+      issueGrant: (request) => {
+        const [stream] = request.streams;
+        assert.ok(stream);
+        assert.equal(request.streams.length, 1);
+        assert.deepEqual(stream.fields, ["id"]);
+        const { name } = stream;
+        const record = identities.get(name);
+        assert.ok(record);
+        grants.push(name);
+        return Promise.resolve({
+          accessToken: `grant-${name}`,
+          grantId: `id-${name}`,
+          ...(omitInventory !== name && { beginningSyncInventory: { stream: name, records: [record] } }),
+          streams: [{ name, fields: ["id"] }],
+        });
+      },
+    };
+    const result = await runCase(
+      caseById("RS-7/beginning-sync-returns-known-visible-records"),
+      makeContext(adapter, streams)
+    );
+    assert.equal(result.outcome, expected, result.detail ?? "");
+    assert.deepEqual(grants, [...order]);
+    assert.deepEqual(
+      reads,
+      order.filter((name) => name !== omitInventory)
+    );
+    assert.deepEqual(
+      result.evidence?.map((item) => new URL(item.request.url).pathname),
+      reads.map((name) => `/v1/streams/${name}/records`)
+    );
+    if (expected === "fail") {
+      assert.ok(result.detail?.includes(`Stream "${missing}":`), result.detail ?? "");
+    }
+    if (expected === "skip") {
+      assert.ok(result.detail?.includes(`Stream "${omitInventory}":`), result.detail ?? "");
+    }
+    const clause = clauseById("4.4-17");
+    assert.ok(clause);
+    assert.equal(
+      assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
+      expected === "pass" ? "partial" : expected
+    );
+    if (expected === "pass") {
+      grants.length = 0;
+      reads.length = 0;
+      const placement = await runCase(
+        caseById("RS-8/no-sync-token-before-terminal-page"),
+        makeContext(adapter, streams)
+      );
+      assert.equal(placement.outcome, "skip", "one terminal page cannot observe early checkpoint placement");
+      assert.deepEqual(grants, [order[0]]);
+      assert.deepEqual(reads, [order[0]]);
+    }
+  });
+}
