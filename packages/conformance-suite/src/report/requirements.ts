@@ -360,13 +360,21 @@ export function buildRequirementsReport(
   }
   const locate = makeSpecLocator(specText);
   const cases = [...report.requirements.flatMap((requirement) => requirement.cases), ...report.clauseCases];
-  const results = new Map(cases.map((c) => [c.caseId, c]));
+  const results = new Map<string, CaseFinding>();
+  for (const found of cases) {
+    // A failure stands whichever copy of the case comes last.
+    if (results.get(found.caseId)?.outcome !== "fail") {
+      results.set(found.caseId, found);
+    }
+  }
   const scopedRoles = new Set(report.target.roles);
-  const reviews: ReviewFindings = new Map(
-    report.reviewEvidence.flatMap((packet) =>
-      packet.clauseId === undefined ? [] : [[`${packet.clauseId}/${packet.role}`, packet.outcome] as const]
-    )
-  );
+  const reviews = new Map<string, string>();
+  for (const { clauseId, role, outcome } of report.reviewEvidence) {
+    const key = `${clauseId}/${role}`;
+    if (clauseId !== undefined && reviews.get(key) !== "fail") {
+      reviews.set(key, outcome);
+    }
+  }
   const must = clauses.filter((c) => c.level === "must").map((c) => entryFor(c, locate, results, scopedRoles, reviews));
   const should = clauses
     .filter((c) => c.level === "should")
