@@ -12,7 +12,7 @@ import { keywordSpans, normalizeSpecText, scanNormativeBlocks } from "../src/req
 
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const RANGE_START = 605;
-const RANGE_END = 948;
+const RANGE_END = 1324;
 const inRange = (line: number) => line >= RANGE_START && line <= RANGE_END;
 
 // Keyword-free list items the keyword scan misses: 1079-1081 take MUST from the
