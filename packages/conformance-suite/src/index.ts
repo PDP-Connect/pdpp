@@ -237,6 +237,6 @@ export {
 export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
 export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
-export { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "./tests/held-data-family-records.ts";
+export { HELD_DATA_UNOBSERVED_ITEMS } from "./tests/held-data-family-records.ts";
 export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";

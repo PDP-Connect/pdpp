@@ -47,10 +47,10 @@ export function heldDataRecords(label: HeldDataLabel): CaseRecords {
 }
 
 /**
- * Client items no case observes yet: internal practice, or an owner-facing display the suite
- * cannot reach. Each is Not verified, naming the missing input, until an adapter or a signed
- * statement supplies the observation. A case never scores them.
+ * Client items that no held-data case observes: internal practice, or an owner-facing display the
+ * suite cannot reach. The inventory still holds each, so the report lists it Not verified and
+ * names the missing input. A case never scores one, and no signed statement is implied here.
  */
-export const HELD_DATA_SIGNED_STATEMENT_SLOTS: Readonly<Record<string, RequirementRecord>> = Object.fromEntries(
+export const HELD_DATA_UNOBSERVED_ITEMS: Readonly<Record<string, RequirementRecord>> = Object.fromEntries(
   ["CL-10c", "CL-17a", "CL-17b", "CL-17c", "CL-19a", "CL-19b", "CL-25a"].map((id) => [id, requirementRecord(id)])
 );

@@ -284,45 +284,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["6.12-22"], "privacy-observation-inventory", async (family) => {
-    const published = input(family.privacyReport, "Published privacy observation inventory");
-    const entries = input(family.entryPoints, "Independent inventory of supported authorization entry points");
-    const observedVariants = new Map<string, readonly string[]>();
-    for (const entry of ["direct", "pushed"] as const) {
-      const captured: string[] = [];
-      // biome-ignore lint/performance/noAwaitInLoops: Each comparison changes isolated owner state.
-      await comparison(family, "eligible", entry);
-      for (const variant of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: Observe one owner eligibility variant before changing it.
-        const trial = await comparison(family, variant, entry);
-        if (trial.terminal.status === 302 && trial.pre.prior.status === 302) {
-          captured.push(variant);
-        }
-      }
-      observedVariants.set(entry, captured);
-    }
-    const rows = await published();
-    return observed(
-      "Authorization entry-point inventory and published privacy findings",
-      entries.length > 0 &&
-        new Set(entries).size === entries.length &&
-        rows.length === entries.length &&
-        entries.every((entry) => {
-          const matches = rows.filter(({ entryPoint }) => entryPoint === entry);
-          const [row] = matches;
-          return (
-            matches.length === 1 &&
-            !!row?.timingMethod.trim() &&
-            !!row.observationLimits.trim() &&
-            isDeepStrictEqual(row.variants, observedVariants.get(entry) ?? []) &&
-            row.status === (row.variants.length === variants.length ? "exercised" : "unverified")
-          );
-        }),
-      "Every supported entry point records its variants, timing method, limits and observation status.",
-      "One or more supported entry points have incomplete or overstated privacy evidence."
-    );
-  }),
-
   defineAuthorizationCase(
     ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
     "independent-recipient-disclosure",

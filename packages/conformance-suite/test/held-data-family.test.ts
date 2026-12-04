@@ -16,7 +16,7 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
-import { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "../src/tests/held-data-family-records.ts";
+import { HELD_DATA_UNOBSERVED_ITEMS } from "../src/tests/held-data-family-records.ts";
 import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.ts";
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
@@ -42,7 +42,7 @@ test("every held-data case cites inventory records and passes the record oracle"
       assert.equal(record, requirementRecord(record.id));
     }
   }
-  for (const record of Object.values(HELD_DATA_SIGNED_STATEMENT_SLOTS)) {
+  for (const record of Object.values(HELD_DATA_UNOBSERVED_ITEMS)) {
     assert.deepEqual(requirementRecordProblems(spec, record), [], record.id);
   }
 });

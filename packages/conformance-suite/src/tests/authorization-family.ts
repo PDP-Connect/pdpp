@@ -192,6 +192,12 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
     missingInput: "A supported noninteractive flow with a valid owner session and a matched eligible control.",
   },
   {
+    suffix: "every-entry-point-keeps-the-boundary",
+    ids: ["6.12-22", "AS-55a", "AS-55b"],
+    missingInput:
+      "A signed statement of the AS's privacy observation inventory (entry points, protected-state variants, timing method, observation limits), and an independent inventory of its supported entry points with an equivalence comparison at each.",
+  },
+  {
     suffix: "deployment-timing-equivalence",
     ids: ["6.12-30"],
     missingInput:
