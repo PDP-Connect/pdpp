@@ -298,6 +298,7 @@ describe("projection oracles judge the resolved allowlist, not the request", () 
 for (const problem of [
   "ungranted field",
   "stale value",
+  "dropped update",
   "ungranted field on a second row",
   "ungranted field without the expected row",
 ] as const) {
@@ -332,6 +333,9 @@ for (const problem of [
           row.data[changedField] = "synthetic stale value";
           break;
         }
+        case "dropped update":
+          payload.data = payload.data.filter((candidate) => candidate !== row);
+          break;
         default: {
           const extra = {
             ...row,
@@ -346,6 +350,12 @@ for (const problem of [
     const observed = await runAgainst("RS-7/sync-eligibility-computed-on-the-authorized-projection", []);
     assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
     assert.equal(observed.outcome, "fail", observed.detail ?? "");
+    if (problem === "dropped update") {
+      assert.match(observed.detail ?? "", /terminal delta omitted the expected record/u);
+    }
+    if (problem === "stale value") {
+      assert.match(observed.detail ?? "", /exact committed value/u);
+    }
   });
 }
 

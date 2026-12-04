@@ -526,9 +526,9 @@ function verifyResumedProjection(
   }
   const [updated, ...duplicates] = visibleBody.data.filter(isSameRecord);
   if (!updated) {
-    return skip(
-      `The authorized change to '${changedField}' did not produce a delta with the expected instance and record ID.`
-    );
+    return visibleBody.has_more === false
+      ? fail(`The terminal delta omitted the expected record after an authorized write to '${changedField}'.`, evidence)
+      : skip("The visible-write delta was not terminal.");
   }
   const projection = object(updated.data);
   if (duplicates.length > 0 || !projection || updated.deleted === true) {
