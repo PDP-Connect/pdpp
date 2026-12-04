@@ -5,140 +5,224 @@ import { createHash } from "node:crypto";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "../client-resources.ts";
 import type { ClientFixtureSource } from "../client-selection.ts";
 import { DEFAULT_SOURCE } from "../client-selection.ts";
-import type { ResourceStreamFixture } from "../families/resources.ts";
+import type { ResourceCast, ResourceStreamFixture } from "../families/resources.ts";
 
 export const SOURCE_ID = DEFAULT_SOURCE;
-export const INSTANCES = ["inst-a", "inst-b"] as const;
 
 const BLOB_BYTES = Buffer.from("PDPP resource blob\n");
-export const BLOB = {
-  sourceId: SOURCE_ID,
-  instanceId: "inst-a",
-  id: "blob-a",
-  contentType: "text/plain",
-  bytes: BLOB_BYTES,
-} satisfies ClientFixtureBlob;
-
-const blobRef = {
-  blob_id: BLOB.id,
-  mime_type: BLOB.contentType,
+const blobRef = (blobId: string, contentType: string) => ({
+  blob_id: blobId,
+  mime_type: contentType,
   size_bytes: BLOB_BYTES.length,
   sha256: createHash("sha256").update(BLOB_BYTES).digest("hex"),
-};
+});
 const ref = (stream: string, id: string) => ({ source_id: SOURCE_ID, stream, record_id: id });
 
-/** A declaration of three streams. `notes` has two instances, a consent time and a cursor field. */
-export const SOURCES: readonly ClientFixtureSource[] = [
-  {
-    id: SOURCE_ID,
-    kind: "connector",
-    version: "1",
-    streams: [
-      {
-        name: "notes",
-        fields: ["id", "title", "body", "created_at", "blob_ref", "folder"],
-        requiredFields: ["id"],
-        instanceIds: [...INSTANCES],
-        consentTime: { field: "created_at", type: "date-time" },
-        cursorField: "created_at",
-        defaultViewFields: ["id", "title"],
-        resourceRefFields: ["folder"],
-      },
-      { name: "folders", fields: ["id", "name"], requiredFields: ["id"], instanceIds: [...INSTANCES] },
-      { name: "tags", fields: ["id", "label"], requiredFields: ["id"], instanceIds: ["inst-a"] },
-      {
-        name: "moments",
-        fields: ["id", "at"],
-        requiredFields: ["id"],
-        instanceIds: ["inst-a"],
-        consentTime: { field: "at", type: "date-time" },
-      },
-      {
-        name: "days",
-        fields: ["id", "day"],
-        requiredFields: ["id"],
-        instanceIds: ["inst-a"],
-        consentTime: { field: "day", type: "date" },
-      },
-    ],
-  },
-];
+/** The identities the stand-in seeds. Another set is the same store under other names. */
+export interface ResourceNames {
+  readonly instances: ResourceCast["instances"];
+  readonly records: ResourceCast["records"];
+  readonly streams: ResourceCast["streams"] & { readonly days: string; readonly moments: string };
+  readonly titles: ResourceCast["titles"];
+}
 
-export const STREAM_FIXTURES: readonly ResourceStreamFixture[] = [
-  {
-    name: "notes",
-    fields: ["id", "title", "body", "created_at", "blob_ref", "folder"],
-    requiredFields: ["id"],
-    instanceIds: [...INSTANCES],
-    consentTime: { field: "created_at", type: "date-time" },
-    references: { folder: "folders" },
+export const DEFAULT_NAMES: ResourceNames = {
+  instances: { first: "inst-a", second: "inst-b", absent: "inst-zzz" },
+  records: {
+    shared: "n1",
+    blobbed: "n2",
+    deletable: "n3",
+    nullTime: "n4",
+    invalidTime: "n5",
+    secondOnly: "n6",
+    added: "n7",
+    absent: "nope",
   },
-  { name: "folders", fields: ["id", "name"], requiredFields: ["id"], instanceIds: [...INSTANCES] },
-  { name: "tags", fields: ["id", "label"], requiredFields: ["id"], instanceIds: ["inst-a"] },
-  {
-    name: "moments",
-    fields: ["id", "at"],
-    requiredFields: ["id"],
-    instanceIds: ["inst-a"],
-    consentTime: { field: "at", type: "date-time" },
-  },
-  {
-    name: "days",
-    fields: ["id", "day"],
-    requiredFields: ["id"],
-    instanceIds: ["inst-a"],
-    consentTime: { field: "day", type: "date" },
-  },
-];
+  streams: { primary: "notes", related: "folders", unrelated: "tags", moments: "moments", days: "days" },
+  titles: { sharedFirst: "Alpha", sharedSecond: "Alpha in b" },
+};
 
-const note = (
-  instance: string,
-  id: string,
-  title: string,
-  createdAt: unknown,
-  extra: Record<string, unknown> = {}
-): ClientFixtureRecord => ({
-  sourceId: SOURCE_ID,
-  stream: "notes",
-  instance_id: instance,
-  id,
-  data: { id, title, body: `body of ${title}`, created_at: createdAt, ...extra },
-});
-const simple = (
-  stream: string,
-  instance: string,
-  id: string,
-  label: string | null,
-  field: string
-): ClientFixtureRecord => ({
-  sourceId: SOURCE_ID,
-  stream,
-  instance_id: instance,
-  id,
-  data: { id, [field]: label },
-});
+export interface ResourceData {
+  readonly blob: ClientFixtureBlob;
+  readonly cast: ResourceCast;
+  initialRecords: () => ClientFixtureRecord[];
+  readonly sources: readonly ClientFixtureSource[];
+  readonly streamFixtures: readonly ResourceStreamFixture[];
+}
 
-export function initialRecords(): ClientFixtureRecord[] {
-  return [
-    note("inst-a", "n1", "Alpha", "2026-01-10T00:00:00Z", { folder: ref("folders", "f1") }),
-    note("inst-a", "n2", "Bravo", "2026-02-10T00:00:00Z", { blob_ref: blobRef, folder: ref("folders", "f2") }),
-    note("inst-a", "n3", "Charlie", "2026-03-10T00:00:00Z"),
-    note("inst-a", "n4", "Delta", null),
-    note("inst-a", "n5", "Echo", "not a date"),
-    note("inst-b", "n1", "Alpha in b", "2026-01-15T00:00:00Z"),
-    note("inst-b", "n6", "Foxtrot", "2026-02-15T00:00:00Z"),
-    simple("folders", "inst-a", "f1", "Inbox", "name"),
-    simple("folders", "inst-a", "f2", "Work", "name"),
-    simple("folders", "inst-b", "f1", "Inbox in b", "name"),
-    simple("tags", "inst-a", "t1", "urgent", "label"),
-    simple("moments", "inst-a", "m1", "2016-12-31T23:59:60Z", "at"),
-    simple("moments", "inst-a", "m2", "2016-12-30T23:59:60Z", "at"),
-    simple("moments", "inst-a", "m3", "2026-05-05T10:00:00+02:00", "at"),
-    simple("moments", "inst-a", "m4", "2026-05-05T07:30:00Z", "at"),
-    simple("days", "inst-a", "d1", "2026-03-01", "day"),
-    simple("days", "inst-a", "d2", "2026-03-02", "day"),
-    simple("days", "inst-a", "d3", "2026-03-03", "day"),
-    simple("days", "inst-a", "d4", "2026-03-01T00:00:00Z", "day"),
-    simple("days", "inst-a", "d5", null, "day"),
+/** The stand-in's declaration, records, blob and the cast the cases read, under the given names. */
+export function resourceData(names: ResourceNames = DEFAULT_NAMES): ResourceData {
+  const { instances, records, streams, titles } = names;
+  const both = [instances.first, instances.second];
+  const blob = {
+    sourceId: SOURCE_ID,
+    instanceId: instances.first,
+    id: "blob-a",
+    contentType: "text/plain",
+    bytes: BLOB_BYTES,
+  } satisfies ClientFixtureBlob;
+  const key = (instance: string, id: string) => `${instance}/${id}`;
+  const streamFixtures: readonly ResourceStreamFixture[] = [
+    {
+      name: streams.primary,
+      fields: ["id", "title", "body", "created_at", "blob_ref", "folder"],
+      requiredFields: ["id"],
+      instanceIds: both,
+      consentTime: { field: "created_at", type: "date-time" },
+      references: { folder: streams.related },
+    },
+    { name: streams.related, fields: ["id", "name"], requiredFields: ["id"], instanceIds: both },
+    { name: streams.unrelated, fields: ["id", "label"], requiredFields: ["id"], instanceIds: [instances.first] },
+    {
+      name: streams.moments,
+      fields: ["id", "at"],
+      requiredFields: ["id"],
+      instanceIds: [instances.first],
+      consentTime: { field: "at", type: "date-time" },
+    },
+    {
+      name: streams.days,
+      fields: ["id", "day"],
+      requiredFields: ["id"],
+      instanceIds: [instances.first],
+      consentTime: { field: "day", type: "date" },
+    },
   ];
+  const sources: readonly ClientFixtureSource[] = [
+    {
+      id: SOURCE_ID,
+      kind: "connector",
+      version: "1",
+      streams: streamFixtures.map(({ references: _references, ...stream }) =>
+        stream.name === streams.primary
+          ? { ...stream, cursorField: "created_at", defaultViewFields: ["id", "title"], resourceRefFields: ["folder"] }
+          : stream
+      ),
+    },
+  ];
+  const note = (
+    instance: string,
+    id: string,
+    title: string,
+    createdAt: unknown,
+    extra: Record<string, unknown> = {}
+  ): ClientFixtureRecord => ({
+    sourceId: SOURCE_ID,
+    stream: streams.primary,
+    instance_id: instance,
+    id,
+    data: { id, title, body: `body of ${title}`, created_at: createdAt, ...extra },
+  });
+  const simple = (
+    stream: string,
+    instance: string,
+    id: string,
+    label: string | null,
+    field: string
+  ): ClientFixtureRecord => ({
+    sourceId: SOURCE_ID,
+    stream,
+    instance_id: instance,
+    id,
+    data: { id, [field]: label },
+  });
+  const initialRecords = (): ClientFixtureRecord[] => [
+    note(instances.first, records.shared, titles.sharedFirst, "2026-01-10T00:00:00Z", {
+      folder: ref(streams.related, "f1"),
+    }),
+    note(instances.first, records.blobbed, "Bravo", "2026-02-10T00:00:00Z", {
+      blob_ref: blobRef(blob.id, blob.contentType),
+      folder: ref(streams.related, "f2"),
+    }),
+    note(instances.first, records.deletable, "Charlie", "2026-03-10T00:00:00Z"),
+    note(instances.first, records.nullTime, "Delta", null),
+    note(instances.first, records.invalidTime, "Echo", "not a date"),
+    note(instances.second, records.shared, titles.sharedSecond, "2026-01-15T00:00:00Z"),
+    note(instances.second, records.secondOnly, "Foxtrot", "2026-02-15T00:00:00Z"),
+    simple(streams.related, instances.first, "f1", "Inbox", "name"),
+    simple(streams.related, instances.first, "f2", "Work", "name"),
+    simple(streams.related, instances.second, "f1", "Inbox in b", "name"),
+    simple(streams.unrelated, instances.first, "t1", "urgent", "label"),
+    simple(streams.moments, instances.first, "m1", "2016-12-31T23:59:60Z", "at"),
+    simple(streams.moments, instances.first, "m2", "2016-12-30T23:59:60Z", "at"),
+    simple(streams.moments, instances.first, "m3", "2026-05-05T10:00:00+02:00", "at"),
+    simple(streams.moments, instances.first, "m4", "2026-05-05T07:30:00Z", "at"),
+    simple(streams.days, instances.first, "d1", "2026-03-01", "day"),
+    simple(streams.days, instances.first, "d2", "2026-03-02", "day"),
+    simple(streams.days, instances.first, "d3", "2026-03-03", "day"),
+    simple(streams.days, instances.first, "d4", "2026-03-01T00:00:00Z", "day"),
+    simple(streams.days, instances.first, "d5", null, "day"),
+  ];
+  const cast: ResourceCast = {
+    instances,
+    records,
+    streams: { primary: streams.primary, related: streams.related, unrelated: streams.unrelated },
+    titles,
+    orders: {
+      key: [
+        key(instances.second, records.secondOnly),
+        key(instances.second, records.shared),
+        key(instances.first, records.invalidTime),
+        key(instances.first, records.nullTime),
+        key(instances.first, records.deletable),
+        key(instances.first, records.blobbed),
+        key(instances.first, records.shared),
+      ],
+      time: [
+        key(instances.first, records.deletable),
+        key(instances.second, records.secondOnly),
+        key(instances.first, records.blobbed),
+        key(instances.second, records.shared),
+        key(instances.first, records.shared),
+        key(instances.first, records.invalidTime),
+        key(instances.first, records.nullTime),
+      ],
+    },
+    time: {
+      probes: [
+        {
+          label: "calendar dates, upper bound exclusive",
+          stream: streams.days,
+          field: "day",
+          range: { since: "2026-03-01", until: "2026-03-03" },
+          expected: ["d1", "d2"],
+        },
+        {
+          label: "an instant that carries a leap second",
+          stream: streams.moments,
+          field: "at",
+          range: { since: "2016-12-31T00:00:00Z", until: "2017-01-01T00:00:00Z" },
+          expected: ["m1"],
+        },
+        {
+          label: "an instant compared by its UTC value, not its written offset",
+          stream: streams.moments,
+          field: "at",
+          range: { since: "2026-05-05T08:00:00Z", until: "2026-05-05T09:00:00Z" },
+          expected: ["m3"],
+        },
+      ],
+      constrained: [
+        {
+          stream: streams.moments,
+          field: "at",
+          range: { since: "2016-12-31T00:00:00Z", until: "2027-01-01T00:00:00Z" },
+          valid: "m1",
+          invalid: [{ id: "m2", why: "an invalid leap second" }],
+        },
+        {
+          stream: streams.days,
+          field: "day",
+          range: { since: "2026-01-01", until: "2027-01-01" },
+          valid: "d1",
+          invalid: [
+            { id: "d4", why: "a date-time in a date field" },
+            { id: "d5", why: "a null value" },
+          ],
+          synced: ["d1", "d2", "d3"],
+        },
+      ],
+    },
+  };
+  return { blob, cast, initialRecords, sources, streamFixtures };
 }

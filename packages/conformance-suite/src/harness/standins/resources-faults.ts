@@ -5,9 +5,8 @@
 // asserts and leaves every other exchange as the conforming stand-in served it.
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
-import type { ResourceFault } from "../families/resources.ts";
+import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
-import { STREAM_FIXTURES } from "./resources-data.ts";
 
 export interface Exchange {
   readonly body?: Buffer | undefined;
@@ -26,6 +25,8 @@ export interface Reply {
 }
 
 export interface FaultContext {
+  /** An instance the store holds, for a fault that fills in a missing handle. */
+  readonly defaultInstance: string;
   readonly exchange: Exchange;
   readonly forward: (change: Partial<Exchange>) => Promise<Reply>;
   readonly frontUrl: string;
@@ -39,6 +40,8 @@ export interface FaultContext {
   /** What the store holds now. */
   readonly records: () => readonly ClientFixtureRecord[];
   readonly reply: Reply;
+  /** The streams the store declares. */
+  readonly streams: readonly ResourceStreamFixture[];
   /** The bearer the client presented, if any. */
   readonly token: string | undefined;
   /** A second grant: `scope` reaches every stream, instance and resource; `time` drops only the time ranges. */
@@ -178,25 +181,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       : undefined,
 
   // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
-  "RS-23a": ({ exchange, forward, reply }) => {
+  "RS-23a": ({ defaultInstance, exchange, forward, reply }) => {
     const read = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
       return;
     }
     const query = new URLSearchParams(exchange.query);
-    query.set("instance_id", "inst-a");
+    query.set("instance_id", defaultInstance);
     return forward({ query });
   },
 
   // Withheld members are disclosed as nulls.
-  "RS-26a": ({ exchange, reply }) => {
+  "RS-26a": ({ exchange, reply, streams }) => {
     if (!(isRecordsRead(exchange.path) && reply.status === 200)) {
       return;
     }
     const body = parsed(reply);
     const fill = (record: unknown) => {
       const row = object(record);
-      const fields = STREAM_FIXTURES.find(({ name }) => name === row.stream)?.fields ?? [];
+      const fields = streams.find(({ name }) => name === row.stream)?.fields ?? [];
       return row.data === undefined
         ? row
         : { ...row, data: { ...Object.fromEntries(fields.map((field) => [field, null])), ...object(row.data) } };

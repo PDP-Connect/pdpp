@@ -769,7 +769,7 @@ cmd_up() {
   } > "$ENV_FILE"
 
   cmd_seed
-  log "run:  eval \"\$($0 env)\" && node --import tsx scripts/vana-assess.ts <out-prefix>"
+  log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
 }
 
 cmd_env() {

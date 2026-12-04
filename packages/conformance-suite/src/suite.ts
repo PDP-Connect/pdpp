@@ -230,14 +230,19 @@ export async function assessFamilies(
   adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
   roles: ConformanceReport["target"]["roles"]
 ): Promise<AssessmentReport> {
-  const plan = buildAssessmentPlan({ roles });
+  // A supplied declaration puts the source-declaration records in scope, assessed against it.
+  const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
+  const plan = buildAssessmentPlan({ roles: [...roles, ...artifacts], artifacts });
   const planned = new Set(plan.cases.map(({ caseId }) => caseId));
-  const groups = await Promise.all(
-    registeredFamilyCaseList().map((testCase) => {
-      const [first] = testCase.requirements;
-      return first && planned.has(assertionId(testCase, first)) ? runFamilyAssertions(testCase, adapter) : [];
-    })
-  );
+  // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
+  const groups: (readonly AssertionResult[])[] = [];
+  for (const testCase of registeredFamilyCaseList()) {
+    const [first] = testCase.requirements;
+    if (first && planned.has(assertionId(testCase, first))) {
+      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+      groups.push(await runFamilyAssertions(testCase, adapter));
+    }
+  }
   const results: AssertionResult[] = groups.flat().filter(({ caseId }) => planned.has(caseId));
   const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
   return assessPlan({

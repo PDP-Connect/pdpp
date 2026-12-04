@@ -47,6 +47,7 @@ import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
 import type { ReferenceAsConfig } from "./targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
+import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
@@ -153,7 +154,13 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
   if (target.endsWith(".json")) {
-    const { applicability, ...parsed } = resolveEnvPlaceholders(readJsonFile(target, "Target configuration")) as {
+    const config = readJsonFile(target, "Target configuration");
+    // The Vana Personal Server reads its own placeholders and supplies the case families.
+    const vana = vanaTargetFromConfig(config, resolve(target));
+    if (vana) {
+      return vana;
+    }
+    const { applicability, ...parsed } = resolveEnvPlaceholders(config) as {
       applicability?: unknown;
       kind?: string;
     };

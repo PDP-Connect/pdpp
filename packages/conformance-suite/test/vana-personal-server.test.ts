@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { MissingFamilyInput, runFamilyCase } from "../src/harness/runner.ts";
-import { resolvePlaceholders } from "../src/targets/vana-personal-server.ts";
+import { assessFamilies } from "../src/suite.ts";
+import { resolvePlaceholders, vanaTargetFromConfig } from "../src/targets/vana-personal-server.ts";
 import type { VanaFamilyConfig } from "../src/targets/vana-ps-families.ts";
 import { vanaFamilies } from "../src/targets/vana-ps-families.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
@@ -138,4 +143,91 @@ test("environment placeholders resolve, and a missing one is an error", () => {
     b: "plain",
   });
   assert.throws(() => resolvePlaceholders(placeholder("NOT_SET"), {}), SET_NOT_SET);
+});
+
+test("the standard command loads the committed target configuration and reads its role", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "pdpp-vana-target-"));
+  try {
+    const declaration = join(scratch, "declaration.json");
+    writeFileSync(declaration, "{}");
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        new URL("../src/cli.ts", import.meta.url).pathname,
+        "--target",
+        new URL("../targets/vana-personal-server.json", import.meta.url).pathname,
+        "--check-target",
+        "resource-server",
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PDPP_VANA_TARGET_VERSION: "abc123",
+          PDPP_VANA_OWNER_TOKEN: "owner",
+          PDPP_VANA_OPERATOR_TOKEN: "operator",
+          PDPP_VANA_DECLARATION_PATH: declaration,
+          PDPP_VANA_BLOB_ID: "blob",
+          PDPP_VANA_OUT_OF_GRANT_BLOB_ID: "other",
+          PDPP_VANA_BLOB_SHA256: "0".repeat(64),
+          PDPP_VANA_BLOB_SIZE: "1",
+        },
+      }
+    );
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("a target that supplies its source declaration is assessed on the source-declaration records", async () => {
+  const subject = { targetId: "t", targetVersion: "v" };
+  const without = await assessFamilies({ ...subject, families: {} }, ["resource-server"]);
+  const supplied = await assessFamilies(
+    {
+      ...subject,
+      families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration: { streams: [] } } },
+    },
+    ["resource-server"]
+  );
+  const scoped = (report: typeof without) =>
+    report.records.filter(({ record }) => record.role === "source-declaration");
+  assert.equal(scoped(without).length, 0);
+  assert.ok(scoped(supplied).length > 0);
+});
+
+test("the committed target configuration loads as an adapter that supplies the families", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "pdpp-vana-config-"));
+  try {
+    const declaration = join(scratch, "declaration.json");
+    writeFileSync(declaration, "{}");
+    const path = new URL("../targets/vana-personal-server.json", import.meta.url).pathname;
+    const env = {
+      PDPP_VANA_TARGET_VERSION: "abc123",
+      PDPP_VANA_OWNER_TOKEN: "owner",
+      PDPP_VANA_OPERATOR_TOKEN: "operator",
+      PDPP_VANA_DECLARATION_PATH: declaration,
+      PDPP_VANA_BLOB_ID: "blob",
+      PDPP_VANA_OUT_OF_GRANT_BLOB_ID: "other",
+      PDPP_VANA_BLOB_SHA256: "0".repeat(64),
+      PDPP_VANA_BLOB_SIZE: "1",
+    };
+    const previous = { ...process.env };
+    Object.assign(process.env, env);
+    try {
+      const adapter = vanaTargetFromConfig(JSON.parse(readFileSync(path, "utf8")), path);
+      assert.deepEqual(adapter?.roles, ["resource-server", "authorization-server"]);
+      assert.deepEqual(
+        Object.keys(adapter?.families ?? {}).sort((a, b) => a.localeCompare(b)),
+        ["authorization", "sourceArtifacts", "tokens"]
+      );
+      assert.equal(vanaTargetFromConfig({ kind: "http" }, path), undefined);
+    } finally {
+      process.env = previous;
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
