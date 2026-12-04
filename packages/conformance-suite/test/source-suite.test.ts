@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,10 +33,14 @@ import {
 // declaration shape, reachable public URLs, and unprojected served records.
 test("source suite reads every stream and page without exporting owner credentials or served data", async (t) => {
   const fixture = await sourceFixture(t);
-  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const target = parseSourceTarget(fixture.manifest);
+  const report = await runSourceSuite(target, OWNER_TOKEN);
   assert.equal(report.status, "pass");
   assert.equal(report.suite_sha256.length, 64);
   assert.equal(report.spec_sha256, SPEC_SOURCE.sha256);
+  assert.equal(report.declaration_sha256, fixture.manifest.declaration.sha256);
+  assert.equal(report.deployment_revision, fixture.manifest.deployment_revision);
+  assert.equal(report.target_sha256, createHash("sha256").update(JSON.stringify(target)).digest("hex"));
   assert.equal(report.declaration.source_id, sourceDeclaration().source.id);
   assert.equal(report.declaration.declaration_version, "library-r7");
   assert.deepEqual(
@@ -674,6 +679,33 @@ test("declared endpoints report public absence and inaccessible redirects withou
   );
   assert.equal(report.records.status, "pass");
   assert.ok(!fixture.requests.some(({ url }) => url.pathname === "/unapproved"));
+});
+
+test("probe indexes follow the endpoint order bound by the target digest", async (t) => {
+  const fixture = await sourceFixture(t);
+  fixture.manifest.endpoint_inventory.endpoints.push({
+    url: `${fixture.origin}/missing`,
+    method: "GET",
+    public: true,
+  });
+  const forward = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  fixture.manifest.endpoint_inventory.endpoints.reverse();
+  const reversed = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+
+  assert.equal(forward.status, "fail");
+  assert.equal(reversed.status, forward.status);
+  assert.equal(forward.declaration.status, "pass");
+  assert.deepEqual(reversed.declaration, forward.declaration);
+  assert.equal(reversed.declaration_sha256, forward.declaration_sha256);
+  assert.notEqual(reversed.target_sha256, forward.target_sha256);
+  assert.deepEqual(forward.endpoint_inventory.probes, [
+    { index: 0, status: "pass", http_status: 204 },
+    { index: 1, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
+  ]);
+  assert.deepEqual(reversed.endpoint_inventory.probes, [
+    { index: 0, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
+    { index: 1, status: "pass", http_status: 204 },
+  ]);
 });
 
 test("Source keeps record evidence incomplete when the pinned declaration cannot be verified", async (t) => {

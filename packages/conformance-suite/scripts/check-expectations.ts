@@ -103,8 +103,16 @@ if (option === "--update") {
   writeFileSync(expectedPath, json);
 } else {
   const expected: Partial<typeof actual> = JSON.parse(readFileSync(expectedPath, "utf8"));
+  const sections = Object.keys(actual) as (keyof typeof actual)[];
+  const missing = sections.filter((key) => !Object.hasOwn(expected, key));
+  const unexpected = Object.keys(expected).filter((key) => !Object.hasOwn(actual, key));
+  if (missing.length || unexpected.length) {
+    throw new Error(
+      `Pinned result sections differ (missing sections: ${missing.join(", ") || "none"}; unexpected sections: ${unexpected.join(", ") || "none"}).`
+    );
+  }
   let differences = 0;
-  for (const key of Object.keys(actual) as (keyof typeof actual)[]) {
+  for (const key of sections) {
     const want: Record<string, string> = expected[key] ?? {};
     const got: Record<string, string> = actual[key];
     for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {

@@ -60,6 +60,9 @@ const REVIEW_ARTIFACT_DIGEST = /different SHA-256/u;
 const REVIEW_ARTIFACT_OUTSIDE = /regular file under/u;
 const REPORT_RUN_MISMATCH = /identify different runs/u;
 const REPORT_MANIFEST_MISMATCH = /does not match the deployment and adapter fixture manifests/u;
+const EXTRA_BASELINE_SECTION = /unexpected sections: obsoleteSection/u;
+const MISSING_BASELINE_SECTION = /missing sections: cases/u;
+const CHANGED_CASE_OUTCOME = /expected sentinel, got /u;
 const MISSING_ROLES = /at least one known PDPP Core role/u;
 
 describe("the report cannot present a partial run as complete", () => {
@@ -509,6 +512,16 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     assert.equal(identity.deploymentSha256, published.target.reviewIdentity.deploymentSha256);
     assert.equal(identity.adapterFixtureSha256, published.target.reviewIdentity.adapterFixtureSha256);
     assert.ok(Object.values(SENTINELS).every((sentinel) => !compact.includes(sentinel)));
+
+    const { cases, ...withoutCases } = JSON.parse(compact);
+    writeFileSync(expected, JSON.stringify({ ...withoutCases, cases, obsoleteSection: { sentinel: "pass" } }));
+    await assert.rejects(compare(), EXTRA_BASELINE_SECTION);
+    writeFileSync(expected, JSON.stringify(withoutCases));
+    await assert.rejects(compare(), MISSING_BASELINE_SECTION);
+    assert.ok(Object.hasOwn(cases, failure.caseId));
+    writeFileSync(expected, JSON.stringify({ ...withoutCases, cases: { ...cases, [failure.caseId]: "sentinel" } }));
+    await assert.rejects(compare(), CHANGED_CASE_OUTCOME);
+    writeFileSync(expected, compact);
 
     const targetReviewIdentity = { ...published.target.reviewIdentity, deploymentSha256: "0".repeat(64) };
     writeFileSync(

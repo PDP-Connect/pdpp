@@ -178,12 +178,14 @@ function fakeCheckout(name: string, builds: Record<string, string>) {
 const STAMP = "node_modules/.pdpp-conformance-built-sha";
 
 describe("build provenance: a failed or empty rebuild never inherits a stamp or stale output", () => {
-  it("builds, verifies every output, then stamps HEAD", () => {
+  it("builds, verifies every output, then stamps HEAD and the vendored content digest", () => {
     const { root, git } = fakeCheckout("ok", {});
     const head = git("rev-parse", "HEAD").stdout.trim();
     const result = sh("build_vendored_and_stamp", { PDPP_DC_REF: root });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(readFileSync(join(root, STAMP), "utf8").trim(), head);
+    const [stampedHead, digest] = readFileSync(join(root, STAMP), "utf8").trim().split(" ");
+    assert.equal(stampedHead, head);
+    assert.match(digest ?? "", /^[0-9a-f]{64}$/u);
     assert.ok(existsSync(join(root, "reference-implementation/vendor/mcp-server/dist/src/server.js")));
   });
 
@@ -193,12 +195,13 @@ describe("build provenance: a failed or empty rebuild never inherits a stamp or 
     const env = { PDPP_DC_REF: root, PDPP_DC_PIN: head };
     const built = sh("build_vendored_and_stamp", env);
     assert.equal(built.status, 0, built.stderr);
+    const stamp = readFileSync(join(root, STAMP), "utf8");
     writeFileSync(join(root, ".gitignore"), "node_modules\ndist\n# local edit\n");
     const checked = sh("is_installed && echo INSTALLED || echo NOT_INSTALLED; actual_target_version", env);
     assert.equal(checked.status, 0, checked.stderr);
     assert.match(checked.stdout, PATTERN_NOT_INSTALLED);
     assert.match(checked.stdout, PATTERN_DIRTY_SUFFIX);
-    assert.equal(readFileSync(join(root, STAMP), "utf8").trim(), head);
+    assert.equal(readFileSync(join(root, STAMP), "utf8"), stamp);
   });
 
   it("removes stale output and refuses to stamp when a rebuild fails", () => {
