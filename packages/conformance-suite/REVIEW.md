@@ -113,12 +113,12 @@ Use a signed statement for a duty about policy, a complete inventory or a legal 
 
 1. Write the warranty in plain words: what your organization warrants, for which requirement IDs, and the limits. Name the requirement IDs exactly. A statement for IDs that are not in the report closes nothing.
 2. Compute the subject digest from the same pins as above. Set an issue time and an expiry time in UTC.
-3. Sign with your own Ed25519 private key. Keep the key private and never put it in the repository. Save this as `sign-statement.mjs` outside the repository and run `node --import tsx sign-statement.mjs`.
+3. Sign with your own Ed25519 private key. Keep the key private and never put it in the repository. Save this as `sign-statement.mjs` outside the repository, replace `/path/to/pdpp` with your checkout, and run `SIGNING_KEY_PEM_PATH=<your key file> node --import tsx sign-statement.mjs` from the repository root.
 
    ```js
    import { readFileSync } from "node:fs";
    import { sign } from "node:crypto";
-   import { statementPayload, subjectSha256 } from "./packages/conformance-suite/src/report/attestation.ts";
+   import { statementPayload, subjectSha256 } from "/path/to/pdpp/packages/conformance-suite/src/report/attestation.ts";
 
    const fields = {
      kind: "self-signed",
