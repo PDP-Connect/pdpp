@@ -11,7 +11,7 @@ import path from "node:path";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import type { ConnectorSnapshot, ConnectorTestEvidence, RegisterEntry } from "./app-directory.ts";
-import { CONNECTOR_ARTIFACT_DIGEST, loadConnectorSnapshot } from "./connector-catalog.mjs";
+import { CONNECTOR_ARTIFACT_DIGEST, loadConnectorSnapshot, readConnectorRelease } from "./connector-catalog.mjs";
 import { readConnectorReport, requiredChecksSummary } from "./connector-evidence.ts";
 
 const SNAPSHOT_PATH = ["src", "data", "connector-catalog.json"] as const;
@@ -23,20 +23,19 @@ const CATALOGUE_REVALIDATE_SECONDS = 3600;
 
 const snapshotSchema = z.object({
   connectors: z.array(
-    z.object({
-      display_name: z.string(),
-      key: z.string(),
-      labels: z.array(z.string()),
-      release: z
-        .object({
-          version: z.string().min(1),
-          digest: z.string().regex(CONNECTOR_ARTIFACT_DIGEST),
-          collection_profile_version: z.string().min(1),
-        })
-        .optional(),
-      source_path: z.string().nullable(),
-      tier: z.enum(["supported", "preview", "development"]),
-    })
+    z
+      .object({
+        display_name: z.string(),
+        key: z.string(),
+        labels: z.array(z.string()),
+        release: z.unknown().optional(),
+        source_path: z.string().nullable(),
+        tier: z.enum(["supported", "preview", "development"]),
+      })
+      .transform(({ release, ...connector }) => {
+        const identity = readConnectorRelease(release);
+        return identity ? { ...connector, release: identity } : connector;
+      })
   ),
   generated_at: z.string(),
   layer_digest: z.string(),

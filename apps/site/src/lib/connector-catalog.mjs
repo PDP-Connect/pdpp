@@ -31,11 +31,39 @@ const MANIFEST_ACCEPT = "application/vnd.oci.image.manifest.v1+json";
 const CONNECTOR_MANIFEST_BASE = "https://raw.githubusercontent.com/PDP-Connect/data-connectors";
 const TIERS = new Set(["supported", "preview", "development"]);
 export const CONNECTOR_ARTIFACT_DIGEST = /^sha256:[0-9a-f]{64}$/u;
+const RELEASE_VERSION =
+  /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+const LEADING_ZERO_PRERELEASE = /^0[0-9]+$/u;
 // Per request. A slow registry must not hold up a build or a page regeneration.
 const REQUEST_TIMEOUT_MS = 15_000;
 
 function sha256Digest(bytes) {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/** Optional evidence identity. A malformed release does not invalidate the listing. */
+export function readConnectorRelease(value) {
+  if (!value || typeof value !== "object") {
+    return;
+  }
+  const { version, digest, collection_profile_version: profile } = value;
+  if (
+    typeof version !== "string" ||
+    version.trim() !== version ||
+    typeof digest !== "string" ||
+    digest.trim() !== digest ||
+    !CONNECTOR_ARTIFACT_DIGEST.test(digest) ||
+    typeof profile !== "string" ||
+    !profile ||
+    profile.trim() !== profile
+  ) {
+    return;
+  }
+  const match = RELEASE_VERSION.exec(version);
+  if (!match || match.groups?.prerelease?.split(".").some((identifier) => LEADING_ZERO_PRERELEASE.test(identifier))) {
+    return;
+  }
+  return { version, digest, collection_profile_version: profile };
 }
 
 /**
@@ -78,14 +106,12 @@ export function buildSnapshot({ catalog, manifests, folders = {}, manifestDigest
     const manifest = manifests[connector.connector_key];
     const { latest } = connector;
     const release =
-      typeof latest?.version === "string" &&
-      latest.version.length > 0 &&
-      typeof latest.digest === "string" &&
-      CONNECTOR_ARTIFACT_DIGEST.test(latest.digest) &&
-      manifest?.version === latest.version &&
-      typeof manifest.protocol_version === "string" &&
-      manifest.protocol_version.length > 0
-        ? { version: latest.version, digest: latest.digest, collection_profile_version: manifest.protocol_version }
+      manifest?.version === latest?.version
+        ? readConnectorRelease({
+            version: latest?.version,
+            digest: latest?.digest,
+            collection_profile_version: manifest?.protocol_version,
+          })
         : undefined;
     return {
       key: connector.connector_key,
