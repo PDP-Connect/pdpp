@@ -32,6 +32,7 @@ import {
   hasClauseCheck,
 } from "../requirements/matrix.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
+import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -46,6 +47,7 @@ import type {
   Section9ScenarioEvidence,
 } from "./section9-scenarios.ts";
 import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
+import type { ProductionRelease, SubjectPins } from "./subject.ts";
 
 /**
  * The outcome of a single conformance case.
@@ -170,9 +172,13 @@ export interface AssessmentReport {
   readonly outOfScope: readonly RequirementRecord[];
   /** One entry per in-scope record. */
   readonly records: readonly RecordAssessment[];
+  /** Statements the screen refused, with each reason. Present only after `screenAssessment`. */
+  readonly refused?: readonly RefusedStatement[];
   readonly required: readonly AssessedAssertion[];
   readonly should: readonly AssessedAssertion[];
   readonly signedStatements: readonly SignedStatement[];
+  /** The slots that accepted statements closed. Present only after `screenAssessment`; absent means unscreened. */
+  readonly slots?: readonly SlotAttestation[];
   readonly spec: typeof SPEC_SOURCE;
   readonly subject: AssessmentSubject;
 }
@@ -595,8 +601,12 @@ export interface ConformanceReport {
     readonly id: string;
     readonly version: string;
     readonly baseUrl: string;
+    /** The release that serves production, as the deployer records it. */
+    readonly production?: ProductionRelease;
     readonly reviewIdentity?: TargetReviewIdentity;
     readonly roles: readonly Role[];
+    /** The exact subject the run assesses. Review evidence binds to it. */
+    readonly subject?: SubjectPins;
   };
   /**
    * MUST-level clauses with no case that ALSO roll up to no Section 9 item, so
@@ -710,7 +720,16 @@ export function buildReport(input: {
   validateTargetIdentity(input.target);
   const { id, version, baseUrl } = input.target;
   const reviewIdentity = readTargetReviewIdentity(input.target.reviewIdentity);
-  const target = { id, version, baseUrl, roles: [...scopedRoles], ...(reviewIdentity && { reviewIdentity }) };
+  const { subject, production } = input.target;
+  const target = {
+    id,
+    version,
+    baseUrl,
+    roles: [...scopedRoles],
+    ...(reviewIdentity && { reviewIdentity }),
+    ...(subject && { subject }),
+    ...(production && { production }),
+  };
   const reviewEvidence = input.reviewEvidence
     ? validateReviewEvidence(input.reviewEvidence, target, SPEC_SOURCE.sha256)
     : [];

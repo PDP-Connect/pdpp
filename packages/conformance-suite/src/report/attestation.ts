@@ -288,6 +288,9 @@ function reviewRefusal(s: AttestedStatement, context: AttestationContext): Refus
   return null;
 }
 
+/** The case ID prefix of a slot that waits for a statement and has no executable case. */
+const STATEMENT_SLOT_CASE = "statement-slot";
+
 const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
   ...report.required,
   ...report.should,
@@ -297,17 +300,21 @@ const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
 /** Per-slot rule: only an open slot whose evidence method is a signed statement can close. */
 function slotRefusal(report: AssessmentReport, requirementId: string): Refusal | null {
   const items = ALL(report).filter(({ requirement }) => requirement.id === requirementId);
-  if (items.length === 0) {
+  const record = report.records.find(({ record: planned }) => planned.id === requirementId);
+  if (items.length === 0 && !record) {
     return { reason: "wrong-scope", requirementId, detail: `${requirementId} is not in this report's plan.` };
   }
-  if (items.some(({ requirement }) => requirement.evidenceMethod !== "signed-statement")) {
+  const methods = items.length > 0 ? items.map(({ requirement }) => requirement.evidenceMethod) : [record?.record.evidenceMethod];
+  if (methods.some((method) => method !== "signed-statement")) {
     return {
       reason: "executable-observation-required",
       requirementId,
       detail: `${requirementId} requires an executable observation. A statement cannot cover it, so it stays Not verified.`,
     };
   }
-  if (!items.some(({ outcome }) => outcome === "not-verified")) {
+  const open =
+    items.length > 0 ? items.some(({ outcome }) => outcome === "not-verified") : record?.outcome === "not-verified";
+  if (!open) {
     return { reason: "slot-not-open", requirementId, detail: `${requirementId} already has an outcome.` };
   }
   return null;
@@ -356,6 +363,20 @@ function closedSlots(report: AssessmentReport, accepted: readonly AcceptedStatem
       const closed = closes.includes(requirement.id) && outcome === "not-verified";
       if (closed && (!held || label === "Attested — reviewed")) {
         best.set(key, { requirementId: requirement.id, caseId, label });
+      }
+    }
+    // A planned statement slot has no case: the slot is the record itself.
+    const cased = new Set(ALL(report).map(({ requirement }) => requirement.id));
+    for (const { record, outcome } of report.records) {
+      const key = `${record.id}/${STATEMENT_SLOT_CASE}`;
+      const held = best.get(key);
+      if (
+        !cased.has(record.id) &&
+        closes.includes(record.id) &&
+        outcome === "not-verified" &&
+        (!held || label === "Attested — reviewed")
+      ) {
+        best.set(key, { requirementId: record.id, caseId: `${STATEMENT_SLOT_CASE}:${record.id}`, label });
       }
     }
   }

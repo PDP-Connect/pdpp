@@ -252,6 +252,8 @@ export async function runSuite(
       baseUrl: adapter.baseUrl,
       roles,
       ...(reviewIdentity && { reviewIdentity }),
+      ...(adapter.subject && { subject: adapter.subject }),
+      ...(adapter.production && { production: adapter.production }),
     };
     options.verifyTarget?.(target);
     const context = makeContext(adapter, streams);

@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AssessedAssertion, AssessmentReport } from "./result.ts";
+import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
 export function assessmentText(value: string): string {
@@ -52,11 +52,27 @@ function assertionView(assertion: AssessedAssertion) {
   }
 }
 
+const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
+
+/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
+function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
+  return {
+    requirementId: assessmentText(record.id),
+    coreLine: record.coreLine,
+    coreText: assessmentText(record.text),
+    basis,
+    cause: cause ?? "target",
+    missingInputs: missingInputs.map(assessmentText),
+    blockedBy: (blockedBy ?? []).map(assessmentText),
+  };
+}
+
 export function assessmentView(report: AssessmentReport) {
-  const roles = [...new Set(report.required.map(({ requirement }) => requirement.role))].map((role) => {
-    const assertions = report.required.filter(({ requirement }) => requirement.role === role);
-    const ids = new Set(assertions.map(({ requirement }) => requirement.id));
-    const count = (outcome: AssessedAssertion["outcome"]) => assertions.filter((a) => a.outcome === outcome).length;
+  const required = report.records.filter(({ record }) => isRequiredLevel(record.level));
+  const roles = [...new Set(required.map(({ record }) => record.role))].map((role) => {
+    const records = required.filter((entry) => entry.record.role === role);
+    const ids = new Set(records.map(({ record }) => record.id));
+    const count = (outcome: RecordAssessment["outcome"]) => records.filter((r) => r.outcome === outcome).length;
     return {
       role: assessmentText(role),
       counts: {
@@ -64,18 +80,21 @@ export function assessmentView(report: AssessmentReport) {
         fail: count("fail"),
         notApplicable: count("not-applicable"),
         notVerified: count("not-verified"),
-        attested: report.signedStatements.filter((s) => s.requirementIds.some((id) => ids.has(id))).length,
+        // Only a statement that passed the screen closes a slot. An unscreened report counts none.
+        attested: (report.slots ?? []).filter(({ requirementId }) => ids.has(requirementId)).length,
       },
-      assertions: assertions.map(assertionView),
+      assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
+      gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
     };
   });
-  const unverified = report.required.filter((a) => a.outcome === "not-verified").length;
+  const unverified = required.filter((entry) => entry.outcome === "not-verified");
+  const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
   const verdict =
     report.exitCode === 0
       ? "every required assertion passed or is not applicable with evidence"
       : report.exitCode === 1
         ? "at least one required assertion failed"
-        : `assessment incomplete (${unverified} Not verified)`;
+        : `assessment incomplete (${unverified.length} Not verified: ${suiteSide} need a suite case, ${unverified.length - suiteSide} need an input from the target)`;
   return {
     subject: {
       id: assessmentText(report.subject.id),
@@ -87,17 +106,33 @@ export function assessmentView(report: AssessmentReport) {
       version: assessmentText(report.spec.version),
       revision: assessmentText(report.spec.revision),
     },
+    scope: { inScope: report.counts.inScope, outOfScope: report.counts.outOfScope },
     exitCode: report.exitCode,
     verdict,
     roles,
     should: report.should.map(assertionView),
     may: report.may.map(assertionView),
+    screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
-      label: s.kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed",
+      label:
+        report.slots === undefined
+          ? "Not screened, not counted"
+          : s.kind === "reviewed"
+            ? "Attested — reviewed"
+            : "Attested, not reviewed",
       signer: assessmentText(s.signer),
       reviewer: s.kind === "reviewed" ? assessmentText(s.reviewer) : undefined,
       requirementIds: s.requirementIds.map(assessmentText),
       statement: assessmentText(s.statement),
+    })),
+    refused: (report.refused ?? []).map(({ statement, refusals }) => ({
+      signer: assessmentText(statement.signer),
+      requirementIds: statement.requirementIds.map(assessmentText),
+      refusals: refusals.map(({ reason, detail, requirementId }) => ({
+        reason,
+        detail: assessmentText(detail),
+        requirementId: requirementId === undefined ? undefined : assessmentText(requirementId),
+      })),
     })),
   };
 }

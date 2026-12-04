@@ -59,7 +59,7 @@ const report = buildAssessmentReport({
   ],
 });
 
-test("renders all findings, counts and separate attestations", () => {
+test("renders all findings and counts, and shows unscreened statements without crediting them", () => {
   for (const output of [
     renderAssessmentText(report),
     renderAssessmentMarkdown(report),
@@ -75,8 +75,7 @@ test("renders all findings, counts and separate attestations", () => {
       "when enabled",
       "absent",
       "fixture",
-      "Attested, not reviewed",
-      "Attested — reviewed",
+      "Not screened, not counted",
       "reviewer",
     ])
       assert.ok(output.includes(value), value);
@@ -84,7 +83,8 @@ test("renders all findings, counts and separate attestations", () => {
     assert.ok(!output.includes("\u001b"));
   }
   assert.equal(assessmentView(report).roles[0]?.counts.pass, 1);
-  assert.equal(assessmentView(report).roles[0]?.counts.attested, 2);
+  // These statements were never screened, so none counts as attested.
+  assert.equal(assessmentView(report).roles[0]?.counts.attested, 0);
   assert.match(renderAssessmentMarkdown(report), /bad\\\|\\`&lt;script&gt;/);
 });
 

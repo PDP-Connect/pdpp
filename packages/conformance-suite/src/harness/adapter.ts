@@ -20,6 +20,7 @@
 
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
+import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -1400,6 +1401,10 @@ export interface TargetAdapter {
   ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
   /** Deployment and fixture pins supplied by the operator for governance review. */
   readonly reviewIdentity?: TargetReviewIdentity;
+  /** The release that serves production. Production attribution needs the tested pins to equal it. */
+  readonly production?: ProductionRelease;
+  /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
+  readonly subject?: SubjectPins;
 
   /**
    * Revoke a previously issued grant, for the revocation negative oracles.
