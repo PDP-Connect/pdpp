@@ -13,6 +13,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 // Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
 // must reach them through the authorization endpoint.
 const PRODUCTION_DEPLOYMENT = /production deployment/u;
+const OWNER_REVIEW = /owner review/u;
 const PAR_RECOMMENDATION = "S10-grant-integrity-2";
 const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
   requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
@@ -83,4 +84,27 @@ test("with no deployment claim the PAR recommendation is Not verified and names 
   const result = await runFamilyCase(recommendation, { families: { authorization } });
   assert.equal(result.outcome, "not-verified");
   assert.match(JSON.stringify(result), PRODUCTION_DEPLOYMENT);
+});
+
+const hostedCase = () => {
+  const found = AUTHORIZATION_CASES.find((testCase) => testCase.caseId.includes("hosted-identity-and-policy"));
+  assert.ok(found);
+  return found;
+};
+
+test("without PAR, an arbitrary redirect for the valid hosted identity is not an accepted request", async () => {
+  const stand = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const authorization = {
+    ...stand,
+    request: (request: Request) => {
+      const url = new URL(request.url);
+      const hosted = url.searchParams.get("client_id") === stand.hostedClients?.valid.id;
+      return hosted && url.pathname !== "/.well-known/oauth-authorization-server" && request.method === "GET"
+        ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/oops", 302))
+        : stand.request(request);
+    },
+  };
+  const result = await runFamilyCase(hostedCase(), { families: { authorization } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), OWNER_REVIEW);
 });
