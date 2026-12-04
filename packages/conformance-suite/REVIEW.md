@@ -11,7 +11,7 @@ Reviewers can attach findings for a PDPP Core MUST clause or a listed Section 9 
 
 1. Verify which immutable build serves the endpoint or runs the client. Save `deployment-manifest.json` with the actual image or binary digest, the deployment revision, and the nonsecret configuration and backend versions that determine behavior. For a source-built target, record the full commit and tree, dependency lockfile digest, and effective backend profile. Use the deployment provider's revision receipt or the build launcher to tie the manifest to the running deployment.
 2. Save `adapter-fixture-manifest.json` with the adapter module revision or source digest, the fixture generator and synthetic seed digests, and a credential-free view of the effective settings. For the built-in HTTP adapter, record the suite digest and the selected roles, capabilities, stream declarations, and fixture provisioning mode. For a real client, pin the application build in the deployment manifest and pin the AS/RS fixture and the module driving the application in the adapter fixture manifest.
-3. Run `sha256sum deployment-manifest.json adapter-fixture-manifest.json`. Put the first lowercase digest in `reviewIdentity.deploymentSha256` and the second in `reviewIdentity.adapterFixtureSha256` on the HTTP configuration or returned `TargetAdapter`. Keep the exact manifest files alongside the private review evidence. Copy this same object into each packet's `target`.
+3. Run `sha256sum deployment-manifest.json adapter-fixture-manifest.json`. Put the first lowercase digest in `reviewIdentity.deploymentSha256` and the second in `reviewIdentity.adapterFixtureSha256` on the HTTP configuration or returned `TargetAdapter`. Keep the exact manifest files alongside the private review evidence. Copy this same object into each packet's `target`. Pin the subject too (see "Pin the subject").
 
 Use only nonsecret manifest inputs. Record credential requirements by role or environment variable name. Keep tokens, keys, signed URLs, and private records out of the hashed inputs. Keep each manifest's exact bytes so another reviewer can check the same digests. If a deployment or fixture changes, regenerate its manifest and repeat affected observations.
 
@@ -90,6 +90,69 @@ Use the same packet format with a single `procedureId` in place of `clauseId`. F
 For C7, use `C7.each-supported-profile` for processing authority observations. Use `C7.owner-stop-time` with the `authorization-server` role and attach adapter evidence of the time shown to the owner for each supported permission. With a source-backed empty profile inventory, record a separate `not-applicable` finding for each procedure and assessed role.
 
 The suite accepts a procedure packet only for the listed facet and role. An executable case, a whole scenario such as `C4`, and a clause's `evidenceProcedureId` each have a different scope. Review the underlying artifacts to judge whether they support the claim. A successful digest check establishes their identity.
+
+## Pin the subject
+
+A packet describes one subject: one app or client, one set of deployed builds and one configuration. A display version in common is not enough. Add a `subject` object next to the deployment and adapter fixture digests in the packet's `target`, and set the same object on the run.
+
+```json
+"subject": {
+  "party": { "id": "example-app", "clientId": "<PDPP client identity>", "issuer": "<issuer URL, if the claim depends on it>" },
+  "artifactSha256": ["<full digest of each deployed image or bundle>"],
+  "configSha256": "<SHA-256 of the flag and configuration set that decides behavior>"
+}
+```
+
+List every workload the finding covers; the order does not matter. A packet is refused when any field differs from the run's subject, when it names a subject the run does not pin, or when the run pins one and the packet leaves it out. The refusal names the field that differs.
+
+The report keeps the test-deployment scope. It claims production only when the run also names the active production release and that release's artifact digests and configuration digest equal the tested ones. A source commit or a manifest hash does not identify a running build.
+
+## Sign a statement for a duty the suite cannot observe
+
+Use a signed statement for a duty about policy, a complete inventory or a legal commitment, where Core does not require an observation. A statement can close only a slot whose evidence method is a signed statement. It can never turn a duty that the suite must observe into a pass: that duty stays Not verified.
+
+1. Write the warranty in plain words: what your organization warrants, for which requirement IDs, and the limits. Name the requirement IDs exactly. A statement for IDs that are not in the report closes nothing.
+2. Compute the subject digest from the same pins as above. Set an issue time and an expiry time in UTC.
+3. Sign with your own Ed25519 private key. Keep the key private and never put it in the repository. Save this as `sign-statement.mjs` outside the repository and run `node --import tsx sign-statement.mjs`.
+
+   ```js
+   import { readFileSync } from "node:fs";
+   import { sign } from "node:crypto";
+   import { statementPayload, subjectSha256 } from "./packages/conformance-suite/src/report/attestation.ts";
+
+   const fields = {
+     kind: "self-signed",
+     signer: "Example Inc",
+     requirementIds: ["8.0-1"],
+     statement: "We warrant that the listed holding paths are complete for the stated scope.",
+     subjectSha256: subjectSha256(JSON.parse(readFileSync("subject.json", "utf8"))),
+     issuedAt: "2026-12-01T00:00:00Z",
+     expiresAt: "2027-06-01T00:00:00Z",
+   };
+   const key = readFileSync(process.env.SIGNING_KEY_PEM_PATH);
+   const signature = sign(null, Buffer.from(statementPayload(fields)), key).toString("base64");
+   console.log(JSON.stringify({ ...fields, signature }, null, 2));
+   ```
+
+4. Give the verifier the matching public key through your trust root. The suite does not decide whom to trust: the person assessing the report supplies the signer and reviewer keys, and the list of withdrawn statements.
+
+The suite then checks, in order: the statement is well formed, it is signed, the signature verifies over the exact signed bytes for a trusted signer, it is not withdrawn, its subject digest equals the report's subject, and today is between its issue and expiry times. It also checks each named slot on its own. A statement that fails a check is refused and the report says which one:
+
+| Reason | Meaning |
+| --- | --- |
+| `malformed` | A field is missing, or a date or digest is not valid. |
+| `unsigned` | There is no signature. |
+| `bad-signature` | The signature does not verify, or the text changed after signing. |
+| `unknown-signer` | The trust root does not know the signer. |
+| `revoked` | The signer withdrew this statement. |
+| `wrong-scope` | A named requirement is not in the report's plan. |
+| `wrong-subject` | The statement warrants a different subject. |
+| `stale` | It has expired, is dated in the future, or is older than the freshness window. |
+| `executable-observation-required` | The requirement needs an observation. The statement cannot cover it. |
+| `slot-not-open` | The requirement already has an outcome. |
+| `reviewer-not-independent` | The reviewer is the signer. |
+
+A statement that passes closes only the slots it names. It shows as **Attested, not reviewed**. It never counts as a pass and never changes the exit code. To show **Attested — reviewed**, an independent committee member signs the review payload (`reviewPayload`, the digest of your statement and the reviewer's name), and you set `kind: "reviewed"`, `reviewer` and `reviewSignature` before the statement is signed. If the review does not verify, the statement stays accepted and shows as Attested, not reviewed, with the reason.
 
 ## Review what passive lifecycle records leave open
 
