@@ -226,10 +226,12 @@ function isolateAccessorCases(
 /**
  * Assess every Core duty of the claimed roles from the target's family adapters. A family the
  * target does not supply leaves its records Not verified, naming the adapter that is missing.
+ * The subject is published as digests; `nameSubject` keeps the raw limit text for a publisher who names it.
  */
 export async function assessFamilies(
   adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
-  roles: ConformanceReport["target"]["roles"]
+  roles: ConformanceReport["target"]["roles"],
+  options: { readonly nameSubject?: boolean } = {}
 ): Promise<AssessmentReport> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
@@ -249,7 +251,12 @@ export async function assessFamilies(
   return assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     // Published the way the legacy report publishes its target: as digests, never the raw identity.
-    subject: { id: digest(adapter.targetId), version: digest(adapter.targetVersion), limits: [...new Set(limits)] },
+    // An adapter-authored limit can name the deployment, so it is a digest too unless the publisher opts in.
+    subject: {
+      id: digest(adapter.targetId),
+      version: digest(adapter.targetVersion),
+      limits: [...new Set(options.nameSubject ? limits : limits.map(digest))],
+    },
     plan,
     results,
   });

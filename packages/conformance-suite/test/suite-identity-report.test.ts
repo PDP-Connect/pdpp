@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildReport } from "../src/report/result.ts";
-import { shareableReport } from "../src/report/shareable.ts";
-import { runSuite, SUITE } from "../src/suite.ts";
+import { digest, shareableReport } from "../src/report/shareable.ts";
+import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/u;
@@ -26,4 +26,22 @@ test("a report built without a known revision says so, and cannot be published",
   assert.throws(() => shareableReport(unknown), UNKNOWN_REVISION);
   const known = buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: false }, target, run, cases: [] });
   assert.equal(shareableReport(known).suite.revision, "a".repeat(40));
+});
+
+const NAMES_DEPLOYMENT = /acme/u;
+const LIMIT = "validated only on deployment acme-prod version 7.3";
+const SHA256_LIMIT = /^sha256:[0-9a-f]{64}$/u;
+
+test("the published subject carries adapter-authored limits as digests unless the publisher names the subject", async () => {
+  const adapter = {
+    targetId: "acme-prod",
+    targetVersion: "7.3",
+    families: { sourceArtifacts: { kind: "sourceArtifacts" as const, limits: [LIMIT], declaration: { streams: [] } } },
+  };
+  const published = await assessFamilies(adapter, ["resource-server"]);
+  assert.doesNotMatch(JSON.stringify(published.subject), NAMES_DEPLOYMENT);
+  assert.deepEqual(published.subject.limits, [digest(LIMIT)]);
+  assert.match(published.subject.limits[0] ?? "", SHA256_LIMIT);
+  const named = await assessFamilies(adapter, ["resource-server"], { nameSubject: true });
+  assert.deepEqual(named.subject.limits, [LIMIT]);
 });
