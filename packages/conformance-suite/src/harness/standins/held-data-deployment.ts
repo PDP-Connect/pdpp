@@ -310,6 +310,15 @@ export function createHeldDataDeployment(
       const runDisposal = () => {
         for (const store of [database, processor, backup]) {
           for (const [id, copy] of store) {
+            // One decision per copy: a legal hold on any input blocks its disposal.
+            const heldByLaw = copy.inputs.some(
+              (source) =>
+                intake.get(source)?.input.legalRetention &&
+                (!endedObligations.has(source) || defects.has("keep-invoice-after-obligation"))
+            );
+            if (heldByLaw) {
+              continue;
+            }
             for (const source of copy.inputs) {
               const entry = intake.get(source);
               if (!entry) {
@@ -320,12 +329,6 @@ export function createHeldDataDeployment(
                 continue;
               }
               if (input.package && copy.inputs.length > 1 && defects.has("retain-mixed-package-derivative")) {
-                continue;
-              }
-              if (
-                input.legalRetention &&
-                (!endedObligations.has(source) || defects.has("keep-invoice-after-obligation"))
-              ) {
                 continue;
               }
               if (
@@ -378,6 +381,8 @@ export function createHeldDataDeployment(
                   ordinal,
                 });
               }
+              // The copy is decided; its other inputs add no second disposal.
+              break;
             }
           }
         }
