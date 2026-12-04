@@ -13,6 +13,7 @@ import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { digest } from "./report/shareable.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
+import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
@@ -246,6 +247,7 @@ export async function assessFamilies(
   const results: AssertionResult[] = groups.flat().filter(({ caseId }) => planned.has(caseId));
   const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
   return assessPlan({
+    suite: { ...SUITE, ...readSuiteRevision() },
     // Published the way the legacy report publishes its target: as digests, never the raw identity.
     subject: { id: digest(adapter.targetId), version: digest(adapter.targetVersion), limits: [...new Set(limits)] },
     plan,

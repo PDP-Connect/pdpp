@@ -36,11 +36,20 @@ function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
   ];
 }
 
+function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[] {
+  if (!suite) {
+    return [];
+  }
+  const revision = suite.revision ?? "unknown (not a Git checkout)";
+  return [`Suite: ${suite.name} ${suite.version}, revision ${revision}${suite.dirty ? " (uncommitted changes)" : ""}`];
+}
+
 export function renderAssessmentText(report: AssessmentReport): string {
   const view = assessmentView(report);
   const lines = [
     `Assessment: ${view.subject.id} v${view.subject.version}`,
     `Limits: ${view.subject.limits.join(", ") || "none specified"}`,
+    ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
     `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
