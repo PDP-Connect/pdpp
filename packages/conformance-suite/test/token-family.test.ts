@@ -14,6 +14,7 @@ import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const UNKNOWN_OUTCOME = /Unknown assertion outcome/u;
 const UNEXPECTED_503 = /HTTP 503/u;
+const GRANT_EXPIRY = /grant expiry/u;
 const WRONG_CONDITION = /planned Core condition/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
@@ -232,4 +233,41 @@ test("a 400 invalid_grant on the refresh path of an ended grant is the refusal C
     refreshRefusal(400, { error: "invalid_grant" })
   );
   assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+interface Body {
+  authorization_details?: { grant?: Record<string, unknown> }[];
+}
+
+test("a single-use token whose grant shows no expiry is Not verified, not a pass", async () => {
+  const caseId = "AS-10/token-family-first-single-use-window";
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const response = await realFetch(input, init);
+    const body: Body | undefined = response.headers.get("content-type")?.includes("json")
+      ? ((await response.clone().json()) as Body)
+      : undefined;
+    const details = body?.authorization_details;
+    if (!Array.isArray(details)) {
+      return response;
+    }
+    for (const detail of details) {
+      if (detail.grant) {
+        // biome-ignore lint/performance/noDelete: The record must lack the member, not carry an undefined one.
+        delete detail.grant.expires_at;
+      }
+    }
+    return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+  };
+  try {
+    const result = await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(result.outcome === "not-verified" ? result.missingInput : "", GRANT_EXPIRY);
+  } finally {
+    globalThis.fetch = realFetch;
+    await peer.close();
+  }
 });

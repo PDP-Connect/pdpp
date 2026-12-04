@@ -11,6 +11,8 @@ import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 const BEARER_CHALLENGE = /\bBearer\b/iu;
+const DAY = 24 * 60 * 60 * 1000;
+const FRACTION = /\.\d+Z$/u;
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const object = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -182,14 +184,19 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
 
 const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-window", async (family) => {
   const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
-  const granted = await issue(family, await oauth(family), true);
+  input(family.approve, "Owner approval control that sets a grant expiry");
+  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+  const granted = await issue(family, await oauth(family), true, {
+    expiresAt: expiresAt.toISOString().replace(FRACTION, "Z"),
+  });
   const status = object(await family.introspect(granted.token));
   const opened = epoch(granted.grant.issued_at);
   const grantExpiry = epoch(granted.grant.expires_at);
+  input(Number.isFinite(grantExpiry), "Issued single-use grant expiry");
   const deadline = typeof status.exp === "number" && Number.isSafeInteger(status.exp) ? status.exp * 1000 : Number.NaN;
   const initial = await family.read(granted.token);
   input(initial.status === 200 && initial.headers.get("PDPP-Version") === "0.1", "A working first Core read");
-  const bounded = deadline > opened && (!Number.isFinite(grantExpiry) || deadline <= grantExpiry);
+  const bounded = deadline > opened && deadline <= grantExpiry;
   if (!bounded) {
     return observed(
       "Introspection for the first working single-use access token",
@@ -362,9 +369,6 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
     "The recovery exchange did not preserve the grant's lifecycle-only scope."
   );
 });
-
-const DAY = 24 * 60 * 60 * 1000;
-const FRACTION = /\.\d+Z$/u;
 
 /**
  * True when the refresh exchange of an ended grant issued nothing and was refused as RFC 6749 Section
