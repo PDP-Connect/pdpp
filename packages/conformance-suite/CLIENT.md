@@ -13,7 +13,7 @@ node --import tsx packages/conformance-suite/src/cli.ts \
   --target packages/conformance-suite/examples/accessor.mjs --json client-fixture.json
 ```
 
-The fixture runs the bundled Python reader. If its observed cases pass and others lack evidence, it exits 2. The first real case below observes the source your app names in the authorization request and requires the peer to observe a completed code redemption.
+This run exercises the bundled Python reader. If its observed cases pass and others lack evidence, it exits 2. The first case against your app observes the source it names in the authorization request and requires the peer to observe a completed code redemption.
 
 ## 2. Bind the client you built
 
@@ -57,7 +57,9 @@ export PDPP_APP_ACTION_DRIVER='/absolute/path/to/your/action-driver'
 chmod +x "$PDPP_APP_ACTION_DRIVER"
 CASE_ID='CL-1/authorization-request-names-only-the-accepted-source'
 TARGET=packages/conformance-suite/examples/my-client-adapter.mjs
+# Check the adapter configuration. Expect casesRun: 0. This does not arrange the fixture.
 node --import tsx packages/conformance-suite/src/cli.ts --target "$TARGET" --check-target client
+# Run the first case against your app.
 node --import tsx packages/conformance-suite/src/cli.ts --target "$TARGET" \
   --case "$CASE_ID" --json client-case.json --private-diagnostics client-case.private.json
 PDPP_DISABLE_AUTHORIZATION=1 node --import tsx packages/conformance-suite/src/cli.ts \
@@ -66,6 +68,6 @@ node --import tsx packages/conformance-suite/src/cli.ts --target "$TARGET" \
   --json client-role.json --requirements-json client-requirements.json
 ```
 
-The middle command is a missing-prerequisite control: the adapter should not claim a successful observation when no actual authorization action was available. For an exact rerun of the first command, use the same target build, suite revision and lockfile, adapter revision, fresh seed/state recipe, and options, writing new report and private diagnostic paths. Compare the selected case's verdict, not just the exit code: a passing single case still leaves the role run incomplete (exit 2), and exit 1 without a report can be setup failure. The last command omits `--case` so that the full role plan is attempted; missing hooks and review procedures stay open.
+The command with `PDPP_DISABLE_AUTHORIZATION=1` checks that missing authorization stays unobserved. To reproduce the first case, use the same target build, suite revision and lockfile, adapter revision, fresh seed and options. Write to new report and diagnostic files. A passing single case leaves the role run incomplete (exit 2). Exit 1 without a report can be a setup failure. The last command runs the full role plan.
 
 For handoff, share the `--json` report after reviewing it, with the checkout and suite digest, actual app/deployment revision, adapter and fixture pins, sanitized setup recipe, exact command, options, and observed gaps. For review identity use the deployment and adapter-fixture digests described in the [suite README](README.md). Do not share private diagnostics, tokens, actual record bodies, callback logs or raw captured requests. A case proves only its observation. A full-role report still does not certify opt-in profiles, Collection or Source, or register admission.

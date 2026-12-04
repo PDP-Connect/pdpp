@@ -107,3 +107,9 @@ node --import tsx packages/conformance-suite/src/source-cli.ts \
 ```
 
 If the declaration or deployment changed, run with the new manifest and save a new result. The manifest identifies the declared setup. Keep the fixture and owner account information with the evidence needed to arrange that setup again.
+
+### Hand off a Source run
+
+Keep the manifest as run, the exact declaration bytes and the shareable report together. Record SHA-256 checksums for the declaration and report files. Use the manifest to map probe indexes to endpoints and the exact rerun command to verify the normalized manifest pin. The pin hashes the runner's normalized manifest, so a file checksum can differ.
+
+Use a [deployment receipt](REVIEW.md#pin-the-deployment-and-fixture) to establish which build served the declared origin. The report records the revision the operator supplied. Include the synthetic fixture recipe and describe credential requirements by role or environment variable name.
