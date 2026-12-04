@@ -684,4 +684,519 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     text: "A resource server enforces a grant with `grantors` exactly as any other grant; `grantors` records who approved and does not change what the grant authorizes.",
     trigger: { kind: "core-condition", coreLine: 1453, condition: "The grant has `grantors`." },
   },
+  {
+    id: "7.13-1", coreLine: 1540, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "Unless an erasure instruction applies, the client MAY keep the grant's held data and MAY use it only within the grant's surviving-use terms:",
+    trigger: { kind: "core-condition", coreLine: 1540, condition: "No erasure instruction applies to the grant." },
+  },
+  {
+    id: "7-1542-0", coreLine: 1542, leadInLine: 1540, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "For a grant without a processing permission, the surviving use is use for the grant's approved purpose, within its `retention`, excluding independent-recipient disclosure ([Independent-recipient disclosure](#independent-recipient-disclosure)).",
+    trigger: { kind: "core-condition", coreLine: 1542, condition: "The grant carries no processing permission." },
+  },
+  {
+    id: "7-1543-1", coreLine: 1543, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MAY keep data held under that grant alone.",
+    trigger: { kind: "core-condition", coreLine: 1543, condition: "The grant carries a processing permission." },
+  },
+  {
+    id: "7.13-2", coreLine: 1543, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "Already-issued processing authority remains usable only to the extent, and until the cessation deadline, permitted by its defining profile; the client MUST NOT otherwise use the data.",
+    trigger: { kind: "core-condition", coreLine: 1543, condition: "The grant carries a processing permission." },
+  },
+  {
+    id: "7.14-1", coreLine: 1558, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "ASs and clients MUST enforce these limits using conservative time bounds that include clock uncertainty.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.14-1b", coreLine: 1558, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "ASs and clients MUST enforce these limits using conservative time bounds that include clock uncertainty.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.14-2", coreLine: 1558, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MUST count time spent suspended or powered off.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.14-3", coreLine: 1558, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "Clock rollback, restart, restored state, or an uncertain mapping between an AS timestamp and the client's clock MUST NOT extend a deadline.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.14-4", coreLine: 1558, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "If the client cannot establish that a use deadline has not passed, it MUST NOT use the data until it establishes that.",
+    trigger: { kind: "core-condition", coreLine: 1558, condition: "The client cannot establish that a use deadline has not passed." },
+  },
+  {
+    id: "7.14-5", coreLine: 1558, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "Before further use after an interruption, it MUST establish whether disposal is overdue and complete any overdue disposal.",
+    trigger: { kind: "core-condition", coreLine: 1558, condition: "The client uses held data after an interruption." },
+  },
+  {
+    id: "7.14-6", coreLine: 1558, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "If it cannot establish that a disposal deadline remains in the future, it MUST treat disposal as due.",
+    trigger: { kind: "core-condition", coreLine: 1558, condition: "The client cannot establish that a disposal deadline remains in the future." },
+  },
+  {
+    id: "7.15-1", coreLine: 1566, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST obtain an explicit disposition for each grant in the action's scope.",
+    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+  },
+  {
+    id: "7-1566-3", coreLine: 1566, level: "may", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "One choice MAY apply to all.",
+    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+  },
+  {
+    id: "7.15-2", coreLine: 1566, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Before the final step, the AS MUST list the complete affected set and distinguish grants it will end from ended grants whose held-data disposition it will record.",
+    trigger: { kind: "core-condition", coreLine: 1566, condition: "The owner withdraws a grant at the AS." },
+  },
+  {
+    id: "7-1569-2", coreLine: 1569, level: "should", role: "client", evidenceMethod: "exchange",
+    text: "The client SHOULD convey the choice as `pdpp_disposition` on the revocation request (Section 10).",
+    trigger: { kind: "core-condition", coreLine: 1569, condition: "The owner directs the client to revoke the grant." },
+  },
+  {
+    id: "7.15-4", coreLine: 1572, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST show the owner that the grant ended and why, and MUST offer the disposition until the owner chooses.",
+    trigger: { kind: "core-condition", coreLine: 1572, condition: "The AS ends a grant that the owner did not ask to end." },
+  },
+  {
+    id: "7.15-4b", coreLine: 1572, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST show the owner that the grant ended and why, and MUST offer the disposition until the owner chooses.",
+    trigger: { kind: "core-condition", coreLine: 1572, condition: "The AS ends a grant that the owner did not ask to end." },
+  },
+  {
+    id: "7.15-5", coreLine: 1574, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Before an AS stops answering lifecycle queries for good, it MUST offer the owner a disposition for every grant whose held data may remain.",
+    trigger: { kind: "core-condition", coreLine: 1574, condition: "The AS is about to stop answering lifecycle queries for good." },
+  },
+  {
+    id: "7.15-6", coreLine: 1574, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST show each disposition as offered, recorded, sent, or receipt reported.",
+    trigger: { kind: "core-condition", coreLine: 1574, condition: "The AS is about to stop answering lifecycle queries for good." },
+  },
+  {
+    id: "7.15-7", coreLine: 1574, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST warn the owner about each `delete` that no client has received yet: once the AS stops answering, the client cannot learn of it.",
+    trigger: { kind: "core-condition", coreLine: 1574, condition: "The AS is about to stop answering lifecycle queries for good." },
+  },
+  {
+    id: "7.15-8", coreLine: 1576, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Any interface through which the owner ends a grant, including a programmatic or MCP interface, MUST require an explicit disposition for every grant in the action's scope.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant through any interface." },
+  },
+  {
+    id: "7.15-9", coreLine: 1576, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant without a disposition." },
+  },
+  {
+    id: "7.15-9b", coreLine: 1576, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant without a disposition." },
+  },
+  {
+    id: "7.15-10", coreLine: 1576, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "On an interactive surface, the AS MUST present `keep` and `delete` before the final step, with neither preselected.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner ends a grant on an interactive surface." },
+  },
+  {
+    id: "7.15-11", coreLine: 1576, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For `keep`, the AS MUST show the surviving-use terms and the retention limit.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner is offered the `keep` disposition." },
+  },
+  {
+    id: "7.15-12", coreLine: 1576, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For `delete`, it MUST show the statements that [Erasure](#erasure) requires.",
+    trigger: { kind: "core-condition", coreLine: 1576, condition: "The owner is offered the `delete` disposition." },
+  },
+  {
+    id: "7-1578-0", coreLine: 1578, level: "may", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MAY let the owner elect deletion before a grant ends.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.15-13", coreLine: 1578, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST durably record the election as an erasure instruction whose effective time is the end of the grant.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "The owner elects deletion before a grant ends." },
+  },
+  {
+    id: "7.15-14", coreLine: 1578, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Before that time, the election alone MUST NOT revoke the grant, prohibit use, or prohibit issuance of processing authority.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "The owner elects deletion before a grant ends." },
+  },
+  {
+    id: "7.15-15", coreLine: 1578, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "An immediate erasure request for the same grant MUST end the grant and make that instruction effective at that ending.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An immediate erasure request arrives for a grant with an advance election." },
+  },
+  {
+    id: "7.15-16", coreLine: 1578, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST retain the instruction identifier and original acceptance record.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An immediate erasure request arrives for a grant with an advance election." },
+  },
+  {
+    id: "7.15-17", coreLine: 1578, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "While held data of an ended grant may remain ([Lifecycle durability](#lifecycle-durability)), the AS MUST let the owner request its erasure.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "Held data of an ended grant may remain." },
+  },
+  {
+    id: "7.15-18", coreLine: 1578, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "An effective instruction MUST NOT be cancelled or postponed.",
+    trigger: { kind: "core-condition", coreLine: 1578, condition: "An erasure instruction is effective." },
+  },
+  {
+    id: "7.16-1", coreLine: 1582, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "A client that offers the owner a way to disconnect it, or to end its access, MUST state in that flow what happens to held data.",
+    trigger: { kind: "core-condition", coreLine: 1582, condition: "The client offers the owner a way to disconnect or end access." },
+  },
+  {
+    id: "7.16-2", coreLine: 1582, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "It MUST let the owner choose `keep` or `delete`, with neither preselected.",
+    trigger: { kind: "core-condition", coreLine: 1582, condition: "The client offers the owner a way to disconnect or end access." },
+  },
+  {
+    id: "7.L1582-1", coreLine: 1582, level: "should", role: "client", evidenceMethod: "exchange",
+    text: "The client SHOULD convey it to the AS, with the time of the choice as `reported_at`: as `pdpp_disposition` on the revocation request (Section 10), or through the [grant lifecycle operation](#grant-lifecycle) when no revocation is involved.",
+    trigger: { kind: "core-condition", coreLine: 1582, condition: "The owner chooses `delete` in the client." },
+  },
+  {
+    id: "7.17-1", coreLine: 1593, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST NOT return a positive assessment for a grant to which an erasure instruction applies.",
+    trigger: { kind: "core-condition", coreLine: 1593, condition: "An erasure instruction applies to the grant." },
+  },
+  {
+    id: "7.17-2", coreLine: 1593, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST compute every positive assessment from state ordered after every terminal event it has acknowledged ([Lifecycle durability](#lifecycle-durability)).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.17-3", coreLine: 1595, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "The client MUST associate each assessment with its original request.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1597-0", coreLine: 1597, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "First use. Before first use of a grant's held data, the client MUST hold a positive assessment for that grant.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1597-2", coreLine: 1597, level: "may", role: "client", evidenceMethod: "isolated-control",
+    text: "A client that cannot reach the AS keeps its held data and MAY continue to use it as the grant permits.",
+    trigger: { kind: "core-condition", coreLine: 1597, condition: "The client cannot reach the AS." },
+  },
+  {
+    id: "7-1599-0", coreLine: 1599, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "Reconciliation. While the client runs and it, or a party acting for it, holds any held data of a grant, the client MUST attempt a lifecycle query for that grant at least once per reconciliation interval.",
+    trigger: { kind: "core-condition", coreLine: 1599, condition: "The client runs and it, or a party acting for it, holds held data of a grant." },
+  },
+  {
+    id: "7.17-6", coreLine: 1599, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "If it later holds such data again, the duty resumes, and once a reconciliation interval has passed it MUST start a lifecycle query before further use.",
+    trigger: { kind: "core-condition", coreLine: 1599, condition: "The client holds held data of a grant again after a gap." },
+  },
+  {
+    id: "7.17-8", coreLine: 1608, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "While the client runs, unless an attempt succeeds, it MUST start its next attempt within the retry interval of the preceding attempt's start, even if that attempt remains unanswered.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "An attempt has not succeeded and the client runs and holds held data." },
+  },
+  {
+    id: "7-1608-5", coreLine: 1608, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "On resume after an attempt fell due, it MUST start a lifecycle query before further use.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "The client resumes after an attempt fell due." },
+  },
+  {
+    id: "7.L1608-1", coreLine: 1608, level: "should", role: "client", evidenceMethod: "isolated-control",
+    text: "The client SHOULD space retries by exponential backoff with jitter, capped at the retry interval.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "The client retries a lifecycle query." },
+  },
+  {
+    id: "7-1608-8", coreLine: 1608, level: "may", role: "client", evidenceMethod: "isolated-control",
+    text: "After every attempt for at least one reconciliation interval has failed at the transport level, the client MAY widen the interval between attempt starts up to the reconciliation interval until an attempt gets an HTTP response.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "Every attempt for a reconciliation interval has failed at the transport level." },
+  },
+  {
+    id: "7-1608-9", coreLine: 1608, level: "may", role: "client", evidenceMethod: "isolated-control",
+    text: "When the AS sends `Retry-After`, the client MAY wait that long instead of the retry interval.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "The AS sends `Retry-After`." },
+  },
+  {
+    id: "7.17-9", coreLine: 1608, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "The reconciliation interval takes precedence over `Retry-After`: the client MUST still attempt a query once per reconciliation interval.",
+    trigger: { kind: "core-condition", coreLine: 1608, condition: "The AS sends `Retry-After`." },
+  },
+  {
+    id: "7.18-1", coreLine: 1612, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST record each instruction durably before acknowledging it, with an identifier, the grant, and its acceptance time ([Lifecycle durability](#lifecycle-durability)).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.18-2", coreLine: 1614, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "A later `keep` disposition, a retry, expiry, a new grant, or reapproval MUST NOT cancel it.",
+    trigger: { kind: "core-condition", coreLine: 1614, condition: "An erasure instruction has been accepted." },
+  },
+  {
+    id: "7.18-3", coreLine: 1623, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "A derivative that mixes covered data with other data MUST be deleted, or regenerated without the covered data.",
+    trigger: { kind: "core-condition", coreLine: 1623, condition: "A derivative mixes covered data with other data." },
+  },
+  {
+    id: "7.18-4", coreLine: 1623, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "Regeneration MUST remove the old derivative.",
+    trigger: { kind: "core-condition", coreLine: 1623, condition: "A derivative is regenerated without the covered data." },
+  },
+  {
+    id: "7-1633-0", coreLine: 1633, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "Stop use. On learning of an erasure instruction, the client MUST stop use of the covered data as soon as practicable, including queued and in-flight work.",
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "The client learns of an erasure instruction." },
+  },
+  {
+    id: "7.18-6", coreLine: 1633, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "It MUST stop no later than the stop-use bound after the effective time.",
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "The client learns of an erasure instruction." },
+  },
+  {
+    id: "7.18-7", coreLine: 1633, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "If it learns of the instruction after that deadline, it MUST stop at once.",
+    trigger: { kind: "core-condition", coreLine: 1633, condition: "The client learns of the instruction after the stop-use deadline." },
+  },
+  {
+    id: "7.18-9", coreLine: 1640, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST record when it occurred.",
+    trigger: { kind: "core-condition", coreLine: 1640, condition: "The client has a first authenticated receipt of an erasure instruction." },
+  },
+  {
+    id: "7.18-10", coreLine: 1640, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "A later delivery, acknowledgement, forwarding, or AS record MUST NOT restart the deadline.",
+    trigger: { kind: "core-condition", coreLine: 1640, condition: "The client has a first authenticated receipt of an erasure instruction." },
+  },
+  {
+    id: "7.18-11", coreLine: 1642, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "A restore MUST replay deletion state before any restored data becomes usable.",
+    trigger: { kind: "core-condition", coreLine: 1642, condition: "A backup is restored." },
+  },
+  {
+    id: "7-1644-0", coreLine: 1644, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "Overdue disposal. A client that misses a deletion deadline, for example while powered off, MUST complete the deletion before any further use of data of that grant.",
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+  },
+  {
+    id: "7.18-13", coreLine: 1644, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "It MUST record the missed deadline and MUST NOT report the deletion as completed on time.",
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+  },
+  {
+    id: "7.18-13b", coreLine: 1644, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "It MUST record the missed deadline and MUST NOT report the deletion as completed on time.",
+    trigger: { kind: "core-condition", coreLine: 1644, condition: "The client misses a deletion deadline." },
+  },
+  {
+    id: "7-1646-0", coreLine: 1646, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "Legal retention. Where law requires the client to keep some covered data, the client MAY keep that data for that obligation only.",
+    trigger: { kind: "core-condition", coreLine: 1646, condition: "Law requires the client to keep some covered data." },
+  },
+  {
+    id: "7.18-14", coreLine: 1646, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "It MUST NOT process that data except as the obligation requires.",
+    trigger: { kind: "core-condition", coreLine: 1646, condition: "Law requires the client to keep some covered data." },
+  },
+  {
+    id: "7.18-15", coreLine: 1646, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST record the scope of the retained data, the legal basis, and the end of the obligation.",
+    trigger: { kind: "core-condition", coreLine: 1646, condition: "Law requires the client to keep some covered data." },
+  },
+  {
+    id: "7.18-16", coreLine: 1646, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "It records the end as a date, as an event or condition, or as unknown, and MUST NOT record an invented date.",
+    trigger: { kind: "core-condition", coreLine: 1646, condition: "Law requires the client to keep some covered data." },
+  },
+  {
+    id: "7.18-17", coreLine: 1646, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "It MUST report the exception, with its scope and basis, through the [grant lifecycle operation](#grant-lifecycle), unless law prohibits the report or the client has no current client authentication for the grant.",
+    trigger: { kind: "core-condition", coreLine: 1646, condition: "Law requires the client to keep some covered data." },
+  },
+  {
+    id: "7-1648-0", coreLine: 1648, level: "should", role: "client", evidenceMethod: "exchange",
+    text: "Reports and records. The client SHOULD report its receipt of each instruction and the completion of deletion through the [grant lifecycle operation](#grant-lifecycle).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.L1648-2", coreLine: 1648, level: "should", role: "client", evidenceMethod: "isolated-control",
+    text: "Such a client SHOULD then ask the owner to approve [lifecycle recovery](#lifecycle-recovery) at the owner's next interaction with it, and report the times it recorded.",
+    trigger: { kind: "core-condition", coreLine: 1648, condition: "A public client lacks current client authentication after its grant ends." },
+  },
+  {
+    id: "7.18-18", coreLine: 1648, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "It MUST keep a record of each instruction: receipt time, stop-use time, completion time, any exception, and the parties it informed.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1650-0", coreLine: 1650, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Processing authority. From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers, the AS MUST issue no further processing authority for that data ([Read access and processing authority](#processing-authority)).",
+    trigger: { kind: "core-condition", coreLine: 1650, condition: "An erasure instruction covers data that a processing-permission grant of the same client also covers." },
+  },
+  {
+    id: "7.18-20", coreLine: 1650, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST show the owner the time by which that processing stops under the defining profile, for example \"training on this data stops by 21:40\".",
+    trigger: { kind: "core-condition", coreLine: 1650, condition: "An erasure instruction covers data that a processing-permission grant of the same client also covers." },
+  },
+  {
+    id: "7-1650-2", coreLine: 1650, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "A client that has not learned of an effective erasure instruction MAY exercise processing authority issued before its effective time only within the defining profile's delivery-independent cessation bound.",
+    trigger: { kind: "core-condition", coreLine: 1650, condition: "The client has not learned of an effective erasure instruction." },
+  },
+  {
+    id: "7.18-21", coreLine: 1650, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "On learning of the instruction, it MUST apply the defining profile's immediate stop requirements.",
+    trigger: { kind: "core-condition", coreLine: 1650, condition: "The client learns of an effective erasure instruction." },
+  },
+  {
+    id: "7-1652-0", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "AS records and owner statements. For each instruction, the AS MUST record separately its acceptance time and the time it first returned the instruction in a lifecycle answer.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.18-23", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST also record, separately, the receipt time and any completion or exception that a client reports.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.18-24", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "When the owner chooses `delete`, the AS MUST state the applicable scope and exceptions.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+  },
+  {
+    id: "7.18-25", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST state that the client learns of the instruction only when it obtains an answer from the AS, which it attempts daily while it runs.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+  },
+  {
+    id: "7.18-26", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST state that an attempt is not an answer, and that there is no maximum delivery delay.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+  },
+  {
+    id: "7.18-27", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST state what happens if the AS stops answering for good before the client receives the instruction.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+  },
+  {
+    id: "7.18-28", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For a grant that carries a processing permission, it MUST state that the client may keep the data but gains no use or processing authority.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete` for a grant that carries a processing permission." },
+  },
+  {
+    id: "7.18-29", coreLine: 1652, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST describe these as duties of conforming clients, not proof of remote deletion.",
+    trigger: { kind: "core-condition", coreLine: 1652, condition: "The owner chooses `delete`." },
+  },
+  {
+    id: "7.18-30", coreLine: 1654, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST NOT show a receipt-based deletion deadline calculated from its acceptance time or from its first return of the instruction.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1654-1", coreLine: 1654, level: "may", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MAY show a date measured from a reported receipt time.",
+    trigger: { kind: "core-condition", coreLine: 1654, condition: "A receipt time has been reported." },
+  },
+  {
+    id: "7.18-31", coreLine: 1654, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST show which stages it has recorded: requested, sent, receipt reported, and completion or exception reported.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.18-32", coreLine: 1654, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Until a receipt is reported, it MUST show the latest recorded stage and no deletion date, for example \"sent on 2 November; no receipt reported\".",
+    trigger: { kind: "core-condition", coreLine: 1654, condition: "No receipt has been reported." },
+  },
+  {
+    id: "7-1658-0", coreLine: 1658, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MAY let another party hold or process PDPP data for it only within the authority that the client holds.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.19-1", coreLine: 1658, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST impose the grant's purpose and retention on that party.",
+    trigger: { kind: "core-condition", coreLine: 1658, condition: "The client lets another party hold or process PDPP data." },
+  },
+  {
+    id: "7.19-2", coreLine: 1658, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST impose these held-data duties on that party.",
+    trigger: { kind: "core-condition", coreLine: 1658, condition: "The client lets another party hold or process PDPP data." },
+  },
+  {
+    id: "7.19-3", coreLine: 1658, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST impose the [AI training](#ai-training) restriction on that party.",
+    trigger: { kind: "core-condition", coreLine: 1658, condition: "The client lets another party hold or process PDPP data." },
+  },
+  {
+    id: "7.19-4", coreLine: 1660, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST NOT treat a party's independent use of the data as processing for the client.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.19-5", coreLine: 1662, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST relay every erasure instruction to each party acting for it.",
+    trigger: { kind: "core-condition", coreLine: 1662, condition: "The client has a party acting for it and an erasure instruction applies." },
+  },
+  {
+    id: "7.19-6", coreLine: 1662, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST relay the deadlines as absolute times.",
+    trigger: { kind: "core-condition", coreLine: 1662, condition: "The client has a party acting for it and an erasure instruction applies." },
+  },
+  {
+    id: "7.19-7", coreLine: 1662, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST keep a record of the parties it informed and their confirmations.",
+    trigger: { kind: "core-condition", coreLine: 1662, condition: "The client has a party acting for it." },
+  },
+  {
+    id: "7.20-1", coreLine: 1668, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MUST NOT disclose PDPP data to an independent recipient unless a registered processing permission expressly covers that disclosure.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-2", coreLine: 1668, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST hold valid processing authority under the permission's defining profile when it discloses the data.",
+    trigger: { kind: "core-condition", coreLine: 1668, condition: "The client discloses data under a registered processing permission." },
+  },
+  {
+    id: "7.20-3", coreLine: 1672, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MUST NOT infer disclosure authority from the grant's purpose, retention, an owner's action instruction, client claims, a positive assessment, or read-token activity.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-4", coreLine: 1672, level: "must-not", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MUST NOT infer that authority from an exception to erasure or retention.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-5", coreLine: 1674, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MAY disclose data to the owner within the grant's applicable use terms.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-6", coreLine: 1674, level: "may", role: "client", evidenceMethod: "signed-statement",
+    text: "A client MAY use parties acting for it as [Downstream holders](#downstream-holders) permits.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-7", coreLine: 1674, level: "may", role: "resource-server", evidenceMethod: "isolated-control",
+    text: "An RS MAY disclose owner-held data under a fresh grant to the receiving client, as Section 3 describes.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.20-8", coreLine: 1676, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "A client relying on that exception MUST limit the disclosure to what the obligation requires.",
+    trigger: { kind: "core-condition", coreLine: 1676, condition: "A client discloses PDPP data under the legal-requirement exception." },
+  },
+  {
+    id: "7.20-9", coreLine: 1676, level: "must", role: "client", evidenceMethod: "signed-statement",
+    text: "The client MUST record the data disclosed, recipient, time, and legal obligation, unless law prohibits that record.",
+    trigger: { kind: "core-condition", coreLine: 1676, condition: "A client discloses PDPP data under the legal-requirement exception." },
+  },
 ];
