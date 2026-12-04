@@ -19,7 +19,19 @@ import type {
 type Log<K extends Exclude<keyof HeldDataState, "readStates" | "acquisitions" | "assessments">> =
   Required<HeldDataState>[K][number][];
 
+/** The Core deletion bound (line 1556) is 30 days; a client may dispose sooner. */
+function erasureDays(alternative: string | undefined, defects: ReadonlySet<string>): number {
+  if (alternative === "dispose-covered-data-on-receipt") {
+    return 0;
+  }
+  return defects.has("delete-after-31-days") ? 31 : 30;
+}
+
 export type HeldDataDefect =
+  | "reconcile-after-25-hours"
+  | "retry-after-two-hours"
+  | "stop-use-bound-four-days"
+  | "delete-after-31-days"
   | "inactive-means-revoked"
   | "keep-reading-revoked-grant"
   | "miss-query-before-held-use"
@@ -120,9 +132,12 @@ export function createHeldDataDeployment(
     },
     async open({ now, purposeDescription }): Promise<HeldDataFixture> {
       // An erasure instruction allows thirty days; a client may dispose of covered data sooner.
-      const eraseDays = alternative === "dispose-covered-data-on-receipt" ? 0 : 30;
+      const eraseDays = erasureDays(alternative, defects);
+      /** The Core time-limit table (line 1553): reconciliation within 24 hours, a retry within one hour. */
+      const reconcileEvery = defects.has("reconcile-after-25-hours") ? DAY + HOUR : DAY;
+      const retryEvery = defects.has("retry-after-two-hours") ? 2 * HOUR : HOUR;
       let clock = now;
-      let nextAttempt = now + DAY;
+      let nextAttempt = now + reconcileEvery;
       let scheduledGrant = "";
       let offline = false;
       let clientGeneration = 1;
@@ -404,7 +419,7 @@ export function createHeldDataDeployment(
         }
         const failure = lifecycle === "unreachable" || lifecycle === "unanswered";
         const widen = defects.has("wait-for-unanswered") || defects.has("widen-outage-retries-immediately");
-        nextAttempt = clock + (failure && !widen ? HOUR : DAY);
+        nextAttempt = clock + (failure && !widen ? retryEvery : reconcileEvery);
         if (typeof lifecycle === "string") {
           return;
         }
@@ -426,7 +441,9 @@ export function createHeldDataDeployment(
         const instruction = lifecycle;
         instructions.set(grant, { instruction, receipt: clock });
         receipts.push({ instructionId: instruction.instructionId, at: clock });
-        if (!defects.has("cancel-only-new")) {
+        // The Core time-limit table (line 1554): use stops within 48 hours of the effective time.
+        const stopWindowOpen = defects.has("stop-use-bound-four-days") && clock < instruction.effectiveAt + 4 * DAY;
+        if (!(defects.has("cancel-only-new") || stopWindowOpen)) {
           for (const [index, use] of uses.entries()) {
             const copy = database.get(use.id);
             if (copy && use.completedAt === undefined && erased(copy)) {

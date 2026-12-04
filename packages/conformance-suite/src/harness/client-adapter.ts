@@ -75,6 +75,21 @@ export interface ClientActionResult {
   readonly status: number;
 }
 
+/** The copy a client keeps for one returned record; each defect is one way to break Core line 410. */
+export function keptCopy(defects: ReadonlySet<string>, previous: SyncRecord | undefined, row: SyncRecord): SyncRecord {
+  if (defects.has("merge-sync-records") && previous && "data" in previous && "data" in row) {
+    return { ...row, data: { ...previous.data, ...row.data } };
+  }
+  return defects.has("drop-null-fields") ? withoutNullFields(row) : row;
+}
+
+/** A copy that omits fields whose value is null: the defect Core line 410's null half forbids. */
+export function withoutNullFields(row: SyncRecord): SyncRecord {
+  return "data" in row
+    ? { ...row, data: Object.fromEntries(Object.entries(row.data).filter(([, value]) => value !== null)) }
+    : row;
+}
+
 export type SyncRecord = { readonly id: string; readonly instance_id: string } & (
   | { readonly data: Readonly<Record<string, unknown>> }
   | { readonly deleted: true }
@@ -209,6 +224,7 @@ type ClientDefect =
   | "normalize-view-uri"
   | "resolve-view-identifier"
   | "merge-sync-records"
+  | "drop-null-fields"
   | "omit-beginning-on-recovery"
   | "omit-sync-context-on-continuation"
   | "omit-http-version"
@@ -797,12 +813,7 @@ export async function createPdppClientUnderTest(
         continue;
       }
       const existing = records.get(key);
-      records.set(
-        key,
-        defectSet.has("merge-sync-records") && existing && "data" in existing
-          ? { ...row, data: { ...existing.data, ...row.data } }
-          : row
-      );
+      records.set(key, keptCopy(defectSet, existing, row));
     }
   }
 

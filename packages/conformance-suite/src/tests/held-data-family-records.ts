@@ -38,12 +38,12 @@ export const HELD_DATA_ROWS = {
 
 export type HeldDataRow = keyof typeof HELD_DATA_ROWS;
 
-/** A binding label: a Section 9 client item id, or a case row. */
+/** A binding label: a Section 9 client item id, `A+B` for the cells one case observes, or a case row. */
 export type HeldDataLabel = HeldDataRow | (string & {});
 
 export function heldDataRecords(label: HeldDataLabel): CaseRecords {
   const row = (HELD_DATA_ROWS as Record<string, readonly [string, ...string[]]>)[label];
-  return requirementRecords(row ?? [label]);
+  return requirementRecords(row ?? (label.split("+") as [string, ...string[]]));
 }
 
 /**
