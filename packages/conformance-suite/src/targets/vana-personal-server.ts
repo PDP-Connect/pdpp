@@ -6,7 +6,8 @@
 // from #369 and attaches the case families the server can supply.
 //
 //   eval "$(scripts/vana-target.sh env)"
-//   node --import tsx scripts/vana-assess.ts
+//   node --import tsx src/cli.ts --target targets/vana-personal-server.json \
+//     --assessment-json <out>.json --assessment-markdown <out>.md
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,6 +15,8 @@ import type { TargetAdapter } from "../harness/adapter.ts";
 import type { VanaPsConfig } from "./vana-ps-adapter.ts";
 import { VanaPsAdapter } from "./vana-ps-adapter.ts";
 import { vanaFamilies } from "./vana-ps-families.ts";
+
+const VANA_PS_KIND = "vana-ps";
 
 const PLACEHOLDER = /^\$\{(?<name>[A-Z][A-Z0-9_]*)\}$/u;
 
@@ -61,6 +64,11 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     ...(path ? { declaration: JSON.parse(readFileSync(path, "utf8")) as unknown } : {}),
   });
   return Object.assign(adapter, { families });
+}
+
+/** The adapter for a parsed target configuration of this server's kind, or `undefined` for any other kind. */
+export function vanaTargetFromConfig(parsed: unknown, configPath: string): TargetAdapter | undefined {
+  return (parsed as { kind?: unknown } | null)?.kind === VANA_PS_KIND ? createVanaTarget(configPath) : undefined;
 }
 
 export default function vanaPersonalServer(): TargetAdapter {

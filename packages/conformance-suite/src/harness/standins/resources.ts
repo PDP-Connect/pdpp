@@ -21,7 +21,8 @@ import type {
   ResourceWrite,
 } from "../families/resources.ts";
 import { RESOURCE_FAULTS } from "../families/resources.ts";
-import { BLOB, initialRecords, SOURCE_ID, SOURCES, STREAM_FIXTURES } from "./resources-data.ts";
+import type { ResourceNames } from "./resources-data.ts";
+import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
 
@@ -50,12 +51,13 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
 }
 
 /** A fresh, in-process peer for the resources family. */
-export async function startResourceStandIn(): Promise<ResourceStandIn> {
-  let records: ClientFixtureRecord[] = initialRecords();
+export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES): Promise<ResourceStandIn> {
+  const seeded = resourceData(names);
+  let records: ClientFixtureRecord[] = seeded.initialRecords();
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
-    sources: SOURCES,
+    sources: seeded.sources,
     records,
-    blobs: [BLOB],
+    blobs: [seeded.blob],
   });
   const ownerToken = randomBytes(24).toString("base64url");
   const issued = new Map<string, readonly ResourceStreamSelection[]>();
@@ -136,7 +138,7 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
       const selection: ResourceStreamSelection[] =
         drop === "time"
           ? original.map(({ timeRange: _range, ...rest }) => rest)
-          : STREAM_FIXTURES.map((stream) => {
+          : seeded.streamFixtures.map((stream) => {
               const granted = original.find(({ name }) => name === stream.name);
               return {
                 name: stream.name,
@@ -212,7 +214,7 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     const match = RECORD_PATH.exec(exchange.path);
     const stream = decodeURIComponent(match?.groups?.stream ?? "");
     const id = decodeURIComponent(match?.groups?.id ?? "");
-    const instances = STREAM_FIXTURES.find(({ name }) => name === stream)?.instanceIds ?? [];
+    const instances = seeded.streamFixtures.find(({ name }) => name === stream)?.instanceIds ?? [];
     const instance = exchange.query.get("instance_id") ?? (instances.length === 1 ? instances[0] : undefined);
     const common = { "PDPP-Version": "0.1", "Request-Id": `stand-in-${randomBytes(4).toString("hex")}` };
     const failure = (status: number, type: string, code: string, param?: string): Reply =>
@@ -270,6 +272,8 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
       };
       const upstream = await call({});
       const context: FaultContext = {
+        defaultInstance: names.instances.first,
+        streams: seeded.streamFixtures,
         exchange,
         reply: upstream,
         frontUrl,
@@ -331,8 +335,9 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     ],
     fixture: {
       sourceId: SOURCE_ID,
-      streams: STREAM_FIXTURES,
-      blobs: [{ id: BLOB.id, instanceId: BLOB.instanceId, contentType: BLOB.contentType }],
+      cast: seeded.cast,
+      streams: seeded.streamFixtures,
+      blobs: [{ id: seeded.blob.id, instanceId: seeded.blob.instanceId, contentType: seeded.blob.contentType }],
     },
     ownerToken,
     controls: { ...peer.tokenLifecycle.controls, write },
