@@ -1,24 +1,272 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+//
+// A conforming in-process Resource Server for the resources family. A fresh
+// instance owns its own store and its own authorization server. The records,
+// grants and projections come from the Core client peer; this module fronts it
+// so that it can add the owner DELETE the peer lacks, and so that each
+// requirement's fault changes one observed behavior and nothing else.
 
+import { createHash, randomBytes } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
-import type { ResourceStandIn } from "../families/resources.ts";
+import type { ClientFixtureRecord } from "../client-resources.ts";
+import type { ResourceFault, ResourceGrant, ResourceStandIn, ResourceStreamSelection, ResourceWrite } from "../families/resources.ts";
+import { RESOURCE_FAULTS } from "../families/resources.ts";
+import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
+import { BLOB, initialRecords, SOURCE_ID, SOURCES, STREAM_FIXTURES } from "./resources-data.ts";
+import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
+import { FAULTS, jsonReply } from "./resources-faults.ts";
 
-/** A fresh, in-process peer for resource metadata and challenge exchanges. */
+const QUERY_BASE = "/v1";
+const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
+const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding", "date", "keep-alive"]);
+const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
+
+const object = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    chunks.push(chunk as Buffer);
+  }
+  return chunks.length ? Buffer.concat(chunks) : undefined;
+}
+
+/** A fresh, in-process peer for the resources family. */
 export async function startResourceStandIn(): Promise<ResourceStandIn> {
-  const peer = await startClientFixture();
+  let records: ClientFixtureRecord[] = initialRecords();
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
+    sources: SOURCES,
+    records,
+    blobs: [BLOB],
+  });
+  const ownerToken = randomBytes(24).toString("base64url");
+  const issued = new Map<string, readonly ResourceStreamSelection[]>();
+  const widened = new Map<string, Promise<string>>();
+  let active: ResourceFault | undefined;
+  let frontUrl = "";
+
+  // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
+  async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
+    const { client, metadataUrl } = peer.tokenLifecycle;
+    const metadata = object(await (await fetch(metadataUrl)).json());
+    const post = (endpoint: unknown, fields: Record<string, string>) =>
+      fetch(String(endpoint), {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(fields).toString(),
+      });
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(8).toString("base64url");
+    const detail = {
+      ...peer.tokenLifecycle.ordinaryDetail,
+      source: { id: SOURCE_ID },
+      streams: streams.map((stream) => ({
+        name: stream.name,
+        fields: stream.fields,
+        instance_ids: stream.instanceIds,
+        ...(stream.resources ? { resources: stream.resources } : {}),
+        ...(stream.timeRange ? { time_range: stream.timeRange } : {}),
+      })),
+    };
+    const pushed = await post(metadata.pushed_authorization_request_endpoint, {
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      response_type: "code",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      state,
+      authorization_details: JSON.stringify([detail]),
+    });
+    const requestUri = object(await pushed.json()).request_uri;
+    const approval = new URL(String(metadata.authorization_endpoint));
+    approval.searchParams.set("client_id", client.id);
+    approval.searchParams.set("request_uri", String(requestUri));
+    const callback = await fetch(approval, { redirect: "manual" });
+    const code = new URL(callback.headers.get("location") ?? "", client.redirectUri).searchParams.get("code");
+    if (!code) {
+      throw new Error("The stand-in authorization server did not approve the requested selection.");
+    }
+    const token = object(
+      await (
+        await post(metadata.token_endpoint, {
+          grant_type: "authorization_code",
+          client_id: client.id,
+          redirect_uri: client.redirectUri,
+          code,
+          code_verifier: verifier,
+        })
+      ).json()
+    );
+    const accessToken = String(token.access_token);
+    const grant = object(object(Array.isArray(token.authorization_details) ? token.authorization_details[0] : {}).grant);
+    issued.set(accessToken, streams);
+    return { token: accessToken, grantId: String(grant.grant_id) };
+  }
+
+  /** A grant over the whole store. `keepTime` retains each stream's time range from the original grant. */
+  function widen(token: string, keepTime: boolean): Promise<string> {
+    const key = `${token}:${keepTime}`;
+    let cached = widened.get(key);
+    if (!cached) {
+      const original = issued.get(token) ?? [];
+      cached = oauthGrant(
+        STREAM_FIXTURES.map((stream) => {
+          const range = keepTime ? original.find(({ name }) => name === stream.name)?.timeRange : undefined;
+          return {
+            name: stream.name,
+            fields: stream.fields,
+            instanceIds: stream.instanceIds,
+            ...(range ? { timeRange: range } : {}),
+          };
+        })
+      ).then(({ token: wide }) => wide);
+      widened.set(key, cached);
+    }
+    return cached;
+  }
+
+  async function forward(exchange: Exchange): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(exchange.headers)) {
+      if (!["host", "connection", "content-length"].includes(name)) {
+        headers[name] = value;
+      }
+    }
+    if (exchange.token !== undefined) {
+      headers.authorization = `Bearer ${exchange.token}`;
+    }
+    const url = new URL(exchange.path, peer.url);
+    url.search = exchange.query.toString();
+    const upstream = await fetch(url, {
+      method: exchange.method,
+      headers,
+      redirect: "manual",
+      ...(exchange.body ? { body: exchange.body } : {}),
+    });
+    const outHeaders: Record<string, string> = {};
+    for (const [name, value] of upstream.headers) {
+      if (!HOP_HEADERS.has(name)) {
+        outHeaders[name] = value.replaceAll(peer.url, frontUrl);
+      }
+    }
+    const raw = Buffer.from(await upstream.arrayBuffer());
+    const type = upstream.headers.get("content-type") ?? "";
+    const body = type.includes("json") || type.startsWith("text/")
+      ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
+      : raw;
+    const reply = { status: upstream.status, headers: outHeaders, body };
+    // The authorization server stays at the peer's own origin; only the resource moves behind this front.
+    if (exchange.path.startsWith("/.well-known/oauth-protected-resource") && upstream.ok) {
+      return jsonReply(200, { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] }, outHeaders);
+    }
+    return reply;
+  }
+
+  function applyOwnerDelete(exchange: Exchange): Reply {
+    const match = RECORD_PATH.exec(exchange.path);
+    const stream = decodeURIComponent(match?.groups?.stream ?? "");
+    const id = decodeURIComponent(match?.groups?.id ?? "");
+    const instances = STREAM_FIXTURES.find(({ name }) => name === stream)?.instanceIds ?? [];
+    const instance = exchange.query.get("instance_id") ?? (instances.length === 1 ? instances[0] : undefined);
+    const common = { "PDPP-Version": "0.1", "Request-Id": `stand-in-${randomBytes(4).toString("hex")}` };
+    const failure = (status: number, type: string, code: string, param?: string): Reply =>
+      jsonReply(status, { error: { type, code, message: code, param, request_id: common["Request-Id"] } }, common);
+    if (instances.length === 0) {
+      return failure(404, "not_found_error", "not_found");
+    }
+    if (instance === undefined) {
+      return failure(400, "invalid_request_error", "invalid_request", "instance_id");
+    }
+    const target = records.find((row) => row.stream === stream && row.id === id && row.instance_id === instance);
+    if (!target || active === "RS-1") {
+      return failure(404, "not_found_error", "not_found");
+    }
+    records = records.filter((row) => row !== target);
+    peer.replaceRecords(records);
+    return { status: 204, headers: common, body: undefined };
+  }
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", frontUrl);
+    const exchange: Exchange = {
+      method: request.method ?? "GET",
+      path: url.pathname,
+      query: url.searchParams,
+      headers: Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")])),
+      body: await readBody(request),
+    };
+    const presented = BEARER.exec(exchange.headers.authorization ?? "")?.groups?.token;
+    const owner = presented === ownerToken;
+    let reply: Reply;
+    if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
+      reply = applyOwnerDelete(exchange);
+    } else if (exchange.method === "DELETE" && RECORD_PATH.test(exchange.path) && presented !== undefined) {
+      reply = jsonReply(403, { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } }, { "PDPP-Version": "0.1" });
+    } else {
+      const upstream = await forward(owner ? { ...exchange, token: await widen("", false) } : exchange);
+      const context: FaultContext = {
+        exchange,
+        reply: upstream,
+        frontUrl,
+        peerUrl: peer.url,
+        forward: (change) => forward({ ...exchange, ...change }),
+        widen,
+        token: presented,
+      };
+      reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
+    }
+    response.setHeader("Connection", "close");
+    response.writeHead(reply.status, reply.headers);
+    response.end(reply.body);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("The resources stand-in did not receive a TCP address.");
+  }
+  frontUrl = `http://127.0.0.1:${address.port}`;
+  void FIXTURE_AS_PATHS;
+
+  async function write(change: ResourceWrite): Promise<void> {
+    const same = (row: ClientFixtureRecord) =>
+      row.stream === change.stream && row.instance_id === change.instanceId && row.id === change.id;
+    const rest = records.filter((row) => !same(row));
+    records =
+      change.kind === "remove"
+        ? rest
+        : [...rest, { sourceId: SOURCE_ID, stream: change.stream, instance_id: change.instanceId, id: change.id, data: { ...change.data } }];
+    peer.replaceRecords(records);
+  }
+
   return {
     kind: "resources",
-    resource: peer.url,
-    protectedUrl: `${peer.url}/v1/streams`,
-    limits: ["Only protected resource metadata and authentication challenges are assessed by this fixture."],
-    controls: peer.tokenLifecycle.controls,
-    close: peer.close,
+    resource: frontUrl,
+    protectedUrl: `${frontUrl}${QUERY_BASE}/streams`,
+    queryBase: `${frontUrl}${QUERY_BASE}`,
+    limits: ["The record store, grants and authorization server are in memory and belong to this one fixture instance."],
+    fixture: {
+      sourceId: SOURCE_ID,
+      streams: STREAM_FIXTURES,
+      blobs: [{ id: BLOB.id, instanceId: BLOB.instanceId, contentType: BLOB.contentType }],
+    },
+    ownerToken,
+    controls: { ...peer.tokenLifecycle.controls, write },
+    grant: oauthGrant,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await peer.close();
+    },
     fault(id) {
-      peer.configureFault(id === "RS-16" ? (request) =>
-        request.path === "/.well-known/oauth-protected-resource"
-          ? { status: 200, body: { resource: peer.url } }
-          : undefined : undefined);
+      if (id !== undefined && !RESOURCE_FAULTS.includes(id)) {
+        throw new Error(`Unknown resources fault: ${id}`);
+      }
+      active = id;
     },
   };
 }
