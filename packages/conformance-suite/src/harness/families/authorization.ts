@@ -81,6 +81,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly read: (source: string, revision: string) => Promise<unknown>;
     readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
+  /**
+   * What the target claims about the deployment under assessment, and where the claim comes
+   * from. Core Section 10 recommends PAR for production deployments only, so the PAR case needs
+   * it: no claim leaves that recommendation Not verified; a claimed test deployment makes it Not
+   * applicable on that claim.
+   */
+  readonly deployment?: { readonly purpose: "production" | "test"; readonly source: string };
   /** Independent inventory of supported client entry points in this assessed scope. */
   readonly entryPoints?: readonly string[];
   /** Clients hosted on the synthetic HTTPS origin. No preregistration is performed. */
@@ -120,7 +127,6 @@ export const AUTHORIZATION_FAULTS = [
   "AS-49",
   "AS-52a",
   "6.12-29",
-  "6.12-22",
   "AS-56a",
   "AS-57a",
   "AS-3a",
@@ -150,6 +156,7 @@ export const AUTHORIZATION_FAULTS = [
   "5.10-8",
   "7.4-4",
   "7.4-5",
+  "S10-grant-integrity-2",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

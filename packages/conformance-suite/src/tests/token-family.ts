@@ -50,7 +50,7 @@ async function oauth(family: TokenLifecycleFamily) {
       const verifier = randomBytes(32).toString("base64url");
       const challenge = createHash("sha256").update(verifier).digest("base64url");
       const state = randomBytes(16).toString("base64url");
-      const pushed = await post("pushed_authorization_request_endpoint", {
+      const parameters = {
         client_id: client.id,
         redirect_uri: client.redirectUri,
         response_type: "code",
@@ -58,11 +58,17 @@ async function oauth(family: TokenLifecycleFamily) {
         code_challenge_method: "S256",
         state,
         authorization_details: JSON.stringify(details),
-      });
-      input(pushed.status === 201, "Accepted pushed authorization request");
-      const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
+      };
+      // Core makes PAR a SHOULD: start the request the way the server advertises.
+      let query: Record<string, string> = parameters;
+      if (text(document.pushed_authorization_request_endpoint)) {
+        const pushed = await post("pushed_authorization_request_endpoint", parameters);
+        input(pushed.status === 201, "Accepted pushed authorization request");
+        const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
+        query = { client_id: client.id, request_uri: uri };
+      }
       const approval = await request(family.metadataUrl, endpoint("authorization_endpoint"), {
-        query: { client_id: client.id, request_uri: uri },
+        query,
         redirect: "manual",
       });
       input(approval.status === 302, "Approved synthetic authorization");

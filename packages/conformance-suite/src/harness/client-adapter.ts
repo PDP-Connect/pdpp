@@ -75,6 +75,21 @@ export interface ClientActionResult {
   readonly status: number;
 }
 
+/** The copy a client keeps for one returned record; each defect is one way to break Core line 410. */
+export function keptCopy(defects: ReadonlySet<string>, previous: SyncRecord | undefined, row: SyncRecord): SyncRecord {
+  if (defects.has("merge-sync-records") && previous && "data" in previous && "data" in row) {
+    return { ...row, data: { ...previous.data, ...row.data } };
+  }
+  return defects.has("drop-null-fields") ? withoutNullFields(row) : row;
+}
+
+/** A copy that omits fields whose value is null: the defect Core line 410's null half forbids. */
+export function withoutNullFields(row: SyncRecord): SyncRecord {
+  return "data" in row
+    ? { ...row, data: Object.fromEntries(Object.entries(row.data).filter(([, value]) => value !== null)) }
+    : row;
+}
+
 export type SyncRecord = { readonly id: string; readonly instance_id: string } & (
   | { readonly data: Readonly<Record<string, unknown>> }
   | { readonly deleted: true }
@@ -192,6 +207,13 @@ export interface ClientUnderTest {
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /** Read back the client's actual synchronized copy for this fixture grant and query. */
   storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
+  /**
+   * Whether the `status` and `errorCode` of an action result are the peer's own wire outcome.
+   * A client that answers its own caller with its own envelope declares `false`: the cases then
+   * judge only what it sent to the peer (the request log) and read Not verified for a duty that
+   * concerns what it surfaces. Absent means not declared, which the cases treat like `false`.
+   */
+  readonly surfacesPeerOutcome?: boolean;
   syncAgain: (stream: string) => Promise<ClientActionResult>;
   syncOnce: (stream: string) => Promise<ClientActionResult>;
 }
@@ -209,6 +231,7 @@ type ClientDefect =
   | "normalize-view-uri"
   | "resolve-view-identifier"
   | "merge-sync-records"
+  | "drop-null-fields"
   | "omit-beginning-on-recovery"
   | "omit-sync-context-on-continuation"
   | "omit-http-version"
@@ -797,12 +820,7 @@ export async function createPdppClientUnderTest(
         continue;
       }
       const existing = records.get(key);
-      records.set(
-        key,
-        defectSet.has("merge-sync-records") && existing && "data" in existing
-          ? { ...row, data: { ...existing.data, ...row.data } }
-          : row
-      );
+      records.set(key, keptCopy(defectSet, existing, row));
     }
   }
 
@@ -969,6 +987,7 @@ export async function createPdppClientUnderTest(
       return { ok: token.ok, status: token.status };
     },
     fixture,
+    surfacesPeerOutcome: true,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
     readPage: async (stream, cursor) => {
       const sentCursor =
@@ -993,6 +1012,8 @@ export async function createPdppClientUnderTest(
         defectSet.has("override-status-with-error-code") &&
         response.error.code === "cursor_expired"
       ) {
+        // The defect treats the code as a 410: it acts on that, starting again from `beginning`.
+        await getPage(stream, { changes_since: "beginning" });
         return { errorCode: response.error.code, errorType: response.error.type, ok: false, status: 410 };
       }
       return actionResult(response, grantSourceKind);

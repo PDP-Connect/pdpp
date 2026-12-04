@@ -288,3 +288,167 @@ test("signed-statement duties are exactly the inventory's signed-statement recor
     assert.equal(requirement, requirementRecord(requirement.id));
   }
 });
+
+const failing = async (declaration: unknown) =>
+  (await runAll(declaration))
+    .filter((result) => result.outcome === "fail")
+    .map((result) => result.caseId.split("/")[0]);
+
+test("a remote reference is found whether it names a scheme, is network-relative or sits under a remote base", async () => {
+  const remote: readonly ((d: Json) => void)[] = [
+    (d) => {
+      d.streams[0].schema.properties.tags.items.$ref = "//example.com/tag.json";
+    },
+    (d) => {
+      d.streams[0].schema.$id = "https://example.com/base.json";
+      d.streams[0].schema.properties.tags.items.$ref = "tag.json";
+    },
+    (d) => {
+      d.streams[0].schema.properties.tags.items.$id = "//example.com/inner.json";
+      d.streams[0].schema.properties.tags.items.$ref = "tag.json";
+    },
+  ];
+  for (const edit of remote) {
+    const declaration = cleanSourceDeclaration();
+    edit(declaration);
+    assert.equal((await runOne("5.R798-4", declaration)).outcome, "fail");
+  }
+  // A local fragment under a remote $id names a part of the same document: nothing is fetched.
+  const local = cleanSourceDeclaration();
+  local.streams[0].schema.$id = "https://example.com/base.json";
+  assert.equal((await runOne("5.R798-4", local)).outcome, "pass");
+  assert.equal((await runOne("5.R798-3", local)).outcome, "pass");
+});
+
+test("only schema keywords at schema positions count as references", async () => {
+  const declaration = cleanSourceDeclaration();
+  const schema = declaration.streams[0].schema;
+  schema.default = { $ref: "https://example.com/not-a-schema" };
+  schema.examples = [{ $dynamicRef: "other.json" }];
+  schema.properties.id.const = { $ref: "https://example.com/also-data" };
+  schema.properties.id.enum = [{ $ref: "//example.com/data" }];
+  schema["x-note"] = { $ref: "https://example.com/annotation" };
+  schema.properties.$ref = { type: "string" };
+  assert.deepEqual(await failing(declaration), []);
+  // The same text at a schema position is a reference and is judged.
+  schema.properties.tags.items = { $ref: "https://example.com/tag.json" };
+  assert.deepEqual((await failing(declaration)).sort(), ["5.R798-3", "5.R798-4"]);
+});
+
+test("a bare format with no declared string type does not satisfy the consent time field rule", async () => {
+  for (const type of [undefined, ["null"], ["string", "integer"]] as const) {
+    const declaration = cleanSourceDeclaration();
+    const field = declaration.streams[0].schema.properties.updated_at;
+    if (type === undefined) {
+      delete field.type;
+    } else {
+      field.type = type;
+    }
+    assert.equal((await runOne("5.R875-1", declaration)).outcome, "fail", JSON.stringify(type));
+  }
+  const dateOnly = cleanSourceDeclaration();
+  dateOnly.streams[0].schema.properties.updated_at = { type: "string", format: "date" };
+  assert.equal((await runOne("5.R875-1", dateOnly)).outcome, "pass");
+});
+
+test("a default language that is present passes the presence duty without being shown valid", async () => {
+  const declaration = cleanSourceDeclaration();
+  declaration.display.default_language = "not a tag!";
+  assert.equal((await runOne("5.3-2", declaration)).outcome, "pass");
+  assert.equal((await runOne("5.5-6", declaration)).outcome, "fail");
+});
+
+// Judged from display members alone, so a missing stream list does not make them unreadable.
+const LANGUAGE_ONLY = new Set(["5.3-2", "5.5-1", "5.5-2", "5.5-3", "5.L856-1", "5.5-6"]);
+
+test("an empty stream list or an unreadable declaration is Not verified, never a pass or Not applicable", async () => {
+  for (const streams of [[], undefined, "items"]) {
+    const declaration = cleanSourceDeclaration();
+    declaration.streams = streams;
+    const stream = new Set(
+      SOURCE_ARTIFACT_CASES.filter((item) => !LANGUAGE_ONLY.has(item.requirements[0].id)).map((item) => item.caseId)
+    );
+    for (const result of (await runAll(declaration)).filter((item) => stream.has(item.caseId))) {
+      assert.equal(result.outcome, "not-verified", result.caseId);
+    }
+  }
+  // An unconditional record is never Not applicable, even if its oracle reports nothing to judge.
+  for (const item of SOURCE_ARTIFACT_CASES) {
+    const [requirement] = item.requirements;
+    if (requirement.trigger.kind === "unconditional") {
+      const result = await runFamilyCase(item, {
+        families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration: { streams: [] } } },
+      });
+      assert.equal(result.outcome, "not-verified", requirement.id);
+    }
+  }
+});
+
+// Faults that cannot break one duty without the other because Core states both over the same text.
+// Each coupling is named with the Core line, asserted in both directions, and nothing else may fail.
+const COUPLINGS: readonly {
+  fault: SourceArtifactFault;
+  alsoFails: SourceArtifactFault;
+  coreLine: number;
+  why: string;
+}[] = [
+  {
+    fault: "5.R798-4",
+    alsoFails: "5.R798-3",
+    coreLine: 798,
+    why: "A remote reference is by definition not a local fragment reference.",
+  },
+  {
+    fault: "5.3-2",
+    alsoFails: "5.5-6",
+    coreLine: 858,
+    why: "The 5.5-6 sentence itself requires `display.default_language` to be present.",
+  },
+  {
+    fault: "5.R875-2",
+    alsoFails: "5.R875-1",
+    coreLine: 875,
+    why: "A null form that adds a non-string type makes the field's non-null values not strings.",
+  },
+  {
+    fault: "5.3-5",
+    alsoFails: "5.R875-1",
+    coreLine: 875,
+    why: "A consent time field that names no declared field has no schema declaring a date format.",
+  },
+];
+
+test("every coupled fault is named here with its Core line, and the recorded couplings are exactly these", async () => {
+  const recorded = Object.entries(SOURCE_ARTIFACT_ALSO_FAILS).flatMap(([fault, others]) =>
+    (others ?? []).map((alsoFails) => `${fault}>${alsoFails}`)
+  );
+  assert.deepEqual(recorded.sort(), COUPLINGS.map(({ fault, alsoFails }) => `${fault}>${alsoFails}`).sort());
+  for (const { fault, alsoFails, coreLine, why } of COUPLINGS) {
+    assert.ok(why.length > 20);
+    assert.ok(spec.split("\n")[coreLine - 1]?.length, `Core line ${coreLine} exists`);
+    assert.ok(
+      [fault, alsoFails].some((id) => requirementRecord(id).coreLine === coreLine),
+      `${fault} cites ${coreLine}`
+    );
+    const fixture = createSourceArtifactStandIn();
+    fixture.fault(fault);
+    assert.deepEqual(
+      (await failing(fixture.declaration)).sort(),
+      [fault, alsoFails].sort(),
+      `${fault} is the coupled fault`
+    );
+  }
+});
+
+test("a fault of the dependent duty alone leaves its partner passing", async () => {
+  const cases: readonly [string, (d: Json) => void][] = [
+    ["5.R798-3", (d) => (d.streams[0].schema.properties.tags.items.$ref = "other.json#/$defs/tag")],
+    ["5.5-6", (d) => (d.display.name = { es: "Ejemplo" })],
+    ["5.R875-1", (d) => (d.streams[0].schema.properties.updated_at.type = "integer")],
+  ];
+  for (const [id, edit] of cases) {
+    const declaration = cleanSourceDeclaration();
+    edit(declaration);
+    assert.deepEqual(await failing(declaration), [id], id);
+  }
+});

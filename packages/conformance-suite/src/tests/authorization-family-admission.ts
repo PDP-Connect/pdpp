@@ -106,7 +106,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const previous = input(text(before.body.access_token), "Previously issued access token");
     const { active } = record(await introspect(previous));
     const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
-    const blockedRoutes = await client.push([selection()]);
+    const blockedRoutes = await client.submit([selection()]);
     const blockedRead = record(await introspect(previous)).active;
     const wrongShape = await load({ version: "0.1", grants: "malformed" });
     const recovered = await load({ version: "0.1", grants: [] });
@@ -287,13 +287,13 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const valid = await oauth(family, identities.valid);
     const mismatch = await oauth(family, identities.invalid);
     const denied = await oauth(family, identities.policyDenied);
-    const control = await accepted(await valid.push([selection()]));
-    const invalid = await mismatch.push([selection()]);
+    const control = await accepted(await valid.submit([selection()]));
+    const invalid = await mismatch.submit([selection()]);
     const policy = await denied.direct([selection()]);
     return observed(
       "Client ID metadata document, PAR and direct policy decisions",
       control &&
-        invalid.status === 401 &&
+        invalid.status === (valid.pushedRequests ? 401 : 400) &&
         record(await invalid.json()).error === "invalid_client" &&
         callback(policy, identities.policyDenied)?.get("error") === "access_denied",
       "An unregistered valid hosted identity is accepted, an ID mismatch is refused, and policy denial remains a distinct decision.",

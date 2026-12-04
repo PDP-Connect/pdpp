@@ -226,10 +226,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
   }),
 
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
-    const trial = await comparison(family, "eligible", "pushed");
-    const ineligible = await comparison(family, "no-instance", "pushed");
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const client = await oauth(family);
+    // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
+    const entry = client.pushedRequests ? "pushed" : "direct";
+    const trial = await comparison(family, "eligible", entry);
+    const ineligible = await comparison(family, "no-instance", entry);
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
       await setEligibility(eligibility);
       const response = await client.direct([matchDetail], {
@@ -256,8 +258,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return observed(
       "PAR, callback validation and noninteractive authorization",
       trial.pre.prior.status === 302 &&
-        trial.pre.receipt?.status === 201 &&
-        trial.pre.consumed?.status === 400 &&
+        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
         isDeepStrictEqual(trial.pre, ineligible.pre) &&
         !!ineligible.ownerExplanation &&
         [missing, absent, hinted].every(({ interaction }) => interaction) &&
@@ -281,45 +282,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(decline.terminal, ineligible.terminal),
       `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
       "The client observed a difference between ineligibility and ordinary owner refusal."
-    );
-  }),
-
-  defineAuthorizationCase(["6.12-22"], "privacy-observation-inventory", async (family) => {
-    const published = input(family.privacyReport, "Published privacy observation inventory");
-    const entries = input(family.entryPoints, "Independent inventory of supported authorization entry points");
-    const observedVariants = new Map<string, readonly string[]>();
-    for (const entry of ["direct", "pushed"] as const) {
-      const captured: string[] = [];
-      // biome-ignore lint/performance/noAwaitInLoops: Each comparison changes isolated owner state.
-      await comparison(family, "eligible", entry);
-      for (const variant of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: Observe one owner eligibility variant before changing it.
-        const trial = await comparison(family, variant, entry);
-        if (trial.terminal.status === 302 && trial.pre.prior.status === 302) {
-          captured.push(variant);
-        }
-      }
-      observedVariants.set(entry, captured);
-    }
-    const rows = await published();
-    return observed(
-      "Authorization entry-point inventory and published privacy findings",
-      entries.length > 0 &&
-        new Set(entries).size === entries.length &&
-        rows.length === entries.length &&
-        entries.every((entry) => {
-          const matches = rows.filter(({ entryPoint }) => entryPoint === entry);
-          const [row] = matches;
-          return (
-            matches.length === 1 &&
-            !!row?.timingMethod.trim() &&
-            !!row.observationLimits.trim() &&
-            isDeepStrictEqual(row.variants, observedVariants.get(entry) ?? []) &&
-            row.status === (row.variants.length === variants.length ? "exercised" : "unverified")
-          );
-        }),
-      "Every supported entry point records its variants, timing method, limits and observation status.",
-      "One or more supported entry points have incomplete or overstated privacy evidence."
     );
   }),
 
@@ -349,7 +311,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;
-    for (const entryPoint of ["direct", "pushed"] as const) {
+    const entryPoints = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    for (const entryPoint of entryPoints) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
       const decline = await comparison(family, "eligible", entryPoint);
       for (const variant of variants) {

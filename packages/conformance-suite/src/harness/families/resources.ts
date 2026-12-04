@@ -49,6 +49,83 @@ export type ResourceWrite =
     }
   | { readonly kind: "remove"; readonly stream: string; readonly instanceId: string; readonly id: string };
 
+/** A time-bounded read of one stream: the grant's range and the record ids it must disclose. */
+export interface ResourceTimeProbe {
+  readonly expected: readonly string[];
+  readonly field: string;
+  readonly label: string;
+  readonly range: { readonly since: string; readonly until: string };
+  readonly stream: string;
+}
+
+/** A stream under a wide time range: records with a valid time read; each invalid one must read as not found. */
+export interface ResourceTimeConstraint {
+  readonly field: string;
+  readonly invalid: readonly { readonly id: string; readonly why: string }[];
+  readonly range: { readonly since: string; readonly until: string };
+  readonly stream: string;
+  /** Ids an incremental sync under the range must return, when the case checks sync for this stream. */
+  readonly synced?: readonly string[];
+  readonly valid: string;
+}
+
+/**
+ * The names the cases use for what the store holds. The adapter declares its own; the cases
+ * read every stream, instance, record id and expected order from here, never from a literal.
+ * The primary stream has fields `id`, `title`, `body`, `created_at`, `blob_ref` and `folder`,
+ * where `created_at` is its consent time and sort field and `folder` references the related stream.
+ */
+export interface ResourceCast {
+  readonly instances: {
+    /** An instance no test grant covers. */
+    readonly absent: string;
+    readonly first: string;
+    readonly second: string;
+  };
+  /** Expected list order of the primary stream across both instances, as `instance/id` handles. */
+  readonly orders: {
+    /** Descending key order, used when the cursor field is not granted. */
+    readonly key: readonly string[];
+    /** Descending by `created_at`, invalid and absent values last. */
+    readonly time: readonly string[];
+  };
+  readonly records: {
+    /** A key no instance holds. */
+    readonly absent: string;
+    /** A primary-stream key the writes may add to the first instance. */
+    readonly added: string;
+    /** In the first instance only; its `blob_ref` points at the fixture blob. */
+    readonly blobbed: string;
+    /** In the first instance only; the cases delete it. */
+    readonly deletable: string;
+    /** In the first instance only; `created_at` is a string that is no date-time. */
+    readonly invalidTime: string;
+    /** In the first instance only; `created_at` is null. */
+    readonly nullTime: string;
+    /** In the second instance only. */
+    readonly secondOnly: string;
+    /** Held by both instances under the same key, with different titles (see `titles`). */
+    readonly shared: string;
+  };
+  readonly streams: {
+    /** Has two instances, the fields listed above and a consent time. */
+    readonly primary: string;
+    readonly related: string;
+    /** A stream the narrow test grants leave out. */
+    readonly unrelated: string;
+  };
+  readonly time: {
+    readonly constrained: readonly ResourceTimeConstraint[];
+    readonly probes: readonly ResourceTimeProbe[];
+  };
+  readonly titles: {
+    /** Title of the shared record in the first instance. */
+    readonly sharedFirst: string;
+    /** Title of the shared record in the second instance. */
+    readonly sharedSecond: string;
+  };
+}
+
 export interface ResourceControls extends FamilyControls {
   /** Change the stored records. Absent means the adapter cannot arrange writes. */
   write: (change: ResourceWrite) => Promise<void>;
@@ -58,6 +135,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly { readonly id: string; readonly instanceId: string; readonly contentType: string }[];
+    readonly cast: ResourceCast;
     readonly sourceId: string;
     readonly streams: readonly ResourceStreamFixture[];
   };

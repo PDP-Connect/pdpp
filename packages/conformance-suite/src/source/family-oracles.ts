@@ -32,44 +32,101 @@ export function fold(verdicts: Iterable<Verdict>): Verdict {
   return result;
 }
 
-/** Judge each stream with `judge`; a stream list or stream the oracle cannot read is unreadable. */
+/**
+ * Judge each stream with `judge`. A stream list that is absent, empty or holds a stream the oracle
+ * cannot read is unreadable: with no stream there is nothing to judge, which is not the same as a
+ * clause whose trigger was seen not to occur.
+ */
 export function eachStream(
   declaration: Record<string, unknown>,
   judge: (stream: Record<string, unknown>) => Verdict
 ): Verdict {
-  if (!Array.isArray(declaration.streams)) {
+  if (!Array.isArray(declaration.streams) || declaration.streams.length === 0) {
     return "unreadable";
   }
   return fold(declaration.streams.map((stream: unknown) => (isObject(stream) ? judge(stream) : "unreadable")));
 }
 
-/** Every schema object nested under `value`, including `value` itself. */
-function* schemaNodes(value: unknown): Generator<Record<string, unknown>> {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      yield* schemaNodes(item);
+/** Keywords whose value is one schema, a list of schemas, or a map of name to schema (2020-12 and 2019-09). */
+const SCHEMA_VALUED = [
+  "additionalProperties",
+  "additionalItems",
+  "items",
+  "contains",
+  "if",
+  "then",
+  "else",
+  "not",
+].concat(["propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema"]);
+const SCHEMA_LISTS = ["allOf", "anyOf", "oneOf", "prefixItems", "items"];
+const SCHEMA_MAPS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"];
+
+interface SchemaPosition {
+  readonly node: Record<string, unknown>;
+  /** Whether the schema's base URI is a remote one, set by an absolute `$id` on it or on an ancestor. */
+  readonly remoteBase: boolean;
+}
+
+const hasScheme = (uri: string) => REFERENCE_SCHEME.test(uri);
+const isNetworkRelative = (uri: string) => uri.startsWith("//");
+
+/**
+ * Every schema object at a schema position: the root, and the values of subschema keywords.
+ * Annotations and instance data (`default`, `const`, `enum`, `examples`, unknown members) hold
+ * JSON that only looks like a schema, so the walk never enters them. A property named `$ref` is
+ * a property, not a keyword.
+ */
+function* schemaPositions(schema: unknown, remoteBase = false): Generator<SchemaPosition> {
+  if (!isObject(schema)) {
+    return;
+  }
+  const base =
+    remoteBase || (typeof schema.$id === "string" && (hasScheme(schema.$id) || isNetworkRelative(schema.$id)));
+  yield { node: schema, remoteBase: base };
+  for (const keyword of SCHEMA_VALUED) {
+    yield* schemaPositions(schema[keyword], base);
+  }
+  for (const keyword of SCHEMA_LISTS) {
+    if (Array.isArray(schema[keyword])) {
+      for (const child of schema[keyword]) {
+        yield* schemaPositions(child, base);
+      }
     }
-  } else if (isObject(value)) {
-    yield value;
-    for (const child of Object.values(value)) {
-      yield* schemaNodes(child);
+  }
+  for (const keyword of SCHEMA_MAPS) {
+    if (isObject(schema[keyword])) {
+      for (const child of Object.values(schema[keyword])) {
+        yield* schemaPositions(child, base);
+      }
     }
   }
 }
 
-/** Values of `$ref` and `$dynamicRef` that are strings, wherever they sit in the schema. */
-function referenceValues(schema: unknown): string[] {
-  const references: string[] = [];
-  for (const node of schemaNodes(schema)) {
+interface Reference {
+  readonly remoteBase: boolean;
+  readonly value: string;
+}
+
+/** `$ref` and `$dynamicRef` strings at schema positions. */
+function referencesIn(schema: unknown): Reference[] {
+  const references: Reference[] = [];
+  for (const { node, remoteBase } of schemaPositions(schema)) {
     for (const keyword of ["$ref", "$dynamicRef"]) {
       const value = node[keyword];
       if (typeof value === "string") {
-        references.push(value);
+        references.push({ value, remoteBase });
       }
     }
   }
   return references;
 }
+
+/**
+ * A reference that would be fetched from outside the declaration: it names a scheme, it is
+ * network-relative (`//host/path`), or it is any non-fragment reference under an absolute `$id`.
+ */
+const isRemoteReference = ({ value, remoteBase }: Reference) =>
+  hasScheme(value) || isNetworkRelative(value) || (remoteBase && !value.startsWith("#"));
 
 const REFERENCE_SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
@@ -226,11 +283,11 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (schema === undefined) {
         return "unreadable";
       }
-      const references = referenceValues(schema);
+      const references = referencesIn(schema);
       if (references.length === 0) {
         return "inapplicable";
       }
-      return references.every((reference) => reference.startsWith("#")) ? "ok" : "violation";
+      return references.every(({ value }) => value.startsWith("#")) ? "ok" : "violation";
     }),
   "5.R798-4": (declaration) =>
     eachStream(declaration, (stream) => {
@@ -238,7 +295,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (schema === undefined) {
         return "unreadable";
       }
-      return referenceValues(schema).some((reference) => REFERENCE_SCHEME.test(reference)) ? "violation" : "ok";
+      return referencesIn(schema).some(isRemoteReference) ? "violation" : "ok";
     }),
   "5.3-2": (declaration) => {
     if (languageMaps(declaration).length === 0) {
@@ -311,11 +368,13 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (typeof schema === "string") {
         return schema;
       }
-      const types = typesOf(schema);
-      const stringLike =
-        types === undefined ||
-        (types.includes("string") && types.every((type) => type === "string" || type === "null"));
-      return typeof schema.format === "string" && TIME_FORMATS.has(schema.format) && stringLike ? "ok" : "violation";
+      // Core 875: every non-null value is a string in that format. `format` constrains strings only,
+      // so a schema with no declared type admits other values and does not declare the field a string.
+      const nonNull = typesOf(schema)?.filter((type) => type !== "null");
+      const declaresString = nonNull?.length === 1 && nonNull[0] === "string";
+      return typeof schema.format === "string" && TIME_FORMATS.has(schema.format) && declaresString
+        ? "ok"
+        : "violation";
     }),
   "5.R875-2": (declaration) =>
     eachStream(declaration, (stream) => {

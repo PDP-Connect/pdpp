@@ -399,7 +399,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: { kind: "unconditional" },
   },
   {
-    id: "8.3-2",
+    id: "8.3-2a",
     coreLine: 1997,
     level: "may",
     role: "authorization-server",
@@ -411,6 +411,15 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       capability: "internal-subject-id",
       condition: "The introspection subject_id differs from the grant's pairwise subject.id",
     },
+  },
+  {
+    id: "8.3-2b",
+    coreLine: 1997,
+    level: "must-not",
+    role: "resource-server",
+    evidenceMethod: "exchange",
+    text: "It MAY be an internal identifier that differs from the grant's pairwise `subject.id`, and the RS MUST NOT disclose it to a client (see [Pairwise identifiers](#pairwise-identifiers)).",
+    trigger: { kind: "unconditional" },
   },
   {
     id: "8.L1997b",
@@ -1393,10 +1402,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "exchange",
     text: "Failure timing. A client-token response MUST NOT carry `last_failure_at` or any other failure time.",
     trigger: {
-      kind: "optional-capability",
-      coreLine: 2175,
-      capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      kind: "core-condition",
+      coreLine: 2193,
+      condition: "The RS serves a client-token response.",
     },
   },
   {
@@ -2610,7 +2618,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2625,7 +2633,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2639,7 +2647,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2653,7 +2661,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2667,7 +2675,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {

@@ -11,10 +11,11 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
 
 const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Core query endpoints and owner delete");
   const { token } = await grantOf(family, [
-    { name: "notes", fields: ["id", "title", "blob_ref"], instanceIds: ["inst-a"] },
-    { name: "folders", fields: ["id", "name"], instanceIds: ["inst-a"] },
+    { name: names.primary, fields: ["id", "title", "blob_ref"], instanceIds: [instances.first] },
+    { name: names.related, fields: ["id", "name"], instanceIds: [instances.first] },
   ]);
   const authorization = { token };
   const streams = await seen.get(family, "/streams", authorization);
@@ -23,28 +24,31 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
       rows(object(streams.json).data)
         .map((row) => object(row).name)
         .sort()
-        .join() === "folders,notes",
+        .join() === [names.related, names.primary].sort((a, b) => a.localeCompare(b)).join(),
     "List streams returned the two granted streams.",
     `List streams returned ${streams.status} without exactly the granted streams.`
   );
-  const metadata = await seen.get(family, "/streams/notes", authorization);
+  const metadata = await seen.get(family, `/streams/${names.primary}`, authorization);
   seen.expect(
-    metadata.status === 200 && object(metadata.json).name === "notes",
+    metadata.status === 200 && object(metadata.json).name === names.primary,
     "Get stream metadata described the granted stream.",
     `Get stream metadata returned ${metadata.status}.`
   );
-  const list = await seen.get(family, "/streams/notes/records", { ...authorization, query: { limit: "100" } });
+  const list = await seen.get(family, `/streams/${names.primary}/records`, {
+    ...authorization,
+    query: { limit: "100" },
+  });
   seen.expect(
-    list.status === 200 && idsOf(list).includes("inst-a/n2"),
+    list.status === 200 && idsOf(list).includes(`${instances.first}/${records.blobbed}`),
     "List records returned granted records.",
     `List records returned ${list.status}.`
   );
-  const single = await seen.get(family, "/streams/notes/records/n1", {
+  const single = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
     ...authorization,
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   seen.expect(
-    single.status === 200 && object(single.json).id === "n1",
+    single.status === 200 && object(single.json).id === records.shared,
     "Get a record returned it.",
     `Get a single record returned ${single.status}.`
   );
@@ -57,10 +61,10 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get a blob returned ${blob?.status ?? "no fetch_url to follow"}.`
   );
 
-  const clientDelete = await seen.get(family, "/streams/notes/records/n3", {
+  const clientDelete = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
     method: "DELETE",
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   seen.expect(
     clientDelete.status >= 400 && clientDelete.status < 500,
@@ -71,19 +75,19 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   if (!ownerToken) {
     return { outcome: "not-verified", missingInput: "Owner token for the store" };
   }
-  const deleted = await seen.get(family, "/streams/notes/records/n3", {
+  const deleted = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
     method: "DELETE",
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   seen.expect(
     deleted.status === 204,
     "The owner's DELETE returned 204.",
     `The owner's DELETE returned ${deleted.status}, not 204.`
   );
-  const after = await seen.get(family, "/streams/notes/records/n3", {
+  const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   seen.expect(
     after.status === 404,
@@ -94,26 +98,36 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 });
 
 const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], async (family) => {
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Grant enforcement on client reads");
   const narrow = await grantOf(family, [
-    { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"], resources: ["n1", "n2"] },
+    {
+      name: names.primary,
+      fields: ["id", "title"],
+      instanceIds: [instances.first],
+      resources: [records.shared, records.blobbed],
+    },
   ]);
   const authorization = { token: narrow.token };
-  const outside = await seen.get(family, "/streams/tags/records", authorization);
+  const outside = await seen.get(family, `/streams/${names.unrelated}/records`, authorization);
   seen.expect(
     outside.status === 403 && errorOf(outside).code === "grant_stream_not_allowed",
     "A stream outside the grant was refused as grant_stream_not_allowed.",
     `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`
   );
-  const list = await seen.get(family, "/streams/notes/records", { ...authorization, query: { limit: "100" } });
+  const list = await seen.get(family, `/streams/${names.primary}/records`, {
+    ...authorization,
+    query: { limit: "100" },
+  });
   seen.expect(
-    list.status === 200 && sameSet(idsOf(list), ["inst-a/n1", "inst-a/n2"]),
+    list.status === 200 &&
+      sameSet(idsOf(list), [`${instances.first}/${records.shared}`, `${instances.first}/${records.blobbed}`]),
     "Only the granted resources were returned.",
     `The resources filter returned ${idsOf(list).join(", ") || list.status}.`
   );
-  const hidden = await seen.get(family, "/streams/notes/records/n3", {
+  const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   seen.expect(
     hidden.status === 404,
@@ -121,32 +135,53 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     `A record outside the resources filter returned ${hidden.status}.`
   );
 
-  const other = await grantOf(family, [{ name: "notes", fields: ["id", "title", "body"], instanceIds: ["inst-b"] }]);
-  const instanceList = await seen.get(family, "/streams/notes/records", {
+  const other = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
+  ]);
+  const instanceList = await seen.get(family, `/streams/${names.primary}/records`, {
     token: other.token,
     query: { limit: "100" },
   });
   seen.expect(
-    instanceList.status === 200 && sameSet(idsOf(instanceList), ["inst-b/n1", "inst-b/n6"]),
+    instanceList.status === 200 &&
+      sameSet(idsOf(instanceList), [
+        `${instances.second}/${records.shared}`,
+        `${instances.second}/${records.secondOnly}`,
+      ]),
     "Only records of the granted instance were returned.",
-    `A grant for inst-b returned ${idsOf(instanceList).join(", ") || instanceList.status}.`
+    `A grant for ${instances.second} returned ${idsOf(instanceList).join(", ") || instanceList.status}.`
   );
   return seen.outcome();
 });
 
 const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Two grants for one client over one stream");
-  const titles = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
-  const bodies = await grantOf(family, [{ name: "notes", fields: ["id", "body"], instanceIds: ["inst-b"] }]);
-  const first = await seen.get(family, "/streams/notes/records", { token: titles.token, query: { limit: "100" } });
-  const second = await seen.get(family, "/streams/notes/records", { token: bodies.token, query: { limit: "100" } });
+  const titles = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const bodies = await grantOf(family, [
+    { name: names.primary, fields: ["id", "body"], instanceIds: [instances.second] },
+  ]);
+  const first = await seen.get(family, `/streams/${names.primary}/records`, {
+    token: titles.token,
+    query: { limit: "100" },
+  });
+  const second = await seen.get(family, `/streams/${names.primary}/records`, {
+    token: bodies.token,
+    query: { limit: "100" },
+  });
   seen.expect(
-    first.status === 200 && dataOf(first).length > 0 && dataOf(first).every((row) => row.instance_id === "inst-a"),
+    first.status === 200 &&
+      dataOf(first).length > 0 &&
+      dataOf(first).every((row) => row.instance_id === instances.first),
     "The first grant disclosed only its own instance.",
     "The first grant's read crossed into the other grant's instance."
   );
   seen.expect(
-    second.status === 200 && dataOf(second).length > 0 && dataOf(second).every((row) => row.instance_id === "inst-b"),
+    second.status === 200 &&
+      dataOf(second).length > 0 &&
+      dataOf(second).every((row) => row.instance_id === instances.second),
     "The second grant disclosed only its own instance.",
     "The second grant's read crossed into the other grant's instance."
   );
@@ -154,12 +189,13 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
 });
 
 const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with request-time predicates");
   const { token } = await grantOf(family, [
-    { name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] },
+    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
   ]);
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
-    const response = await seen.get(family, "/streams/notes/records", { token, query });
+    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
     seen.expect(
       response.status === 400,
       `${Object.keys(query)[0]} was rejected.`,
@@ -170,8 +206,11 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
 });
 
 const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Errors from client reads");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   const probes = [
     {
       label: "missing token",
@@ -183,7 +222,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
     },
     {
       label: "stream outside the grant",
-      path: "/streams/tags",
+      path: `/streams/${names.unrelated}`,
       options: { token },
       status: 403,
       type: "permission_error",
@@ -191,15 +230,15 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
     },
     {
       label: "unknown record",
-      path: "/streams/notes/records/nope",
-      options: { token, query: { instance_id: "inst-a" } },
+      path: `/streams/${names.primary}/records/${records.absent}`,
+      options: { token, query: { instance_id: instances.first } },
       status: 404,
       type: "not_found_error",
       code: "not_found",
     },
     {
       label: "malformed limit",
-      path: "/streams/notes/records",
+      path: `/streams/${names.primary}/records`,
       options: { token, query: { limit: "0" } },
       status: 400,
       type: "invalid_request_error",
@@ -207,7 +246,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
     },
     {
       label: "unknown cursor",
-      path: "/streams/notes/records",
+      path: `/streams/${names.primary}/records`,
       options: { token, query: { cursor: "not-issued" } },
       status: 400,
       type: "invalid_request_error",
@@ -231,10 +270,13 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
 });
 
 const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with filter parameters");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]"]) {
-    const response = await seen.get(family, "/streams/notes/records", { token, query: { [name]: "x" } });
+    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
     seen.expect(
       response.status === 400 && errorOf(response).code === "invalid_request",
       `${name} was rejected as invalid_request.`,
@@ -245,11 +287,14 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
 });
 
 const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", ["RS-10"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with unsupported parameters");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   for (const query of [{ bogus: "1" }, { view: "basic" }, { "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
     const name = Object.keys(query)[0] ?? "";
-    const response = await seen.get(family, "/streams/notes/records", { token, query });
+    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
     seen.expect(
       response.status === 400,
       `${name} was rejected with 400.`,
@@ -260,10 +305,13 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
 });
 
 const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("PDPP-Version on client reads");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   const read = (headers: Record<string, string>) =>
-    seen.get(family, "/streams/notes/records", { token, headers, query: { limit: "1" } });
+    seen.get(family, `/streams/${names.primary}/records`, { token, headers, query: { limit: "1" } });
   const absent = await read({});
   seen.expect(
     absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
@@ -297,7 +345,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
       `${JSON.stringify(malformed)} returned ${response.status} ${String(error.code)}, not 400 invalid_request.`
     );
   }
-  const refused = await seen.get(family, "/streams/tags", { token, headers: { "PDPP-Version": "0.1" } });
+  const refused = await seen.get(family, `/streams/${names.unrelated}`, { token, headers: { "PDPP-Version": "0.1" } });
   seen.expect(
     refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
     "An error response reported the selected contract.",
@@ -313,17 +361,20 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
 });
 
 const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Stream metadata read with a client token");
   const sorted = await grantOf(family, [
-    { name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] },
+    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
   ]);
-  const unsorted = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const unsorted = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
   for (const [label, grant, fields, sortField] of [
     ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
     ["without it", unsorted, ["id", "title"], undefined],
   ] as const) {
-    const response = await seen.get(family, "/streams/notes", { token: grant.token });
+    const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
     const body = object(response.json);
     const properties = keys(object(body.schema).properties);
     const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;

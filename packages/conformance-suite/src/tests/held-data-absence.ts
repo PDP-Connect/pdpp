@@ -15,7 +15,7 @@ type Claim = { readonly supported: boolean; readonly source: string } | undefine
 type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
 
 export const DOWNSTREAM_HOLDERS = {
-  coreLine: 2660,
+  coreLine: 2683,
   condition: "The client has a party acting for it or holds a backup of covered data.",
 } as const;
 export const OWN_DISCONNECT = { coreLine: 2644, condition: "The client offers its own disconnect." } as const;

@@ -12,12 +12,15 @@ const blobUrl = (record: unknown): string | undefined => {
 };
 
 const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], async (family) => {
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Blob fetches under different grants");
   const write = input(family.controls?.write, "A control that changes the store's records");
-  const full = await grantOf(family, [{ name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"] }]);
-  const read = await seen.get(family, "/streams/notes/records/n2", {
+  const full = await grantOf(family, [
+    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
+  ]);
+  const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
     token: full.token,
-    query: { instance_id: "inst-a" },
+    query: { instance_id: instances.first },
   });
   const url = blobUrl(read.json);
   if (!url) {
@@ -30,7 +33,9 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     "A token that reads the referencing field fetched the blob.",
     `A token that reads the referencing field got ${served.status}.`
   );
-  const hidden = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const hidden = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   const projected = await seen.raw(family, url, { token: hidden.token });
   seen.expect(
     projected.status === 404 && errorOf(projected).code === "blob_not_found",
@@ -38,7 +43,7 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     `A token whose projection leaves out the reference got ${projected.status}.`
   );
   const narrow = await grantOf(family, [
-    { name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"], resources: ["n1"] },
+    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first], resources: [records.shared] },
   ]);
   const unreadable = await seen.raw(family, url, { token: narrow.token });
   seen.expect(
@@ -46,7 +51,7 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     "A token that cannot read the referencing record was refused as blob_not_found.",
     `A token that cannot read the referencing record got ${unreadable.status}.`
   );
-  await write({ kind: "remove", stream: "notes", instanceId: "inst-a", id: "n2" });
+  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
   const gone = await seen.raw(family, url, { token: full.token });
   seen.expect(
     gone.status === 404 && errorOf(gone).code === "blob_not_found",
@@ -57,12 +62,15 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
 });
 
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export");
   const owner = input(family.ownerToken, "Owner token for the store");
-  const list = await seen.get(family, "/streams/notes/records", { token: owner, query: { limit: "100" } });
+  const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
   const ids = idsOf(list);
   seen.expect(
-    list.status === 200 && ids.includes("inst-a/n1") && ids.includes("inst-b/n6"),
+    list.status === 200 &&
+      ids.includes(`${instances.first}/${records.shared}`) &&
+      ids.includes(`${instances.second}/${records.secondOnly}`),
     "The owner listed records of every instance without a client grant.",
     `The owner's list returned ${list.status} with ${dataOf(list).length} records.`
   );
@@ -70,8 +78,11 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
 });
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
   for (const path of ["/streams"]) {
     const response = await seen.get(family, path, { token });
     seen.expect(
@@ -80,7 +91,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       `The response to ${path} returned ${response.status} or disclosed a subject_id.`
     );
   }
-  const list = await seen.get(family, "/streams/notes/records", { token, query: { limit: "100" } });
+  const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
   seen.expect(
     !JSON.stringify(list.json).includes("subject_id"),
     "The record list named no subject_id.",

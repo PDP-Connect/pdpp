@@ -13,8 +13,16 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import {
+  AssessmentOptionError,
+  ATTESTATION_OPTIONS,
+  ATTESTATION_USAGE,
+  attestationScreening,
+} from "./cli/assessment-options.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
+import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
+import { renderAssessmentText } from "./report/assessment-text.ts";
 import { inspectReportClassification } from "./report/classification.ts";
 import {
   importLegacyAssessment,
@@ -25,20 +33,21 @@ import {
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
-import type { ConformanceReport } from "./report/result.ts";
+import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
-import { ALL_CASES, runSuite } from "./suite.ts";
+import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
 import type { ReferenceAsConfig } from "./targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
+import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
@@ -64,6 +73,15 @@ Options:
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
   --markdown <path>  Write the human-readable report to this path.
+  --assessment-json <path>
+                     Write the four-outcome assessment (Pass, Fail, Not applicable, Not verified
+                     per Core duty) as JSON. A full run always prints it; these flags save it.
+  --assessment-markdown <path>
+                     Write the same assessment as Markdown.
+  --statements <file> --trust-root <file> --subject <pins.json> [--revocations <file>] [--now <iso>]
+                     Screen signed statements for the duties only the accountable party can
+                     establish. Each statement shows as accepted or refused, with its reason.
+                     A statement never changes an outcome or the exit code.
   --requirements-json <path>
                      Write one machine-readable result per spec clause (MUST and SHOULD).
   --review-evidence <path>
@@ -73,9 +91,9 @@ Options:
   --quiet            Do not print the markdown report to stdout.
 
 Exit codes:
-  0  Every applicable MUST passed executable cases.
-  1  A MUST failed a case or human review, or the suite could not produce a report.
-  2  Executable evidence is incomplete and no MUST finding failed.
+  0  Every applicable MUST passed executable cases, and the assessment is complete with no failure.
+  1  A MUST failed a case, human review or the assessment, or the suite could not produce a report.
+  2  Evidence is incomplete (a duty is Not verified) and nothing failed.
 See REVIEW.md for the review manifest format and assessment instructions.
 `;
 
@@ -136,7 +154,13 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
   if (target.endsWith(".json")) {
-    const { applicability, ...parsed } = resolveEnvPlaceholders(readJsonFile(target, "Target configuration")) as {
+    const config = readJsonFile(target, "Target configuration");
+    // The Vana Personal Server reads its own placeholders and supplies the case families.
+    const vana = vanaTargetFromConfig(config, resolve(target));
+    if (vana) {
+      return vana;
+    }
+    const { applicability, ...parsed } = resolveEnvPlaceholders(config) as {
       applicability?: unknown;
       kind?: string;
     };
@@ -279,7 +303,7 @@ function checkPublishedReport(path: string, options: readonly string[]): number 
 
 function importLegacy(values: ReturnType<typeof parseCli>["values"]): number {
   const allowed = ["import-legacy", "subject", "json", "markdown", "quiet", "help"];
-  const subject = values.subject;
+  const { subject } = values;
   if (subject === undefined || Object.keys(values).some((key) => !allowed.includes(key))) {
     throw new CliError("Use --import-legacy with --subject and optional --json, --markdown or --quiet.");
   }
@@ -318,6 +342,25 @@ function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: s
     return markdown;
   }
   return `${result.outcome.toUpperCase()} ${result.caseId}\nThis run covers one case. Other checks were outside this run.\n`;
+}
+
+function screeningFor(values: ReturnType<typeof parseCli>["values"]) {
+  try {
+    return attestationScreening(values, `Use ${ATTESTATION_USAGE}.`);
+  } catch (cause) {
+    throw new CliError(cause instanceof AssessmentOptionError ? cause.message : "Could not read the statements.", {
+      cause,
+    });
+  }
+}
+
+function assessmentInputs(values: RunValues, oneCase: boolean) {
+  const screen = screeningFor(values);
+  const assessmentPaths = [values["assessment-json"], values["assessment-markdown"]];
+  if (oneCase && (screen || assessmentPaths.some((path) => path !== undefined))) {
+    throw new CliError("A one-case run has no assessment. Run the whole suite to assess and attest.");
+  }
+  return { screen, assessmentPaths };
 }
 
 function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
@@ -362,10 +405,12 @@ function parseCli() {
       "check-target": { type: "string" },
       "check-classification": { type: "string" },
       "import-legacy": { type: "string" },
-      subject: { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
+      "assessment-json": { type: "string" },
+      "assessment-markdown": { type: "string" },
+      ...ATTESTATION_OPTIONS,
       "review-evidence": { type: "string" },
       "private-diagnostics": { type: "string" },
       quiet: { type: "boolean", default: false },
@@ -405,11 +450,19 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   const original =
     originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
 
-  const paths = [values.json, values.markdown, values["requirements-json"], values["private-diagnostics"]].filter(
-    (path) => path !== undefined
-  );
+  const { screen, assessmentPaths } = assessmentInputs(values, selectedCase !== undefined);
+  const paths = [
+    values.json,
+    values.markdown,
+    values["requirements-json"],
+    values["private-diagnostics"],
+    ...assessmentPaths,
+  ].filter((path) => path !== undefined);
   checkDestinations(paths, [
     values.target,
+    ...[values.statements, values["trust-root"], values.revocations, values.subject].filter(
+      (path) => path !== undefined
+    ),
     ...(values["review-evidence"] ? [values["review-evidence"]] : []),
     ...(originalPath === undefined ? [] : [originalPath]),
   ]);
@@ -428,20 +481,38 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
           directory: dirname(resolve(manifest)),
           packets: readJsonFile(manifest, "Review evidence manifest"),
         };
-  const diagnostics = await runSuite(adapter, selectedCase ? [selectedCase] : ALL_CASES, {
-    ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
-    ...(reviewEvidence ? { reviewEvidence } : {}),
-    ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
-    ...(adapter.roles.length === 1 && adapter.roles.includes("client")
-      ? { createClientTarget: () => loadAdapter(targetPath) }
-      : {}),
-  }).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
+  const { report: diagnostics, assessment: observed } = await runAssessedSuite(
+    adapter,
+    selectedCase ? [selectedCase] : ALL_CASES,
+    {
+      ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
+      ...(reviewEvidence ? { reviewEvidence } : {}),
+      ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
+      ...(adapter.roles.length === 1 && adapter.roles.includes("client")
+        ? { createClientTarget: () => loadAdapter(targetPath) }
+        : {}),
+    },
+    !selectedCase
+  ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
+  const assessment = observed && screen ? screen(observed) : observed;
   if (reviewEvidence) {
     const artifacts = diagnostics.reviewEvidence.flatMap(({ evidenceFiles }) =>
       evidenceFiles.map(({ path }) => resolve(reviewEvidence.directory, path))
     );
     checkDestinations(paths, artifacts);
   }
+  return writeRunOutputs(values, diagnostics, assessment, spec);
+}
+
+type RunValues = ReturnType<typeof parseCli>["values"];
+
+/** Write every requested report, print the run, and return the exit code. */
+function writeRunOutputs(
+  values: RunValues,
+  diagnostics: ConformanceReport,
+  assessment: AssessmentReport | undefined,
+  spec: ReturnType<typeof readSpecText>
+): number {
   const report = shareableReport(diagnostics);
   const markdown = renderMarkdown(report);
   const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
@@ -459,11 +530,26 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
+  if (assessment && values["assessment-json"]) {
+    writePrivateReport(values["assessment-json"], `${JSON.stringify(assessment, null, 2)}\n`);
+  }
+  if (assessment && values["assessment-markdown"]) {
+    writePrivateReport(values["assessment-markdown"], renderAssessmentMarkdown(assessment));
+  }
   if (!values.quiet) {
     process.stdout.write(renderRunOutput(report, markdown));
+    if (assessment) {
+      process.stdout.write(`\n${renderAssessmentText(assessment)}`);
+    }
   }
 
-  return exitCodeFor(report);
+  // A failure in either report is a failure; complete means both are complete.
+  const legacy = exitCodeFor(report);
+  const assessed = assessment?.exitCode ?? 0;
+  if (legacy === 1 || assessed === 1) {
+    return 1;
+  }
+  return legacy === 0 && assessed === 0 ? 0 : 2;
 }
 
 main().then(

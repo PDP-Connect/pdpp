@@ -106,6 +106,12 @@ export function assessmentView(report: AssessmentReport) {
       version: assessmentText(report.spec.version),
       revision: assessmentText(report.spec.revision),
     },
+    suite: report.suite && {
+      name: assessmentText(report.suite.name),
+      version: assessmentText(report.suite.version),
+      revision: report.suite.revision === null ? null : assessmentText(report.suite.revision),
+      dirty: report.suite.dirty,
+    },
     scope: { inScope: report.counts.inScope, outOfScope: report.counts.outOfScope },
     exitCode: report.exitCode,
     verdict,

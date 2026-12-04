@@ -5,18 +5,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
-import {
-  HELD_DATA_CASE_DEFECTS,
-  HELD_DATA_FAULTS,
-  HELD_DATA_STAND_IN_LIMIT,
-} from "../src/harness/families/held-data.ts";
+import { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../src/harness/families/held-data.ts";
 import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
-import { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "../src/tests/held-data-family-records.ts";
+import { HELD_DATA_UNOBSERVED_ITEMS } from "../src/tests/held-data-family-records.ts";
 import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.ts";
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
@@ -25,6 +21,10 @@ const plan = HELD_DATA_FAMILY_CASES.flatMap(familyPlanItems);
 /** Cases that stay Not applicable or Not verified until a registered profile exists: no clean pass, no seeded defect. */
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
+/** A cited cell of a narrowed row has its own fault; the first cell of any other case keys the case's fault. */
+const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$/u;
+const faultCells = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number]) =>
+  testCase.requirements.map(({ id }) => id).filter((id, index) => index === 0 || OWN_FAULT_CELL.test(id));
 const cites = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number], id: string) =>
   testCase.requirements.some((record) => record.id === id);
 
@@ -42,15 +42,18 @@ test("every held-data case cites inventory records and passes the record oracle"
       assert.equal(record, requirementRecord(record.id));
     }
   }
-  for (const record of Object.values(HELD_DATA_SIGNED_STATEMENT_SLOTS)) {
+  for (const record of Object.values(HELD_DATA_UNOBSERVED_ITEMS)) {
     assert.deepEqual(requirementRecordProblems(spec, record), [], record.id);
   }
 });
 
 test("every case has a fault and a seeded defect, and every fault has a case", () => {
-  assert.deepEqual(new Set(calibrated.map(({ requirements }) => requirements[0].id)), new Set(HELD_DATA_FAULTS));
-  for (const { caseId } of calibrated) {
-    assert.ok(HELD_DATA_CASE_DEFECTS[caseId as keyof typeof HELD_DATA_CASE_DEFECTS]?.length, caseId);
+  assert.deepEqual(new Set(calibrated.flatMap(faultCells)), new Set(HELD_DATA_FAULTS));
+  for (const testCase of calibrated) {
+    const cells = testCase.requirements.map(({ id }) => id);
+    for (const cell of faultCells(testCase)) {
+      assert.ok(heldDataDefects(testCase.caseId, cells, cell)?.length, `${testCase.caseId} ${cell}`);
+    }
   }
 });
 

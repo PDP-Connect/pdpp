@@ -6,13 +6,9 @@
 // switch for the case's own requirement is on.
 
 import type { ClientActionResult, ClientDefect, SyncRecord } from "../client-adapter.ts";
-import { createPdppClientUnderTest } from "../client-adapter.ts";
+import { createPdppClientUnderTest, keptCopy } from "../client-adapter.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
-import {
-  HELD_DATA_CASE_ALTERNATIVES,
-  HELD_DATA_CASE_DEFECTS,
-  HELD_DATA_STAND_IN_LIMIT,
-} from "../families/held-data.ts";
+import { HELD_DATA_CASE_ALTERNATIVES, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../families/held-data.ts";
 import type { HeldDataDeployment } from "../held-data-deployment.ts";
 import {
   openDiscoveredReaderWith,
@@ -39,7 +35,8 @@ function withDeclaredAbsences(deployment: HeldDataDeployment, absent: readonly s
 
 const key = (row: SyncRecord) => JSON.stringify([row.instance_id, row.id]);
 
-export function createHeldDataStandIn(): HeldDataStandIn {
+/** `forced` turns defects on for every client regardless of the fault switch, so a calibration test can drive one definition's defect through its binding case. */
+export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataStandIn {
   let faulted: HeldDataFault | undefined;
   const noClock = () => Promise.reject(new Error("The held-data stand-in has no isolated clock control yet."));
   return {
@@ -51,10 +48,14 @@ export function createHeldDataStandIn(): HeldDataStandIn {
     },
     async openClient(options: HeldDataClientOptions = {}): Promise<HeldDataClient> {
       const own =
-        faulted !== undefined && options.requirementId === faulted && options.caseId !== undefined
-          ? (HELD_DATA_CASE_DEFECTS as Record<string, readonly string[]>)[options.caseId]
+        faulted !== undefined && options.caseId !== undefined
+          ? heldDataDefects(
+              options.caseId,
+              options.requirementIds ?? (options.requirementId ? [options.requirementId] : []),
+              faulted
+            )
           : undefined;
-      const active: ReadonlySet<string> = new Set(own ?? []);
+      const active: ReadonlySet<string> = new Set([...(own ?? []), ...forced]);
       const base = await createPdppClientUnderTest([...active] as ClientDefect[], options);
       const copy = new Map<string, SyncRecord>();
       const ordinaryRead = async (stream: string, cursor?: string): Promise<ClientActionResult> => {
@@ -75,12 +76,7 @@ export function createHeldDataStandIn(): HeldDataStandIn {
           if ("deleted" in row) {
             copy.delete(key(row));
           } else {
-            copy.set(
-              key(row),
-              active.has("merge-sync-records") && previous && "data" in previous
-                ? { ...row, data: { ...previous.data, ...row.data } }
-                : row
-            );
+            copy.set(key(row), keptCopy(active, previous, row));
           }
         }
         return { ok: true, status: response.status };

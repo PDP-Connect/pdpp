@@ -46,6 +46,8 @@ export interface ClientFixtureAuthorizationOptions {
   readonly accessTokenSeconds?: number;
   /** Defaults to Date.now. Tests can advance it without waiting. */
   readonly clock?: () => number;
+  /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
+  readonly pushedRequests?: boolean;
   readonly sources?: readonly ClientFixtureSource[];
 }
 
@@ -133,6 +135,7 @@ export function createFixtureAuthorization(
   const clientId = client.id;
   const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
   const clock = options.clock ?? Date.now;
+  const pushedRequests = options.pushedRequests ?? true;
   const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
   const grants = createFixtureGrants(clock, client, options.accessTokenSeconds, issuerFixture?.mintToken);
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
@@ -334,7 +337,7 @@ export function createFixtureAuthorization(
       issuer: origin,
       authorization_endpoint: `${origin}${FIXTURE_AS_PATHS.authorization}`,
       token_endpoint: `${origin}${FIXTURE_AS_PATHS.token}`,
-      pushed_authorization_request_endpoint: `${origin}${FIXTURE_AS_PATHS.par}`,
+      ...(pushedRequests ? { pushed_authorization_request_endpoint: `${origin}${FIXTURE_AS_PATHS.par}` } : {}),
       revocation_endpoint: `${origin}${FIXTURE_AS_PATHS.revocation}`,
       pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
@@ -373,7 +376,7 @@ export function createFixtureAuthorization(
     const handler = handlers.get(endpoint);
     if (
       method !== "POST" ||
-      !(handler || endpoint === FIXTURE_AS_PATHS.par || endpoint === FIXTURE_AS_PATHS.authorization)
+      !(handler || (pushedRequests && endpoint === FIXTURE_AS_PATHS.par) || endpoint === FIXTURE_AS_PATHS.authorization)
     ) {
       return;
     }

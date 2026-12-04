@@ -870,10 +870,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The user grant remains the authorization boundary, and the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state.",
     trigger: {
-      capability: "pre-registered public client discovery",
-      condition: "The AS supports pre-registered public clients.",
-      coreLine: 1039,
-      kind: "optional-capability",
+      condition: "The AS publishes the pdpp_pre_registered_public_clients field.",
+      coreLine: 1041,
+      kind: "core-condition",
     },
   },
   {
@@ -1511,16 +1510,24 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 1156,
     evidenceMethod: "exchange",
-    id: "6.8-24",
+    id: "6.8-24a",
     level: "must-not",
     role: "authorization-server",
     text: "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A detail requests a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "A detail requests a processing permission and the owner approves that detail.",
+      coreLine: 1156,
+      kind: "core-condition",
     },
+  },
+  {
+    coreLine: 1156,
+    evidenceMethod: "exchange",
+    id: "6.8-24b",
+    level: "must-not",
+    role: "authorization-server",
+    text: "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
+    trigger: { kind: "unconditional" },
   },
   {
     coreLine: 1156,
@@ -1544,10 +1551,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "If the set changes after review, including by removal, the AS MUST reject approval and require a new review.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A reviewed detail's permission set changes after review.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "The permission set changes after review, including by removal.",
+      coreLine: 1156,
+      kind: "core-condition",
     },
   },
   {
@@ -2013,10 +2019,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "For representative approval, the AS MUST verify the representative's authority before applying owner-dependent resolution or showing subject-specific information, as [Representative approval](#representative-approval) requires.",
     trigger: {
-      capability: "representative approval",
-      condition: "The AS supports representative approval.",
+      condition: "A representative approves for the subject, whether or not the request is later refused.",
       coreLine: 1216,
-      kind: "optional-capability",
+      kind: "core-condition",
     },
   },
   {

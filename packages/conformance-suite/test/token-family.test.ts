@@ -127,8 +127,8 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
 });
 
 test("the report rejects a legacy skip and an inapplicability claim about the wrong Core condition", () => {
-  const [item] = plan;
-  assert.ok(item);
+  const item = plan.find(({ requirement }) => requirement.id === "AS-25");
+  assert.ok(item && item.requirement.trigger.kind !== "unconditional");
   const legacy = { caseId: item.caseId, outcome: "skip" };
   assert.throws(
     () => buildAssessmentReport({ subject, plan: [item], results: [legacy as unknown as AssertionResult] }),
@@ -142,6 +142,11 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
     evidence: [{ source: "Synthetic issuance inventory", observation: "No single-use grants were issued." }],
   };
   assert.throws(() => buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] }), WRONG_CONDITION);
+});
+
+test("revocation reaches introspection on every authorization server, whoever starts the revocation", () => {
+  const revocation = plan.find(({ requirement }) => requirement.id === "AS-8");
+  assert.equal(revocation?.requirement.trigger.kind, "unconditional");
 });
 
 test("every authorization server is assessed on single-use grants", () => {

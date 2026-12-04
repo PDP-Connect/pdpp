@@ -29,6 +29,7 @@ export const HELD_DATA_PROOFS = [
   ["C2-outage-late-receipt-stops-use-at-once", "cancel-only-new"],
   ["C4-first-receipt-survives-redelivery", "reset-receipt"],
   ["C4-retention-earlier-than-erasure", "ignore-retention-on-erasure"],
+  ["C6-later-retention-ceiling-does-not-extend-erasure", "extend-erasure-to-retention-ceiling"],
   ["C5a-restart-older-state", "restore-old-clock"],
   ["C5a-wall-clock-rollback", "restore-old-clock"],
   ["C5a-elapsed-clock-omits-suspension", "restore-old-clock"],

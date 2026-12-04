@@ -120,6 +120,10 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
   duty(
+    "7.8-2",
+    "Whether a binding lets the resource server enforce the window end is fixed by the binding's published definition; no artifact this suite receives records it."
+  ),
+  duty(
     "8.L2016c",
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
@@ -154,6 +158,10 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
   duty(
     "S10-connector-trust-1",
     "How a runtime isolates connector processes is an operating practice; no artifact this suite receives records it."
+  ),
+  duty(
+    "S11-auditability-and-transparency-boundary-2",
+    "Where future audit or transparency events are defined is the specification publisher's decision when it publishes; no artifact this suite receives records it."
   ),
 ];
 
