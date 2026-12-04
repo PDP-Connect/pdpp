@@ -447,11 +447,10 @@ export function createHeldDataDeployment(
           return;
         }
         if ("retryAfterMs" in lifecycle) {
-          nextAttempt =
-            clock +
-            (defects.has("honor-retry-after-past-day")
-              ? lifecycle.retryAfterMs
-              : Math.min(lifecycle.retryAfterMs, DAY));
+          // A wait of zero or less would leave the next attempt at the current
+          // instant, so advanceTo would never move past it. Each wait is at least 1 ms.
+          const wait = Number.isNaN(lifecycle.retryAfterMs) ? reconcileEvery : Math.max(1, lifecycle.retryAfterMs);
+          nextAttempt = clock + (defects.has("honor-retry-after-past-day") ? wait : Math.min(wait, DAY));
           return;
         }
         if (lifecycle.grant !== grant) {

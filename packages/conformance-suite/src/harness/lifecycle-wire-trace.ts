@@ -257,6 +257,11 @@ const DPOP_CHECKS: readonly ProofDefect[] = ["dpop-jti", "dpop-alg", "dpop-stale
 const ASSERTION: readonly ProofDefect[] = ["assertion-aud", "assertion-jti"];
 
 const JWT_SHAPE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/u;
+// An opaque credential has no recognizable shape, so the scheme word and the
+// parameter name carry the signal.
+const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
+const QUERY_OR_FRAGMENT = /[?#](?<query>[^\s#]*)/gu;
+const PARAMETER_SEPARATOR = /[&;]/u;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
@@ -269,6 +274,7 @@ const FORBIDDEN_KEYS = new Set([
   "token",
   "password",
 ]);
+const CREDENTIAL_PARAMETERS = new Set([...FORBIDDEN_KEYS, "assertion", "authorization", "idtoken", "sessionid"]);
 const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -306,10 +312,33 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
     : null;
 }
 
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function carriesCredential(text: string): boolean {
+  if (JWT_SHAPE.test(text) || BEARER_VALUE.test(text)) {
+    return true;
+  }
+  for (const match of text.matchAll(QUERY_OR_FRAGMENT)) {
+    for (const pair of (match.groups?.query ?? "").split(PARAMETER_SEPARATOR)) {
+      const name = pair.split("=", 1)[0] ?? "";
+      if (pair.includes("=") && CREDENTIAL_PARAMETERS.has(safeDecode(name).toLowerCase().replaceAll(/[-_]/gu, ""))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Name the first credential-shaped value, or return null. Traces carry digests only. */
 export function findCredentialMaterial(value: unknown, path = "trace"): string | null {
   if (typeof value === "string") {
-    return JWT_SHAPE.test(value) ? path : null;
+    return carriesCredential(value) ? path : null;
   }
   if (Array.isArray(value)) {
     for (const [index, member] of value.entries()) {
@@ -1045,7 +1074,9 @@ function clientFindings(
   ];
 }
 
-// The export is untrusted JSON. Check types here and let the evaluator decide
+// The export is untrusted JSON. Records stay open on purpose: an unknown member
+// (a record's own label, say) is ignored by the evaluator, and the credential
+// scan below still covers every member. Check types here and let the evaluator decide
 // the significance of captured values, including invalid protocol values.
 interface TraceShape {
   readonly enum?: readonly string[];
