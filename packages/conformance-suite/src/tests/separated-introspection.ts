@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, skip, topologyGate } from "../harness/runner.ts";
 import type {
   FrozenReadEvidence,
   IntrospectedIssuance,
@@ -36,8 +36,9 @@ function separatedCase(
     assertion,
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      if (!adapter.capabilities.separatedDeployment) {
-        return skip("This case observes only the separated AS/RS boundary.");
+      const gate = topologyGate(adapter, "separated-deployment");
+      if (gate) {
+        return gate;
       }
       const fixture = await adapter.separatedIntrospectionFixture?.();
       return fixture ? check(fixture) : skip(MISSING_FIXTURE);

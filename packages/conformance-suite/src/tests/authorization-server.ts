@@ -14,10 +14,10 @@
 // grant but describes it wrongly over introspection causes every downstream RS
 // to enforce the wrong thing, and no RS-side test can detect that.
 //
-// These cases are gated on `separatedDeployment`. A co-located AS+RS may resolve
+// These cases are conditioned on a separated deployment. A co-located AS+RS may resolve
 // the same context through a local equivalent (Core Section 8), in which case
-// there is no introspection endpoint to call and the requirement is unsupported
-// rather than failed.
+// there is no introspection endpoint to call. That makes the duty Not applicable
+// only on a role manifest or verified metadata; a false flag alone leaves it Not verified.
 
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
@@ -534,7 +534,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-18/introspection-requires-authentication",
     requirementId: "AS-18",
-    appliesWhen: (adapter) => adapter.capabilities.separatedDeployment,
+    topology: "separated-deployment",
     assertion: "The introspection endpoint refuses an unauthenticated caller.",
     async run({ adapter, streams }) {
       const [stream] = streams;

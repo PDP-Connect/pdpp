@@ -19,12 +19,15 @@ import type {
   AssertionOutcome,
   AssertionPlanItem,
   AssertionResult,
+  CaseApplicability,
   CaseObservation,
   CaseResult,
   CaseScope,
   Evidence,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
+import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
+import { topologyDecision } from "../requirements/applicability.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -104,7 +107,12 @@ export type CaseVerdict = { readonly observation?: CaseObservation } & (
       readonly evidence?: readonly Evidence[];
     }
   | { readonly outcome: "skip"; readonly detail: string; readonly evidence?: readonly Evidence[] }
-  | { readonly outcome: "unsupported"; readonly detail: string; readonly evidence?: readonly Evidence[] }
+  | {
+      readonly outcome: "unsupported";
+      readonly detail: string;
+      readonly evidence?: readonly Evidence[];
+      readonly applicability?: CaseApplicability;
+    }
 );
 
 export type ConformanceCase = CaseScope & {
@@ -122,6 +130,11 @@ export type ConformanceCase = CaseScope & {
   appliesWhen?: (adapter: TargetAdapter, streams: readonly SeededStream[]) => boolean;
   /** One line stating what this case asserts. Appears in the report. */
   readonly assertion: string;
+  /**
+   * The deployment topology this duty is conditioned on. A flag cannot remove the duty: without a role
+   * manifest or verified metadata the case is `skip` naming that input, never `unsupported`.
+   */
+  readonly topology?: TopologyCondition;
   /** Stable identifier, conventionally "<requirementId>/<slug>". */
   readonly caseId: string;
   readonly observation?: CaseObservation;
@@ -150,6 +163,32 @@ export const skip = (detail: string, evidence?: readonly Evidence[]): CaseVerdic
 
 export const unsupported = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "unsupported", detail, evidence } : { outcome: "unsupported", detail };
+
+/**
+ * The verdict a topology-conditioned duty gets when it does not apply, or undefined when it runs.
+ * Not applicable carries the Core condition and the evidence for it; anything less is `skip` naming
+ * the evidence that would settle it.
+ */
+export function topologyGate(adapter: TargetAdapter, condition: TopologyCondition): CaseVerdict | undefined {
+  return verdictFor(topologyDecision(condition, adapter));
+}
+
+function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
+  switch (decision.outcome) {
+    case "applies":
+      return;
+    case "not-applicable":
+      return {
+        outcome: "unsupported",
+        detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
+        applicability: { condition: decision.condition, evidence: decision.evidence },
+      };
+    case "not-verified":
+      return { outcome: "skip", detail: `Missing input: ${decision.missingInput}` };
+    default:
+      throw new Error("Unknown applicability decision.");
+  }
+}
 
 /**
  * Adapter hooks that ARRANGE a case's precondition (mint a token, issue or
@@ -274,6 +313,12 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 
   let verdict: CaseVerdict;
   try {
+    const topologyVerdict = conformanceCase.topology
+      ? topologyGate(context.adapter, conformanceCase.topology)
+      : undefined;
+    if (topologyVerdict) {
+      return { ...base, ...resultOf(topologyVerdict), durationMs: Date.now() - startedAt };
+    }
     if (!caseApplies(conformanceCase, context)) {
       return {
         ...base,
@@ -301,14 +346,17 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 
   const durationMs = Date.now() - startedAt;
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
+  return { ...observed, ...resultOf(verdict), durationMs };
+}
+
+function resultOf(verdict: CaseVerdict) {
   return verdict.outcome === "pass"
-    ? { ...observed, outcome: "pass", ...(verdict.evidence && { evidence: verdict.evidence }), durationMs }
+    ? { outcome: "pass" as const, ...(verdict.evidence && { evidence: verdict.evidence }) }
     : {
-        ...observed,
         outcome: verdict.outcome,
         detail: verdict.detail,
         ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),
-        durationMs,
+        ...("applicability" in verdict && verdict.applicability ? { applicability: verdict.applicability } : {}),
       };
 }
 

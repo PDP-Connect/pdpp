@@ -20,6 +20,7 @@
 
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
+import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
@@ -1016,6 +1017,11 @@ export type ConsumedGrantIssuance =
  * carries no privileges the contract does not give every other.
  */
 export interface TargetAdapter {
+  /**
+   * What the target can show about Core conditions that gate duties, such as how its AS and RS are deployed.
+   * A capability flag never removes a duty; a role manifest or verified metadata declared here can.
+   */
+  readonly applicability?: ApplicabilityDeclarations;
   /** Read prior observations from normal consent flows over synthetic owner and client records. No live target traffic is initiated by the case. */
   authorizationPrivacyFixture?: () => Promise<AuthorizationPrivacyFixture | null>;
   /**

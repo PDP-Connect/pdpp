@@ -30,9 +30,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { ApplicabilityDeclarations, ApplicabilityTarget } from "../src/requirements/applicability.ts";
+import { parseApplicabilityDeclarations, topologyDecision } from "../src/requirements/applicability.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+
+const BAD_DECLARATION = /topology|Applicability|evidence/iu;
+const ROLE_MANIFEST = /role manifest or verified metadata/iu;
 
 describe("co-located topology does not exempt always-applicable AS requirements", () => {
   it("keeps AS-3, AS-8, and AS-9 declared applicability=always in the catalogue", () => {
@@ -115,7 +121,7 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     }
   });
 
-  it("keeps AS-18's separated-topology cases unsupported and the live item incomplete", async () => {
+  it("keeps AS-18's separated-topology cases unverified without a manifest and the live item incomplete", async () => {
     const requirement = REQUIREMENTS.find((r) => r.id === "AS-18");
     assert.equal(
       requirement?.applicability,
@@ -126,16 +132,131 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     assert.ok(cases.length > 0, "Expected at least one AS-18 case.");
     for (const conformanceCase of cases) {
       assert.equal(
-        typeof conformanceCase.appliesWhen,
-        "function",
-        `${conformanceCase.caseId} must keep gating on separatedDeployment: AS-18 is genuinely inapplicable to ` +
-          "co-located targets, not merely unobservable by this mechanism."
+        conformanceCase.topology,
+        "separated-deployment",
+        `${conformanceCase.caseId} must stay conditioned on a separated deployment: AS-18 is genuinely ` +
+          "inapplicable to co-located targets, but only a role manifest or verified metadata can show that."
       );
+      assert.equal(conformanceCase.appliesWhen, undefined, "A bare flag must not gate the case.");
     }
 
     const report = await runSuite(new ReferenceTargetAdapter());
     const result = report.requirements.find((r) => r.requirement.id === "AS-18");
-    assert.equal(result?.caseOutcome, "unsupported");
+    // The reference target declares no separation and supplies no manifest: the duty stays unverified.
+    assert.equal(result?.caseOutcome, "skip");
     assert.ok(result.outcome === "skip" || result.outcome === "not-tested");
+  });
+});
+
+const MANIFEST = {
+  kind: "role-manifest",
+  source: "https://operator.example/roles.json",
+  observation: "One deployment unit serves the AS and the RS; no introspection endpoint exists.",
+} as const;
+const target = (
+  separated: boolean,
+  applicability?: ApplicabilityDeclarations,
+  fixture?: unknown
+): ApplicabilityTarget => ({
+  capabilities: { separatedDeployment: separated },
+  ...(applicability && { applicability }),
+  ...(fixture !== undefined && { separatedIntrospectionFixture: fixture }),
+});
+
+describe("a topology flag starts a case but cannot remove a duty", () => {
+  it("a false flag with no evidence leaves the separated-deployment duty Not verified", () => {
+    const decision = topologyDecision("separated-deployment", target(false));
+    assert.equal(decision.outcome, "not-verified");
+    assert.match(decision.outcome === "not-verified" ? decision.missingInput : "", ROLE_MANIFEST);
+  });
+
+  it("an unknown declaration is Not verified, even with a true flag's opposite", () => {
+    assert.equal(
+      topologyDecision("separated-deployment", target(false, { topology: { state: "unknown" } })).outcome,
+      "not-verified"
+    );
+    assert.equal(
+      topologyDecision("co-located-deployment", target(false, { topology: { state: "unknown" } })).outcome,
+      "not-verified"
+    );
+  });
+
+  it("a genuinely co-located deployment is Not applicable with its manifest and Core condition", () => {
+    const decision = topologyDecision(
+      "separated-deployment",
+      target(false, { topology: { state: "co-located", evidence: [MANIFEST] } })
+    );
+    assert.ok(decision.outcome === "not-applicable");
+    assert.equal(decision.condition.coreLine, 2534);
+    assert.deepEqual(decision.evidence[0], {
+      source: `role-manifest: ${MANIFEST.source}`,
+      observation: MANIFEST.observation,
+    });
+  });
+
+  it("evidence that is not a role manifest or verified metadata does not count", () => {
+    const claim = { ...MANIFEST, kind: "operator-claim" } as never;
+    const empty = topologyDecision(
+      "separated-deployment",
+      target(false, { topology: { state: "co-located", evidence: [] } })
+    );
+    const unlisted = topologyDecision(
+      "separated-deployment",
+      target(false, { topology: { state: "co-located", evidence: [claim] } })
+    );
+    assert.equal(empty.outcome, "not-verified");
+    assert.equal(unlisted.outcome, "not-verified");
+  });
+
+  it("a manifest cannot suppress a boundary the suite can observe", () => {
+    const manifest: ApplicabilityDeclarations = { topology: { state: "co-located", evidence: [MANIFEST] } };
+    for (const witnessed of [target(true, manifest), target(false, manifest, () => Promise.resolve(null))]) {
+      const decision = topologyDecision("separated-deployment", witnessed);
+      assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
+    }
+  });
+
+  it("a separated flag cannot remove the co-located duty without evidence of separation", () => {
+    assert.equal(topologyDecision("co-located-deployment", target(true)).outcome, "not-verified");
+    const separated: ApplicabilityDeclarations = {
+      topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+    };
+    assert.equal(topologyDecision("co-located-deployment", target(true, separated)).outcome, "not-applicable");
+    assert.equal(topologyDecision("co-located-deployment", target(false)).outcome, "applies");
+  });
+
+  it("the runner reports AS-18 Not verified without a manifest and Not applicable with one", async () => {
+    const as18 = ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication");
+    assert.ok(as18);
+    const bare = new ReferenceTargetAdapter();
+    const unverified = await runCase(as18, makeContext(bare, []));
+    assert.equal(unverified.outcome, "skip");
+    assert.match(unverified.detail ?? "", ROLE_MANIFEST);
+
+    class Documented extends ReferenceTargetAdapter {
+      readonly applicability = { topology: { state: "co-located", evidence: [MANIFEST] } } as const;
+    }
+    const inapplicable = await runCase(as18, makeContext(new Documented(), []));
+    assert.equal(inapplicable.outcome, "unsupported");
+    assert.equal(inapplicable.applicability?.condition?.coreLine, 2534);
+    assert.equal(inapplicable.applicability?.evidence?.length, 1);
+  });
+
+  it("target configuration declarations are validated before any case reads them", () => {
+    assert.deepEqual(parseApplicabilityDeclarations(undefined), {});
+    assert.deepEqual(parseApplicabilityDeclarations({ topology: { state: "unknown" } }), {
+      topology: { state: "unknown" },
+    });
+    assert.deepEqual(parseApplicabilityDeclarations({ topology: { state: "co-located", evidence: [MANIFEST] } }), {
+      topology: { state: "co-located", evidence: [MANIFEST] },
+    });
+    for (const bad of [
+      { topology: { state: "co-located" } },
+      { topology: { state: "co-located", evidence: [{ ...MANIFEST, kind: "operator-claim" }] } },
+      { topology: { state: "mostly", evidence: [] } },
+      { separatedDeployment: false },
+    ]) {
+      assert.throws(() => parseApplicabilityDeclarations(bad), BAD_DECLARATION);
+    }
   });
 });

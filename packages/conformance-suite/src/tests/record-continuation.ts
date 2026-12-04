@@ -20,7 +20,7 @@ import type {
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { arrange, fail, pass, skip, topologyGate } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { introspectByAnyRoute } from "./authorization-server.ts";
 import type { ownerReads } from "./record-operator.ts";
@@ -572,8 +572,9 @@ async function localRequiredFields(context: CaseContext, fixture: SparseProjecti
 }
 
 async function checkLocalRequiredFields(context: CaseContext) {
-  if (context.adapter.capabilities.separatedDeployment) {
-    return unsupported("The clause binds a co-located RS; separated RS evidence is 8.3-10.");
+  const gate = topologyGate(context.adapter, "co-located-deployment");
+  if (gate) {
+    return gate;
   }
   const fixture = await context.adapter.sparseProjectionFixture?.();
   if (!fixture) {

@@ -428,7 +428,16 @@ export type CaseScope =
   | { readonly requirementId: string; readonly clauseId?: never }
   | { readonly requirementId?: never; readonly clauseId: string };
 
+/** Why a case did or did not apply: the Core condition and the evidence for it, or a declaration the run disproved. */
+export interface CaseApplicability {
+  readonly condition?: CoreCondition;
+  readonly contradiction?: string;
+  readonly evidence?: readonly AssertionEvidence[];
+}
+
 export type CaseResult = CaseScope & {
+  /** Present when the case's applicability was decided from a Core condition. */
+  readonly applicability?: CaseApplicability;
   /** Stable case identifier, e.g. "RS-2/stream-not-in-grant". */
   readonly caseId: string;
   readonly outcome: Outcome;

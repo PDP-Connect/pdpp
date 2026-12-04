@@ -10,7 +10,7 @@ import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, pass, shareObservation, skip } from "../harness/runner.ts";
+import { advisory, arrange, fail, pass, shareObservation, skip, topologyGate } from "../harness/runner.ts";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
@@ -1012,8 +1012,12 @@ export const OPERATOR_HTTP_CASES = [
     "ordinary-uncached-read-uses-only-authenticated-introspection",
     "The ordinary separated read records one authenticated introspection exchange and no other AS lookup.",
     ({ separatedRead }, { adapter }) => {
-      if (!(adapter.capabilities.separatedDeployment && separatedRead?.calls.length)) {
-        return skip("Requires a separated deployment and a complete per-request AS boundary trace.");
+      const gate = topologyGate(adapter, "separated-deployment");
+      if (gate) {
+        return gate;
+      }
+      if (!separatedRead?.calls.length) {
+        return skip("Requires a complete per-request AS boundary trace.");
       }
       const { calls, read } = separatedRead;
       const active = object(read.introspection.body);
