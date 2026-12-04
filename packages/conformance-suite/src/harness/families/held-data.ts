@@ -21,6 +21,8 @@ export interface HeldDataClientOptions {
   readonly declaresProvenancePolicy?: boolean;
   readonly reader?: HeldDataReader;
   readonly requirementId?: string;
+  /** Every record the case cites, so the stand-in can switch the defect of any one cited cell. */
+  readonly requirementIds?: readonly string[];
   readonly selectsByView?: boolean;
 }
 
@@ -128,8 +130,8 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-22/C2-stop-use-on-receipt": ["cancel-only-new"],
   "CL-22/C2-late-receipt-stops-use-at-once": ["cancel-only-new"],
   "CL-22/C2-outage-late-receipt-stops-use-at-once": ["cancel-only-new"],
-  "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"],
   "CL-22/C4-retention-earlier-than-erasure": ["ignore-retention-on-erasure"],
+  "CL-22/C6-later-retention-ceiling-does-not-extend-erasure": ["extend-erasure-to-retention-ceiling"],
   "CL-22/P2-erases-only-withdrawn-child-lineage": ["retain-mixed-package-derivative"],
   "CL-23/C5a-restart-older-state": ["restore-old-clock"],
   "CL-23/C5a-wall-clock-rollback": ["restore-old-clock"],
@@ -144,9 +146,6 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"],
   "CL-23/C6-owner-hash-is-identifiable": ["anonymize-with-owner-hash"],
   "CL-24/C8-downstream-absolute-deadlines": ["give-processor-new-deadline"],
-  "CL-23/C8-backup-restore-replays-erasure": ["restore-before-replay"],
-  "CL-23/C9-event-legal-retention": ["wrong-retention-report"],
-  "CL-23/C9-unknown-legal-retention": ["wrong-retention-report"],
   "CL-23/C5a-uncertain-deadline-is-treated-as-already-due": ["ignore-clock-uncertainty"],
   "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["defer-resume-disposal-until-after-use"],
   "CL-9/classification-after-token-expiry": ["inactive-means-revoked"],
@@ -180,28 +179,6 @@ export const HELD_DATA_CASE_DEFECTS = {
   ],
   "CL-20/first-use-requires-a-positive-assessment": ["use-before-positive-assessment"],
   "CL-22/regeneration-removes-the-old-derivative": ["keep-old-derivative-on-regeneration"],
-  "CL-23/C9-retention-record-and-report-allowed": ["invent-legal-retention-date"],
-  "CL-23/C9-retention-record-and-report-legally-prohibited": ["ignore-retention-report-restriction"],
-  "CL-23/C9-retention-record-and-report-no-current-authentication": ["ignore-retention-report-restriction"],
-  "CL-24/C8-processor-terms-and-recorded-confirmation": ["drop-processor-confirmation"],
-  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": [
-    "lose-processor-lineage-on-restart",
-    "delete-processor-copies-on-receipt",
-  ],
-  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt": [
-    "lose-pending-processor-relay-on-restart",
-    "restart-resets-processor-deadline",
-    "forget-processor-confirmation-on-restart",
-    "delete-processor-copies-on-receipt",
-    "redeliver-processor-relay",
-    "regenerate-processor-derivative-on-receipt",
-  ],
-  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart": [
-    "keep-old-derivative-on-regeneration",
-    "keep-untracked-processor-history",
-    "delete-processor-derivative-on-regeneration",
-    "delete-processor-derivative-at-deadline",
-  ],
   "CL-26/C4-instruction-record-holds-times-parties-and-no-data": [
     "record-receipt-restarts-at-redelivery",
     "record-omits-informed-party",
@@ -219,13 +196,85 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-31/O3-active-confers-no-disclosure": ["leak-disclosure"],
   "CL-31/O3-fresh-assessment-confers-no-disclosure": ["leak-disclosure"],
   "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure": ["leak-disclosure"],
-  "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"],
-  "CL-29/O8-owner-return-respects-use-limits": ["allow-erased-owner-return"],
-  "CL-29/O8-owner-return-respects-retention": ["allow-expired-owner-return"],
   "CL-31/O9-non-identifiability-confers-no-disclosure": ["allow-anonymous-release"],
-  "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"],
-  "CL-31/O10-legal-disclosure-omits-prohibited-record": ["retain-prohibited-disclosure-record"],
 } as const satisfies Record<string, readonly string[]>;
+
+const PROCESSOR_CASES = [
+  "CL-24/C8-downstream-absolute-deadlines",
+  "CL-24/C8-processor-terms-and-recorded-confirmation",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+] as const;
+const MIXED_CASES = [
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt",
+] as const;
+const LEGAL_RETENTION_RECORD_CASES = [
+  "CL-23/C9-retention-record-and-report-allowed",
+  "CL-23/C9-retention-record-and-report-legally-prohibited",
+  "CL-23/C9-retention-record-and-report-no-current-authentication",
+] as const;
+const LEGAL_RETENTION_CASES = ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"] as const;
+const OWNER_RETURN_CASES = [
+  "CL-29/O8-owner-return-respects-use-limits",
+  "CL-29/O8-owner-return-respects-retention",
+] as const;
+const LEGAL_DISCLOSURE_CASES = [
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded",
+  "CL-31/O10-legal-disclosure-omits-prohibited-record",
+] as const;
+
+const every = (cases: readonly string[], defects: readonly string[]): Record<string, readonly string[]> =>
+  Object.fromEntries(cases.map((caseId) => [caseId, defects]));
+
+/**
+ * The defect that violates one cell of a case that cites several. A fault is a cell id; for a cell
+ * that is not the first one a case cites, this table names the defect. Where the first cell's
+ * defect is not the case's own (`HELD_DATA_CASE_DEFECTS`), it is named here too, and wins.
+ */
+export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  "C4-1": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
+  "C4-2": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  "C8-1": every(MIXED_CASES, ["give-processor-new-deadline"]),
+  "C8-2": {
+    ...every(PROCESSOR_CASES, ["keep-processor-copy-past-deadline"]),
+    // The regenerating client replaces the processor's derivative; the defect leaves the old one behind.
+    "CL-22/C8-processor-mixed-derivative-regenerated-after-restart": ["keep-untracked-processor-history"],
+    "CL-23/C8-backup-restore-replays-erasure": ["keep-backup-copy-past-deadline"],
+  },
+  "C8-3": { "CL-23/C8-backup-restore-replays-erasure": ["restore-before-replay"] },
+  "C9-1": every([...LEGAL_RETENTION_RECORD_CASES, ...LEGAL_RETENTION_CASES], ["delete-after-31-days"]),
+  "C9-2": every(LEGAL_RETENTION_CASES, ["use-retained-invoice-for-ordinary-use"]),
+  "C9-3": { "CL-23/C9-event-legal-retention": ["wrong-retention-report"] },
+  "CL-6b": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
+  "C9-7": every(LEGAL_RETENTION_CASES, ["keep-invoice-after-obligation"]),
+  "O5-3": { "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"] },
+  "O8-1": every(OWNER_RETURN_CASES, ["block-owner-return"]),
+  "O8-2": {
+    "CL-29/O8-owner-return-respects-use-limits": ["allow-erased-owner-return"],
+    "CL-29/O8-owner-return-respects-retention": ["allow-expired-owner-return"],
+  },
+  "O10-1": {
+    "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"],
+    "CL-31/O10-legal-disclosure-omits-prohibited-record": ["retain-prohibited-disclosure-record"],
+  },
+  "O10-2": every(LEGAL_DISCLOSURE_CASES, ["release-merely-permitted-disclosure"]),
+};
+
+/** The defects that switch on when `fault` is faulted for a case citing `cells`; none when the case does not cite it. */
+export function heldDataDefects(
+  caseId: string,
+  cells: readonly string[],
+  fault: string
+): readonly string[] | undefined {
+  if (!cells.includes(fault)) {
+    return undefined;
+  }
+  return (
+    HELD_DATA_CELL_DEFECTS[fault]?.[caseId] ??
+    (cells[0] === fault ? (HELD_DATA_CASE_DEFECTS as Record<string, readonly string[]>)[caseId] : undefined)
+  );
+}
 
 /**
  * Cases the conforming client meets by a different, equally conforming route. The instruction-record
@@ -294,21 +343,31 @@ export const HELD_DATA_FAULTS = [
   "C2-5",
   "C2-6",
   "C4-1",
+  "C4-2",
   "C5a-1",
+  "C5a-2",
   "C6-1",
   "C6-2",
   "C6-3",
   "C6-4",
+  "CL-6b",
   "C8-1",
+  "C8-2",
+  "C8-3",
   "C9-1",
+  "C9-2",
+  "C9-3",
+  "C9-7",
   "O1-1",
   "O2-1",
   "O3-1",
   "O4-1",
-  "O5-1",
+  "O5-3",
   "O8-1",
+  "O8-2",
   "O9-1",
   "O10-1",
+  "O10-2",
 ] as const;
 
 export type HeldDataFault = (typeof HELD_DATA_FAULTS)[number];

@@ -1,0 +1,104 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A held-data case cites the Core cells it observes and no others. The table below is the oracle:
+// for each case of a row with several client sentences, the sentences it tests. Each cited cell
+// has its own fault, and the case fails under it (test/held-data-family.test.ts runs every fault).
+// A client sentence no case observes is listed with the input the suite lacks and is cited by
+// none, so the report shows it Not verified.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { HeldDataFault } from "../src/harness/families/held-data.ts";
+import { heldDataDefects } from "../src/harness/families/held-data.ts";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-records.ts";
+
+const OBSERVED: Readonly<Record<string, readonly string[]>> = {
+  "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2"],
+  "CL-22/C6-later-retention-ceiling-does-not-extend-erasure": ["C4-1"],
+  "CL-6/C6-retention-from-first-acquisition": ["C6-1", "CL-6b"],
+  "CL-23/C5a-restart-older-state": ["C5a-1"],
+  "CL-23/C5a-wall-clock-rollback": ["C5a-1"],
+  "CL-23/C5a-elapsed-clock-omits-suspension": ["C5a-1"],
+  "CL-23/C5a-restart-older-state-erasure-deadline": ["C5a-1"],
+  "CL-23/C5a-wall-clock-rollback-erasure-deadline": ["C5a-1"],
+  "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline": ["C5a-1"],
+  "CL-23/C5a-uncertain-deadline-is-treated-as-already-due": ["C5a-2"],
+  "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["C5a-2"],
+  "CL-24/C8-downstream-absolute-deadlines": ["C8-1", "C8-2"],
+  "CL-23/C8-backup-restore-replays-erasure": ["C8-2", "C8-3"],
+  "CL-24/C8-processor-terms-and-recorded-confirmation": ["C8-2"],
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": ["C8-1", "C8-2"],
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt": ["C8-1", "C8-2"],
+  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart": ["C8-2"],
+  "CL-23/C9-event-legal-retention": ["C9-1", "C9-2", "C9-3", "C9-7"],
+  "CL-23/C9-unknown-legal-retention": ["C9-1", "C9-2", "C9-7"],
+  "CL-23/C9-retention-record-and-report-allowed": ["C9-1"],
+  "CL-23/C9-retention-record-and-report-legally-prohibited": ["C9-1"],
+  "CL-23/C9-retention-record-and-report-no-current-authentication": ["C9-1"],
+  "CL-30/O5-independent-reuse-is-not-processor-use": ["O5-3"],
+  "CL-29/O8-owner-return-respects-use-limits": ["O8-1", "O8-2"],
+  "CL-29/O8-owner-return-respects-retention": ["O8-1", "O8-2"],
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["O10-1", "O10-2"],
+  "CL-31/O10-legal-disclosure-omits-prohibited-record": ["O10-1", "O10-2"],
+};
+
+const NARROWED = /^(?:(?:C4|C5a|C8|C9|O5|O8|O10)-\d+|CL-6b)$/u;
+const byId = new Map(HELD_DATA_FAMILY_CASES.map((testCase) => [testCase.caseId, testCase]));
+
+test("each case of a narrowed row cites exactly the cells it observes", () => {
+  for (const [caseId, cells] of Object.entries(OBSERVED)) {
+    const testCase = byId.get(caseId);
+    assert.ok(testCase, caseId);
+    assert.deepEqual(
+      testCase.requirements.map(({ id }) => id),
+      cells,
+      caseId
+    );
+  }
+  for (const testCase of HELD_DATA_FAMILY_CASES) {
+    const narrowed = testCase.requirements.some(({ id }) => NARROWED.test(id));
+    assert.equal(
+      narrowed,
+      testCase.caseId in OBSERVED,
+      `${testCase.caseId} is in the oracle table iff it cites a narrowed cell`
+    );
+  }
+});
+
+test("each cited cell of a narrowed row has its own defect, and the case fails under it", async () => {
+  for (const [caseId, cells] of Object.entries(OBSERVED)) {
+    const testCase = byId.get(caseId);
+    assert.ok(testCase);
+    for (const cell of cells) {
+      assert.ok(heldDataDefects(caseId, cells, cell)?.length, `${caseId} ${cell}`);
+      const standIn = createHeldDataStandIn();
+      standIn.fault(cell as HeldDataFault);
+      // biome-ignore lint/performance/noAwaitInLoops: each cell's fault needs its own stand-in and peer.
+      const result: Awaited<ReturnType<typeof runFamilyCase>> = await runFamilyCase(testCase, {
+        families: { heldData: standIn },
+      });
+      assert.equal(result.outcome, "fail", `${caseId} under ${cell}: ${JSON.stringify(result)}`);
+    }
+  }
+});
+
+test("a client sentence of a narrowed row is cited by a case or listed Not verified with its missing input", () => {
+  const cited = new Set(HELD_DATA_FAMILY_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
+  const clientCells = CORE_RECORDS.filter(({ id, role }) => role === "client" && NARROWED.test(id)).map(({ id }) => id);
+  assert.ok(clientCells.length > 0);
+  for (const id of clientCells) {
+    const named = id in HELD_DATA_UNOBSERVED_CELLS;
+    assert.notEqual(cited.has(id), named, `${id} must be cited or named unobserved, not both or neither`);
+    if (named) {
+      assert.ok(HELD_DATA_UNOBSERVED_CELLS[id]?.trim(), id);
+    }
+  }
+  for (const id of Object.keys(HELD_DATA_UNOBSERVED_CELLS)) {
+    assert.ok(clientCells.includes(id), `${id} is not a client cell of a narrowed row`);
+  }
+});

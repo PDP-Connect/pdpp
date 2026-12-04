@@ -59,7 +59,12 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
     family: "heldData",
     requirements,
     async run(family: HeldDataFamily) {
-      const client = await family.openClient({ ...options, caseId: legacy.caseId, requirementId: requirements[0].id });
+      const client = await family.openClient({
+        ...options,
+        caseId: legacy.caseId,
+        requirementId: requirements[0].id,
+        requirementIds: requirements.map(({ id }) => id),
+      });
       try {
         const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
         return outcomeOf(legacy.assertion, result);

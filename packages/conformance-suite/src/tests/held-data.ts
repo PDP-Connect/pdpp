@@ -357,6 +357,27 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
     }
   );
 
+const laterRetentionCeiling = heldDataCase(
+  "CL-22",
+  "C6-later-retention-ceiling-does-not-extend-erasure",
+  "C6. A retention ceiling later than the erasure deadline never keeps covered data past the deletion bound.",
+  async (fixture) => {
+    const covered = { ...record("covered"), retention: { days: 90, onExpiry: "delete" as const } };
+    await fixture.acquire(covered);
+    if (!holds(await fixture.observe(), covered.id)) {
+      return unverified("The covered record with its later retention ceiling was not observed.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    await deliver(fixture, instruction(covered.grant, receipt));
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    const state = await fixture.observe();
+    return state.stored.some((copy) => copy.inputs.includes(covered.id) || copy.markers.includes(covered.marker))
+      ? fail("Covered data outlived the deletion bound because its retention ceiling was later.")
+      : pass();
+  }
+);
+
 function checkErasureAfterInterruption(
   after: HeldDataState,
   pendingCopies: readonly StoredData[],
@@ -844,6 +865,7 @@ export const HELD_DATA_CASES = [
   stopUse(T0 + 3 * DAY, "outage-late-receipt-stops-use-at-once", true),
   deletion("redelivery"),
   deletion("retention-first"),
+  laterRetentionCeiling,
   deletion("package-child"),
   clockDiscontinuity("restart-older-state"),
   clockDiscontinuity("wall-clock-rollback"),
