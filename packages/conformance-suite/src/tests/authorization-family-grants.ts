@@ -247,9 +247,22 @@ export const AUTHORIZATION_GRANT_CASES = [
     const oldToken = previous ? await client.redeem(previous) : undefined;
     const oldBody = record(await oldToken?.json());
     const oldGrant = grantFrom(oldBody);
-    const newGrant = (await issue(family, detail)).grant;
+    const issued = await issue(family, detail);
+    const newGrant = issued.grant;
+    // A 500 with grant-shaped JSON is not an issued grant: compare grants only after a successful
+    // token exchange that handed out usable credentials (RFC 6749 Section 5.1).
+    const exchanged = (response: Response | undefined, body: Detail) =>
+      response?.status === 200 && !!text(body.access_token);
+    input(
+      exchanged(oldToken, oldBody) && text(oldBody.refresh_token),
+      "Successful token exchange for the issued grant"
+    );
+    input(exchanged(issued.response, issued.body), "Successful token exchange for the later grant");
     const refresh = text(oldBody.refresh_token);
-    const refreshed = refresh ? grantFrom(record(await (await client.refresh(refresh)).json())) : {};
+    const refreshResponse = refresh ? await client.refresh(refresh) : undefined;
+    const refreshBody = record(await refreshResponse?.json());
+    input(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
+    const refreshed = grantFrom(refreshBody);
     const currentFields = stream(newGrant).fields;
     return observed(
       "Request-time declaration, later declaration, and the grant after refresh",
