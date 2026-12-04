@@ -84,3 +84,28 @@ test("a broader assessment keeps the missing deployment and profile inputs visib
     assert.ok(row.missingInput.trim());
   }
 });
+
+for (const failing of ["redeem", "refresh", "both"] as const) {
+  test(`AS-16: a 500 ${failing} response that looks like a success is not verified, never a pass`, async () => {
+    const stand = createAuthorizationStandIn();
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const grantType = request.method === "POST" && new URL(request.url).pathname === "/token";
+        const form = grantType ? await request.clone().formData() : undefined;
+        const response = await stand.request(request);
+        if (!form) {
+          return response;
+        }
+        const kind = form.get("grant_type") === "refresh_token" ? "refresh" : "redeem";
+        return failing === "both" || failing === kind
+          ? new Response(await response.text(), { status: 500, headers: response.headers })
+          : response;
+      },
+    };
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.includes("retained-declaration-through-issuance"));
+    assert.ok(testCase);
+    const result = await runFamilyCase(testCase, { families: { authorization } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  });
+}
