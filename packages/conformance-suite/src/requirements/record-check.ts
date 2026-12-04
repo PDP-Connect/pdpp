@@ -194,12 +194,60 @@ function leadInGoverns(lines: readonly string[], leadIn: number, item: number): 
 }
 
 const STOP = new Set(
-  "a an and are as at be by can for from has have if in is it its of on or that the then there this to with when where which who will an any each every not no".split(
+  "a an and are as at be by can for from has have if in is it its of on or that the then there this to with when where which who will an any each every not no do does did".split(
     " "
   )
 );
 
 const STEM_LENGTH = 5;
+
+const NEGATOR_WORD = new Set("not no never cannot neither nor none without unable absent".split(" "))
+const NEGATION_REACH = 3;
+const IDIOM = /\b(?:or not|not applicable)\b/gu;
+const CONTRACTED_NOT = /n't\b/gu;
+
+function stem(word: string): string {
+  return word.replace(TRAILING_IES, "y").replace(TRAILING_S, "").slice(0, STEM_LENGTH);
+}
+
+const CLAUSE_SPLIT = /(?<=[.!?:])\s+(?=[A-Z`"'([])|[,;]|\bbut\b/u;
+
+/**
+ * Whether the clause negates one of the condition's words: a negator within a
+ * few words before it. Keyword spans (MUST NOT) state the duty, not the
+ * condition, and "whether or not" and "not applicable" negate nothing. A
+ * negator that governs other words ("without read access") is not this one.
+ */
+function negates(clause: string, wanted: ReadonlySet<string>): boolean {
+  const words = clause
+    .replace(KEYWORD_SPAN, " ")
+    .toLowerCase()
+    .replace(IDIOM, " ")
+    .replace(CONTRACTED_NOT, " not")
+    .replace(NON_WORD, " ")
+    .split(WORD_SPLIT);
+  return words.some(
+    (word, at) =>
+      NEGATOR_WORD.has(word) && words.slice(at + 1, at + 1 + NEGATION_REACH).some((next) => wanted.has(stem(next)))
+  );
+}
+
+/**
+ * Whether the condition restates a Core clause with the opposite polarity: it
+ * uses all of a clause's words and no clause that bears on it (see
+ * statesCondition) has its polarity. Core states "has a signal" and "has no
+ * signal" side by side, and "A client that has not learned..." beside "On
+ * learning...", so a clause of the condition's own polarity settles it. A
+ * paraphrase that reuses no whole clause is not judged here.
+ */
+function polarityDiffers(condition: string, block: string): boolean {
+  const wanted = contentWords(condition);
+  const wanting = negates(condition, wanted);
+  const clauses = block.split(CLAUSE_SPLIT);
+  const restated = clauses.filter((clause) => shared(wanted, contentWords(clause)) === wanted.size);
+  const bearing = clauses.filter((clause) => statesCondition(wanted, contentWords(clause)));
+  return restated.length > 0 && restated.every((clause) => negates(clause, wanted) !== wanting) && bearing.every((clause) => negates(clause, wanted) !== wanting);
+}
 
 /** Content words reduced to a short stem, so "queries" and "query", "directs" and "direction" meet. */
 function contentWords(text: string): ReadonlySet<string> {
@@ -208,7 +256,7 @@ function contentWords(text: string): ReadonlySet<string> {
     .replace(NON_WORD, " ")
     .split(WORD_SPLIT)
     .filter((word) => word.length > 1 && !STOP.has(word))
-    .map((word) => word.replace(TRAILING_IES, "y").replace(TRAILING_S, "").slice(0, STEM_LENGTH));
+    .map(stem);
   return new Set(words);
 }
 
@@ -220,6 +268,12 @@ function shared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
     }
   }
   return count;
+}
+
+/** Whether Core text with these words bears on the condition: it shares at least two of them (or all of a shorter one) and two in five. */
+function statesCondition(wanted: ReadonlySet<string>, found: ReadonlySet<string>): boolean {
+  const common = shared(wanted, found);
+  return wanted.size > 0 && common >= Math.min(2, wanted.size) && common * 5 >= wanted.size * 2;
 }
 
 /**
@@ -247,9 +301,11 @@ function conditionProblem(
   const found = contentWords(block);
   const codeSpans = Array.from(trigger.condition.matchAll(CODE_SPAN), (match) => match.groups?.code ?? "");
   const namesCode = codeSpans.length > 0 && codeSpans.every((span) => block.includes(span));
-  const common = shared(wanted, found);
-  if (!namesCode && (wanted.size === 0 || common < Math.min(2, wanted.size) || common * 5 < wanted.size * 2)) {
+  if (!namesCode && !statesCondition(wanted, found)) {
     return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}"`;
+  }
+  if (polarityDiffers(trigger.condition, block)) {
+    return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}": its negation differs from Core's`;
   }
   const ownBlock = blockText(lines, record.coreLine) ?? "";
   const duty = contentWords(`${record.text} ${ownBlock}`);
@@ -299,4 +355,31 @@ export function requirementRecordProblems(specText: string, record: RequirementR
     record.trigger.kind === "unconditional" ? undefined : conditionProblem(lines, record, record.trigger),
   ];
   return found.filter((problem): problem is string => Boolean(problem)).map((problem) => `${record.id}: ${problem}`);
+}
+
+/**
+ * Problems with a record set against the sentences it quotes: records that carry
+ * the same sentence at the same line must include a record of each keyword's level
+ * (MUST NOT is must-not, never must; one record may carry several keywords of its level). The per-record oracle accepts a level if the sentence holds
+ * its keyword anywhere, so in a mixed sentence (a MAY and a MUST NOT) one record
+ * could be downgraded and leave the prohibition with no mandatory record.
+ */
+export function requirementLevelCoverageProblems(records: readonly RequirementRecord[]): readonly string[] {
+  const groups = new Map<string, RequirementRecord[]>();
+  for (const record of records) {
+    const key = `${record.coreLine}\n${normalizeSpecText(record.text)}`;
+    groups.set(key, [...(groups.get(key) ?? []), record]);
+  }
+  const problems: string[] = [];
+  for (const group of groups.values()) {
+    const first = group[0] as RequirementRecord;
+    for (const level of keywordLevels(normalizeSpecText(first.text))) {
+      if (!group.some((record) => record.level === level)) {
+        problems.push(
+          `${group.map((record) => record.id).join("/")}: line ${first.coreLine} holds a ${level} keyword but no ${level} record quotes it`
+        );
+      }
+    }
+  }
+  return problems;
 }
