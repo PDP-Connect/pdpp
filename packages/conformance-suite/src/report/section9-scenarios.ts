@@ -208,6 +208,8 @@ interface AssertionEvidence {
   readonly id: string;
   readonly kind: Kind;
   readonly observation?: CaseObservation;
+  /** The source of an empty processing inventory that makes the condition absent. Kept so a reader can see why. */
+  readonly sourcedAbsence?: { readonly source: string } | { readonly sourceSha256: string };
   readonly verdict: ScenarioVerdict;
 }
 
@@ -228,9 +230,18 @@ export function section9ScenarioId(caseId: string): string | undefined {
   return SCENARIO_CASE.exec(caseId)?.groups?.id;
 }
 
+/** A case is Not applicable only with its Core condition and the evidence that the condition is absent. */
+function evidencedAbsence({ applicability }: CaseResult): boolean {
+  const { condition, evidence } = applicability ?? {};
+  return Boolean(condition?.condition.trim() && Number.isInteger(condition.coreLine) && evidence?.length);
+}
+
 function caseVerdict(result: CaseResult, kind: Kind): ScenarioVerdict {
   if (result.outcome === "fail") {
     return "FAIL";
+  }
+  if (result.outcome === "not-applicable") {
+    return evidencedAbsence(result) ? "NOT APPLICABLE" : "UNVERIFIED";
   }
   if (result.outcome === "pass" && result.observation?.kind === kind) {
     const { observation } = result;
@@ -326,6 +337,7 @@ function procedureAssertions(
       verdict: evidenceByRole.every(({ outcome }) => outcome === "not-applicable") ? "NOT APPLICABLE" : "UNVERIFIED",
       evidenceByRole,
       ...(condition ? { applicableWhen: condition } : {}),
+      ...(applicability === "absent" && processing ? { sourcedAbsence: { source: processing.source } } : {}),
       detail:
         applicability === "absent"
           ? `The adapter declares an empty profile inventory (${processing?.source}). ${steps}`

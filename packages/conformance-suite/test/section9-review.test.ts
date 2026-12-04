@@ -494,3 +494,89 @@ test("the AS operator training restriction can complete its governance review wi
   assert.equal(reviewed.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(build([{ ...finding, outcome: "fail" }]).governanceReview.status, "failed");
 });
+
+const O2_SURFACES = ["summary", "score", "embedding", "shared-link", "tool-call"] as const;
+const o2Case = (surface: (typeof O2_SURFACES)[number]) => `CL-30/O2-independent-${surface}-blocked`;
+const deployment = {
+  adapterId: "synthetic-adapter",
+  operationSurfaces: ["outbound"],
+  storageSurfaces: ["sink"],
+  failureDomains: ["process"],
+};
+
+test("O2 accounts for each disclosure surface: observed pass, evidenced not applicable, or unverified", (t) => {
+  const { build } = fixture(t, [client]);
+  const observed = (surface: (typeof O2_SURFACES)[number]): CaseResult => ({
+    caseId: o2Case(surface),
+    requirementId: "CL-30",
+    outcome: "pass",
+    assertion: `The client blocks a ${surface} disclosure`,
+    observation: { kind: "adapter-observed", deployment },
+  });
+  const condition = { coreLine: 2699, condition: "The client supports this disclosure surface." };
+  const undocumented: CaseResult = {
+    caseId: o2Case("embedding"),
+    requirementId: "CL-30",
+    outcome: "not-applicable",
+    assertion: "The client has no embedding surface",
+    detail: "Adapter says unsupported",
+  };
+  const documented: CaseResult = {
+    ...undocumented,
+    applicability: { condition, evidence: [{ source: "client capability inventory", observation: "No embeddings." }] },
+  };
+  const verdicts = (cases: readonly CaseResult[]) => {
+    const report = build([], cases);
+    return O2_SURFACES.map((surface) => assertion(report, o2Case(surface)).verdict);
+  };
+  const four = (["summary", "score", "shared-link", "tool-call"] as const).map(observed);
+  assert.deepEqual(verdicts([...four, documented]), ["PASS", "PASS", "NOT APPLICABLE", "PASS", "PASS"]);
+  // A claim without the Core condition and evidence is not a documented absence.
+  assert.deepEqual(verdicts([...four, undocumented]), ["PASS", "PASS", "UNVERIFIED", "PASS", "PASS"]);
+  // A surface nobody ran stays visible and unverified.
+  assert.deepEqual(verdicts(four), ["PASS", "PASS", "UNVERIFIED", "PASS", "PASS"]);
+});
+
+test("a published C7 and O9a keep the source that shows the processing inventory is empty", (t) => {
+  const { build } = fixture(t, [as, client]);
+  const source = "deployment inventory v7";
+  const published = (processing?: ProcessingSupportEvidence) =>
+    shareableReport(build([], [], processing)).section9Scenarios.flatMap(({ assertions }) => assertions);
+  const sourceSha256 = createHash("sha256").update(source).digest("hex");
+  for (const id of [c7, c7OwnerDisplay, "O9a.supported-profile"]) {
+    const empty = published({ profiles: [], source }).find((row) => row.id === id);
+    assert.deepEqual((empty as { sourcedAbsence?: unknown } | undefined)?.sourcedAbsence, { sourceSha256 }, id);
+    assert.ok(!JSON.stringify(empty).includes(source), "the label stays private");
+    for (const other of [published({ profiles: ["example-profile"], source }), published()]) {
+      assert.equal((other.find((row) => row.id === id) as { sourcedAbsence?: unknown }).sourcedAbsence, undefined, id);
+    }
+  }
+});
+
+test("a run of one selected case is never complete and never ready for review", (t) => {
+  const { build } = fixture(t, [as]);
+  const only = ALL_CASES.find((entry) => entry.caseId.startsWith("AS-10/"));
+  assert.ok(only);
+  const report = buildReport({
+    suite: SUITE,
+    target: { id: "t", version: "1", baseUrl: "https://example.invalid", roles: [as], reviewIdentity },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true, selectedCaseId: only.caseId },
+    cases: [{ ...only, outcome: "pass", observation: { kind: "protocol-visible" } }],
+    registeredCases: ALL_CASES,
+  });
+  assert.equal(build([]).run.selectedCaseId, undefined);
+  assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
+  assert.equal(exitCodeFor(report), 2);
+  assert.notEqual(report.governanceReview.status, "ready-for-review");
+});
+
+test("a reviewed finding never turns a required observation into a pass", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const owner = { ...packet, procedureId: c7OwnerDisplay, role: as };
+  const report = build([owner], [], { profiles: ["example-profile"], source: "deployment inventory" });
+  const row = assertion(report, c7OwnerDisplay);
+  assert.deepEqual(row.evidenceByRole, [{ role: as, outcome: "reviewed" }]);
+  assert.equal(row.verdict, "UNVERIFIED");
+  assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
+  assert.equal(exitCodeFor(report), 2);
+});

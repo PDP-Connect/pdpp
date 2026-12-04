@@ -423,6 +423,8 @@ function renderSection9Scenarios(report: ReportView): string {
       const detail = [
         assertion.detail,
         assertion.applicableWhen && `Applies when: ${assertion.applicableWhen}`,
+        assertion.sourcedAbsence &&
+          `Empty processing inventory (source ${"source" in assertion.sourcedAbsence ? assertion.sourcedAbsence.source : `sha256:${assertion.sourcedAbsence.sourceSha256}`})`,
         ...evidence,
       ]
         .filter(Boolean)

@@ -169,13 +169,16 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     section9Scenarios: report.section9Scenarios.map(({ id, title, assertions }) => ({
       id,
       title,
-      assertions: assertions.map(({ id: assertionId, kind, verdict, evidenceByRole }) => {
+      assertions: assertions.map(({ id: assertionId, kind, verdict, evidenceByRole, sourcedAbsence }) => {
         const procedure = section9ProcedureById(assertionId);
         return {
           id: assertionId,
           kind,
           verdict,
           evidenceByRole,
+          ...(sourcedAbsence && "source" in sourcedAbsence
+            ? { sourcedAbsence: { sourceSha256: digest(sourcedAbsence.source).slice("sha256:".length) } }
+            : {}),
           ...(procedure ? { detail: procedure.steps } : {}),
           ...(procedure?.condition ? { applicableWhen: procedure.condition } : {}),
         };
