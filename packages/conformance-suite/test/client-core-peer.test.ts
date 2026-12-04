@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import type { ClientFixtureOptions, CoreClientFixture, FixtureGrant } from "../src/harness/client-adapter.ts";
@@ -1074,4 +1076,25 @@ test("an interrupted in-memory revocation preserves its instruction through rest
     peer.lifecycleReports().map((report) => report.report),
     ["received", "completed"]
   );
+});
+
+test("a restart succeeds when another process has tried to take the fixture port while it was crashed", async (t) => {
+  const { peer } = await fixture(t);
+  const { controls, metadataUrl } = peer.tokenLifecycle;
+  const port = Number(new URL(metadataUrl).port);
+
+  await controls.crash();
+  await assert.rejects(fetch(metadataUrl));
+  // A neighbour process grabs the port if the fixture released it. The fixture must keep it.
+  const thief = createServer((_request, response) => response.end("not the fixture"));
+  const stolen = await new Promise<boolean>((resolve) => {
+    thief.once("error", () => resolve(false));
+    thief.listen(port, "127.0.0.1", () => resolve(true));
+  });
+  t.after(() => new Promise<void>((resolve) => (stolen ? thief.close(() => resolve()) : resolve())));
+  assert.equal(stolen, false, `the crashed fixture released port ${port} (${(thief.address() as AddressInfo | null)?.port})`);
+
+  await controls.restart();
+  assert.equal(new URL(metadataUrl).port, String(port));
+  assert.equal((await fetch(metadataUrl)).status, 200);
 });

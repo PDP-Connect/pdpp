@@ -681,29 +681,39 @@ async function startFixture(
     });
   });
 
-  let stopping: Promise<void> | undefined;
-  let restarting: Promise<void> | undefined;
+  // The listener stays bound for the fixture's whole life, so a simulated crash never releases the port
+  // to another process. While crashed, every connection is destroyed at once.
+  let crashed = false;
+  let closing: Promise<void> | undefined;
 
-  function listen(listenPort: number) {
-    stopping = undefined;
-    return new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(listenPort, "127.0.0.1", () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
+  server.on("connection", (socket) => {
+    if (crashed) {
+      socket.destroy();
+    }
+  });
+
+  function crash() {
+    crashed = true;
+    server.closeAllConnections();
+    return Promise.resolve();
   }
 
   function stop() {
-    if (!stopping) {
-      stopping = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    if (!closing) {
+      crashed = true;
+      closing = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       server.closeAllConnections();
     }
-    return stopping;
+    return closing;
   }
 
-  await listen(0);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
   const address = server.address();
   if (!address || typeof address === "string") {
     throw new Error("Client fixture did not receive a TCP address.");
@@ -745,21 +755,16 @@ async function startFixture(
         controlledTime = time;
         return Promise.resolve();
       },
-      crash: stop,
+      crash,
       crashAfterNextRevocation() {
         authorize.grants.interruptNextRevocation(() => {
-          // Claim the listener close now. The restart/close caller observes its completion.
-          stop().catch(() => undefined);
+          void crash();
         });
         return Promise.resolve();
       },
       restart() {
-        restarting ??= stop()
-          .then(() => listen(port))
-          .finally(() => {
-            restarting = undefined;
-          });
-        return restarting;
+        crashed = false;
+        return Promise.resolve();
       },
       endGrant(grantId, disposition) {
         authorize.grants.endGrant(grantId, disposition);
