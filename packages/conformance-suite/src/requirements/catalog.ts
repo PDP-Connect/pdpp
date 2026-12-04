@@ -59,11 +59,19 @@ export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "sign
 
 /** One planned assertion from locked Core. A numbered item may yield several records. */
 export interface RequirementRecord {
+  /** Line of spec-core.md that holds `text`. */
   readonly coreLine: number;
   readonly evidenceMethod: EvidenceMethod;
   readonly id: string;
+  /**
+   * Line of the lead-in that carries the keyword for a keyword-free list item
+   * ("An authorization server ... MUST:" followed by numbered duties).
+   */
+  readonly leadInLine?: number;
   readonly level: RequirementLevel;
   readonly role: ClauseRole;
+  /** The duty's verbatim Core sentence or list item, without its list marker. */
+  readonly text: string;
   readonly trigger: RequirementTrigger;
 }
 
