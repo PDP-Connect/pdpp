@@ -5,6 +5,7 @@
 // statements the same way, so the flags, their pairing rules and the screening live here once.
 
 import { readFileSync } from "node:fs";
+import { instant } from "../report/attestation.ts";
 import { buildAttestationContext, readStatements, screenAssessment } from "../report/publish.ts";
 import type { AssessmentReport } from "../report/result.ts";
 
@@ -57,9 +58,9 @@ export function attestationScreening(
   if (!screening) {
     return;
   }
-  const now = flags.now === undefined ? new Date() : new Date(flags.now);
+  const now = flags.now === undefined ? new Date() : new Date(instant(flags.now));
   if (Number.isNaN(now.getTime())) {
-    throw new AssessmentOptionError("--now must be an ISO timestamp");
+    throw new AssessmentOptionError("--now must be a UTC timestamp like 2026-12-01T00:00:00Z");
   }
   const context = buildAttestationContext({
     now,
