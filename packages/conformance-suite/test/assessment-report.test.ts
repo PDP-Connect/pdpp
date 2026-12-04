@@ -14,6 +14,7 @@ test("an unconditional Core duty cannot be assessed as not applicable", () => {
       id: "AS-47",
       role: "authorization-server",
       coreLine: 1804,
+      text: "An authorization request MAY carry one `authorization_details` element of type `https://pdpp.dev/grant-lifecycle`, with `grant_ids` containing a non-empty array of distinct, non-empty grant identifier strings. Every AS MUST support this type and advertise it in `authorization_details_types_supported`. A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority. The AS MUST reject a malformed or mixed request with `invalid_authorization_details`.",
       level: "must",
       evidenceMethod: "exchange",
       trigger: { kind: "unconditional" },
