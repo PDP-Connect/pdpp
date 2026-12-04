@@ -12,6 +12,7 @@ import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 // trigger reads as a pass in a conformance report, so the trigger text is pinned per record.
 
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
+const CONTINUOUS_EXCEPTION = /only when at least one covered grant is `continuous`/u;
 const record = (id: string) => {
   const found = CORE_RECORDS.find((entry) => entry.id === id);
   assert.ok(found, `${id} is not in the inventory`);
@@ -31,4 +32,14 @@ test("4.7-12 applies when the profile does not define retrieval, access control 
     condition: "the profile does not define retrieval, access control, and integrity binding for it",
   });
   sound("4.7-12");
+});
+
+test("AS-20 applies to a token response that covers only Core data-access grants, with the continuous exception inside the duty", () => {
+  assert.deepEqual(trigger("AS-20"), {
+    kind: "core-condition",
+    coreLine: 2536,
+    condition: "For a token response that covers only Core `data-access` grants",
+  });
+  assert.match(record("AS-20").text, CONTINUOUS_EXCEPTION);
+  sound("AS-20");
 });
