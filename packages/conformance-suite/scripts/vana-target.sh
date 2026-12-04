@@ -775,6 +775,25 @@ recorded_process_alive() {
   [ "$(process_identity "$pid" 2>/dev/null)" = "$(cat -- "$PID_IDENTITY")" ]
 }
 
+# target.env is meant for `eval`, so every value goes through printf %q: a token
+# or path containing a space, quote or `$(...)` must come back out unchanged and
+# never be executed.
+write_target_env() {
+  local dev_token="$1" target_version="$2"
+  (
+    umask 077
+    {
+      printf 'export PDPP_VANA_OWNER_TOKEN=%q\n' "$dev_token"
+      printf 'export PDPP_VANA_TARGET_VERSION=%q\n' "$target_version"
+      # The operator credential, exported rather than committed for the same
+      # reason as the owner token: a target config carries the NAME of the
+      # variable, never the value.
+      printf 'export PDPP_VANA_OPERATOR_TOKEN=%q\n' "$OPERATOR_TOKEN"
+      printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
+    } > "$ENV_FILE"
+  )
+}
+
 cmd_up() {
   require_checkout
   claim_state_dir
@@ -816,16 +835,7 @@ cmd_up() {
   local target_version
   target_version="personal-server-ts@$VANA_REF $(git -C "$RUN_DIR" rev-parse --short HEAD)"
 
-  umask 077
-  {
-    printf 'export PDPP_VANA_OWNER_TOKEN=%s\n' "$dev_token"
-    printf "export PDPP_VANA_TARGET_VERSION='%s'\n" "$target_version"
-    # The operator credential, exported rather than committed for the same
-    # reason as the owner token: a target config carries the NAME of the
-    # variable, never the value.
-    printf 'export PDPP_VANA_OPERATOR_TOKEN=%s\n' "$OPERATOR_TOKEN"
-    printf 'export PDPP_VANA_DECLARATION_PATH=%s\n' "$STATE_DIR/declarations/spotify.json"
-  } > "$ENV_FILE"
+  write_target_env "$dev_token" "$target_version"
 
   cmd_seed
   log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
@@ -1115,6 +1125,11 @@ cmd_stop() {
     rm -rf -- "$STATE_DIR"
   fi
 }
+
+# Sourced (by the tests) rather than executed: define the functions, run nothing.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
 
 case "${1:-}" in
   up) cmd_up ;;
