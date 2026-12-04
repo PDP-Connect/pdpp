@@ -749,11 +749,22 @@ wait_until_ready() {
   return 1
 }
 
+# True only if the recorded PID is the very process this script started: same
+# boot and same start tick, the identity `stop` also checks. kill -0 alone says
+# only that SOME process holds the number, and PIDs are reused.
+recorded_process_alive() {
+  local pid
+  [ -f "$PID_FILE" ] && [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] || return 1
+  pid="$(cat -- "$PID_FILE")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  [ "$(process_identity "$pid" 2>/dev/null)" = "$(cat -- "$PID_IDENTITY")" ]
+}
+
 cmd_up() {
   require_checkout
   mkdir -p "$STATE_DIR"
 
-  if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+  if recorded_process_alive; then
     log "already running as PID $(cat "$PID_FILE"); reusing it."
     wait_until_ready && cmd_seed
     return
@@ -986,7 +997,7 @@ cmd_status() {
   fi
   local pid
   pid=$(cat "$PID_FILE")
-  if kill -0 "$pid" 2>/dev/null; then
+  if recorded_process_alive; then
     if curl -fsS -o /dev/null --max-time 3 \
       "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "PID $pid alive and answering on :$PORT"
@@ -995,7 +1006,7 @@ cmd_status() {
     log "PID $pid alive but not answering on :$PORT"
     return 1
   fi
-  log "recorded PID $pid is not running"
+  log "recorded PID $pid is not running (gone or reused by another process)"
   return 1
 }
 
