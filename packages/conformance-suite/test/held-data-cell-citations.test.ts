@@ -20,7 +20,7 @@ import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-record
 const OBSERVED: Readonly<Record<string, readonly string[]>> = {
   "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2"],
   "CL-22/C6-later-retention-ceiling-does-not-extend-erasure": ["C4-1"],
-  "CL-6/C6-retention-from-first-acquisition": ["C6-1", "CL-6b"],
+  "CL-6/C6-retention-from-first-acquisition": ["C6-1", "CL-6b", "7.24-5"],
   "CL-23/C5a-restart-older-state": ["C5a-1"],
   "CL-23/C5a-wall-clock-rollback": ["C5a-1"],
   "CL-23/C5a-elapsed-clock-omits-suspension": ["C5a-1"],

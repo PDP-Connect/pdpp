@@ -3645,7 +3645,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1847,
     level: "must",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "A client that receives a `max_duration` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.",
     trigger: {
       kind: "core-condition",
@@ -3658,7 +3658,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1849,
     level: "must",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "At a record's retention ceiling, the client MUST complete the `on_expiry` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in [Held data after a grant ends](#held-data).",
     trigger: { kind: "unconditional" },
   },
@@ -3667,7 +3667,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1849,
     level: "must",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.",
     trigger: {
       kind: "core-condition",

@@ -45,9 +45,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C5a-1", "CL-23/C5a-restart-older-state-erasure-deadline"],
   ["C5a-1", "CL-23/C5a-wall-clock-rollback-erasure-deadline"],
   ["C5a-1", "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline"],
-  ["C6-1+CL-6b", "CL-6/C6-retention-from-first-acquisition"],
+  ["C6-1+CL-6b+7.24-5", "CL-6/C6-retention-from-first-acquisition"],
   ["C4-1", "CL-22/C6-later-retention-ceiling-does-not-extend-erasure"],
-  ["C6-4", "CL-23/C6-owner-hash-is-identifiable"],
+  ["C6-4+7.24-6", "CL-23/C6-owner-hash-is-identifiable"],
   ["C8-1+C8-2", "CL-24/C8-downstream-absolute-deadlines"],
   ["C8-2+C8-3", "CL-23/C8-backup-restore-replays-erasure"],
   ["C9-1+C9-2+C9-3+C9-7", "CL-23/C9-event-legal-retention"],
@@ -81,7 +81,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C8-1+C8-2", "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt"],
   ["C8-2", "CL-22/C8-processor-mixed-derivative-regenerated-after-restart"],
   ["CL-26a", "CL-26/C4-instruction-record-holds-times-parties-and-no-data"],
-  ["CL-6a", "CL-23/invalid-retention-duration-is-already-due"],
+  ["CL-6a+7.24-4", "CL-23/invalid-retention-duration-is-already-due"],
 ];
 
 export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {

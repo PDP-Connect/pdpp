@@ -247,6 +247,8 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
   "C9-2": every(LEGAL_RETENTION_CASES, ["use-retained-invoice-for-ordinary-use"]),
   "C9-3": { "CL-23/C9-event-legal-retention": ["wrong-retention-report"] },
   "CL-6b": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
+  // A client that restarts the ceiling does not complete `on_expiry` at the record's own ceiling.
+  "7.24-5": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
   "C9-7": every(LEGAL_RETENTION_CASES, ["keep-invoice-after-obligation"]),
   "O5-3": { "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"] },
   "O8-1": every(OWNER_RETURN_CASES, ["block-owner-return"]),
@@ -351,6 +353,7 @@ export const HELD_DATA_FAULTS = [
   "C6-3",
   "C6-4",
   "CL-6b",
+  "7.24-5",
   "C8-1",
   "C8-2",
   "C8-3",
