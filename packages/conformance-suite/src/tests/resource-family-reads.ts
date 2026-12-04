@@ -5,7 +5,17 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, Observation, object } from "./resource-family-kit.ts";
+import {
+  dataOf,
+  defineCase,
+  errorOf,
+  fetchUrlOf,
+  grantOf,
+  idsOf,
+  instanceQuery,
+  Observation,
+  object,
+} from "./resource-family-kit.ts";
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
@@ -43,7 +53,7 @@ const invalidExcluded = defineCase(
       const read = (id: string) =>
         seen.get(family, `/streams/${entry.stream}/records/${id}`, {
           token,
-          query: { instance_id: instances.first },
+          query: instanceQuery(family, instances.first),
         });
       for (const { id, why } of entry.invalid) {
         const response = await read(id);
@@ -126,10 +136,10 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   ]);
   const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
     token,
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
-  const fetchUrl = object(object(object(read.json).data).blob_ref).fetch_url;
-  if (typeof fetchUrl !== "string") {
+  const fetchUrl = fetchUrlOf(read);
+  if (fetchUrl === undefined) {
     seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
     return seen.outcome();
   }

@@ -92,7 +92,11 @@ function fakeServer() {
       }
       const record = TEST_ROUTE_RECORD.exec(path);
       if (record?.groups) {
-        const data = store.get(`${record.groups.stream}/${url.searchParams.get("instance_id")}/${record.groups.id}`);
+        // The pinned server's single-record read takes no `instance_id` (KNOWN_QUERY_PARAMS.getRecord is ["fields"]).
+        if (url.searchParams.has("instance_id")) {
+          return Response.json({ error: { code: "invalid_request" } }, { status: 400 });
+        }
+        const data = store.get(`${record.groups.stream}/${HANDLE}/${record.groups.id}`);
         return data ? Response.json({ data }) : Response.json({ error: { code: "not_found" } }, { status: 404 });
       }
       return Response.json({}, { status: 404 });
@@ -225,6 +229,11 @@ test("writes go through the owner ingest route, and a patch keeps the fields it 
   const patched = server.store.get(`notes/${HANDLE}/${cast.records.shared}`);
   assert.equal(patched?.title, "Alpha again");
   assert.equal(patched?.body, "body of Alpha", "an untouched field survives the patch");
+  assert.deepEqual(
+    family.fixture.storedInstances,
+    [HANDLE],
+    "the family declares the one instance the server stores, so cases omit the optional instance_id"
+  );
   assert.equal(patched?.id, cast.records.shared);
   await write({ kind: "remove", stream: cast.streams.primary, instanceId: HANDLE, id: cast.records.deletable });
   assert.equal(server.store.has(`notes/${HANDLE}/${cast.records.deletable}`), false);

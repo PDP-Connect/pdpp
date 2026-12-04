@@ -73,6 +73,34 @@ export const dataOf = (response: PdppResponse): readonly Record<string, unknown>
 export const idsOf = (response: PdppResponse): readonly string[] =>
   dataOf(response).map((row) => `${row.instance_id}/${row.id}`);
 
+/**
+ * The `instance_id` query for a single-record read or delete (Core 2336, 2345). Core requires it when the query
+ * context covers more than one instance of the stream and makes it OPTIONAL otherwise. When the store holds one
+ * instance, no query context can cover more, so a case that is not about `instance_id` leaves it out and a target
+ * that does not take the optional parameter is judged on the case's own subject. A store that holds several
+ * instances gets it, as before. The cases for the parameter itself always send it.
+ */
+export function instanceQuery(
+  family: ResourcesFamily,
+  instance: string
+): { readonly instance_id: string } | Record<string, never> {
+  const { cast, storedInstances = [cast.instances.first, cast.instances.second] } = family.fixture;
+  return storedInstances.length > 1 ? { instance_id: instance } : {};
+}
+
+/**
+ * The absolute URL of a `blob_ref.fetch_url`. Core types it as a string (2918), so a relative reference is
+ * resolved against the URL of the response that carried it (RFC 3986 Section 5).
+ */
+export function fetchUrlOf(response: PdppResponse): string | undefined {
+  const value = object(object(object(response.json).data).blob_ref).fetch_url;
+  return typeof value === "string" ? resolveFetchUrl(value, response.evidence.request.url) : undefined;
+}
+
+export function resolveFetchUrl(reference: string, responseUrl: string): string | undefined {
+  return URL.parse(reference, responseUrl)?.href;
+}
+
 export const errorOf = (response: PdppResponse) => object(object(response.json).error);
 
 /** The grant a case needs, or the named missing input. */

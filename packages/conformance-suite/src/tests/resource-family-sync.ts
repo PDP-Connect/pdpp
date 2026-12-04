@@ -4,6 +4,7 @@
 // Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
 
@@ -14,6 +15,9 @@ const primaryGrant = (family: ResourcesFamily) =>
     instanceIds: [family.fixture.cast.instances.first],
   }) as const;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
+/** What a page answered, for a failure message: the status and the error code when there is one. */
+const answered = (response: PdppResponse) =>
+  `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
 
 const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-7b"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -26,7 +30,11 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
   });
   const resume = next(first);
   if (typeof resume !== "string") {
-    seen.expect(false, "", "The first sync page carried no next_changes_since to resume from.");
+    seen.expect(
+      false,
+      "",
+      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
+    );
     return seen.outcome();
   }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
@@ -99,7 +107,7 @@ const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", 
     seen.expect(
       more ? next(page) === undefined : typeof next(page) === "string",
       `Page ${pages + 1} ${more ? "carried no next_changes_since" : "was terminal and carried next_changes_since"}.`,
-      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : "was terminal but carried no next_changes_since"}.`
+      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : `was terminal but carried no next_changes_since (it answered ${answered(page)})`}.`
     );
     const nextCursor = object(page.json).next_cursor;
     if (!more || typeof nextCursor !== "string") {
@@ -127,7 +135,11 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
   });
   const resume = next(first);
   if (typeof resume !== "string") {
-    seen.expect(false, "", "The first sync page carried no next_changes_since.");
+    seen.expect(
+      false,
+      "",
+      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since.`
+    );
     return seen.outcome();
   }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
@@ -173,7 +185,11 @@ const ownerTombstones = defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20
   });
   const resume = next(first);
   if (typeof resume !== "string") {
-    seen.expect(false, "", "The owner's first sync page carried no next_changes_since.");
+    seen.expect(
+      false,
+      "",
+      `The owner's first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since.`
+    );
     return seen.outcome();
   }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });

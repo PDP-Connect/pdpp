@@ -4,7 +4,18 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, Observation, object, rows } from "./resource-family-kit.ts";
+import {
+  dataOf,
+  defineCase,
+  errorOf,
+  grantOf,
+  idsOf,
+  instanceQuery,
+  Observation,
+  object,
+  resolveFetchUrl,
+  rows,
+} from "./resource-family-kit.ts";
 
 const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
@@ -45,7 +56,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   );
   const single = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
     ...authorization,
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
   seen.expect(
     single.status === 200 && object(single.json).id === records.shared,
@@ -54,7 +65,8 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   );
   const withBlob = dataOf(list).find((row) => object(object(row.data).blob_ref).blob_id);
   const fetchUrl = object(object(object(withBlob?.data).blob_ref)).fetch_url;
-  const blob = typeof fetchUrl === "string" ? await seen.raw(family, fetchUrl, authorization) : undefined;
+  const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
+  const blob = blobUrl ? await seen.raw(family, blobUrl, authorization) : undefined;
   seen.expect(
     blob?.status === 200,
     "Get a blob returned the bytes.",
@@ -64,7 +76,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   const clientDelete = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
     method: "DELETE",
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
   seen.expect(
     clientDelete.status >= 400 && clientDelete.status < 500,
@@ -78,7 +90,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   const deleted = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
     method: "DELETE",
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
   seen.expect(
     deleted.status === 204,
@@ -87,7 +99,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   );
   const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
   seen.expect(
     after.status === 404,
@@ -127,7 +139,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
   );
   const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
   seen.expect(
     hidden.status === 404,
@@ -231,7 +243,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
     {
       label: "unknown record",
       path: `/streams/${names.primary}/records/${records.absent}`,
-      options: { token, query: { instance_id: instances.first } },
+      options: { token, query: instanceQuery(family, instances.first) },
       status: 404,
       type: "not_found_error",
       code: "not_found",

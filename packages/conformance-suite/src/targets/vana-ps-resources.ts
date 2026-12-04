@@ -331,8 +331,10 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     }
     let existing: Json = {};
     if (change.kind === "patch") {
+      // The server serves one instance, so the read needs no `instance_id` (Core 2336 makes it optional
+      // then); this server's record read refuses the parameter, and a refused read would patch over nothing.
       const read = await http(
-        `${base}/v1/streams/${encodeURIComponent(change.stream)}/records/${encodeURIComponent(change.id)}?instance_id=${encodeURIComponent(change.instanceId)}`,
+        `${base}/v1/streams/${encodeURIComponent(change.stream)}/records/${encodeURIComponent(change.id)}`,
         { headers: { authorization: `Bearer ${need(owner, "An owner bearer")}` } }
       );
       existing = object(object(await read.json().catch(() => undefined)).data);
@@ -353,7 +355,13 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     controls: { write },
     get fixture() {
       const seeded = need(data, "The fixture seeded");
-      return { blobs, cast: seeded.cast as ResourceCast, sourceId, streams: seeded.streamFixtures };
+      return {
+        blobs,
+        cast: seeded.cast as ResourceCast,
+        sourceId,
+        storedInstances: [seeded.cast.instances.first],
+        streams: seeded.streamFixtures,
+      };
     },
     grant,
     protectedUrl: `${base}/v1/streams`,

@@ -4,12 +4,17 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
-
-const blobUrl = (record: unknown): string | undefined => {
-  const url = object(object(object(record).data).blob_ref).fetch_url;
-  return typeof url === "string" ? url : undefined;
-};
+import {
+  dataOf,
+  defineCase,
+  errorOf,
+  fetchUrlOf,
+  grantOf,
+  idsOf,
+  input,
+  instanceQuery,
+  Observation,
+} from "./resource-family-kit.ts";
 
 const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -20,9 +25,9 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
   ]);
   const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
     token: full.token,
-    query: { instance_id: instances.first },
+    query: instanceQuery(family, instances.first),
   });
-  const url = blobUrl(read.json);
+  const url = fetchUrlOf(read);
   if (!url) {
     seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
     return seen.outcome();
@@ -65,15 +70,23 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export");
   const owner = input(family.ownerToken, "Owner token for the store");
+  const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
   const ids = idsOf(list);
   seen.expect(
-    list.status === 200 &&
-      ids.includes(`${instances.first}/${records.shared}`) &&
-      ids.includes(`${instances.second}/${records.secondOnly}`),
-    "The owner listed records of every instance without a client grant.",
+    list.status === 200 && ids.includes(`${instances.first}/${records.shared}`),
+    "The owner listed its records without a client grant.",
     `The owner's list returned ${list.status} with ${dataOf(list).length} records.`
   );
+  // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
+  // when the store holds one; a store with a single instance has nothing more to list.
+  if (stored.includes(instances.second)) {
+    seen.expect(
+      ids.includes(`${instances.second}/${records.secondOnly}`),
+      "The owner's list also reached the records of the second instance.",
+      "The owner's list omitted the records of the second instance."
+    );
+  }
   return seen.outcome();
 });
 
