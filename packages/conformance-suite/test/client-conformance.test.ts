@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import type { ClientDefect, ClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -213,3 +213,47 @@ for (const via of ["par", "form"] as const) {
     assert.equal(tampered.outcome, "fail", tampered.detail ?? "(no detail)");
   });
 }
+
+describe("the synthetic client fails closed when the token response carries no usable grant", () => {
+  const SELECTION = {
+    type: "https://pdpp.org/data-access",
+    streams: [{ name: "messages" }],
+  };
+
+  async function authorizeWithTokenBody(body: Record<string, unknown>) {
+    const client = await createPdppClientUnderTest();
+    const fixture = client.fixture as unknown as CoreClientFixture;
+    fixture.configureFault((request) => (request.path === "/token" ? { status: 200, body } : undefined));
+    return { client, fixture };
+  }
+
+  for (const [label, body] of [
+    ["authorization_details missing", { access_token: "token-without-a-grant", token_type: "Bearer" }],
+    [
+      "authorization_details empty",
+      { access_token: "token-without-a-grant", token_type: "Bearer", authorization_details: [] },
+    ],
+    [
+      "grant without a source",
+      {
+        access_token: "token-without-a-grant",
+        token_type: "Bearer",
+        authorization_details: [{ type: SELECTION.type, grant: {} }],
+      },
+    ],
+  ] as const) {
+    it(`reports failure, installs no token and sends no record request when ${label}`, async () => {
+      const { client, fixture } = await authorizeWithTokenBody(body);
+      try {
+        const authorized = await client.authorize(SELECTION);
+        assert.equal(authorized.ok, false, "authorization reported success without a covered grant");
+        const read = await client.readPage("messages");
+        assert.equal(read.ok, false);
+        const recordRequests = fixture.requestLog().filter(({ path }) => path.startsWith("/v1/"));
+        assert.deepEqual(recordRequests, [], "a record request went out without an authorized grant");
+      } finally {
+        await fixture.close();
+      }
+    });
+  }
+});
