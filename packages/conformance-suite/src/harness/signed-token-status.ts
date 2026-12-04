@@ -411,7 +411,8 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
   }
 
   const checks: Finding[] = [];
-  const served = working.filter(({ post }) => post.status === 200);
+  // A 200 for a revoked, unexpired token after the deadline is a violation by itself; a control read only backs a refusal.
+  const served = after.filter((read) => read.status === 200);
   const inconclusive = working.filter(({ post }) => post.status !== 200 && post.status !== 401);
   if (served.length) {
     checks.push(

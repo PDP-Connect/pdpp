@@ -11,6 +11,8 @@ import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 const BEARER_CHALLENGE = /\bBearer\b/iu;
+const DAY = 24 * 60 * 60 * 1000;
+const FRACTION = /\.\d+Z$/u;
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const object = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -182,14 +184,19 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
 
 const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-window", async (family) => {
   const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
-  const granted = await issue(family, await oauth(family), true);
+  input(family.approve, "Owner approval control that sets a grant expiry");
+  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
+  const granted = await issue(family, await oauth(family), true, {
+    expiresAt: expiresAt.toISOString().replace(FRACTION, "Z"),
+  });
   const status = object(await family.introspect(granted.token));
   const opened = epoch(granted.grant.issued_at);
   const grantExpiry = epoch(granted.grant.expires_at);
+  input(Number.isFinite(grantExpiry), "Issued single-use grant expiry");
   const deadline = typeof status.exp === "number" && Number.isSafeInteger(status.exp) ? status.exp * 1000 : Number.NaN;
   const initial = await family.read(granted.token);
   input(initial.status === 200 && initial.headers.get("PDPP-Version") === "0.1", "A working first Core read");
-  const bounded = deadline > opened && (!Number.isFinite(grantExpiry) || deadline <= grantExpiry);
+  const bounded = deadline > opened && deadline <= grantExpiry;
   if (!bounded) {
     return observed(
       "Introspection for the first working single-use access token",
@@ -287,9 +294,13 @@ const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-fini
   const first = await issue(family, await oauth(family));
   const status = object(await family.introspect(first.token));
   input(status.active === true, "Active continuous access token introspection");
+  const issuedAt = epoch(first.grant.issued_at);
+  input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
+  // `expires_in` is relative to issuance. An `exp` must lie after it: a past or equal instant is no expiry to rely on.
+  const expiresLater = typeof status.exp === "number" && finitePositive(status.exp) && status.exp * 1000 > issuedAt;
   return observed(
     "Continuous token response and active introspection",
-    finitePositive(status.exp) || finitePositive(first.body.expires_in),
+    expiresLater || finitePositive(first.body.expires_in),
     "The continuous access token showed a finite expiry.",
     "The continuous access token showed no finite expiry."
   );
@@ -363,12 +374,23 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
   );
 });
 
-const DAY = 24 * 60 * 60 * 1000;
-const FRACTION = /\.\d+Z$/u;
-
+/**
+ * True when the refresh exchange of an ended grant issued nothing and was refused as RFC 6749 Section
+ * 5.2 refuses a dead grant: HTTP 400 `invalid_grant`. A token issued is false. Any other reply, such as
+ * a 5xx, shows no refusal, so the case reads Not verified and names the reply.
+ */
 const refusedRefresh = async (as: OAuth, refresh: string) => {
   const response = await as.refresh(refresh);
-  return response.status !== 200 && !("access_token" in object(response.json));
+  const body = object(response.json);
+  if (response.status === 200 || "access_token" in body) {
+    return false;
+  }
+  const error = text(body.error);
+  input(
+    response.status === 400 && error === "invalid_grant",
+    `Refresh refusal of an ended grant: HTTP 400 invalid_grant, not the observed HTTP ${response.status}${error ? ` ${error}` : ""}`
+  );
+  return true;
 };
 
 const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {

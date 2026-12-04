@@ -17,22 +17,30 @@ import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, pass } from "../harness/runner.ts";
-import { unverified } from "./held-data.ts";
+import { T0, unverified } from "./held-data.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 
 const continuous = { accessMode: "continuous", refresh: true } as const;
 
 const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
 
-/** Report what one access token shows about its expiration, or null when nothing was observed. */
+/** An introspection `exp` (seconds) names a future expiry only if it lies after the fixture's issuance time. */
+const expiresAfterIssuance = (exp: unknown) => finitePositive(exp) && (exp as number) * 1000 > T0;
+
+/**
+ * Report what one access token shows about its expiration, or null when nothing was observed. A body
+ * without `expires_in`, and an introspection that is absent or reports the token inactive, are no
+ * observation: Core permits the expiry to be carried elsewhere, so only an observed value can be a miss.
+ */
 async function expirationObserved(
   fixture: LifecycleFixture,
   accessToken: string,
   body: unknown
 ): Promise<boolean | null> {
-  const bodyShown = body === undefined ? undefined : finitePositive(object(body).expires_in);
+  const fields = object(body);
+  const bodyShown = "expires_in" in fields ? finitePositive(fields.expires_in) : undefined;
   const status = fixture.introspect ? object(await fixture.introspect(accessToken)) : undefined;
-  const introspectionShown = status && status.active === true ? finitePositive(status.exp) : undefined;
+  const introspectionShown = status && status.active === true ? expiresAfterIssuance(status.exp) : undefined;
   if (bodyShown === undefined && introspectionShown === undefined) {
     return null;
   }
@@ -51,7 +59,9 @@ const finiteExpiration = deploymentCase(
     }
     const shown = await expirationObserved(fixture, first.accessToken, first.tokenResponseBody);
     if (shown === null) {
-      return unverified("Neither the token response nor active introspection showed an expiration field to read.");
+      return unverified(
+        "The token response carried no expires_in and no active introspection result was available, so no expiration was observed."
+      );
     }
     if (!shown) {
       return advisory(
