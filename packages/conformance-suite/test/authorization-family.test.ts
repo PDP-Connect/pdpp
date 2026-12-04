@@ -114,6 +114,8 @@ for (const failing of ["redeem", "refresh", "both"] as const) {
 interface IssuedGrant {
   client: { client_id: string };
   source: { id: string };
+  source_declaration?: { version: string };
+  streams?: { fields: string[]; resources?: string[]; time_constraint?: object }[];
 }
 interface TokenBody {
   authorization_details?: { grant?: IssuedGrant }[];
@@ -124,6 +126,26 @@ const swaps: Record<string, (grant: IssuedGrant, other: string) => void> = {
   },
   "source identity": (grant) => {
     grant.source = { ...grant.source, id: `${grant.source.id}-other` };
+  },
+  // Each of these keeps the stream name and every schema-valid shape, so only a binding to the
+  // declaration-resolved selection can notice the change.
+  "selected fields": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.fields = ["id", "note"];
+  },
+  "resource narrowing": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.resources = ["unrequested-record"];
+  },
+  "time constraint": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.time_constraint = { field: "created_at", type: "date-time", since: "2026-01-01T00:00:00Z" };
+  },
+  "source declaration version": (grant) => {
+    grant.source_declaration = { version: "another-revision" };
   },
 };
 
