@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,10 +33,14 @@ import {
 // declaration shape, reachable public URLs, and unprojected served records.
 test("source suite reads every stream and page without exporting owner credentials or served data", async (t) => {
   const fixture = await sourceFixture(t);
-  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const target = parseSourceTarget(fixture.manifest);
+  const report = await runSourceSuite(target, OWNER_TOKEN);
   assert.equal(report.status, "pass");
   assert.equal(report.suite_sha256.length, 64);
   assert.equal(report.spec_sha256, SPEC_SOURCE.sha256);
+  assert.equal(report.declaration_sha256, fixture.manifest.declaration.sha256);
+  assert.equal(report.deployment_revision, fixture.manifest.deployment_revision);
+  assert.equal(report.target_sha256, createHash("sha256").update(JSON.stringify(target)).digest("hex"));
   assert.equal(report.declaration.source_id, sourceDeclaration().source.id);
   assert.equal(report.declaration.declaration_version, "library-r7");
   assert.deepEqual(
