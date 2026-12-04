@@ -41,6 +41,17 @@ export type {
   DetailExpansionTranscript,
   RecordedDetailExpansionExchange,
 } from "./harness/detail-expansion-transcript.ts";
+export type { AuthorizationFamily } from "./harness/families/authorization.ts";
+export type { HeldDataFamily } from "./harness/families/held-data.ts";
+export type { ResourcesFamily } from "./harness/families/resources.ts";
+export type { SourceArtifactsFamily } from "./harness/families/source-artifacts.ts";
+export type {
+  TokenLifecycleControls,
+  TokenLifecycleFamily,
+  TokenLifecycleFault,
+  TokenLifecycleStandIn,
+} from "./harness/families/tokens.ts";
+export type { ConformanceFamily, FamilyAdapters, FamilyControls, StandInFamily } from "./harness/family.ts";
 export type { GrantIntegrityEvidence } from "./harness/grant-integrity-audit.ts";
 export type {
   DisclosureCapture,
@@ -125,6 +136,13 @@ export type {
 } from "./report/requirements.ts";
 export { buildRequirementsReport, rollUpClauseResult } from "./report/requirements.ts";
 export type {
+  AssertionEvidence,
+  AssertionOutcome,
+  AssertionPlanItem,
+  AssertionResult,
+  AssessedAssertion,
+  AssessmentReport,
+  AssessmentSubject,
   CaseObservation,
   CaseResult,
   CaseScope,
@@ -135,12 +153,22 @@ export type {
   RequirementResult,
   RoleCoverage,
   RoleEvidenceReadiness,
+  SignedStatement,
 } from "./report/result.ts";
 export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";
-export type { NormativeLevel, Requirement, Role } from "./requirements/catalog.ts";
+export type {
+  CoreCondition,
+  EvidenceMethod,
+  NormativeLevel,
+  Requirement,
+  RequirementLevel,
+  RequirementRecord,
+  RequirementTrigger,
+  Role,
+} from "./requirements/catalog.ts";
 export {
   REQUIREMENTS,
   requirementById,

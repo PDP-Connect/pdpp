@@ -32,6 +32,29 @@ export function isCoreRole(value: unknown): value is Role {
  */
 export type NormativeLevel = "must" | "should" | "may";
 
+/** Level of one assertion, including keyword-free duties in Section 9. */
+export type RequirementLevel = NormativeLevel | "must-not" | "should-not" | "section9-item";
+
+export interface CoreCondition {
+  readonly condition: string;
+  readonly coreLine: number;
+}
+
+export type RequirementTrigger = CoreCondition &
+  ({ readonly kind: "core-condition" } | { readonly kind: "optional-capability"; readonly capability: string });
+
+export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "signed-statement";
+
+/** One planned assertion from locked Core. A numbered item may yield several records. */
+export interface RequirementRecord {
+  readonly coreLine: number;
+  readonly evidenceMethod: EvidenceMethod;
+  readonly id: string;
+  readonly level: RequirementLevel;
+  readonly role: Role;
+  readonly trigger: RequirementTrigger;
+}
+
 /**
  * Whether the requirement applies to every implementation of the role, or only
  * to those that implement an optional capability / deployment shape.
@@ -42,17 +65,15 @@ export type NormativeLevel = "must" | "should" | "may";
  */
 export type Applicability = "always" | "conditional";
 
-export interface Requirement {
+export interface Requirement extends Pick<RequirementRecord, "id" | "role"> {
   readonly applicability: Applicability;
   /** Prose naming the condition, when `applicability` is `conditional`. */
   readonly appliesWhen?: string;
-  readonly id: string;
   readonly level: NormativeLevel;
   /** The locked spec reserves this item number without imposing a requirement. */
   readonly retired?: true;
   /** Clause whose deployment review covers this entire numbered obligation. */
   readonly reviewClauseId?: string;
-  readonly role: Role;
   /** Section anchor in the spec source, for evidence references. */
   readonly specAnchor: string;
   /** The item number within its Section 9 role list. */

@@ -19,7 +19,7 @@
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
-import type { Requirement, Role } from "../requirements/catalog.ts";
+import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
@@ -84,6 +84,52 @@ export interface Evidence {
     /** Truncated to keep reports reviewable; see EVIDENCE_BODY_LIMIT. */
     readonly body: string;
   };
+}
+
+/** A sourced observation safe to include in the report. */
+export interface AssertionEvidence {
+  readonly observation: string;
+  readonly source: string;
+}
+
+type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
+
+/** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
+export type AssertionOutcome =
+  | { readonly outcome: "pass"; readonly evidence: EvidenceOfCondition }
+  | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
+  | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
+  | { readonly outcome: "not-verified"; readonly missingInput: string };
+
+export interface AssertionPlanItem {
+  readonly caseId: string;
+  readonly requirement: RequirementRecord;
+}
+
+export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome;
+export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
+
+export type SignedStatement = {
+  readonly requirementIds: readonly string[];
+  readonly signer: string;
+  readonly statement: string;
+  readonly signature: string;
+} & ({ readonly kind: "self-signed" } | { readonly kind: "reviewed"; readonly reviewer: string });
+
+export interface AssessmentSubject {
+  readonly id: string;
+  readonly limits: readonly string[];
+  readonly version: string;
+}
+
+export interface AssessmentReport {
+  readonly exitCode: 0 | 1 | 2;
+  readonly may: readonly AssessedAssertion[];
+  readonly required: readonly AssessedAssertion[];
+  readonly should: readonly AssessedAssertion[];
+  readonly signedStatements: readonly SignedStatement[];
+  readonly spec: typeof SPEC_SOURCE;
+  readonly subject: AssessmentSubject;
 }
 
 /** Declared probe coverage. Reports carry labels only, never target captures. */
