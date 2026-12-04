@@ -60,8 +60,8 @@ function renderHeader(report: ReportView): string {
   const lines = [
     `# Conformance report: ${markdownText(report.target.id)}`,
     "",
-    `Suite: ${report.suite.name} v${report.suite.version} (SHA-256 ${report.suite.sha256})`,
-    `Spec: ${report.spec.document} ${report.spec.version}, Section ${report.spec.section} (${report.spec.path})`,
+    `Suite: ${markdownText(report.suite.name)} v${markdownText(report.suite.version)} (SHA-256 ${report.suite.sha256})`,
+    `Spec: ${markdownText(report.spec.document)} ${markdownText(report.spec.version)}, Section ${markdownText(report.spec.section)} (${markdownText(report.spec.path)})`,
     `Spec SHA-256: ${report.spec.sha256}`,
     `Clause inventory: spec revision v${report.specVersion} (the adopted draft)`,
     "disclosure" in report

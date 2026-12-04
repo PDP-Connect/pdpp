@@ -730,6 +730,16 @@ describe("the report records the adopted spec revision", () => {
   });
 });
 
+it("renders suite labels as literal text in the Markdown header", () => {
+  const report = buildReport({
+    suite: { name: "Core *draft*", version: "0.2.0_rc" },
+    target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+  });
+  assert.ok(renderMarkdown(report).includes("Suite: Core \\*draft\\* v0.2.0\\_rc"));
+});
+
 it("keeps undeclared, unpinned and revision-bound processing profile claims distinct", () => {
   const sha256 = "a".repeat(64);
   const claim = profileClaimReceipt({
