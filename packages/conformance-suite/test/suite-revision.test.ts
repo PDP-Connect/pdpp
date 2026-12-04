@@ -61,7 +61,7 @@ test("outside a Git checkout the revision is unknown, never invented", () => {
   mkdirSync(join(homedir(), ".tmp"), { recursive: true });
   const bare = mkdtempSync(join(homedir(), ".tmp", "suite-revision-bare-"));
   try {
-    assert.deepEqual(readSuiteRevision(bare), { revision: null, dirty: false });
+    assert.deepEqual(readSuiteRevision(bare), { revision: null, dirty: null });
   } finally {
     rmSync(bare, { recursive: true, force: true });
   }

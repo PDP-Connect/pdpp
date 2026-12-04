@@ -41,7 +41,9 @@ function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[]
     return [];
   }
   const revision = suite.revision ?? "unknown (not a Git checkout)";
-  return [`Suite: ${suite.name} ${suite.version}, revision ${revision}${suite.dirty ? " (uncommitted changes)" : ""}`];
+  return [
+    `Suite: ${suite.name} ${suite.version}, revision ${revision}${suite.dirty ? " (uncommitted changes)" : ""}${suite.dirty === null ? " (cleanliness unknown)" : ""}`,
+  ];
 }
 
 export function renderAssessmentText(report: AssessmentReport): string {

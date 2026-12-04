@@ -314,7 +314,7 @@ export async function runAssessedSuite(
       : scopedCases;
     const results = await runCases(planned, client ? { ...context, client } : context);
     const report = buildReport({
-      suite: SUITE,
+      suite: { ...SUITE, ...readSuiteRevision() },
       specVersion: DEFAULT_SPEC_VERSION,
       target,
       ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),

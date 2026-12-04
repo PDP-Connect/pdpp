@@ -137,6 +137,9 @@ function shareableCase(result: CaseResult): CaseResult {
  * observed from the target, supplied by the adapter, or written by a reviewer.
  */
 export function shareableReport(report: ConformanceReport): ShareableReport {
+  if (report.suite.revision === null) {
+    throw new Error("Cannot publish a report whose suite revision is unknown: run the suite from a Git checkout.");
+  }
   const reviewIdentity = readTargetReviewIdentity(report.target.reviewIdentity);
   return {
     disclosure: "shareable",
