@@ -13,7 +13,7 @@ import type { ClientFixtureRegistration } from "./client-credentials.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
-import { createFixtureAuthorization, FIXTURE_SELECTION } from "./client-oauth.ts";
+import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
 import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 import {
@@ -26,6 +26,8 @@ import {
 } from "./client-resources.ts";
 import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCES } from "./client-selection.ts";
+import type { TokenLifecycleStandIn } from "./families/tokens.ts";
+import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
@@ -146,6 +148,7 @@ export interface CoreClientFixture extends ClientFixture {
   }[];
   readonly lifecycleReports: () => readonly ClientFixtureReport[];
   readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
+  readonly tokenLifecycle: TokenLifecycleStandIn;
 }
 
 export type { ClientFixtureRegistration } from "./client-credentials.ts";
@@ -400,7 +403,9 @@ async function startFixture(
 ): Promise<CoreClientFixture & { readonly accessToken: string }> {
   const queryBase = discovery?.queryBase ?? DEFAULT_QUERY_BASE;
   const accessToken = randomBytes(24).toString("base64url");
-  const authorize = createFixtureAuthorization(registration, options);
+  let controlledTime: number | undefined;
+  const clock = () => controlledTime ?? (options.clock ?? Date.now)();
+  const authorize = createFixtureAuthorization(registration, { ...options, clock });
   const resources = createFixtureResources(
     queryBase,
     options.sources ?? DEFAULT_SOURCES,
@@ -440,9 +445,18 @@ async function startFixture(
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
+    // A restarted listener reuses its port. Each exchange must open its own socket.
+    response.setHeader("Connection", "close");
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
-    const body = await readBody(request);
+    const exchange = await readBody(request).then(
+      (parsedBody) => ({ body: parsedBody }),
+      () => undefined
+    );
+    if (!exchange || response.destroyed) {
+      return;
+    }
+    const { body } = exchange;
     const captured = {
       ...(body === undefined ? {} : { body }),
       headers: requestHeaders(request),
@@ -556,7 +570,11 @@ async function startFixture(
       if (version === undefined || version === "0.1") {
         response.setHeader("PDPP-Version", "0.1");
       }
-      rejectBearer(bearer, origin, response, active.error);
+      if (presented && authorize.grants.faultEnabled("RS-19") && !authorize.grants.knowsToken(presented)) {
+        resourceError(response, 401, "authentication_error");
+      } else {
+        rejectBearer(bearer, origin, response, active.error);
+      }
       return;
     }
 
@@ -636,17 +654,91 @@ async function startFixture(
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
+  let stopping: Promise<void> | undefined;
+  let restarting: Promise<void> | undefined;
+
+  function listen(listenPort: number) {
+    stopping = undefined;
+    return new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(listenPort, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  }
+
+  function stop() {
+    if (!stopping) {
+      stopping = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      server.closeAllConnections();
+    }
+    return stopping;
+  }
+
+  await listen(0);
   const address = server.address();
   if (!address || typeof address === "string") {
     throw new Error("Client fixture did not receive a TCP address.");
   }
+  const { port } = address;
+  const url = `http://127.0.0.1:${port}`;
+  const id = registration?.clientId ?? "fixture-client";
+  const secret = registration?.clientSecret;
+  const tokenLifecycle: TokenLifecycleStandIn = {
+    kind: "tokens",
+    limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT],
+    metadataUrl: `${url}${FIXTURE_AS_PATHS.metadata}`,
+    client: {
+      id,
+      redirectUri: registration?.redirectUri ?? `${url}/callback`,
+      authentication: secret === undefined ? "public" : "confidential",
+      ...(secret === undefined
+        ? {}
+        : {
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`,
+            },
+          }),
+    },
+    ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+    introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+    read: (token) =>
+      fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
+    controls: {
+      advanceTo(time) {
+        if (!Number.isFinite(time) || time < clock()) {
+          return Promise.reject(new Error("The fixture clock can only advance to a finite instant."));
+        }
+        controlledTime = time;
+        return Promise.resolve();
+      },
+      crash: stop,
+      crashAfterNextRevocation() {
+        authorize.grants.interruptNextRevocation(() => {
+          // Claim the listener close now. The restart/close caller observes its completion.
+          stop().catch(() => undefined);
+        });
+        return Promise.resolve();
+      },
+      restart() {
+        restarting ??= stop()
+          .then(() => listen(port))
+          .finally(() => {
+            restarting = undefined;
+          });
+        return restarting;
+      },
+      endGrant(grantId, disposition) {
+        authorize.grants.endGrant(grantId, disposition);
+        return Promise.resolve();
+      },
+    },
+    fault: authorize.grants.fault,
+  };
 
   return {
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: stop,
     configure: (response) => {
       configuredResponse = response;
       scriptedReads = true;
@@ -665,7 +757,8 @@ async function startFixture(
     issuedAuthorizations: authorize.issuedAuthorizations,
     ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
     requestLog: () => requests.slice(),
-    url: `http://127.0.0.1:${address.port}`,
+    url,
+    tokenLifecycle,
   };
 }
 

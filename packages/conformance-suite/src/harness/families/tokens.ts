@@ -39,3 +39,20 @@ export type TokenLifecycleFault =
   | "AS-47"
   | "RS-19";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
+
+export const TOKEN_LIFECYCLE_FAULTS = [
+  "AS-8",
+  "AS-9",
+  "AS-10",
+  "AS-20",
+  "AS-25",
+  "AS-32",
+  "AS-35",
+  "AS-39",
+  "AS-40",
+  "AS-47",
+  "RS-19",
+] as const satisfies readonly TokenLifecycleFault[];
+
+export const TOKEN_LIFECYCLE_MEMORY_LIMIT =
+  "Grant state lives in memory. Listener restart and response interruption preserve it only within the same process. No durable-storage, process-crash, restore, or failover evidence.";

@@ -23,6 +23,7 @@ import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts"
 import type { Role } from "../requirements/catalog.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
+import type { FamilyAdapters } from "./family.ts";
 import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
@@ -1147,6 +1148,8 @@ export interface TargetAdapter {
    * the suite must not read it as one.
    */
   expireSyncCursor?: (stream: string, token: string) => Promise<boolean>;
+  /** New assertion cases consume the specific family without requiring legacy adapter hooks. */
+  readonly families?: Partial<FamilyAdapters>;
   /** Stage disposable trusted consent and schema controls for explicit field refusal. */
   fieldRefusalFixture?: () => Promise<FieldRefusalFixture | null>;
 

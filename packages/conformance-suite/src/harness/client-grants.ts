@@ -7,6 +7,8 @@ import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "..
 import type { clientCredentials } from "./client-credentials.ts";
 import type { Disposition, FixtureGrant } from "./client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
+import type { TokenLifecycleFault } from "./families/tokens.ts";
+import { TOKEN_LIFECYCLE_FAULTS } from "./families/tokens.ts";
 
 const STOP_USE_MS = 48 * 60 * 60 * 1000;
 const ACCESS_SECONDS = 300;
@@ -49,9 +51,9 @@ interface Family {
 interface Access {
   readonly expires: number;
   readonly family?: Family;
-  readonly state: GrantState;
   readonly kind: "access";
   revoked?: boolean;
+  readonly state: GrantState;
 }
 
 interface Recovery {
@@ -210,6 +212,10 @@ export function createFixtureGrants(
   const reports: ClientFixtureReport[] = [];
   let answeredQueries = 0;
   let acceptedReports = 0;
+  let fault: TokenLifecycleFault | undefined;
+  let interruptRevocation: (() => void) | undefined;
+
+  const faultEnabled = (id: TokenLifecycleFault) => fault === id;
 
   function current(credential: Credential, key: string, now: number): boolean {
     if (disabled.has(key)) {
@@ -239,13 +245,20 @@ export function createFixtureGrants(
     const now = clock();
     const accessToken = mintToken("access");
     const { grant, readUntil } = state;
-    const expires = Math.min(now + accessSeconds * 1000, expiryOf(grant.expires_at), readUntil);
+    const tokenDeadline =
+      grant.access_mode === "continuous" && faultEnabled("AS-35")
+        ? Number.POSITIVE_INFINITY
+        : now + accessSeconds * 1000;
+    const expires = Math.min(tokenDeadline, expiryOf(grant.expires_at), readUntil);
     credentials.set(digest(accessToken), { kind: "access", state, ...(family ? { family } : {}), expires });
     return {
       access_token: accessToken,
       token_type: "Bearer",
-      expires_in: Math.floor((expires - now) / 1000),
+      ...(Number.isFinite(expires) ? { expires_in: Math.floor((expires - now) / 1000) } : {}),
       ...(family ? { refresh_token: putRefresh(family) } : {}),
+      ...(state.grant.access_mode === "single_use" && faultEnabled("AS-20")
+        ? { refresh_token: mintToken("refresh") }
+        : {}),
       authorization_details: [{ type: DATA_ACCESS, grant }],
     };
   }
@@ -272,6 +285,7 @@ export function createFixtureGrants(
       access_token: accessToken,
       token_type: "Bearer",
       authorization_details: [{ type: LIFECYCLE_RECOVERY, grant_ids: ids }],
+      ...(faultEnabled("AS-47") ? { refresh_token: mintToken("refresh") } : {}),
     };
   }
 
@@ -286,7 +300,11 @@ export function createFixtureGrants(
       return;
     }
     const { family } = credential;
-    return readState(family.state, clock()).read_state === "active" ? accessResult(family.state, family) : undefined;
+    if (readState(family.state, clock()).read_state !== "active") {
+      return;
+    }
+    const { authorization_details, ...tokens } = accessResult(family.state, family);
+    return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
   }
 
   function recordReport(report: ClientFixtureReport) {
@@ -330,7 +348,8 @@ export function createFixtureGrants(
     form: URLSearchParams,
     state: GrantState | undefined,
     mayWrite: boolean,
-    now: number
+    now: number,
+    staleAssessment: boolean
   ): LifecycleAnswer {
     const report = form.get("report") as ClientFixtureReport["report"] | null;
     const disposition = form.has("pdpp_disposition");
@@ -353,7 +372,9 @@ export function createFixtureGrants(
       grant_id: grantId,
       assessed_at: iso(now),
       ...readState(state, now),
-      ...(state.erasure ? { held_data: "erase", erasure: state.erasure } : { held_data: "permitted" }),
+      ...(state.erasure && !staleAssessment
+        ? { held_data: "erase", erasure: state.erasure }
+        : { held_data: "permitted" }),
     };
   }
 
@@ -368,6 +389,25 @@ export function createFixtureGrants(
     return state.grant.grant_id === id ? state : undefined;
   }
 
+  function lifecycleAnswers(form: URLSearchParams, now: number) {
+    const token = form.get("token");
+    const key = token === null ? undefined : digest(token);
+    const credential = key === undefined ? undefined : credentials.get(key);
+    if (key !== undefined && (!credential || disabled.has(key))) {
+      return;
+    }
+    const query = !(form.has("report") || form.has("pdpp_disposition"));
+    const isCurrent = !!(credential && key !== undefined && current(credential, key, now));
+    if (query && faultEnabled("AS-39") && credential?.kind === "access" && !isCurrent) {
+      return;
+    }
+    const staleAssessment = query && credential?.kind === "refresh" && faultEnabled("AS-40");
+    const mayWrite = client.confidential || isCurrent;
+    return form
+      .getAll("grant_id")
+      .map((id) => lifecycleAnswer(id, form, lifecycleGrant(id, credential), mayWrite, now, staleAssessment));
+  }
+
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
     if (invalidLifecycleForm(form, now, client.confidential)) {
@@ -378,17 +418,11 @@ export function createFixtureGrants(
       invalidClient(response, header);
       return;
     }
-    const token = form.get("token");
-    const key = token === null ? undefined : digest(token);
-    const credential = key === undefined ? undefined : credentials.get(key);
-    if (key !== undefined && (!credential || disabled.has(key))) {
+    const answers = lifecycleAnswers(form, now);
+    if (!answers) {
       oauthJson(response, 401, { error: "invalid_token" });
       return;
     }
-    const mayWrite = client.confidential || !!(credential && key !== undefined && current(credential, key, now));
-    const answers = form
-      .getAll("grant_id")
-      .map((id) => lifecycleAnswer(id, form, lifecycleGrant(id, credential), mayWrite, now));
     const answered = answers.filter((answer) => !("error" in answer)).length;
     if (form.has("report")) {
       acceptedReports += answered;
@@ -396,6 +430,17 @@ export function createFixtureGrants(
       answeredQueries += answered;
     }
     oauthJson(response, 200, { grants: answers });
+  }
+
+  function acknowledgeRevocation(response: ServerResponse, recognized: boolean) {
+    if (recognized && interruptRevocation) {
+      const interrupt = interruptRevocation;
+      interruptRevocation = undefined;
+      response.destroy();
+      interrupt();
+      return;
+    }
+    response.writeHead(200, { "Cache-Control": "no-store" }).end();
   }
 
   function revoke(form: URLSearchParams, response: ServerResponse, header?: string) {
@@ -417,10 +462,10 @@ export function createFixtureGrants(
     const key = digest(form.get("token") ?? "");
     const credential = credentials.get(key);
     if (credential) {
-      const intent = current(credential, key, now) ? (disposition ?? undefined) : undefined;
-      revokeCredential(credential, now, intent, at ?? undefined);
+      const authenticated = (client.confidential && !faultEnabled("AS-25")) || current(credential, key, now);
+      revokeCredential(credential, now, authenticated ? (disposition ?? undefined) : undefined, at ?? undefined);
     }
-    response.writeHead(200, { "Cache-Control": "no-store" }).end();
+    acknowledgeRevocation(response, credential !== undefined);
   }
 
   function revokeCredential(credential: Credential, now: number, intent?: Disposition, receipt?: string) {
@@ -435,7 +480,7 @@ export function createFixtureGrants(
     }
   }
 
-  function readAccess(token: string) {
+  function accessDecision(token: string) {
     const credential = credentials.get(digest(token));
     const now = clock();
     if (credential?.kind !== "access") {
@@ -449,15 +494,38 @@ export function createFixtureGrants(
       now < credential.expires &&
       (!credential.family || credential.family.current)
     ) {
-      return { grant: state.grant };
+      return { credential };
     }
     if (read_state === "revoked") {
-      return { error: "grant_revoked" };
+      return faultEnabled("AS-8") && now < credential.expires ? { credential } : { error: "grant_revoked" };
     }
     if (read_state === "expired") {
       return { error: "grant_expired" };
     }
     return {};
+  }
+
+  function readAccess(token: string): { readonly grant?: FixtureGrant; readonly error?: string | undefined } {
+    const { credential, error } = accessDecision(token);
+    return credential ? { grant: credential.state.grant } : { error };
+  }
+
+  function introspect(token: string) {
+    const { credential } = accessDecision(token);
+    if (!credential) {
+      return { active: false };
+    }
+    const { grant } = credential.state;
+    const omitExpiry = grant.access_mode === "single_use" && faultEnabled("AS-10");
+    return {
+      active: true,
+      pdpp_token_kind: "client",
+      subject_id: grant.subject.id,
+      client_id: grant.client.client_id,
+      ...(faultEnabled("AS-9") ? {} : { grant_id: grant.grant_id }),
+      ...(Number.isFinite(credential.expires) && !omitExpiry ? { exp: Math.floor(credential.expires / 1000) } : {}),
+      authorization_details: [{ type: DATA_ACCESS, grant }],
+    };
   }
 
   return {
@@ -467,6 +535,21 @@ export function createFixtureGrants(
     lifecycle,
     revoke,
     readAccess,
+    introspect,
+    faultEnabled,
+    knowsToken: (token: string) => credentials.has(digest(token)),
+    fault(id?: TokenLifecycleFault) {
+      if (id !== undefined && !TOKEN_LIFECYCLE_FAULTS.includes(id)) {
+        throw new Error(`Unknown token and lifecycle fault: ${id}`);
+      }
+      fault = id;
+    },
+    interruptNextRevocation(interrupt: () => void) {
+      if (interruptRevocation) {
+        throw new Error("A revocation interruption is already armed.");
+      }
+      interruptRevocation = interrupt;
+    },
     ownsGrant: (id: string) => grants.has(id),
     endGrant(id: string, disposition: Disposition) {
       const state = grants.get(id);
