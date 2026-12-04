@@ -100,12 +100,20 @@ export const AUTHORIZATION_GRANT_CASES = [
         grant.purpose_description === PURPOSE_DESCRIPTION &&
         isDeepStrictEqual(grant.retention, RETENTION) &&
         isDeepStrictEqual(record(grant.client).client_display, shown) &&
+        record(grant.client).client_id === family.client.id &&
+        isDeepStrictEqual(record(grant.source).id, record(detail.source).id) &&
+        grant.purpose_code === detail.purpose_code &&
+        grant.access_mode === detail.access_mode &&
+        isDeepStrictEqual(
+          Array.isArray(grant.streams) ? grant.streams.map((row) => record(row).name) : undefined,
+          [FIXTURE.stream]
+        ) &&
         front !== undefined &&
         [...front.keys()].every((key) => key === "state" || key === "code") &&
         !!refused &&
         refused.status === 400 &&
         !("authorization_details" in record(await refused.json())),
-      "The authenticated exchange delivered a complete grant with reviewed terms and without voluntary claims.",
+      "The authenticated exchange delivered a complete grant for the requesting client, source and request, with reviewed terms and without voluntary claims.",
       "The grant was incomplete, changed reviewed terms, carried claims, or escaped the authenticated exchange."
     );
   }),

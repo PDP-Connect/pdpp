@@ -153,7 +153,10 @@ async function through(
       method: incoming.method ?? "GET",
       headers: { authorization: incoming.headers.authorization ?? "" },
     });
-    const body = edit.reply ? edit.reply(await forwarded.text()) : await forwarded.text();
+    const upstream = await forwarded.text();
+    // Links the stand-in wrote (a blob's fetch_url) point back through this front.
+    const edited = edit.reply ? edit.reply(upstream) : upstream;
+    const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
     outgoing.writeHead(forwarded.status, {
       "content-type": forwarded.headers.get("content-type") ?? "application/json",
     });
@@ -345,6 +348,40 @@ test("8.3-2b does not pass when the present record read is an empty 200", async 
     assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   } finally {
     await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-1: a blob URL that answers 200 must serve the known bytes.
+
+const BLOB_TEXT = "PDPP resource blob\n";
+const BYTES_WITNESS = /bytes/u;
+
+for (const served of ["wrong bytes\n", ""]) {
+  test(`RS-1 fails a blob URL that returns 200 with ${served === "" ? "no" : "different"} bytes`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, { reply: (body) => (body === BLOB_TEXT ? served : body) });
+    try {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+test("RS-1 is not verified when the fixture holds no known bytes to compare, and names that witness", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const blind = {
+      ...peer,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), BYTES_WITNESS);
+  } finally {
     await peer.close();
   }
 });

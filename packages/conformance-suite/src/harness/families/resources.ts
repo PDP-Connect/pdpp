@@ -134,7 +134,13 @@ export interface ResourceControls extends FamilyControls {
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
-    readonly blobs: readonly { readonly id: string; readonly instanceId: string; readonly contentType: string }[];
+    readonly blobs: readonly {
+      /** The exact bytes the store holds for this blob: the witness a blob fetch is compared with. */
+      readonly bytes?: Uint8Array;
+      readonly id: string;
+      readonly instanceId: string;
+      readonly contentType: string;
+    }[];
     readonly cast: ResourceCast;
     readonly sourceId: string;
     /**

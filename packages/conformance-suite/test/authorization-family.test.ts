@@ -109,3 +109,46 @@ for (const failing of ["redeem", "refresh", "both"] as const) {
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   });
 }
+
+// AS-3b: the issued grant's identity fields come from the request that produced it.
+interface IssuedGrant {
+  client: { client_id: string };
+  source: { id: string };
+}
+interface TokenBody {
+  authorization_details?: { grant?: IssuedGrant }[];
+}
+const swaps: Record<string, (grant: IssuedGrant, other: string) => void> = {
+  "client identity": (grant, other) => {
+    grant.client.client_id = other;
+  },
+  "source identity": (grant) => {
+    grant.source = { ...grant.source, id: `${grant.source.id}-other` };
+  },
+};
+
+for (const [label, swap] of Object.entries(swaps)) {
+  test(`AS-3b does not pass a grant whose ${label} is not the requester's, with everything shown unchanged`, async () => {
+    const stand = createAuthorizationStandIn();
+    const other = stand.otherClient;
+    assert.ok(other);
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+        const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+        const grant = body?.authorization_details?.[0]?.grant;
+        if (!grant) {
+          return response;
+        }
+        swap(grant, other.id);
+        return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+      },
+    };
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-3a/"));
+    assert.ok(testCase);
+    const result = await runFamilyCase(testCase, { families: { authorization } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  });
+}

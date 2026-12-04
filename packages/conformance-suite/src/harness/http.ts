@@ -40,6 +40,8 @@ function redact(headers: Headers | Record<string, string>): Record<string, strin
 }
 
 export interface PdppResponse {
+  /** The body exactly as received, for cases that compare bytes. */
+  readonly body: Uint8Array;
   readonly evidence: Evidence;
   readonly headers: Headers;
   /** Parsed body, or undefined when the body is absent or not JSON. */
@@ -148,6 +150,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   return {
     status: response.status,
     headers: response.headers,
+    body,
     text,
     json,
     evidence: {
