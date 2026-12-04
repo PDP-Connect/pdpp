@@ -155,6 +155,7 @@ export type {
   RoleEvidenceReadiness,
   SignedStatement,
 } from "./report/result.ts";
+export { buildAssessmentReport } from "./report/result.ts";
 export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./report/review-evidence.ts";
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";

@@ -132,6 +132,105 @@ export interface AssessmentReport {
   readonly subject: AssessmentSubject;
 }
 
+function assessmentExitCode(subject: AssessmentSubject, required: readonly AssessedAssertion[]): 0 | 1 | 2 {
+  if (required.some(({ outcome }) => outcome === "fail")) {
+    return 1;
+  }
+  const identified = subject.id.trim() && subject.version.trim();
+  const complete =
+    required.length > 0 && required.every(({ outcome }) => outcome === "pass" || outcome === "not-applicable");
+  return identified && complete ? 0 : 2;
+}
+
+function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome) {
+  const { evidenceMethod, trigger } = item.requirement;
+  switch (result.outcome) {
+    case "pass":
+    case "fail":
+      if (evidenceMethod === "signed-statement") {
+        throw new Error(`Signed statements do not score an assertion: ${item.caseId}`);
+      }
+      if (!result.evidence?.length) {
+        throw new Error(`Missing observation for ${item.caseId}.`);
+      }
+      return;
+    case "not-applicable":
+      if (trigger.kind === "unconditional") {
+        throw new Error(`An unconditional requirement cannot be not applicable: ${item.caseId}`);
+      }
+      if (
+        result.condition.coreLine !== trigger.coreLine ||
+        result.condition.condition !== trigger.condition ||
+        !result.evidence?.length
+      ) {
+        throw new Error(`Missing evidence for the planned Core condition: ${item.caseId}`);
+      }
+      return;
+    case "not-verified":
+      if (!result.missingInput.trim()) {
+        throw new Error(`Unnamed missing input for ${item.caseId}.`);
+      }
+      return;
+    default:
+      throw new Error(`Unknown assertion outcome for ${item.caseId}.`);
+  }
+}
+
+/** Assemble one scoped plan. Omitted results remain visible and block completion. */
+export function buildAssessmentReport({
+  subject,
+  plan,
+  results,
+  signedStatements = [],
+}: {
+  readonly subject: AssessmentSubject;
+  readonly plan: readonly AssertionPlanItem[];
+  readonly results: readonly AssertionResult[];
+  readonly signedStatements?: readonly SignedStatement[];
+}): AssessmentReport {
+  const planned = new Set(plan.map(({ caseId }) => caseId));
+  if (planned.size !== plan.length) {
+    throw new Error("The assertion plan contains a repeated case ID.");
+  }
+  const byId = new Map<string, AssertionResult>();
+  for (const result of results) {
+    if (!planned.has(result.caseId) || byId.has(result.caseId)) {
+      throw new Error(`Unexpected or repeated assertion result: ${result.caseId}`);
+    }
+    byId.set(result.caseId, result);
+  }
+  const required: AssessedAssertion[] = [];
+  const should: AssessedAssertion[] = [];
+  const may: AssessedAssertion[] = [];
+  for (const item of plan) {
+    const result = byId.get(item.caseId);
+    const { level } = item.requirement;
+    if (result) {
+      assertPlannedOutcome(item, result);
+    }
+    const assertion: AssessedAssertion = {
+      ...(result ?? { outcome: "not-verified", missingInput: `Result for ${item.caseId}` }),
+      ...item,
+    };
+    if (level === "should" || level === "should-not") {
+      should.push(assertion);
+    } else if (level === "may") {
+      may.push(assertion);
+    } else {
+      required.push(assertion);
+    }
+  }
+  return {
+    subject,
+    spec: SPEC_SOURCE,
+    required,
+    should,
+    may,
+    signedStatements,
+    exitCode: assessmentExitCode(subject, required),
+  };
+}
+
 /** Declared probe coverage. Reports carry labels only, never target captures. */
 export interface DeploymentObservation {
   readonly adapterId: string;

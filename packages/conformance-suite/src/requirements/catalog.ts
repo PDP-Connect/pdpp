@@ -40,8 +40,10 @@ export interface CoreCondition {
   readonly coreLine: number;
 }
 
-export type RequirementTrigger = CoreCondition &
-  ({ readonly kind: "core-condition" } | { readonly kind: "optional-capability"; readonly capability: string });
+export type RequirementTrigger =
+  | { readonly kind: "unconditional" }
+  | (CoreCondition &
+      ({ readonly kind: "core-condition" } | { readonly kind: "optional-capability"; readonly capability: string }));
 
 export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "signed-statement";
 
