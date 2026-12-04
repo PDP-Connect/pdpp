@@ -1,0 +1,266 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+// biome-ignore-all lint/performance/useTopLevelRegex: Test assertions read better with their pattern in place.
+// biome-ignore-all lint/suspicious/useAwait: The fake product's handler is async to match fetch.
+// biome-ignore-all lint/style/useDestructuring: Test setup reads clearer undestructured.
+//
+// The data-connect case families, tested against a fake product (no network, no real server).
+// The fake answers the routes the families call; what it records shows what the families sent.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { MissingFamilyInput } from "../src/harness/runner.ts";
+import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
+import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
+
+const AS = "http://as.test";
+const RS = "http://rs.test";
+const REAL_A = "inst_real_aaaaaaaa1";
+const REAL_B = "inst_real_bbbbbbbb2";
+
+interface Call {
+  readonly body: string;
+  readonly method: string;
+  readonly url: string;
+}
+
+function reply(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function fakeProduct(options: { refuse?: string } = {}) {
+  const calls: Call[] = [];
+  let drafts = 0;
+  let clients = 0;
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = request.url;
+    const body = request.method === "GET" ? "" : await request.text();
+    calls.push({ body, method: request.method, url });
+    const path = new URL(url).pathname;
+    if (options.refuse && path === options.refuse) {
+      return reply({ error: "no" }, 403);
+    }
+    if (path === "/oauth/register") {
+      clients += 1;
+      return reply({ client_id: `client_${clients}` }, 201);
+    }
+    if (path === "/oauth/device_authorization") {
+      return reply({ device_code: "dev", user_code: "USER" });
+    }
+    if (path === "/device/approve") {
+      return reply({ ok: true });
+    }
+    if (path === "/oauth/token") {
+      return reply({ access_token: "owner-bearer" });
+    }
+    if (path === "/connectors") {
+      return reply({ ok: true }, 201);
+    }
+    if (path.endsWith("/draft-connection")) {
+      drafts += 1;
+      return reply({ connector_instance_id: drafts === 1 ? REAL_A : REAL_B }, 201);
+    }
+    if (path.startsWith("/v1/ingest/")) {
+      return reply({ records_accepted: body.split("\n").length });
+    }
+    if (path === "/v1/blobs") {
+      return reply({ blob_id: "blob_1", mime_type: "text/plain", size_bytes: 19, sha256: "ab" });
+    }
+    if (path === "/oauth/par") {
+      return reply({ request_uri: "urn:par:1" }, 201);
+    }
+    if (path === "/consent/review") {
+      return reply({ approval_review: { access_mode: "continuous" }, approval_review_revision: "rev1" });
+    }
+    if (path === "/consent/approve") {
+      return reply({ token: "grant-token", grant_id: "grant_1" });
+    }
+    if (path.endsWith("/revoke")) {
+      return reply({ ok: true });
+    }
+    return reply({ error: "unexpected route" }, 404);
+  };
+  return { calls, send };
+}
+
+const config = (send: typeof fetch) => ({
+  asUrl: AS,
+  rsUrl: RS,
+  dcrInitialAccessToken: "dcr",
+  fetch: send,
+  introspectionCredentials: { clientId: "rs", clientSecret: "secret" },
+  source: { id: "https://registry.pdpp.dev/connectors/github" },
+  subjectId: "subject_x",
+});
+
+test("the families supply authorization, tokens and resources, and name no heldData or sourceArtifacts", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    assert.deepEqual(
+      Object.keys(families).sort((a, b) => a.localeCompare(b)),
+      ["authorization", "resources", "tokens"]
+    );
+    assert.equal(families.tokens?.client.authentication, "public");
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a resource grant seeds a fresh source with two connections, then asks the product for aliased handles' real ids", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    await supply.beginCase();
+    const grant = await families.resources?.grant([
+      { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a", "inst-b"] },
+    ]);
+    assert.deepEqual(grant, { grantId: "grant_1", token: "grant-token" });
+    const registered = product.calls.filter((call) => call.url === `${AS}/connectors`);
+    assert.equal(registered.length, 1);
+    assert.equal(product.calls.filter((call) => call.url.endsWith("/draft-connection")).length, 2);
+    const par = JSON.parse(product.calls.find((call) => call.url === `${AS}/oauth/par`)?.body ?? "{}");
+    assert.deepEqual(par.authorization_details[0].streams[0].instance_ids, [REAL_A, REAL_B]);
+    const ingested = product.calls.filter((call) => call.url.includes("/v1/ingest/notes"));
+    assert.ok(ingested.every((call) => /connector_instance_id=inst_real_/u.test(call.url)));
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("each case starts on a new source so one case's writes never reach the next", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    await supply.beginCase();
+    await families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
+    await supply.beginCase();
+    await families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
+    const keys = product.calls
+      .filter((call) => call.url === `${AS}/connectors`)
+      .map((call) => JSON.parse(call.body).connector_key);
+    assert.equal(new Set(keys).size, 2);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a refused arrangement step is a precondition failure that names the step and status", async () => {
+  const product = fakeProduct({ refuse: "/connectors" });
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    await supply.beginCase();
+    await assert.rejects(
+      () => Promise.resolve(families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }])),
+      (error: unknown) => error instanceof PreconditionFailed && /registration.*403/u.test(error.message)
+    );
+    assert.match(supply.lastArrangementError ?? "", /403/u);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("ending a grant with an erase disposition is a missing input; keeping it revokes as the owner", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const controls = families.tokens?.controls;
+    await assert.rejects(() => Promise.resolve(controls?.endGrant?.("g1", "delete")), MissingFamilyInput);
+    await controls?.endGrant?.("g1", "keep");
+    assert.ok(product.calls.some((call) => call.url === `${AS}/grants/g1/revoke` && call.method === "POST"));
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("introspection uses the caller credentials; without them it is a missing input", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies({ ...config(product.send), introspectionCredentials: undefined } as never);
+  const families = await supply.start();
+  try {
+    await assert.rejects(() => Promise.resolve(families.tokens?.introspect("t")), MissingFamilyInput);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("the review artifact maps onto review terms and leaves unobservable terms absent", () => {
+  const terms = reviewTerms({
+    access_mode: "single_use",
+    client: { client_id: "c1" },
+    expires_at: null,
+    purpose_code: "https://pdpp.dev/purpose/personalization",
+    resolved_streams: [{ name: "s", fields: ["a"], required_fields: ["a"], instance_ids: ["i"] }],
+    retention: null,
+    subject: { id: "owner_local" },
+  });
+  assert.equal(terms.accessMode, "single_use");
+  assert.equal(terms.clientId, "c1");
+  assert.equal(terms.subjectId, "owner_local");
+  assert.equal(terms.expiresAt, null);
+  assert.equal(terms.streams[0]?.name, "s");
+  assert.equal("purposeDescription" in terms, false);
+});
+
+test("the relay maps aliases to real handles going in, and real handles and origins back to aliases going out", async () => {
+  const seen: string[] = [];
+  const send: typeof fetch = async (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    seen.push(url);
+    return new Response(
+      JSON.stringify({ instance_id: REAL_A, next: `${RS}/v1/streams/notes/records?instance=${REAL_A}` }),
+      {
+        headers: { "content-type": "application/json", link: `<${RS}/x?i=${REAL_A}>; rel=next` },
+      }
+    );
+  };
+  const relay = await startAliasRelay(RS, send);
+  try {
+    relay.setAliases({ "inst-a": REAL_A });
+    const response = await fetch(`${relay.origin}/v1/streams/notes/records?instance=inst-a`);
+    const body = (await response.json()) as { instance_id: string; next: string };
+    assert.equal(seen[0], `${RS}/v1/streams/notes/records?instance=${REAL_A}`);
+    assert.equal(body.instance_id, "inst-a");
+    assert.equal(body.next, `${relay.origin}/v1/streams/notes/records?instance=inst-a`);
+    assert.match(response.headers.get("link") ?? "", /inst-a/u);
+    assert.throws(() => relay.setAliases({ x: "short" }), /too short/u);
+    relay.setOwnerDefaults("owner-t", { connector_id: "c1" });
+    await fetch(`${relay.origin}/v1/streams/notes/records`, { headers: { authorization: "Bearer owner-t" } });
+    await fetch(`${relay.origin}/v1/streams/notes/records`, { headers: { authorization: "Bearer client-t" } });
+    assert.match(seen.at(-2) ?? "", /connector_id=c1/u);
+    assert.doesNotMatch(seen.at(-1) ?? "", /connector_id/u);
+  } finally {
+    await relay.stop();
+  }
+});
+
+test("a patch rewrites the seeded record without reading it back from the product", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    await supply.beginCase();
+    await families.resources?.controls?.write?.({
+      kind: "patch",
+      instanceId: "inst-a",
+      stream: "notes",
+      id: "n1",
+      data: { title: "Patched" },
+    } as never);
+    const last = product.calls.filter((call) => call.url.includes("/v1/ingest/notes")).at(-1);
+    const line = JSON.parse(last?.body ?? "{}");
+    assert.equal(line.key, "n1");
+    assert.equal(line.data.title, "Patched");
+    assert.equal(line.data.body, "body of Alpha");
+    assert.ok(product.calls.every((call) => !(call.method === "GET" && call.url.includes("/records/n1"))));
+  } finally {
+    await supply.stop();
+  }
+});

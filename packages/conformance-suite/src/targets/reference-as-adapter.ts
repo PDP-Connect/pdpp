@@ -40,9 +40,11 @@ import type {
   TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { describeRefusedStep, PreconditionFailed } from "../harness/adapter.ts";
+import type { FamilyAdapters } from "../harness/family.ts";
 import { frozenWindowMatches, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { requestCore } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { DataConnectFamilies } from "./data-connect-families.ts";
 
 export interface ReferenceAsConfig {
   /** Authorization server base URL, e.g. "http://127.0.0.1:4401". */
@@ -210,6 +212,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
   private ownerBearer: Promise<string> | null = null;
   private blobFixtureOnce: Promise<BlobFixture> | null = null;
   private multiInstanceOnce: Promise<MultiInstanceFixture> | null = null;
+  private familySupply: DataConnectFamilies | null = null;
+  /** Case families built from this product's routes; present once `setup()` has run. */
+  families?: Partial<FamilyAdapters>;
 
   constructor(config: ReferenceAsConfig) {
     this.config = config;
@@ -269,12 +274,34 @@ export class ReferenceAsAdapter implements TargetAdapter {
         { cause: error }
       );
     }
+    this.familySupply = new DataConnectFamilies({
+      asUrl: this.config.asUrl,
+      rsUrl: this.config.rsUrl,
+      dcrInitialAccessToken: this.config.dcrInitialAccessToken,
+      source: this.config.source,
+      subjectId: this.config.subjectId,
+      ...(this.config.introspectionCredentials
+        ? { introspectionCredentials: this.config.introspectionCredentials }
+        : {}),
+    });
+    this.families = await this.familySupply.start();
     return { streams: this.config.streams };
   }
 
+  /** Give the next case a fresh resource fixture (FamilyControls has no reset hook). */
+  async beginCase(): Promise<void> {
+    await this.familySupply?.beginCase();
+  }
+
+  /** The last family arrangement step that failed, so a report can say why a case was Not verified. */
+  get lastFamilyArrangementError(): string | null {
+    return this.familySupply?.lastArrangementError ?? null;
+  }
+
   async teardown(): Promise<void> {
-    // The suite did not create this server and does not tear it down.
-    await Promise.resolve();
+    // The suite did not create this server and does not tear it down. It does stop its own relay.
+    await this.familySupply?.stop();
+    this.familySupply = null;
   }
 
   /**
