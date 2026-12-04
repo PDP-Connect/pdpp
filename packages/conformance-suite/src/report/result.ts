@@ -34,6 +34,7 @@ import {
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
+import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { profileClaimReceipt } from "./profile-scope.ts";
 import type { ClauseResult } from "./requirements.ts";
 import { assessClause } from "./requirements.ts";
@@ -99,7 +100,17 @@ export type AssertionOutcome =
   | { readonly outcome: "pass"; readonly evidence: EvidenceOfCondition }
   | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
   | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
-  | { readonly outcome: "not-verified"; readonly missingInput: string };
+  | {
+      readonly outcome: "not-verified";
+      readonly missingInput: string;
+      /**
+       * Who must act. `target`: the subject did not supply an input. `suite`: this suite
+       * lacks a case, or its harness failed. Absent means `target`.
+       */
+      readonly cause?: NotVerifiedCause;
+    };
+
+export type NotVerifiedCause = "suite" | "target";
 
 export interface AssertionPlanItem {
   readonly caseId: string;
@@ -122,9 +133,40 @@ export interface AssessmentSubject {
   readonly version: string;
 }
 
+export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified";
+
+/** The one honest outcome of one in-scope Core record. */
+export interface RecordAssessment {
+  /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
+  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact";
+  readonly caseIds: readonly string[];
+  /** For Not verified: whose action is missing. */
+  readonly cause?: NotVerifiedCause;
+  /** For Not verified: the inputs that are missing. */
+  readonly missingInputs: readonly string[];
+  readonly outcome: RecordOutcome;
+  readonly record: RequirementRecord;
+}
+
+export interface AssessmentCounts {
+  /** In-scope records covered by at least one signed statement. Shown beside the outcomes, never scored. */
+  readonly attested: number;
+  readonly fail: number;
+  readonly inScope: number;
+  readonly notApplicable: number;
+  readonly notVerified: { readonly suite: number; readonly target: number };
+  readonly outOfScope: number;
+  readonly pass: number;
+}
+
 export interface AssessmentReport {
+  readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
   readonly may: readonly AssessedAssertion[];
+  /** Records of roles the subject does not claim. Listed, never Not applicable. */
+  readonly outOfScope: readonly RequirementRecord[];
+  /** One entry per in-scope record. */
+  readonly records: readonly RecordAssessment[];
   readonly required: readonly AssessedAssertion[];
   readonly should: readonly AssessedAssertion[];
   readonly signedStatements: readonly SignedStatement[];
@@ -132,7 +174,10 @@ export interface AssessmentReport {
   readonly subject: AssessmentSubject;
 }
 
-function assessmentExitCode(subject: AssessmentSubject, required: readonly AssessedAssertion[]): 0 | 1 | 2 {
+const isRequiredLevel = (level: RequirementRecord["level"]) =>
+  !(level === "should" || level === "should-not" || level === "may");
+
+function assessmentExitCode(subject: AssessmentSubject, required: readonly RecordAssessment[]): 0 | 1 | 2 {
   if (required.some(({ outcome }) => outcome === "fail")) {
     return 1;
   }
@@ -140,6 +185,114 @@ function assessmentExitCode(subject: AssessmentSubject, required: readonly Asses
   const complete =
     required.length > 0 && required.every(({ outcome }) => outcome === "pass" || outcome === "not-applicable");
   return identified && complete ? 0 : 2;
+}
+
+/** A valid failure outranks an unresolved child, which outranks a pass. All-inapplicable is inapplicable. */
+function worstOutcome(outcomes: readonly AssertionOutcome["outcome"][]): RecordOutcome {
+  if (outcomes.includes("fail")) {
+    return "fail";
+  }
+  if (outcomes.length === 0 || outcomes.includes("not-verified")) {
+    return "not-verified";
+  }
+  return outcomes.every((outcome) => outcome === "not-applicable") ? "not-applicable" : "pass";
+}
+
+const causeOf = (assertion: AssessedAssertion, omitted: ReadonlySet<string>): NotVerifiedCause =>
+  omitted.has(assertion.caseId) || (assertion.outcome === "not-verified" && assertion.cause === "suite")
+    ? "suite"
+    : "target";
+
+function unverifiedRecord(
+  record: RequirementRecord,
+  basis: RecordAssessment["basis"],
+  cause: NotVerifiedCause,
+  missingInput: string
+): RecordAssessment {
+  return { record, basis, caseIds: [], outcome: "not-verified", cause, missingInputs: [missingInput] };
+}
+
+function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
+  const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
+  if (covering.some(({ kind }) => kind === "reviewed")) {
+    return unverifiedRecord(
+      record,
+      "signed-statement",
+      "suite",
+      "Verification of the reviewed statement's signature, scope and subject"
+    );
+  }
+  const input = covering.length > 0 ? "Review of the signed statement" : "Signed statement";
+  return unverifiedRecord(record, "signed-statement", "target", `${input} for ${record.id}`);
+}
+
+function caseRecord(
+  record: RequirementRecord,
+  cases: readonly AssertionPlanItem[],
+  assessed: ReadonlyMap<string, AssessedAssertion>,
+  omitted: ReadonlySet<string>
+): RecordAssessment {
+  const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
+  const outcome = worstOutcome(results.map((result) => result.outcome));
+  const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
+  const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
+  if (outcome !== "not-verified") {
+    return { ...base, missingInputs: [] };
+  }
+  return {
+    ...base,
+    missingInputs: unresolved.map(({ missingInput }) => missingInput),
+    cause: unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
+  };
+}
+
+/** Join planned records to the assessed cases. A record takes the worst outcome of its cases. */
+export function assessRecords(
+  entries: readonly PlannedRecord[],
+  assessed: ReadonlyMap<string, AssessedAssertion>,
+  /** Cases the runner produced no result for: a suite fault, whatever the case would have said. */
+  omitted: ReadonlySet<string>,
+  signedStatements: readonly SignedStatement[]
+): readonly RecordAssessment[] {
+  return entries.map((entry): RecordAssessment => {
+    switch (entry.kind) {
+      case "gap":
+        return unverifiedRecord(
+          entry.record,
+          entry.cause === "suite" ? "no-case" : "external-artifact",
+          entry.cause,
+          entry.missingInput
+        );
+      case "statement-slot":
+        return statementSlot(entry.record, signedStatements);
+      case "cases":
+        return caseRecord(entry.record, entry.cases, assessed, omitted);
+      default:
+        throw new Error("Unknown planned record.");
+    }
+  });
+}
+
+export function countRecords(
+  records: readonly RecordAssessment[],
+  outOfScope: readonly RequirementRecord[],
+  signedStatements: readonly SignedStatement[]
+): AssessmentCounts {
+  const count = (outcome: RecordOutcome) => records.filter((r) => r.outcome === outcome).length;
+  const unverified = records.filter((r) => r.outcome === "not-verified");
+  return {
+    inScope: records.length,
+    outOfScope: outOfScope.length,
+    pass: count("pass"),
+    fail: count("fail"),
+    notApplicable: count("not-applicable"),
+    notVerified: {
+      suite: unverified.filter((r) => r.cause === "suite").length,
+      target: unverified.filter((r) => r.cause !== "suite").length,
+    },
+    attested: records.filter((r) => signedStatements.some(({ requirementIds }) => requirementIds.includes(r.record.id)))
+      .length,
+  };
 }
 
 function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome) {
@@ -182,11 +335,14 @@ export function buildAssessmentReport({
   plan,
   results,
   signedStatements = [],
+  inventory,
 }: {
   readonly subject: AssessmentSubject;
   readonly plan: readonly AssertionPlanItem[];
   readonly results: readonly AssertionResult[];
   readonly signedStatements?: readonly SignedStatement[];
+  /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
+  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope">;
 }): AssessmentReport {
   const planned = new Set(plan.map(({ caseId }) => caseId));
   if (planned.size !== plan.length) {
@@ -202,6 +358,8 @@ export function buildAssessmentReport({
   const required: AssessedAssertion[] = [];
   const should: AssessedAssertion[] = [];
   const may: AssessedAssertion[] = [];
+  const assessed = new Map<string, AssessedAssertion>();
+  const omitted = new Set<string>();
   for (const item of plan) {
     const result = byId.get(item.caseId);
     const { level } = item.requirement;
@@ -212,6 +370,10 @@ export function buildAssessmentReport({
       ...(result ?? { outcome: "not-verified", missingInput: `Result for ${item.caseId}` }),
       ...item,
     };
+    if (!result) {
+      omitted.add(item.caseId);
+    }
+    assessed.set(item.caseId, assertion);
     if (level === "should" || level === "should-not") {
       should.push(assertion);
     } else if (level === "may") {
@@ -220,6 +382,17 @@ export function buildAssessmentReport({
       required.push(assertion);
     }
   }
+  const entries: readonly PlannedRecord[] =
+    inventory?.entries ??
+    [...Map.groupBy(plan, ({ requirement }) => requirement.id).values()].map((cases): PlannedRecord => {
+      const [first] = cases;
+      if (!first) {
+        throw new Error("Unreachable: an empty case group.");
+      }
+      return { kind: "cases", record: first.requirement, cases };
+    });
+  const outOfScope = inventory?.outOfScope ?? [];
+  const records = assessRecords(entries, assessed, omitted, signedStatements);
   return {
     subject,
     spec: SPEC_SOURCE,
@@ -227,7 +400,13 @@ export function buildAssessmentReport({
     should,
     may,
     signedStatements,
-    exitCode: assessmentExitCode(subject, required),
+    records,
+    outOfScope,
+    counts: countRecords(records, outOfScope, signedStatements),
+    exitCode: assessmentExitCode(
+      subject,
+      records.filter(({ record }) => isRequiredLevel(record.level))
+    ),
   };
 }
 
