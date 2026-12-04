@@ -33,7 +33,11 @@ for (const { name, httpStatus, isPublic, expectedProbe } of [
 
     const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
     assert.equal(report.status, expectedProbe.status);
-    assert.deepEqual(report.declaration, { status: "not-tested", code: "declaration-unavailable", http_status: httpStatus });
+    assert.deepEqual(report.declaration, {
+      status: "not-tested",
+      code: "declaration-unavailable",
+      http_status: httpStatus,
+    });
     assert.deepEqual(report.endpoint_inventory, {
       status: expectedProbe.status,
       probes: [
