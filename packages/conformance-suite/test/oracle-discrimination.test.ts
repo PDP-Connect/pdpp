@@ -3067,6 +3067,49 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
     assert.equal(result.outcome, "fail", result.detail ?? "");
     assert.ok(result.detail?.includes("instead of 404 not_found"), result.detail ?? "");
   });
+
+  for (const fault of ["wrong identity", "wrong seeded value"] as const) {
+    it(`skips when the covered selector returns 200 with the ${fault}`, async (t) => {
+      const adapter = new ReferenceTargetAdapter();
+      const id = "seeded-key";
+      const instanceId = "seeded-instance";
+      const stream = "notes";
+      const expectedData = { id, label: "Independently seeded note" };
+      const grant = {
+        accessToken: "fixture-token",
+        grantId: "fixture-grant",
+        rawGrant: {
+          grant_id: "fixture-grant",
+          streams: [{ name: stream, instance_ids: [instanceId], fields: ["id", "label"] }],
+        },
+      };
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () =>
+        Promise.resolve({ id, instanceId, stream, expectedData, grant })
+      );
+      const fetchSpy = t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0]) => {
+        const covered = new URL(String(input)).searchParams.get("instance_id") === instanceId;
+        const headers = { "PDPP-Version": "0.1" };
+        if (!covered) {
+          return Promise.resolve(Response.json({ error: { code: "not_found" } }, { status: 404, headers }));
+        }
+        return Promise.resolve(
+          Response.json(
+            {
+              object: "record",
+              id: fault === "wrong identity" ? "other-key" : id,
+              instance_id: instanceId,
+              stream,
+              data: fault === "wrong seeded value" ? { ...expectedData, label: "Other note" } : expectedData,
+            },
+            { headers }
+          )
+        );
+      });
+      const result = await runCase(caseById(caseId), makeContext(adapter, []));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(fetchSpy.mock.callCount(), 1);
+    });
+  }
 });
 
 describe("8.10-12: a client record list's freshness entries carry no staleness verdict", () => {

@@ -95,10 +95,13 @@ function renderHeader(report: ReportView): string {
       `out of ${report.clauseCoverage.total} clauses in force at this revision. ` +
       `A clause with a case can still be partial or skipped; only "roll up to pass" counts toward completion.`,
     "",
-    "The two numbers above measure different things. Requirement coverage " +
+    "Requirement coverage " +
       "counts Section 9 items, which are one-line summaries; clause coverage " +
       "counts the normative sentences behind them. The second is always the " +
       "harder number, and changing the spec revision changes its denominator.",
+    "",
+    `${report.clauseCoverage.mustWithSourceCheck} MUST-level clauses have a check in the separate Source declaration runner. ` +
+      "This Core run did not execute those checks.",
   ];
   return lines.join("\n");
 }

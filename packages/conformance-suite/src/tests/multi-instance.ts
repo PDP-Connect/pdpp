@@ -149,6 +149,22 @@ function readsSeededRecord(
   );
 }
 
+function grantedSeededFields(
+  grant: Parameters<typeof hasFrozenSingleInstance>[0],
+  stream: string,
+  expectedData: Readonly<Record<string, unknown>> | undefined
+): [string, unknown][] | undefined {
+  const expectedFields = Object.entries(expectedData ?? {});
+  const frozenFields = returnedGrantStreams(grant.rawGrant, grant.grantId)?.find(({ name }) => name === stream)?.fields;
+  if (
+    expectedFields.some(([field, value]) => field !== "id" && value !== undefined) &&
+    expectedFields.every(([field]) => frozenFields?.includes(field))
+  ) {
+    return expectedFields;
+  }
+  return undefined;
+}
+
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
@@ -207,16 +223,24 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
         return skip("The frozen client grant does not establish exactly one handle matching the seeded record.");
       }
+      const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
+      if (!expectedFields) {
+        return skip(
+          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        );
+      }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
       const token = grant.accessToken;
+      const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
+      if (!readsSeededRecord(control, fixture, expectedFields)) {
+        return skip("The explicit covered selector did not return the client fixture record with its seeded data.", [
+          control.evidence,
+        ]);
+      }
       // The grant lists exactly `instanceId`, so this handle is never granted.
       const uncovered = `${instanceId}-outside-grant`;
-      const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
       const probe = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: uncovered } });
       const evidence = [control.evidence, probe.evidence];
-      if (control.status !== 200) {
-        return skip("The explicit covered selector did not return the seeded record, so the refusal cannot be judged.");
-      }
       if (probe.status !== 404 || errorBody(probe)?.code !== "not_found") {
         return fail(
           `A detail read naming instance ${uncovered}, which the grant does not list, returned ${probe.status} instead of 404 not_found.`,
@@ -296,16 +320,8 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
         return skip("The frozen client grant does not establish exactly one handle matching the seeded record.");
       }
-      const expectedFields = Object.entries(fixture.expectedData ?? {});
-      const frozenFields = returnedGrantStreams(grant.rawGrant, grant.grantId)?.find(
-        ({ name }) => name === stream
-      )?.fields;
-      if (
-        !(
-          expectedFields.some(([field, value]) => field !== "id" && value !== undefined) &&
-          expectedFields.every(([field]) => frozenFields?.includes(field))
-        )
-      ) {
+      const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
+      if (!expectedFields) {
         return skip(
           "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
         );

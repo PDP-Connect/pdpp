@@ -187,8 +187,10 @@ export interface ClauseCoverage {
    * (a partial or skipped clause counts here).
    */
   readonly mustWithCase: number;
-  /** MUST-level clauses with no case at all. */
+  /** MUST-level clauses with no registered Core case, including Source-only checks. */
   readonly mustWithoutCase: number;
+  /** MUST-level clauses linked to the separate Source declaration runner. This is suite reach. */
+  readonly mustWithSourceCheck: number;
   readonly specVersion: SpecVersion;
   /** Clauses in force at this revision, after supersession. */
   readonly total: number;
@@ -447,7 +449,8 @@ export function buildReport(input: {
   // "how much of the spec does this suite reach" is about the suite, and
   // scoping it to the target's roles would let a single-role run report a
   // flattering clause number that says nothing about the suite's reach.
-  const mustWithCase = mustClauses.filter(hasClauseCheck).length;
+  const mustWithCase = mustClauses.filter((clause) => clause.caseIds.length > 0).length;
+  const mustWithSourceCheck = mustClauses.filter((clause) => (clause.externalCheckIds?.length ?? 0) > 0).length;
 
   const mustClausesPassed = assessments.filter(({ result }) => result === "pass").length;
   const failedMustClauses = assessments.filter(({ result }) => result === "fail").map(({ clause }) => clause.clauseId);
@@ -512,6 +515,7 @@ export function buildReport(input: {
       mustTotal: mustClauses.length,
       mustWithCase,
       mustWithoutCase: mustClauses.length - mustWithCase,
+      mustWithSourceCheck,
       mustClausesPassed,
     },
     unmappedMustClauses,
@@ -561,7 +565,10 @@ export function exitCodeFor(
   ) {
     return 1;
   }
-  return !report.run?.selectedCaseId && report.target.reviewIdentity && report.summary.allApplicableMustsTestedAndPassed
+  return report.run &&
+    report.run.selectedCaseId === undefined &&
+    report.target.reviewIdentity &&
+    report.summary.allApplicableMustsTestedAndPassed
     ? 0
     : 2;
 }

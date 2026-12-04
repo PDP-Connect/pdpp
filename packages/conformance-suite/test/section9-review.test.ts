@@ -251,6 +251,15 @@ test("review findings cannot be replayed across new deployments or fixtures that
   assert.equal(exitCodeFor({ ...diagnostic, target: packet.target, summary }), 0);
 });
 
+test("exit code 0 requires metadata for a full run", (t) => {
+  const { build } = fixture(t, [as]);
+  const { target, summary, reviewEvidence, run } = build([]);
+  const complete = { target, summary: { ...summary, allApplicableMustsTestedAndPassed: true }, reviewEvidence };
+  assert.equal(exitCodeFor({ ...complete, run }), 0);
+  assert.equal(exitCodeFor(complete), 2);
+  assert.equal(exitCodeFor({ ...complete, run: { ...run, selectedCaseId: "AS-10/single-use-grant-consumed" } }), 2);
+});
+
 test("only a conditional static procedure and its bound role can receive a justified N/A", (t) => {
   const { packet, build } = fixture(t, [as, client]);
   const waived = { ...packet, procedureId: c7, role: as, outcome: "not-applicable" };

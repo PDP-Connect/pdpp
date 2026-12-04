@@ -259,6 +259,20 @@ test("Markdown keeps case presence separate from passing clause evidence", () =>
   assert.ok(markdown.includes(`and ${mustClausesPassed} roll up to pass`));
 });
 
+test("a Core-only report shows Source declaration checks as separate suite reach", () => {
+  const report = reportWith(() => "pass");
+  const musts = CLAUSE_MATRIX.filter((clause) => clause.level === "must");
+  const sourceChecks = musts.filter((clause) => clause.externalCheckIds?.length);
+  assert.ok(sourceChecks.length > 0);
+  assert.equal(report.clauseCoverage.mustWithCase, musts.filter((clause) => clause.caseIds.length).length);
+  assert.equal(report.clauseCoverage.mustWithSourceCheck, sourceChecks.length);
+  assert.ok(
+    renderMarkdown(report).includes(
+      `${sourceChecks.length} MUST-level clauses have a check in the separate Source declaration runner. This Core run did not execute those checks.`
+    )
+  );
+});
+
 test("Markdown names an uncovered MUST that is absent from the requirement table", () => {
   const report = {
     ...reportWith(() => "pass"),
