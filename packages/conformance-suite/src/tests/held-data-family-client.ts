@@ -24,7 +24,7 @@ const legacy = (caseId: string): ConformanceCase => {
 /** Legacy client oracle → the Section 9 client item it observes. */
 const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
   ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
-  ["CL-1", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
+  ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
   ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
   ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
   ["CL-3b", "CL-3/changes-since-does-not-reuse-next-cursor"],

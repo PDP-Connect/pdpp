@@ -289,6 +289,7 @@ export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
 
 export const HELD_DATA_FAULTS = [
   "CL-1",
+  "5.8-4-cl",
   "CL-2",
   "CL-3a",
   "CL-3b",
