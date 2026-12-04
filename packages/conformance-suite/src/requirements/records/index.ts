@@ -17,3 +17,16 @@ export const CORE_RECORDS: readonly RequirementRecord[] = [
   ...SEC8_RECORDS,
   ...SEC9TO13_RECORDS,
 ];
+
+const RECORDS_BY_ID: ReadonlyMap<string, RequirementRecord> = new Map(
+  CORE_RECORDS.map((record) => [record.id, record])
+);
+
+/** The inventory's record for an id. A family case takes its requirement from here, never restates it. */
+export function requirementRecord(id: string): RequirementRecord {
+  const record = RECORDS_BY_ID.get(id);
+  if (!record) {
+    throw new Error(`No Core record has id "${id}".`);
+  }
+  return record;
+}

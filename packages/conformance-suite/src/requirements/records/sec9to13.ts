@@ -8,10 +8,8 @@
 // sentence, suffixed a, b, c in sentence order.
 
 import type { RequirementRecord } from "../catalog.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../../tests/token-family.ts";
 
 export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
-  ...TOKEN_LIFECYCLE_CASES.map((item) => item.requirement),
   {
     id: "AS-1", coreLine: 2514, leadInLine: 2512, level: "normative-statement",
     role: "authorization-server", evidenceMethod: "exchange",
@@ -119,6 +117,24 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "Records in the issued grant's `client.client_display` the exact `policy_uri` and `tos_uri` it presented during consent, and omits any it did not present.",
+  },
+  {
+    id: "AS-8", coreLine: 2521, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "isolated-control",
+    trigger: { kind: "core-condition", coreLine: 2777, condition: "The owner revokes a grant." },
+    text: "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active.",
+  },
+  {
+    id: "AS-9", coreLine: 2522, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "exchange",
+    trigger: { kind: "unconditional" },
+    text: "For Core `data-access` details, issues access tokens bound to specific grants. Access tokens include the PDPP introspection extension fields. Binds each Core client token to exactly one grant. Without a companion credential binding, rejects more than one Core data-access detail with `invalid_authorization_details`.",
+  },
+  {
+    id: "AS-10", coreLine: 2523, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "isolated-control",
+    trigger: { kind: "unconditional" },
+    text: "For `single_use` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has `expires_at`, no later than `expires_at`; that expiry ends the grant's one read window. Lets a later token in the same refresh-token family carry the grant only inside the window, reports the grant inactive for reads after it, and otherwise rejects access-token issuance against the consumed grant.",
   },
   {
     id: "AS-11a", coreLine: 2524, leadInLine: 2512, level: "normative-statement",
@@ -241,6 +257,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "Rejects every later redemption with `invalid_grant` and does not issue another token.",
   },
   {
+    id: "AS-20", coreLine: 2536, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 2536, condition: "The token response covers only single_use Core grants." },
+    text: "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization.",
+  },
+  {
     id: "AS-21a", coreLine: 2537, leadInLine: 2512, level: "normative-statement",
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
@@ -305,6 +327,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "Identifies grants by `grant_id` and does not treat subject, source, and purpose as a grant key.",
+  },
+  {
+    id: "AS-25", coreLine: 2541, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "isolated-control",
+    trigger: { kind: "optional-capability", coreLine: 2779, condition: "The AS offers RFC 7009 revocation.", capability: "client-initiated-revocation" },
+    text: "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth binding, implements it as RFC 7009 token revocation and advertises `revocation_endpoint` in RFC 8414 metadata. Accepts `pdpp_disposition` on that request and records it only when the request carries current client authentication.",
   },
   {
     id: "AS-26", coreLine: 2542, leadInLine: 2512, level: "normative-statement",
@@ -445,6 +473,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "Discloses during owner review that envelope identifiers are part of every disclosed record.",
   },
   {
+    id: "AS-32", coreLine: 2548, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 2548, condition: "A refresh response issues a Core client access token." },
+    text: "Returns one `{ type, grant }` element per covered grant in every token response that issues a client access token, including refresh responses, as [Client-visible authorization result](#authorization-result) defines. Returns the same element shape in introspection.",
+  },
+  {
     id: "AS-33", coreLine: 2549, leadInLine: 2512, level: "normative-statement",
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
@@ -473,6 +507,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "Records display text from an earlier consent step as Section 7 requires.",
+  },
+  {
+    id: "AS-35", coreLine: 2551, level: "should",
+    role: "authorization-server", evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+    text: "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid.",
   },
   {
     id: "AS-36a", coreLine: 2552, leadInLine: 2512, level: "normative-statement",
@@ -551,6 +591,18 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server", evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Its operator does not use owner data held in the AS role for AI training, except under a training grant issued to it as a client.",
+  },
+  {
+    id: "AS-39", coreLine: 2555, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "isolated-control",
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A public client presents an issued data token for its ended grant." },
+    text: "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as [Grant lifecycle operation](#grant-lifecycle) defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for writes. Returns indistinguishable `invalid_grant` entries for unknown, foreign, and uncovered grants. Stores token digests, not tokens, and can disable any token it issued for lifecycle use. Admits at least one query per grant per retry interval from each client. Records a client-conveyed `delete` as that client's `received` report only when the request reports the client's first receipt time.",
+  },
+  {
+    id: "AS-40", coreLine: 2556, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 2556, condition: "A client queries a grant after the AS acknowledges erasure." },
+    text: "Returns a positive assessment only when no erasure instruction applies to the grant, whatever its read state, and only from state ordered after every terminal event it has acknowledged.",
   },
   {
     id: "AS-41a", coreLine: 2557, leadInLine: 2512, level: "normative-statement",
@@ -701,6 +753,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "Lets the owner request erasure for an ended grant while its held data may remain.",
+  },
+  {
+    id: "AS-47", coreLine: 2563, leadInLine: 2512, level: "normative-statement",
+    role: "authorization-server", evidenceMethod: "isolated-control",
+    trigger: { kind: "unconditional" },
+    text: "Supports [lifecycle recovery](#lifecycle-recovery), and gives a recovery token no read access and no refresh token.",
   },
   {
     id: "AS-48a", coreLine: 2564, leadInLine: 2512, level: "normative-statement",
@@ -1079,6 +1137,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server", evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "A delayed response never restarts this deadline.",
+  },
+  {
+    id: "RS-19", coreLine: 2598, leadInLine: 2577, level: "normative-statement",
+    role: "resource-server", evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 2036, condition: "The RS receives an unrecognized bearer token." },
+    text: "Returns 401 with `WWW-Authenticate: Bearer error=\"invalid_token\"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.",
   },
   {
     id: "RS-20a", coreLine: 2599, leadInLine: 2577, level: "normative-statement",
