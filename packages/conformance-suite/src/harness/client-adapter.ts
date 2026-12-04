@@ -207,6 +207,13 @@ export interface ClientUnderTest {
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /** Read back the client's actual synchronized copy for this fixture grant and query. */
   storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
+  /**
+   * Whether the `status` and `errorCode` of an action result are the peer's own wire outcome.
+   * A client that answers its own caller with its own envelope declares `false`: the cases then
+   * judge only what it sent to the peer (the request log) and read Not verified for a duty that
+   * concerns what it surfaces. Absent means not declared, which the cases treat like `false`.
+   */
+  readonly surfacesPeerOutcome?: boolean;
   syncAgain: (stream: string) => Promise<ClientActionResult>;
   syncOnce: (stream: string) => Promise<ClientActionResult>;
 }
@@ -980,6 +987,7 @@ export async function createPdppClientUnderTest(
       return { ok: token.ok, status: token.status };
     },
     fixture,
+    surfacesPeerOutcome: true,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
     readPage: async (stream, cursor) => {
       const sentCursor =
@@ -1004,6 +1012,8 @@ export async function createPdppClientUnderTest(
         defectSet.has("override-status-with-error-code") &&
         response.error.code === "cursor_expired"
       ) {
+        // The defect treats the code as a 410: it acts on that, starting again from `beginning`.
+        await getPage(stream, { changes_since: "beginning" });
         return { errorCode: response.error.code, errorType: response.error.type, ok: false, status: 410 };
       }
       return actionResult(response, grantSourceKind);

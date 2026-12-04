@@ -7,12 +7,12 @@
 // running service through its app-facing HTTP route and points a seeded grant at the suite's AS/RS peer
 // (docs/targets/uu-api.md). A control UU API cannot supply is a named missing input, never a guess.
 
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientActionResult } from "../harness/client-adapter.ts";
 import { startClientFixture } from "../harness/client-adapter.ts";
-import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
+import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
 
 const IV_BYTES = 12;
@@ -86,8 +86,57 @@ function errorCodeOf(body: unknown): unknown {
   return undefined;
 }
 
-function grantSeed(fixtureUrl: string, accessToken: string, stream: string): UuApiGrantSeed {
-  const grantId = `grant-uu-${randomUUID()}`;
+/** A grant as the peer's own authorization flow issues it: the access token and grant the peer's lifecycle endpoint knows. */
+export interface PeerIssuedGrant {
+  readonly accessToken: string;
+  readonly grantId: string;
+}
+
+/**
+ * Walk the suite peer's authorization endpoint and token endpoint once, as a client would, and return
+ * what it issued. A seeded grant that carries a token the peer never issued gets `invalid_token` from the
+ * peer's lifecycle endpoint, so the product reports the grant `unknown` instead of the state the case set up.
+ */
+export async function issueGrantAtPeer(fixtureUrl: string): Promise<PeerIssuedGrant> {
+  const redirect = `${fixtureUrl}/callback`;
+  const verifier = randomBytes(32).toString("base64url");
+  const approval = await fetch(
+    `${fixtureUrl}${FIXTURE_AS_PATHS.authorization}?${new URLSearchParams({
+      authorization_details: JSON.stringify([FIXTURE_SELECTION]),
+      client_id: "fixture-client",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      redirect_uri: redirect,
+      response_type: "code",
+    })}`,
+    { redirect: "manual" }
+  );
+  const code = new URL(approval.headers.get("location") ?? redirect).searchParams.get("code");
+  if (!code) {
+    throw new Error(`The suite peer did not approve the fixture authorization (HTTP ${approval.status}).`);
+  }
+  const token = await fetch(`${fixtureUrl}${FIXTURE_AS_PATHS.token}`, {
+    body: new URLSearchParams({
+      client_id: "fixture-client",
+      code,
+      code_verifier: verifier,
+      grant_type: "authorization_code",
+      redirect_uri: redirect,
+    }),
+    method: "POST",
+  });
+  const issued = (await token.json()) as {
+    access_token?: string;
+    authorization_details?: { grant?: { grant_id?: string } }[];
+  };
+  const grantId = issued.authorization_details?.[0]?.grant?.grant_id;
+  if (!(token.ok && issued.access_token && grantId)) {
+    throw new Error(`The suite peer issued no access token for the fixture authorization (HTTP ${token.status}).`);
+  }
+  return { accessToken: issued.access_token, grantId };
+}
+
+function grantSeed(fixtureUrl: string, { accessToken, grantId }: PeerIssuedGrant, stream: string): UuApiGrantSeed {
   return {
     accessToken,
     artifact: {
@@ -125,18 +174,14 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
     controls: {},
     async openClient(): Promise<HeldDataClient> {
       const fixture = await startClientFixture(undefined, { clientId: "fixture-client" });
-      const { accessToken } = fixture;
-      if (accessToken === undefined) {
-        await fixture.close();
-        throw new Error("The suite peer issued no access token for the seeded grant.");
-      }
       let connection: Promise<string> | undefined;
       const seeded = () => {
         connection ??= (async () => {
-          const seed = grantSeed(fixture.url, accessToken, FIXTURE_STREAM);
+          const issued = await issueGrantAtPeer(fixture.url);
+          const seed = grantSeed(fixture.url, issued, FIXTURE_STREAM);
           const { connectionId } = await environment.seedGrant(
             seed,
-            encryptUuApiToken(accessToken, environment.encryptionKey)
+            encryptUuApiToken(issued.accessToken, environment.encryptionKey)
           );
           return connectionId;
         })();
@@ -165,6 +210,8 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
         ordinaryCopy: () => Promise.reject(missing(NO_COPY)),
         ordinaryRead: () => Promise.reject(missing(NO_COPY)),
         readPage,
+        // UU API answers its callers with its own envelope: its status and error code are not the peer's.
+        surfacesPeerOutcome: false,
         syncAgain: () => Promise.reject(missing(NO_SYNC)),
         syncOnce: () => Promise.reject(missing(NO_SYNC)),
       };

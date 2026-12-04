@@ -15,6 +15,7 @@ import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 const STREAM_SYNC = /Stream Sync/u;
 const ACCOUNT = /Vana Account/u;
 const COPY = /copy/u;
+const SET_KEY = /Set UU_ENC_KEY/u;
 const KEY = Buffer.alloc(32, 7).toString("base64");
 
 interface Seen {
@@ -23,12 +24,14 @@ interface Seen {
 }
 
 /** A stand-in for the UU API record route: answers one scripted response and records what it was asked. */
-async function fakeUu(respond: (seen: Seen) => { status: number; body: unknown }) {
+async function fakeUu(
+  respond: (seen: Seen) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>
+) {
   const seen: Seen[] = [];
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const entry = { authorization: request.headers.authorization, url: request.url ?? "" };
     seen.push(entry);
-    const { status, body } = respond(entry);
+    const { status, body } = await respond(entry);
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   });
@@ -90,8 +93,22 @@ test("a record read goes through UU API's connection route with the app key, poi
     const [seed] = seeds;
     assert.equal(seed?.coreQueryBaseUrl, `${client.fixture.url}/v1`);
     assert.equal(seed?.issuer, client.fixture.url);
-    assert.equal(seed?.accessToken, client.fixture.accessToken);
     assert.deepEqual(seed?.streams, ["fixture_stream"]);
+    // The seeded token and grant are ones the peer issued, so its lifecycle endpoint answers about them
+    // instead of `invalid_token` (the artefact that made UU API report the grant unknown in the first live run).
+    assert.ok(client.fixture.issuedAuthorizations?.().some(({ accessToken }) => accessToken === seed?.accessToken));
+    const lifecycle = await fetch(seed?.lifecycleEndpoint ?? "", {
+      body: new URLSearchParams({
+        client_id: "fixture-client",
+        grant_id: seed?.grantId ?? "",
+        token: seed?.accessToken ?? "",
+      }),
+      method: "POST",
+    });
+    const answered = (await lifecycle.json()) as { grants?: { grant_id?: string; read_state?: string }[] };
+    assert.equal(lifecycle.status, 200);
+    assert.equal(answered.grants?.[0]?.grant_id, seed?.grantId);
+    assert.equal(answered.grants?.[0]?.read_state, "active");
   } finally {
     await client.fixture.close();
     await uu.close();
@@ -147,5 +164,49 @@ test("every held-data case reads Not verified or runs to an outcome; none throws
     }
   } finally {
     await uu.close();
+  }
+});
+
+test("CL-2 judges the seeded token on the peer's wire, so UU API's own envelope no longer decides it", async () => {
+  // A UU API stand-in that forwards the seeded token to the peer and answers its caller with a 503 envelope.
+  const seeds: UuApiGrantSeed[] = [];
+  const uu = await fakeUu(async () => {
+    const [seed] = seeds;
+    await fetch(`${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`, {
+      headers: { Authorization: `Bearer ${seed?.accessToken}`, "PDPP-Version": "0.1" },
+    });
+    return { status: 503, body: { error: "lifecycle_unavailable" } };
+  });
+  const adapter = createUuApiAdapter({
+    appKey: "uu_test_sk_abc",
+    baseUrl: uu.baseUrl,
+    commit: "c421ab74354f40440320d55b89600fffb7873679",
+    encryptionKey: KEY,
+    seedGrant: (seed) => {
+      seeds.push(seed);
+      return Promise.resolve({ connectionId: "conn_1" });
+    },
+  });
+  try {
+    const testCase = HELD_DATA_FAMILY_CASES.find(
+      ({ caseId }) => caseId === "CL-2/grant-revocation-stops-further-requests"
+    );
+    assert.ok(testCase);
+    assert.equal((await runFamilyCase(testCase, adapter)).outcome, "pass");
+  } finally {
+    await uu.close();
+  }
+});
+
+test("the CLI target module names the environment it needs instead of guessing", async () => {
+  const { default: load } = await import("../src/targets/uu-api-target.ts");
+  const saved = process.env.UU_ENC_KEY;
+  delete process.env.UU_ENC_KEY;
+  try {
+    await assert.rejects(load(), SET_KEY);
+  } finally {
+    if (saved !== undefined) {
+      process.env.UU_ENC_KEY = saved;
+    }
   }
 });

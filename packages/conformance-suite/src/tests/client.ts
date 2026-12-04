@@ -7,18 +7,21 @@
 // in test/client-conformance.test.ts to prove each oracle can fail.
 
 import { isDeepStrictEqual } from "node:util";
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
-import { requestAfter, selectionAttempts } from "./client-observation.ts";
+import { requestAfter, selectionAttempts, surfacedHandlingInput, surfacesPeerOutcome } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
+/** The wire cases read what the client sent to the peer; a read that never arrived there judges nothing. */
+const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
 const PARAMETER_OFFENCE = /declaration|authority|source/iu;
 const MEMBER_OFFENCE = /declaration|authority/iu;
 const CHANGES_SINCE = "changes-since-fixture-token";
@@ -54,7 +57,16 @@ function sameCopy(actual: readonly SyncRecord[], expected: readonly SyncRecord[]
 }
 
 /** A throw from the client's own parser is the client's failure, not the harness's. */
-const clientThrew = (error: unknown) => ({ threw: error instanceof Error ? error.message : String(error) });
+const clientThrew = (error: unknown) => {
+  if (error instanceof PreconditionFailed) {
+    throw error;
+  }
+  return { threw: error instanceof Error ? error.message : String(error) };
+};
+
+/** Run an action whose result is read from the wire; a throw is the client's, a missing control is not. */
+const attempt = (action: Promise<unknown>): Promise<void> =>
+  action.then(() => undefined, clientThrew).then(() => undefined);
 
 export const CLIENT_CASES: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
@@ -64,7 +76,8 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
   {
     caseId: "CL-2/grant-revocation-stops-further-requests",
     requirementId: "CL-2",
-    assertion: "A client read authenticated with an access token does not retry an HTTP 401 grant_revoked response.",
+    assertion:
+      "A client read authenticated with an access token sends exactly one request, bearing that token, and does not retry an HTTP 401 grant_revoked response.",
     async run(context) {
       const { client } = context;
       if (!client) {
@@ -78,18 +91,21 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         type: "authentication_error",
       });
       const before = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM);
+      await attempt(client.readPage(STREAM));
       const requests = recordReadsAfter(client, before);
-      const usedAccessToken =
-        requests[0]?.headers.authorization === `Bearer ${client.fixture.accessToken ?? "client-fixture-access-token"}`;
-      return !result.ok &&
-        result.status === 401 &&
-        result.errorCode === "grant_revoked" &&
-        requests.length === 1 &&
-        usedAccessToken
+      if (requests.length === 0) {
+        return unverified(UNREACHED);
+      }
+      // The peer issued these tokens; a grant identifier or any other credential is not one of them.
+      const accepted = new Set([
+        client.fixture.accessToken ?? "client-fixture-access-token",
+        ...(client.fixture.issuedAuthorizations?.() ?? []).map(({ accessToken }) => accessToken),
+      ]);
+      const usedAccessToken = requests.every(({ headers }) => accepted.has(headers.authorization?.slice(7) ?? ""));
+      return requests.length === 1 && usedAccessToken
         ? pass()
         : fail(
-            `Expected one access-token request ending in 401 grant_revoked; observed ${requests.length} request(s), status ${result.status}, code ${String(result.errorCode)}.`
+            `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
           );
     },
   },
@@ -329,9 +345,12 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       }
       client.fixture.configure({ kind: "page" });
       const before = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM);
+      await attempt(client.readPage(STREAM));
       const reads = recordReadsAfter(client, before);
-      return result.ok && reads.length === 1 && reads[0]?.headers["pdpp-version"] === "0.1"
+      if (reads.length === 0) {
+        return unverified(UNREACHED);
+      }
+      return reads.length === 1 && reads[0]?.headers["pdpp-version"] === "0.1"
         ? pass()
         : fail(
             `Expected a list-records request with PDPP-Version 0.1; observed ${reads[0]?.headers["pdpp-version"] ?? "no version header"}.`
@@ -348,9 +367,13 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const surfaced = surfacesPeerOutcome(client);
       const before = client.fixture.requestLog().length;
       const control = await client.readPage(STREAM);
-      if (!control.ok || recordReadsAfter(client, before).length !== 1) {
+      if (recordReadsAfter(client, before).length === 0) {
+        return unverified(UNREACHED);
+      }
+      if ((surfaced && !control.ok) || recordReadsAfter(client, before).length !== 1) {
         return fail("The ordinary read with a single matching version did not report success.");
       }
       for (const version of [null, "0.1.0", ["0.1", "0.1"]]) {
@@ -359,11 +382,13 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
         const result = await client.readPage(STREAM).catch(() => null);
         const reads = recordReadsAfter(client, offset);
-        if (reads.length !== 1 || result?.ok) {
+        if (reads.length !== 1 || (surfaced && result?.ok)) {
           return fail(`The client did not reject one list response with PDPP-Version ${JSON.stringify(version)}.`);
         }
       }
-      return pass();
+      return surfaced
+        ? pass()
+        : unverified(surfacedHandlingInput("a 2xx list response whose PDPP-Version is absent, mismatched or repeated"));
     },
   },
   {
@@ -376,9 +401,13 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const surfaced = surfacesPeerOutcome(client);
       const before = client.fixture.requestLog().length;
       const control = await client.readPage(STREAM);
-      if (!control.ok || recordReadsAfter(client, before).length !== 1) {
+      if (recordReadsAfter(client, before).length === 0) {
+        return unverified(UNREACHED);
+      }
+      if ((surfaced && !control.ok) || recordReadsAfter(client, before).length !== 1) {
         return fail("The ordinary read with the exact identifier did not report success.");
       }
       for (const version of ["0.10", "00.1", "0.1 beta", "^0.1", ">=0.1", "0.x", "2026-01-01"]) {
@@ -386,11 +415,15 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         const offset = client.fixture.requestLog().length;
         // biome-ignore lint/performance/noAwaitInLoops: each observation configures the same loopback fixture.
         const result = await client.readPage(STREAM).catch(() => null);
-        if (recordReadsAfter(client, offset).length !== 1 || result?.ok) {
+        if (recordReadsAfter(client, offset).length !== 1 || (surfaced && result?.ok)) {
           return fail(`The client accepted a list response whose PDPP-Version was ${JSON.stringify(version)}.`);
         }
       }
-      return pass();
+      return surfaced
+        ? pass()
+        : unverified(
+            surfacedHandlingInput("a 2xx list response whose PDPP-Version is not exactly the requested identifier")
+          );
     },
   },
   {
@@ -404,10 +437,12 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
-      const result = await client.syncOnce(STREAM);
+      await attempt(client.syncOnce(STREAM));
       const reads = recordReadsAfter(client, before);
-      return result.ok &&
-        reads.length === 2 &&
+      if (reads.length === 0) {
+        return unverified(UNREACHED);
+      }
+      return reads.length === 2 &&
         reads[1]?.query.cursor === NEXT_CURSOR &&
         reads.every(({ headers }) => headers["pdpp-version"] === "0.1")
         ? pass()
@@ -437,7 +472,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         const requests = recordReadsAfter(client, before);
         const held = await client.storedCopy(STREAM);
         if (
-          result?.ok ||
+          (surfacesPeerOutcome(client) && result?.ok) ||
           requests.length !== 1 ||
           requests[0]?.query.changes_since !== CHANGES_SINCE ||
           !sameCopy(held, [INITIAL_RECORD])
@@ -563,7 +598,19 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: "future_error_code", kind: "error", status: 403, type: "future_error_type" });
+      const before = client.fixture.requestLog().length;
       const result = await client.readPage(STREAM).catch(clientThrew);
+      // On the wire: a 403 with an unknown code is final. A further read means the code drove control flow.
+      const sent = recordReadsAfter(client, before).length;
+      if (sent === 0) {
+        return unverified(UNREACHED);
+      }
+      if (sent !== 1) {
+        return fail("The client sent a further request after a 403 with an unknown error code.");
+      }
+      if (!surfacesPeerOutcome(client)) {
+        return unverified(surfacedHandlingInput("an unknown error code on a 403"));
+      }
       if ("threw" in result) {
         return fail(`The client threw on an unknown error code instead of keeping the 403: ${result.threw}`);
       }
@@ -584,7 +631,24 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: "cursor_expired", kind: "error", status: 403, type: "gone_error" });
-      const result = await client.readPage(STREAM);
+      const before = client.fixture.requestLog().length;
+      const result = await client.readPage(STREAM).catch(clientThrew);
+      // A 410 `cursor_expired` makes a client start again from `beginning`. A 403 must not.
+      const reads = recordReadsAfter(client, before);
+      if (reads.length === 0) {
+        return unverified(UNREACHED);
+      }
+      if (reads.length !== 1) {
+        return fail(
+          `The client acted on the cursor_expired code of a 403 response: it sent ${reads.length} record requests, not 1.`
+        );
+      }
+      if (!surfacesPeerOutcome(client)) {
+        return pass();
+      }
+      if ("threw" in result) {
+        return fail(`The client threw on a 403 carrying a status-incompatible code: ${result.threw}`);
+      }
       return !result.ok && result.status === 403 && result.errorCode === "cursor_expired"
         ? pass()
         : fail(`Expected the actual 403 to remain authoritative; observed ${JSON.stringify(result)}.`);
@@ -604,10 +668,16 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       client.fixture.configure({ code: { future: true }, kind: "error", status: 403, type: ["future_error"] });
       const before = client.fixture.requestLog().length;
       const result = await client.readPage(STREAM).catch(clientThrew);
+      if (recordReadsAfter(client, before).length === 0) {
+        return unverified(UNREACHED);
+      }
+      if (!surfacesPeerOutcome(client)) {
+        return unverified(surfacedHandlingInput("a malformed unknown error identifier on a 403"));
+      }
       if ("threw" in result) {
         return fail(`The client threw on a malformed unknown error identifier: ${result.threw}`);
       }
-      return !result.ok && result.status === 403 && recordReadsAfter(client, before).length > 0
+      return !result.ok && result.status === 403
         ? pass()
         : fail(`Expected a parsed 403 from a fixture read; observed ${JSON.stringify(result)}.`);
     },
