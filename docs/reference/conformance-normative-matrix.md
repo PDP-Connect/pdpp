@@ -57,7 +57,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 370 | 93 | 255 | 22 |
+| authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
 | client | 119 | 29 | 85 | 5 |
 
@@ -70,7 +70,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Role | Clauses |
 | --- | --- |
 | resource-server | 223 |
-| authorization-server | 394 |
+| authorization-server | 395 |
 | client | 139 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -4325,7 +4325,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record issuer, subject, source, client/owner context and the actual RS selector behind each fixture handle.
 
-- [`8.3-3` (line 2002)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — resource-server
+- [`8.3-3` (line 2002)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — authorization-server, resource-server
 - [`8.3-4` (line 2004)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — authorization-server (the condition the clause states holds)
 - [`8.3-5` (line 2004)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — authorization-server
 - [`8.3-6` (line 2004)](../../packages/conformance-suite/spec/spec-core.md#token-introspection) — authorization-server
