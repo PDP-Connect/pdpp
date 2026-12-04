@@ -10,7 +10,7 @@
 // serves the real view for it. An RS that ignores the unknown view serves the whole
 // stream. Either way the read is answered where it should have been refused.
 
-import { requestCore } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
@@ -62,10 +62,25 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      return response.status >= 400 && response.status < 500
+      // Only a structured unknown-view refusal is an opacity refusal. A 429, an
+      // unrelated 401 or an unstructured error says nothing about how the RS
+      // treats the identifier, and a refusal means little unless the published
+      // view still works afterwards in the same session.
+      if (response.status !== 400 || errorBody(response)?.code !== "invalid_request") {
+        return unverified(
+          `The unrecognized view URI was answered ${response.status} without a structured invalid_request refusal, so it is not shown to have been refused as an unknown view.`,
+          evidence
+        );
+      }
+      const after = await requestCore(adapter.baseUrl, recordsPath, {
+        token: owner,
+        query: { ...query, view: published.id },
+      });
+      evidence.push(after.evidence);
+      return after.status === 200
         ? pass(evidence)
-        : fail(
-            `The unrecognized view URI was answered ${response.status} rather than refused as a bad request.`,
+        : unverified(
+            `The refusal was structured, but the published view '${published.id}' no longer serves in the same session (${after.status}), so the refusal is not isolated from a session-wide failure.`,
             evidence
           );
     },
