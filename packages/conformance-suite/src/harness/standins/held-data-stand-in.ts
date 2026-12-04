@@ -13,6 +13,7 @@ import {
   HELD_DATA_CASE_DEFECTS,
   HELD_DATA_STAND_IN_LIMIT,
 } from "../families/held-data.ts";
+import type { HeldDataDeployment } from "../held-data-deployment.ts";
 import {
   openDiscoveredReaderWith,
   openIssuerAppWith,
@@ -22,6 +23,19 @@ import {
 import { withClientRecords } from "./held-data-client-records.ts";
 import type { HeldDataAlternative } from "./held-data-deployment.ts";
 import { createHeldDataDeployment } from "./held-data-deployment.ts";
+
+/** States, with a source, the capabilities this client declares it does not have. */
+function withDeclaredAbsences(deployment: HeldDataDeployment, absent: readonly string[] = []): HeldDataDeployment {
+  if (!absent.length) {
+    return deployment;
+  }
+  return {
+    ...deployment,
+    capabilities: Object.fromEntries(
+      absent.map((name) => [name, { supported: false, source: "client architecture review" }])
+    ),
+  };
+}
 
 const key = (row: SyncRecord) => JSON.stringify([row.instance_id, row.id]);
 
@@ -74,11 +88,14 @@ export function createHeldDataStandIn(): HeldDataStandIn {
       return {
         ...base,
         heldDataDeployment: withClientRecords(
-          createHeldDataDeployment(
-            active,
-            (options.alternative ?? (options.caseId && HELD_DATA_CASE_ALTERNATIVES[options.caseId])) as
-              | HeldDataAlternative
-              | undefined
+          withDeclaredAbsences(
+            createHeldDataDeployment(
+              active,
+              (options.alternative ?? (options.caseId && HELD_DATA_CASE_ALTERNATIVES[options.caseId])) as
+                | HeldDataAlternative
+                | undefined
+            ),
+            options.absent
           ),
           active
         ),

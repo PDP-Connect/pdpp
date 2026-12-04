@@ -89,3 +89,43 @@ for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 }
+
+function declaring(options: Parameters<ReturnType<typeof createHeldDataStandIn>["openClient"]>[0]) {
+  const standIn = createHeldDataStandIn();
+  return { ...standIn, openClient: (own = {}) => standIn.openClient({ ...own, ...options }) };
+}
+
+for (const [requirementId, options] of [
+  ["CL-8a", { declaresProvenancePolicy: false }],
+  ["CL-8b", { declaresProvenancePolicy: false }],
+  ["HD-C8", { absent: ["processor", "backup"] }],
+  ["HD-O2", { absent: ["summary", "processor", "score", "embedding", "shared-link", "tool-call"] }],
+] as const) {
+  test(`${requirementId} is not applicable, with the Core condition and evidence, when the client declares the capability absent`, async () => {
+    const own = HELD_DATA_FAMILY_CASES.filter(({ requirement }) => requirement.id === requirementId);
+    assert.ok(own.length);
+    const family = declaring(options);
+    const results = await Promise.all(
+      own.map((testCase) => runFamilyCase(testCase, { families: { heldData: family } }))
+    );
+    for (const result of results) {
+      assert.notEqual(result.outcome, "fail", JSON.stringify(result));
+    }
+    const notApplicable = results.filter(({ outcome }) => outcome === "not-applicable");
+    assert.ok(notApplicable.length, JSON.stringify(results));
+    const { trigger } = HELD_DATA_RECORDS[requirementId];
+    for (const result of notApplicable) {
+      assert.ok(result.outcome === "not-applicable");
+      assert.equal(result.condition.coreLine, trigger.coreLine);
+      assert.equal(result.condition.condition, trigger.condition);
+      assert.ok(result.evidence.length);
+    }
+    // The report accepts the evidenced inapplicability for the planned requirement.
+    const report = buildAssessmentReport({
+      subject,
+      plan: own.map(({ caseId, requirement }) => ({ caseId, requirement })),
+      results,
+    });
+    assert.notEqual(report.exitCode, 1);
+  });
+}

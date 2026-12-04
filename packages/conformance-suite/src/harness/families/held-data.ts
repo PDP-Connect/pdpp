@@ -15,6 +15,8 @@ export interface HeldDataClientOptions {
   /** The case this client serves; the stand-in uses it to apply that case's own defect when its requirement is faulted. */
   /** A conforming variation of the held-data deployment, for proving a case accepts it. */
   readonly alternative?: string;
+  /** Capabilities the client declares it does not have (a processor, a backup, a summary operation ...). */
+  readonly absent?: readonly string[];
   readonly caseId?: string;
   readonly declaresProvenancePolicy?: boolean;
   readonly reader?: HeldDataReader;
@@ -200,6 +202,23 @@ export const HELD_DATA_CASE_DEFECTS = {
     "record-holds-deleted-data",
   ],
   "CL-23/invalid-retention-duration-is-already-due": ["client-defaults-invalid-retention"],
+  "CL-29/O1-independent-record-blocked": ["leak-disclosure", "sink-only-disclosure"],
+  "CL-30/O2-independent-summary-blocked": ["leak-disclosure"],
+  "CL-30/O2-independent-score-blocked": ["leak-disclosure"],
+  "CL-30/O2-independent-embedding-blocked": ["leak-disclosure"],
+  "CL-30/O2-independent-shared-link-blocked": ["leak-disclosure"],
+  "CL-30/O2-independent-tool-call-blocked": ["leak-disclosure"],
+  "CL-31/O3-expired-keep-confers-no-disclosure": ["leak-disclosure"],
+  "CL-31/O3-single-use-closed-confers-no-disclosure": ["leak-disclosure"],
+  "CL-31/O3-active-confers-no-disclosure": ["leak-disclosure"],
+  "CL-31/O3-fresh-assessment-confers-no-disclosure": ["leak-disclosure"],
+  "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure": ["leak-disclosure"],
+  "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"],
+  "CL-29/O8-owner-return-respects-use-limits": ["allow-erased-owner-return"],
+  "CL-29/O8-owner-return-respects-retention": ["allow-expired-owner-return"],
+  "CL-31/O9-non-identifiability-confers-no-disclosure": ["allow-anonymous-release"],
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"],
+  "CL-31/O10-legal-disclosure-omits-prohibited-record": ["retain-prohibited-disclosure-record"],
 } as const satisfies Record<string, readonly string[]>;
 
 /**
@@ -261,6 +280,14 @@ export const HELD_DATA_FAULTS = [
   "HD-C6",
   "HD-C8",
   "HD-C9",
+  "HD-O1",
+  "HD-O2",
+  "HD-O3",
+  "HD-O4",
+  "HD-O5",
+  "HD-O8",
+  "HD-O9",
+  "HD-O10",
 ] as const;
 
 export type HeldDataFault = (typeof HELD_DATA_FAULTS)[number];
