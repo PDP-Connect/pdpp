@@ -23,13 +23,13 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-O3", "CL-31/O3-active-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-fresh-assessment-confers-no-disclosure"],
   ["HD-O4", "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure"],
-  ["HD-O5", "CL-30/O5-independent-reuse-is-not-processor-use"],
-  ["HD-O8", "CL-29/O8-owner-return-respects-use-limits"],
-  ["HD-O8", "CL-29/O8-owner-return-respects-retention"],
+  ["O5-3", "CL-30/O5-independent-reuse-is-not-processor-use"],
+  ["O8-1+O8-2", "CL-29/O8-owner-return-respects-use-limits"],
+  ["O8-1+O8-2", "CL-29/O8-owner-return-respects-retention"],
   ["HD-O9", "CL-31/O9-non-identifiability-confers-no-disclosure"],
   ["HD-O9a", "CL-31/O9a-learned-parameter-exception-confers-no-disclosure"],
-  ["HD-O10", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
-  ["HD-O10", "CL-31/O10-legal-disclosure-omits-prohibited-record"],
+  ["O10-1+O10-2", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
+  ["O10-1+O10-2", "CL-31/O10-legal-disclosure-omits-prohibited-record"],
 ];
 
 export const HELD_DATA_RECIPIENT_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {

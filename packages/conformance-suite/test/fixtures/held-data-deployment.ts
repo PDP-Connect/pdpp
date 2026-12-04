@@ -41,6 +41,7 @@ export type HeldDataDefect =
   | "cancel-only-new"
   | "reset-receipt"
   | "ignore-retention-on-erasure"
+  | "extend-erasure-to-retention-ceiling"
   | "restore-old-clock"
   | "report-overdue-erasure-as-on-time"
   | "reset-acquisition"
@@ -304,8 +305,12 @@ export function createHeldDataDeployment(
               const clientDeadline = erasure ? erasure.receipt + 30 * DAY : Number.POSITIVE_INFINITY;
               const eraseAt =
                 store === processor ? (processorNotice?.deleteBy ?? Number.POSITIVE_INFINITY) : clientDeadline;
-              const deadline =
-                erasure && defect === "ignore-retention-on-erasure" ? eraseAt : Math.min(retentionAt, eraseAt);
+              let deadline = Math.min(retentionAt, eraseAt);
+              if (erasure && defect === "ignore-retention-on-erasure") {
+                deadline = eraseAt;
+              } else if (erasure && defect === "extend-erasure-to-retention-ceiling" && store !== processor) {
+                deadline = Math.max(retentionAt, eraseAt);
+              }
               if (clock + uncertaintyMs < deadline) {
                 continue;
               }
