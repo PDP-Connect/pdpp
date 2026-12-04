@@ -145,6 +145,50 @@ it("leaves an unwitnessed version upgrade unverified even when both legacy famil
   assert.ok(result.detail?.startsWith("UNVERIFIED"));
 });
 
+// The sentinel's absence is only evidence when the record read is this grant's complete terminal
+// state. An empty object or another grant's record would pass a bare "does not contain" check.
+for (const [label, terminalRecord] of [
+  ["an empty object", () => ({})],
+  [
+    "another grant's terminal record",
+    () => ({ grantId: "unrelated-grant", endedAt: 1, instruction: { completedAt: 1 } }),
+  ],
+] as const) {
+  it(`AS-44 does not pass when the terminal record read returns ${label}`, async () => {
+    const scenario = LIFECYCLE_ERASURE_EVIDENCE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/terminal-record-omits-deleted-source-value")
+    );
+    assert.ok(scenario);
+    const adapter = createTarget();
+    const deployment = adapter.lifecycleDeployment;
+    assert.ok(deployment);
+    const result = await runCase(
+      scenario,
+      makeContext(
+        {
+          ...adapter,
+          lifecycleDeployment: {
+            ...deployment,
+            open: async (time) => {
+              const fixture = await deployment.open(time);
+              const evidence = fixture?.erasureEvidence;
+              if (!(fixture && evidence)) {
+                return null;
+              }
+              return {
+                ...fixture,
+                erasureEvidence: { ...evidence, readTerminalRecord: () => Promise.resolve(terminalRecord()) },
+              };
+            },
+          },
+        },
+        []
+      )
+    );
+    assert.notEqual(result.outcome, "pass", result.detail ?? "");
+  });
+}
+
 const incompleteObservations: readonly {
   suffix: string;
   arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture>;
