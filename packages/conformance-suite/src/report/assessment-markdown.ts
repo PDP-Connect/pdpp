@@ -3,13 +3,18 @@
 import type { AssessmentReport } from "./result.ts";
 import { renderAssessmentText } from "./assessment-text.ts";
 
-/** Render escaped text as a Markdown document without interpreting target input. */
-export function renderAssessmentMarkdown(report: AssessmentReport): string {
-  return renderAssessmentText(report)
+/** Escape plain text as a Markdown document so nothing in it is interpreted. */
+export function markdownFromText(text: string): string {
+  return text
     .split("\n")
     .map((line, index) => {
       const escaped = line.replace(/[\\`*_[\]|!~#]/gu, "\\$&");
       return index === 0 ? `# ${escaped}` : escaped ? `${escaped}  ` : "";
     })
     .join("\n");
+}
+
+/** Render escaped text as a Markdown document without interpreting target input. */
+export function renderAssessmentMarkdown(report: AssessmentReport): string {
+  return markdownFromText(renderAssessmentText(report));
 }

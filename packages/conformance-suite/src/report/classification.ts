@@ -23,9 +23,32 @@ function indexed(value: unknown) {
   return map.size === entries.length ? map : undefined;
 }
 
+/** A migrated legacy assessment: no Not applicable row, no pass it could not have, tallies that match its rows. */
+function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
+  const migrated = rows(document.rows);
+  const legacy = object(document.legacyTallies);
+  const tally = (key: string) => migrated.filter((row) => row.legacyOutcome === key).length;
+  const invalid = [
+    ...(migrated.length === 0 ? ["no-rows"] : []),
+    ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
+    ...(migrated.some((row) => row.outcome === "not-applicable") ? ["not-applicable-without-evidence"] : []),
+    ...(migrated.some((row) => row.outcome === "not-verified" && !row.reason) ? ["missing-reason"] : []),
+    ...(Object.keys(legacy).filter((key) => legacy[key] !== tally(key)).map((key) => `tally-${key}`)),
+    ...(document.exitCode === 0 ? ["complete-verdict"] : []),
+  ];
+  return {
+    actor: "conformance-report-publisher",
+    reportSha256: createHash("sha256").update(bytes).digest("hex"),
+    checks: [{ clauseId: "migrated-legacy-assessment", status: invalid.length ? "fail" : "pass", scenariosChecked: migrated.length, invalid }],
+  };
+}
+
 /** Inspect the public artifact. No assertion about the deployment is made here. */
 export function inspectReportClassification(bytes: Uint8Array) {
   const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  if (document.kind === "migrated-legacy-assessment") {
+    return inspectMigrated(document, bytes);
+  }
   const { roles } = object(document.target);
   if (
     document.disclosure !== "shareable" ||

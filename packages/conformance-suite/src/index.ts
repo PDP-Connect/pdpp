@@ -129,6 +129,23 @@ export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.t
 export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 export { renderAssessmentText } from "./report/assessment-text.ts";
 export { assessmentView } from "./report/assessment-view.ts";
+export type { MigratedAssessment, MigratedRow } from "./report/legacy-import.ts";
+export {
+  assertNoDrops,
+  importLegacyAssessment,
+  LegacyImportError,
+  renderMigratedMarkdown,
+  renderMigratedText,
+} from "./report/legacy-import.ts";
+export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
+export type {
+  AttestationContext,
+  AttestedStatement,
+  RefusedStatement,
+  SlotAttestation,
+} from "./report/attestation.ts";
+export { ed25519Verifier, screenAttestations, statementSha256 } from "./report/attestation.ts";
+export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan } from "./report/plan.ts";

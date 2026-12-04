@@ -22,6 +22,7 @@ import { buildRequirementsReport, readSpecText } from "./report/requirements.ts"
 import type { ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
+import { importLegacyAssessment, LegacyImportError, renderMigratedMarkdown, renderMigratedText } from "./report/legacy-import.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
@@ -37,6 +38,10 @@ import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
 Options:
+  --import-legacy <report.json> --subject <subject.json>
+                     Migrate a legacy assessment without dropping a case. Every row is kept;
+                     the result is never complete. Subject file: {"id","version","limits"}.
+                     Use --json and --markdown for output. Exit 1 on a failure, else 2.
   --check-classification <report.json>
                      Check the publisher's §9.4 and §9.5 assertion classifications offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
@@ -267,6 +272,35 @@ function checkPublishedReport(path: string, options: readonly string[]): number 
   return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
 }
 
+function importLegacy(values: ReturnType<typeof parseCli>["values"]): number {
+  const allowed = ["import-legacy", "subject", "json", "markdown", "quiet", "help"];
+  const subject = values.subject;
+  if (subject === undefined || Object.keys(values).some((key) => !allowed.includes(key))) {
+    throw new CliError("Use --import-legacy with --subject and optional --json, --markdown or --quiet.");
+  }
+  const source = values["import-legacy"] as string;
+  checkDestinations([values.json, values.markdown].filter((path) => path !== undefined), [source, subject]);
+  let migrated: ReturnType<typeof importLegacyAssessment>;
+  try {
+    migrated = importLegacyAssessment(
+      readJsonFile(source, "The legacy assessment"),
+      readJsonFile(subject, "The subject file") as never
+    );
+  } catch (cause) {
+    throw new CliError(cause instanceof LegacyImportError ? cause.message : "The legacy import failed.", { cause });
+  }
+  if (values.json) {
+    writePrivateReport(values.json, `${JSON.stringify(migrated, null, 2)}\n`);
+  }
+  if (values.markdown) {
+    writePrivateReport(values.markdown, renderMigratedMarkdown(migrated));
+  }
+  if (!values.quiet) {
+    process.stdout.write(renderMigratedText(migrated));
+  }
+  return migrated.exitCode;
+}
+
 function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: string): string {
   if (!report.run.selectedCaseId) {
     return markdown;
@@ -319,6 +353,8 @@ function parseCli() {
       plan: { type: "string" },
       "check-target": { type: "string" },
       "check-classification": { type: "string" },
+      "import-legacy": { type: "string" },
+      subject: { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
@@ -338,6 +374,9 @@ async function main(): Promise<number> {
   }
   if (values["check-target"] !== undefined) {
     return checkTarget(values.target, values["check-target"], Object.keys(values));
+  }
+  if (values["import-legacy"] !== undefined) {
+    return importLegacy(values);
   }
   if (values["check-classification"] !== undefined) {
     return checkPublishedReport(values["check-classification"], Object.keys(values));
