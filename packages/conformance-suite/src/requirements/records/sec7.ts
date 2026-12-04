@@ -66,7 +66,12 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "verify, before showing a prospective grantor any subject-specific information or accepting their approval, that the grantor may approve the complete proposed disclosure under an explicit deployment or profile policy.",
-    trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1446,
+      condition:
+        "A prospective grantor is shown subject-specific information or asked to approve, whether or not a grant is later issued.",
+    },
   },
   {
     id: "7.5-1c",
@@ -105,7 +110,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "never record a grantor's identity as the subject.",
-    trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1443,
+      condition: "The AS records any decision for a grant with grantors, whether or not it issues the grant.",
+    },
   },
   {
     id: "7-reconciliation-1603",
@@ -687,8 +696,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     id: "7.8-2",
     coreLine: 1483,
     level: "must",
-    role: "resource-server",
-    evidenceMethod: "exchange",
+    role: "profile-publisher",
+    evidenceMethod: "signed-statement",
     text: "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
     trigger: {
       kind: "core-condition",

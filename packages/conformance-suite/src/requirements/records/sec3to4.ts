@@ -62,7 +62,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "a record with the same canonical key is already stored",
+      condition:
+        "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance",
     },
   },
   {
@@ -75,7 +76,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "a record with the same canonical key is already stored",
+      condition:
+        "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance",
     },
   },
   {
@@ -88,7 +90,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "Differing `data`",
+      condition:
+        "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it",
     },
   },
   {
@@ -101,7 +104,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "Differing `data`",
+      condition:
+        "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it",
     },
   },
   {
@@ -199,7 +203,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 286,
-      condition: "If envelope disclosure is unacceptable",
+      condition: "Envelope disclosure is unacceptable for an optional stream",
     },
   },
   {
@@ -212,7 +216,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 286,
-      condition: "If envelope disclosure is unacceptable",
+      condition: "Envelope disclosure is unacceptable for a required stream",
     },
   },
   {
@@ -921,7 +925,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 449,
-      condition: "For the same well-formed request and grant",
+      condition:
+        "A well-formed request under one grant asks for names outside the granted field set, and only whether those names exist in the current source schema varies",
     },
   },
   {
@@ -1387,7 +1392,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 601,
-      condition: "each such record that is visible at its horizon",
+      condition:
+        "The next session under the same grant and query context follows a first page that redacted a reference to a target deleted after it, and the record is visible at the next horizon",
     },
   },
   {
