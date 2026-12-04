@@ -24,7 +24,8 @@ export interface ShareableReport extends Omit<ConformanceReport, "reviewEvidence
 
 export type ReportView = ConformanceReport | ShareableReport;
 
-function digest(value: string): string {
+/** How a published report names a target: identities stay private, equal identities stay equal. */
+export function digest(value: string): string {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;
 }
 
