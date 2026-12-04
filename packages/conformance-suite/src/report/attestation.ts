@@ -1,0 +1,388 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Machine checks that a signed statement must pass before it can close a slot.
+// A signature identifies the author of an assertion. It does not adjudicate it, so a
+// statement never changes an observed outcome, a role score or the exit code, and it
+// never covers a required executable observation. Design: docs/design/
+// conformance-report-model.md, section 5.
+//
+// Policy stays out of this file. The trust root (which signers and reviewers are
+// trusted, and which key each uses) is an input through `SignatureVerifier`.
+
+import { createHash, createPublicKey, verify } from "node:crypto";
+import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
+import type { SubjectPins } from "./subject.ts";
+import { byCode } from "./subject.ts";
+
+export type AttestationLabel = "Attested, not reviewed" | "Attested — reviewed";
+
+/** Why a statement, a slot or a review was refused. */
+export type RefusalReason =
+  | "malformed"
+  | "unsigned"
+  | "bad-signature"
+  | "unknown-signer"
+  | "revoked"
+  | "wrong-scope"
+  | "wrong-subject"
+  | "stale"
+  | "reviewer-not-independent"
+  | "executable-observation-required"
+  | "slot-not-open";
+
+export interface Refusal {
+  readonly detail: string;
+  readonly reason: RefusalReason;
+  /** Set when the refusal concerns one named slot and not the whole statement. */
+  readonly requirementId?: string;
+}
+
+/** The signed fields. `statement` is the warranty text a reader sees. */
+export interface StatementFields {
+  /** ISO date-time after which the warranty no longer holds. */
+  readonly expiresAt: string;
+  /** ISO date-time the signer issued the warranty. */
+  readonly issuedAt: string;
+  readonly kind: "self-signed" | "reviewed";
+  readonly requirementIds: readonly string[];
+  readonly reviewer?: string;
+  readonly signer: string;
+  readonly statement: string;
+  /** `subjectSha256(pins)` of the exact subject the statement warrants. */
+  readonly subjectSha256: string;
+}
+
+/** A `SignedStatement` carrying what the checks need. The review signature is the committee's. */
+export type AttestedStatement = SignedStatement & {
+  readonly expiresAt: string;
+  readonly issuedAt: string;
+  readonly reviewSignature?: string;
+  readonly subjectSha256: string;
+};
+
+/** Verifies one signature against the trust root. The caller supplies the trust root and its policy. */
+export interface SignatureVerifier {
+  readonly verify: (input: {
+    readonly party: string;
+    readonly payload: string;
+    readonly role: "signer" | "reviewer";
+    readonly signature: string;
+  }) => "valid" | "invalid-signature" | "unknown-signer";
+}
+
+export interface AttestationContext {
+  /** Reject a statement issued longer ago than this, whatever its own expiry says. */
+  readonly maxAgeDays?: number;
+  readonly now: Date;
+  /** Statement digests (`statementSha256`) the signer's authoritative status location marks revoked. */
+  readonly revokedStatementSha256: ReadonlySet<string>;
+  readonly subject: SubjectPins;
+  readonly verifier: SignatureVerifier;
+}
+
+export interface AcceptedStatement {
+  readonly closes: readonly string[];
+  readonly label: AttestationLabel;
+  /** Named slots this statement could not close, with the reason for each. */
+  readonly refusedSlots: readonly Refusal[];
+  /** Why a reviewed statement was labelled "not reviewed". */
+  readonly reviewRefusal?: Refusal;
+  readonly statement: AttestedStatement;
+}
+
+export interface RefusedStatement {
+  readonly refusals: readonly Refusal[];
+  readonly statement: AttestedStatement;
+}
+
+export interface SlotAttestation {
+  readonly caseId: string;
+  readonly label: AttestationLabel;
+  readonly requirementId: string;
+}
+
+export interface AttestationScreening {
+  readonly accepted: readonly AcceptedStatement[];
+  readonly refused: readonly RefusedStatement[];
+  /**
+   * The report with only accepted statements attached. Their label follows the
+   * checked review, so a failed review shows as "not reviewed". Outcomes and the exit
+   * code are untouched.
+   */
+  readonly report: AssessmentReport;
+  readonly slots: readonly SlotAttestation[];
+}
+
+export function attestationLabel(kind: StatementFields["kind"]): AttestationLabel {
+  return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => byCode(a, b)))
+      : v
+  );
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Digest of the exact subject: party, artifacts (order-free) and configuration. */
+export function subjectSha256({ party, artifactSha256, configSha256 }: SubjectPins): string {
+  return sha256(canonical({ party, artifactSha256: [...artifactSha256].sort(byCode), configSha256 }));
+}
+
+/** The exact bytes the signer signs. Signing and checking both derive them from the fields. */
+export function statementPayload(fields: StatementFields): string {
+  return canonical({
+    expiresAt: fields.expiresAt,
+    issuedAt: fields.issuedAt,
+    kind: fields.kind,
+    requirementIds: [...fields.requirementIds].sort(byCode),
+    ...(fields.reviewer === undefined ? {} : { reviewer: fields.reviewer }),
+    signer: fields.signer,
+    statement: fields.statement,
+    subjectSha256: fields.subjectSha256,
+  });
+}
+
+/** The identity of a statement, used by status lists to revoke it. */
+export function statementSha256(fields: StatementFields): string {
+  return sha256(statementPayload(fields));
+}
+
+/** The exact bytes the reviewer signs: the statement digest and the reviewer's name. */
+export function reviewPayload(fields: StatementFields): string {
+  return canonical({ reviewer: fields.reviewer ?? "", statementSha256: statementSha256(fields) });
+}
+
+/**
+ * A verifier over Ed25519 public keys the caller trusts, keyed by party name.
+ * Signatures are base64. The same table serves signers and reviewers unless the caller
+ * passes a separate table for each.
+ */
+export function ed25519Verifier(
+  signers: Readonly<Record<string, string>>,
+  reviewers: Readonly<Record<string, string>> = signers
+): SignatureVerifier {
+  return {
+    verify({ party, payload, role, signature }) {
+      const table = role === "signer" ? signers : reviewers;
+      const pem = Object.hasOwn(table, party) ? table[party] : undefined;
+      if (pem === undefined) {
+        return "unknown-signer";
+      }
+      try {
+        const ok = verify(null, Buffer.from(payload), createPublicKey(pem), Buffer.from(signature, "base64"));
+        return ok ? "valid" : "invalid-signature";
+      } catch {
+        return "invalid-signature";
+      }
+    },
+  };
+}
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
+const SHA256 = /^[a-f0-9]{64}$/u;
+const DAY_MS = 86_400_000;
+
+function instant(value: string): number {
+  return ISO_TIME.test(value) ? Date.parse(value) : Number.NaN;
+}
+
+function malformed(s: AttestedStatement): Refusal | null {
+  const fields = [s.signer, s.statement];
+  if (fields.some((v) => typeof v !== "string" || v.trim() === "")) {
+    return { reason: "malformed", detail: "The statement needs a signer and a statement text." };
+  }
+  if (!(Array.isArray(s.requirementIds) && s.requirementIds.length > 0)) {
+    return { reason: "malformed", detail: "The statement names no requirement." };
+  }
+  if (!SHA256.test(s.subjectSha256)) {
+    return { reason: "malformed", detail: "The subject digest must be a lowercase SHA-256." };
+  }
+  if (Number.isNaN(instant(s.issuedAt)) || Number.isNaN(instant(s.expiresAt))) {
+    return { reason: "malformed", detail: "Issue and expiry need UTC ISO date-times." };
+  }
+  return null;
+}
+
+function freshness(s: AttestedStatement, { now, maxAgeDays }: AttestationContext): Refusal | null {
+  const at = now.getTime();
+  const issued = instant(s.issuedAt);
+  const expires = instant(s.expiresAt);
+  if (issued > at) {
+    return { reason: "stale", detail: "The statement is dated in the future." };
+  }
+  if (expires <= at) {
+    return { reason: "stale", detail: "The statement expired." };
+  }
+  if (maxAgeDays !== undefined && at - issued > maxAgeDays * DAY_MS) {
+    return { reason: "stale", detail: `The statement is older than the ${maxAgeDays}-day freshness window.` };
+  }
+  return null;
+}
+
+function signatureRefusal(s: AttestedStatement, context: AttestationContext): Refusal | null {
+  if (typeof s.signature !== "string" || s.signature.trim() === "") {
+    return { reason: "unsigned", detail: "The statement carries no signature." };
+  }
+  const verdict = context.verifier.verify({
+    party: s.signer,
+    payload: statementPayload(s),
+    role: "signer",
+    signature: s.signature,
+  });
+  if (verdict === "unknown-signer") {
+    return { reason: "unknown-signer", detail: "The signer is not in the trust root." };
+  }
+  if (verdict === "invalid-signature") {
+    return { reason: "bad-signature", detail: "The signature does not verify over the statement's exact bytes." };
+  }
+  return null;
+}
+
+/** Machine checks on the statement itself, before any slot is considered. */
+function statementRefusals(s: AttestedStatement, context: AttestationContext): readonly Refusal[] {
+  const problem = malformed(s) ?? signatureRefusal(s, context);
+  if (problem) {
+    return [problem];
+  }
+  const found: Refusal[] = [];
+  if (context.revokedStatementSha256.has(statementSha256(s))) {
+    found.push({ reason: "revoked", detail: "The signer withdrew this statement." });
+  }
+  if (s.subjectSha256 !== subjectSha256(context.subject)) {
+    found.push({ reason: "wrong-subject", detail: "The statement warrants a different subject than this report." });
+  }
+  const stale = freshness(s, context);
+  if (stale) {
+    found.push(stale);
+  }
+  return found;
+}
+
+function reviewRefusal(s: AttestedStatement, context: AttestationContext): Refusal | null {
+  if (s.kind !== "reviewed") {
+    return null;
+  }
+  if (typeof s.reviewer !== "string" || s.reviewer.trim() === "" || !s.reviewSignature) {
+    return { reason: "unsigned", detail: "The statement claims a review but carries no signed review." };
+  }
+  if (s.reviewer === s.signer) {
+    return { reason: "reviewer-not-independent", detail: "The signer cannot review their own statement." };
+  }
+  const verdict = context.verifier.verify({
+    party: s.reviewer,
+    payload: reviewPayload(s),
+    role: "reviewer",
+    signature: s.reviewSignature,
+  });
+  if (verdict === "unknown-signer") {
+    return { reason: "unknown-signer", detail: "The reviewer is not in the trust root." };
+  }
+  if (verdict === "invalid-signature") {
+    return { reason: "bad-signature", detail: "The review signature does not verify." };
+  }
+  return null;
+}
+
+const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
+  ...report.required,
+  ...report.should,
+  ...report.may,
+];
+
+/** Per-slot rule: only an open slot whose evidence method is a signed statement can close. */
+function slotRefusal(report: AssessmentReport, requirementId: string): Refusal | null {
+  const items = ALL(report).filter(({ requirement }) => requirement.id === requirementId);
+  if (items.length === 0) {
+    return { reason: "wrong-scope", requirementId, detail: `${requirementId} is not in this report's plan.` };
+  }
+  if (items.some(({ requirement }) => requirement.evidenceMethod !== "signed-statement")) {
+    return {
+      reason: "executable-observation-required",
+      requirementId,
+      detail: `${requirementId} requires an executable observation. A statement cannot cover it, so it stays Not verified.`,
+    };
+  }
+  if (!items.some(({ outcome }) => outcome === "not-verified")) {
+    return { reason: "slot-not-open", requirementId, detail: `${requirementId} already has an outcome.` };
+  }
+  return null;
+}
+
+function screenOne(
+  report: AssessmentReport,
+  statement: AttestedStatement,
+  context: AttestationContext
+): AcceptedStatement | RefusedStatement {
+  const failed = statementRefusals(statement, context);
+  if (failed.length > 0) {
+    return { statement, refusals: failed };
+  }
+  const closes: string[] = [];
+  const refusedSlots: Refusal[] = [];
+  for (const id of new Set(statement.requirementIds)) {
+    const refusal = slotRefusal(report, id);
+    if (refusal) {
+      refusedSlots.push(refusal);
+    } else {
+      closes.push(id);
+    }
+  }
+  if (closes.length === 0) {
+    return { statement, refusals: refusedSlots };
+  }
+  const review = reviewRefusal(statement, context);
+  const reviewed = statement.kind === "reviewed" && !review;
+  return {
+    statement,
+    closes,
+    label: attestationLabel(reviewed ? "reviewed" : "self-signed"),
+    refusedSlots,
+    ...(review && { reviewRefusal: review }),
+  };
+}
+
+/** Each open slot a statement closes, with the best label any accepted statement gives it. */
+function closedSlots(report: AssessmentReport, accepted: readonly AcceptedStatement[]): readonly SlotAttestation[] {
+  const best = new Map<string, SlotAttestation>();
+  for (const { closes, label } of accepted) {
+    for (const { caseId, requirement, outcome } of ALL(report)) {
+      const key = `${requirement.id}/${caseId}`;
+      const held = best.get(key);
+      const closed = closes.includes(requirement.id) && outcome === "not-verified";
+      if (closed && (!held || label === "Attested — reviewed")) {
+        best.set(key, { requirementId: requirement.id, caseId, label });
+      }
+    }
+  }
+  return [...best.values()];
+}
+
+/**
+ * Check every statement against the report. A statement closes only the slots it
+ * names, and only after all machine checks pass. Nothing here edits an outcome.
+ */
+export function screenAttestations(
+  report: AssessmentReport,
+  statements: readonly AttestedStatement[],
+  context: AttestationContext
+): AttestationScreening {
+  const accepted: AcceptedStatement[] = [];
+  const refused: RefusedStatement[] = [];
+  for (const statement of statements) {
+    const screened = screenOne(report, statement, context);
+    if ("closes" in screened) {
+      accepted.push(screened);
+    } else {
+      refused.push(screened);
+    }
+  }
+  const attached = accepted.map(({ statement, label }) =>
+    label === "Attested — reviewed" ? statement : ({ ...statement, kind: "self-signed" } as SignedStatement)
+  );
+  return { accepted, refused, report: { ...report, signedStatements: attached }, slots: closedSlots(report, accepted) };
+}

@@ -34,7 +34,7 @@ export type DeploymentScope = "test-deployment" | "production";
 
 export class SubjectPinError extends Error {}
 
-function byCode(a: string, b: string): number {
+export function byCode(a: string, b: string): number {
   if (a === b) {
     return 0;
   }
