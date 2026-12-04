@@ -37,6 +37,8 @@ const DUPLICATE_CONTROL = /Duplicate credential control/u;
 const DUPLICATE_CLIENT_REQUEST = /Duplicate client request/u;
 const MISSING_RECEIPT_TIMESTAMP = /finite AS receipt timestamp/u;
 const OUTSIDE_LIFECYCLE_ENDPOINT = /ok-1.*not a POST to the configured lifecycle endpoint/u;
+const INVALID_PROOF_WINDOW = /proof acceptance window must be finite and nonnegative/u;
+const INCOMPLETE_CONFIGURATION = /configured lifecycle endpoint and issuer must be present/u;
 const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
 
 interface Row {
@@ -380,6 +382,19 @@ it("verifies every facet from complete operator records", () => {
       result.findings.length > 0 && allIn(fixtureTrace(), group, "verified"),
       `${group}: ${JSON.stringify(states(fixtureTrace(), group))}`
     );
+  }
+});
+
+it("leaves the trace unverified when proof configuration is invalid", () => {
+  for (const proofWindowMs of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    const result = evaluateWire(fixtureTrace(), { ...EXPECTED, proofWindowMs }, "dpop-checks");
+    assert.match(result.problems.join(" "), INVALID_PROOF_WINDOW);
+    assert.deepEqual(result.findings, []);
+  }
+  for (const configuration of [{ endpoint: "" }, { issuer: " " }]) {
+    const result = evaluateWire(fixtureTrace(), { ...EXPECTED, ...configuration }, "dpop-checks");
+    assert.match(result.problems.join(" "), INCOMPLETE_CONFIGURATION);
+    assert.deepEqual(result.findings, []);
   }
 });
 

@@ -1013,6 +1013,17 @@ function clientFindings(
 
 export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
+  if (!Number.isFinite(expected.proofWindowMs) || expected.proofWindowMs < 0) {
+    problems.push("The AS proof acceptance window must be finite and nonnegative.");
+  }
+  if (
+    typeof expected.endpoint !== "string" ||
+    !expected.endpoint.trim() ||
+    typeof expected.issuer !== "string" ||
+    !expected.issuer.trim()
+  ) {
+    problems.push("The configured lifecycle endpoint and issuer must be present.");
+  }
   const skew = expected.assertionClockSkewMs;
   if (skew !== undefined && (!Number.isSafeInteger(skew) || skew < 0)) {
     problems.push("The AS assertion clock allowance must be a nonnegative number of milliseconds.");
