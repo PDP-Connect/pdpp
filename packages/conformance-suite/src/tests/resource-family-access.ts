@@ -65,7 +65,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     "Get a record returned it.",
     `Get a single record returned ${single.status}.`
   );
-  const withBlob = dataOf(list).find((row) => object(object(row.data).blob_ref).blob_id);
+  const withBlob = dataOf(list).find(
+    (row) => row.instance_id === instances.first && row.id === records.blobbed && object(object(row.data).blob_ref).blob_id
+  );
   const blobRef = object(object(withBlob?.data).blob_ref);
   const fetchUrl = blobRef.fetch_url;
   const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
