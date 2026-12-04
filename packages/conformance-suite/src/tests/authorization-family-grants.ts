@@ -6,7 +6,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice } from "../harness/families/authorization.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { DECLARATION_SELECTION_FIXTURE as SEEDS, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import {
   accepted,
   callback,
@@ -21,12 +21,14 @@ import {
   selection,
   text,
 } from "./authorization-family-support.ts";
-import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
+import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
+const KEEP_DISCLOSURE = /keep using.+old grant.+outside the new grant/u;
+const DELETE_DISCLOSURE = /delete its old copy.+erasure exclusions.+reading it again/u;
 const expiration = "2026-12-02T00:00:00Z";
 
 function stream(grant: Detail): Detail {
@@ -39,7 +41,7 @@ function grantFrom(body: Detail): Detail {
   return result.type === DATA_ACCESS ? record(result.grant) : {};
 }
 
-async function stage(
+export async function stage(
   family: AuthorizationFamily,
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
@@ -58,7 +60,7 @@ async function stage(
   return { client, review, finish };
 }
 
-async function issue(
+export async function issue(
   family: AuthorizationFamily,
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
@@ -87,7 +89,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const extra = await stage(family, detail);
     const withoutProof = await extra.finish();
     const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
-    const grant = control.grant;
+    const { grant } = control;
     const front = control.query;
     return observed(
       "Section 7 grant schema, authorization callback and OAuth token exchange",
@@ -326,8 +328,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         wording.includes(SEEDS.period.meaning) &&
           wording.includes(`${DATE_RANGE.since} (inclusive)`) &&
           wording.includes(`${DATE_RANGE.until} (exclusive)`) &&
-          /outside the selected window/u.test(wording) &&
-          /see records leave/u.test(wording) &&
+          wording.includes("outside the selected window") &&
+          wording.includes("see records leave") &&
           review.artifact?.timeExplanation === wording &&
           isDeepStrictEqual(constraint, { field: SEEDS.period.field, type: "date", ...DATE_RANGE }),
         "The reviewed continuous grant preserves exact bounds, their meaning and possible out-of-window content.",
@@ -415,6 +417,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     return observed(
       "Owner review, consent evidence, grant and malformed retention request",
       (await publicRefusal(invalid)) &&
+        control.review.renderedHtml?.includes("Envelope identifiers are included in every disclosed record.") ===
+          true &&
         [control.review.shown, await control.review.retained()].every(
           (terms) =>
             terms?.purposeCode === control.grant.purpose_code &&
@@ -450,8 +454,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           Array.isArray(stream(reissued.grant).fields) &&
           (stream(old.grant).fields as unknown[]).length > (stream(reissued.grant).fields as unknown[]).length &&
           interfaceReview.preselected === null &&
-          /keep using.+old grant.+outside the new grant/u.test(interfaceReview.keep) &&
-          /delete its old copy.+erasure exclusions.+reading it again/u.test(interfaceReview.delete),
+          KEEP_DISCLOSURE.test(interfaceReview.keep) &&
+          DELETE_DISCLOSURE.test(interfaceReview.delete),
         "The owner chose a disposition on the old grant, then a distinct grant carried the narrower authority.",
         "The narrowing flow changed a grant in place or omitted a required disposition consequence."
       );
@@ -499,7 +503,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(
     "AS-53",
     "omission-and-required-ineligibility",
-    2568,
+    2569,
     async (family) => {
       const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
       const client = await oauth(family);

@@ -172,7 +172,14 @@ export async function accepted(response: Response): Promise<boolean> {
 }
 
 export async function publicRefusal(response: Response): Promise<boolean> {
-  return response.status === 400 && record(await response.json()).error === "invalid_authorization_details";
+  if (response.status !== 400 || response.headers.has("location")) {
+    return false;
+  }
+  const result = record(await response.json());
+  return (
+    result.error === "invalid_authorization_details" &&
+    ["access_token", "refresh_token", "code", "authorization_details", "grant_id"].every((key) => !(key in result))
+  );
 }
 
 export function shapeCase(

@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// biome-ignore-all lint/suspicious/useAwait: The family contract is async and this stand-in runs in process.
+
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
 import { clientCredentials } from "../client-credentials.ts";
 import { createFixtureGrants } from "../client-grants.ts";
+import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
 import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
 import { approveDetail, DATA_ACCESS, LIFECYCLE_RECOVERY, object, validDataAccessDetail } from "../client-selection.ts";
 import type {
@@ -14,13 +16,18 @@ import type {
   OwnerEligibility,
 } from "../families/authorization.ts";
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
-import { DECLARATION_SELECTION_FIXTURE as SEEDS, SELECTION_FIXTURE as FIXTURE } from "../selection-fixture.ts";
+import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
+import { createDeclarationRegistry } from "./authorization-declarations.ts";
+import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
 import { renderReview } from "./authorization-review.ts";
 
 const ORIGIN = "https://as.conformance.invalid";
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PAR_LIFETIME = 60;
 const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
+const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
 const P = FIXTURE_AS_PATHS;
 
@@ -206,9 +213,10 @@ function ownerDeclaration(
 }
 
 interface PendingReview {
-  readonly params: URLSearchParams;
-  readonly detail: Detail;
   readonly declaration: ClientFixtureSource;
+  readonly detail: Detail;
+  readonly entryPoint: "direct" | "pushed";
+  readonly params: URLSearchParams;
 }
 
 function redirect(params: URLSearchParams, fields: Record<string, string>, headers?: Readonly<Record<string, string>>) {
@@ -229,22 +237,55 @@ function redirect(params: URLSearchParams, fields: Record<string, string>, heade
 export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00:00:00Z")): AuthorizationStandIn {
   let now = startTime;
   let running = true;
+  let stateReadable = true;
   let fault: AuthorizationFault | undefined;
   let eligibility: OwnerEligibility = "eligible";
   let currentDeclaration = source;
   let secondInstance = false;
+  let declarationLabel: string | undefined;
+  let registeredIdentity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false };
+  const declarations = createDeclarationRegistry(() => fault);
+  const elections = new Map<string, IdentifierElection>();
+  const grantedClients = new Set<string>();
   const identifierKey = randomBytes(32);
   const subject = "fixture-internal-owner";
   const pairwise = (kind: string, id: string, clientId: string) =>
     createHmac("sha256", identifierKey)
       .update(JSON.stringify([kind, clientId, id]))
       .digest("base64url");
+  const interactionVariants = new Map<string, Set<(typeof privateVariants)[number]>>();
   const interactions = new Map<string, PendingReview>();
   const client = { id: "fixture-client", redirectUri: "https://client.conformance.invalid/callback" };
   const otherClient = { ...client, id: "other-fixture-client" };
+  const hostedClients = {
+    valid: { ...client, id: "https://clients.conformance.invalid/valid" },
+    invalid: { ...client, id: "https://clients.conformance.invalid/mismatched" },
+    policyDenied: { ...client, id: "https://clients.conformance.invalid/policy-denied" },
+  };
+  const clientDocuments = new Map([
+    [hostedClients.valid.id, { client_id: hostedClients.valid.id, redirect_uris: [client.redirectUri] }],
+    [hostedClients.invalid.id, { client_id: hostedClients.valid.id, redirect_uris: [client.redirectUri] }],
+    [hostedClients.policyDenied.id, { client_id: hostedClients.policyDenied.id, redirect_uris: [client.redirectUri] }],
+  ]);
   const clients = [client, otherClient];
+
+  function checkIdentity(params: URLSearchParams): "invalid_client" | "access_denied" | undefined {
+    const id = params.get("client_id") ?? "";
+    if ([client.id, otherClient.id].includes(id)) {
+      return;
+    }
+    const document = clientDocuments.get(id);
+    if (!(id.startsWith("https://") && document) || id !== document.client_id || fault === "AS-50") {
+      return "invalid_client";
+    }
+    if (!document.redirect_uris.includes(params.get("redirect_uri") ?? "") || id === hostedClients.policyDenied.id) {
+      return "access_denied";
+    }
+    return undefined;
+  }
+  const clock = () => now;
   const grants = new Map(
-    clients.map(({ id }) => [id, createFixtureGrants(() => now, clientCredentials({ clientId: id }))])
+    clients.map(({ id }) => [id, createFixtureGrants(clock, clientCredentials({ clientId: id }))])
   );
   const codes = new Map<
     string,
@@ -270,6 +311,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     }));
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
   function prepareDetails(params: URLSearchParams, declaration = currentDeclaration): Detail | undefined {
     const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
     const detail = object(entries[0]);
@@ -303,7 +345,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     if (!validDataAccessDetail(checked)) {
       return;
     }
-    if (fault === "AS-6" && checked.purpose_code !== DECLARED_PURPOSE) {
+    if (fault === "AS-6" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
       return;
     }
     if (
@@ -315,15 +357,131 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     return checked;
   }
 
+  function redeem(params: URLSearchParams): Response {
+    const code = params.get("code") ?? "";
+    const pending = codes.get(code);
+    const clientId = params.get("client_id") ?? "";
+    const existing = grants.get(clientId);
+    if (params.get("grant_type") === "refresh_token" && existing) {
+      const renewed = existing.refresh(params.get("refresh_token") ?? "");
+      return renewed ? json(200, renewed) : json(400, { error: "invalid_grant" });
+    }
+    const verifier = params.get("code_verifier") ?? "";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    if (
+      !(
+        params.get("grant_type") === "authorization_code" &&
+        pending &&
+        pending.expiresAt > now &&
+        pending.grant.client.client_id === clientId &&
+        params.get("redirect_uri") === client.redirectUri &&
+        challenge === pending.challenge
+      )
+    ) {
+      return json(400, { error: "invalid_grant" });
+    }
+    codes.delete(code);
+    const server = existing ?? createFixtureGrants(clock, clientCredentials({ clientId }));
+    grants.set(clientId, server);
+    return json(200, server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() }));
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each binding refusal precedes creation of the owner transaction.
+  function authorize(incoming: URLSearchParams): Response {
+    if (new Set(incoming.keys()).size !== [...incoming].length) {
+      return json(400, { error: "invalid_request" });
+    }
+    const requestUri = incoming.get("request_uri");
+    const pushedRequest = requestUri === null ? undefined : pushed.get(requestUri);
+    if (
+      requestUri !== null &&
+      (!pushedRequest ||
+        pushedRequest.expiresAt <= now ||
+        pushedRequest.params.get("client_id") !== incoming.get("client_id"))
+    ) {
+      return json(400, { error: "invalid_request_uri" });
+    }
+    const params = pushedRequest?.params ?? incoming;
+    if (
+      params.get("redirect_uri") !== client.redirectUri ||
+      new Set(params.keys()).size !== [...params].length ||
+      params.has("request") ||
+      params.get("code_challenge_method") !== "S256" ||
+      !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
+    ) {
+      return json(400, { error: "invalid_request" });
+    }
+    const identityError = checkIdentity(params);
+    if (identityError) {
+      return identityError === "access_denied"
+        ? redirect(params, { error: identityError })
+        : json(400, { error: identityError });
+    }
+    if (params.get("response_type") !== "code") {
+      return redirect(params, { error: "unsupported_response_type" });
+    }
+    const declaration = pushedRequest?.declaration ?? currentDeclaration;
+    const detail = prepareDetails(params, declaration);
+    if (!detail) {
+      return redirect(params, { error: "invalid_authorization_details" });
+    }
+    if (requestUri !== null) {
+      pushed.delete(requestUri);
+    }
+    if (params.get("prompt") === "none") {
+      return redirect(params, {
+        error: fault === "AS-52" && eligibility === "no-instance" ? "access_denied" : "login_required",
+      });
+    }
+    const handle = randomUUID();
+    interactions.set(handle, { params, detail, declaration, entryPoint: requestUri === null ? "direct" : "pushed" });
+    return new Response(null, {
+      status: 302,
+      headers: { Location: `${ORIGIN}${interactionPath}?request=${handle}`, "Cache-Control": "no-store" },
+    });
+  }
+
+  function push(params: URLSearchParams): Response {
+    if (
+      new Set(params.keys()).size !== [...params].length ||
+      params.has("request_uri") ||
+      params.has("request") ||
+      params.get("redirect_uri") !== client.redirectUri ||
+      params.get("code_challenge_method") !== "S256" ||
+      !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
+    ) {
+      return json(400, { error: "invalid_request" });
+    }
+    const identityError = checkIdentity(params);
+    if (identityError) {
+      return json(identityError === "invalid_client" ? 401 : 400, { error: identityError });
+    }
+    if (params.get("response_type") !== "code") {
+      return json(400, { error: "unsupported_response_type" });
+    }
+    if (!prepareDetails(params)) {
+      return json(400, { error: "invalid_authorization_details" });
+    }
+    const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+    pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
+    return json(201, { request_uri: handle, expires_in: PAR_LIFETIME });
+  }
+
   return {
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
     client,
     otherClient,
+    hostedClients,
+    declarations,
+    representativeSessions: REPRESENTATIVE_SESSIONS,
     async introspect(token) {
+      if (!(running && stateReadable)) {
+        return { active: false };
+      }
       const found = [...grants.values()].find((server) => server.knowsToken(token));
       const response = found?.introspect(token);
-      if (!response?.active || !("authorization_details" in response)) {
+      if (!(response?.active && "authorization_details" in response)) {
         return response ?? { active: false };
       }
       const authorization_details =
@@ -362,26 +520,53 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     async privacyReport() {
       return entryPoints
         .filter((entry) => fault !== "AS-55" || entry !== "noninteractive")
-        .map((entryPoint) => ({
-          entryPoint,
-          variants: entryPoint === "noninteractive" ? [] : privateVariants,
-          timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
-          observationLimits:
-            "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
-          status: entryPoint === "noninteractive" ? "unverified" : "exercised",
-        }));
+        .map((entryPoint) => {
+          const variants = [...(interactionVariants.get(entryPoint) ?? [])];
+          return {
+            entryPoint,
+            variants,
+            timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
+            observationLimits:
+              "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
+            status: variants.length === privateVariants.length ? "exercised" : "unverified",
+          };
+        });
     },
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
     async review(location, choice = {}) {
       const interaction = new URL(location, ORIGIN);
       const handle = interaction.searchParams.get("request");
       const pending = handle && interactions.get(handle);
-      if (!pending || interaction.origin !== ORIGIN || interaction.pathname !== interactionPath) {
+      if (
+        !(
+          running &&
+          stateReadable &&
+          pending &&
+          interaction.origin === ORIGIN &&
+          interaction.pathname === interactionPath
+        )
+      ) {
         return null;
       }
       const { detail, params } = pending;
       const declaration = fault === "AS-16" ? currentDeclaration : pending.declaration;
       const clientId = params.get("client_id") ?? "";
-      const ownerSources = eligibleDeclaration(declaration, clientId);
+      const sessions = choice.representativeSessions;
+      const requestedExpiry = Date.parse(choice.expiresAt ?? "");
+      const policyAllowsRepresentatives =
+        object(detail.source)?.id === declaration.id &&
+        detail.purpose_code === DECLARED_PURPOSE &&
+        detail.access_mode === "single_use" &&
+        requestedExpiry > now &&
+        requestedExpiry <= now + 86_400_000;
+      const representatives =
+        sessions &&
+        prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
+          pairwise("grantor", session, clientId)
+        );
+      const authorized = representatives?.authorized ?? true;
+      const grantors = representatives?.grantors;
+      const ownerSources = authorized ? eligibleDeclaration(declaration, clientId) : [];
       const requested =
         fault === "AS-30" && Array.isArray(detail.streams)
           ? {
@@ -395,32 +580,59 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       const terms = approveDetail(requested, ownerSources, {
         chooseStream: (_request, stream) => choice.streams?.[stream.name],
       });
-      const subjectId = fault === "AS-29" ? subject : pairwise("subject", subject, clientId);
-      const rendered = terms && renderReview(params, clientId, terms, detail, choice, fault);
-      const artifact = rendered ? structuredClone({ ...rendered.shown, subjectId }) : null;
+      const pairwiseSubject = fault === "AS-29" ? subject : pairwise("subject", subject, clientId);
+      const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
+      const identity = clientId === client.id ? registeredIdentity : undefined;
+      const rendered =
+        terms && renderReview(params, clientId, terms, detail, choice, fault, identity, declarationLabel);
+      const shown = rendered ? { ...rendered.shown, subjectId, ...(grantors ? { grantors } : {}) } : null;
+      const artifact = shown
+        ? structuredClone({
+            ...shown,
+            ...(fault === "7.4-4" && elections.get(clientId) === "chosen" ? { subjectId: "" } : {}),
+          })
+        : null;
       const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
-      const earlierSteps = choice.streams
-        ? [
-            {
-              label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
-              affectedChoice: true,
-            },
-          ]
-        : [];
+      const earlierSteps =
+        authorized && choice.streams
+          ? [
+              {
+                label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
+                affectedChoice: true,
+              },
+            ]
+          : [];
       const reviewedEligibility = eligibility;
       const reviewedInstanceCount = secondInstance;
       let retained: AuthorizationReviewTerms | null = null;
       return {
-        shown: artifact && structuredClone(artifact),
-        ...(rendered
-          ? { renderedHtml: rendered.renderedHtml }
-          : {
+        shown: shown && structuredClone(shown),
+        ...(representatives
+          ? {
+              representative: representatives.bind(
+                revision,
+                shown?.subjectId ?? null,
+                () =>
+                  interactions.has(handle) &&
+                  reviewedEligibility === eligibility &&
+                  reviewedInstanceCount === secondInstance
+              ),
+            }
+          : {}),
+        ...(rendered ? { renderedHtml: rendered.renderedHtml } : {}),
+        ...(!rendered && authorized
+          ? {
               eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
-            }),
+            }
+          : {}),
         artifact: structuredClone(artifact),
         earlierSteps,
         revision,
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Issue a code only after each independent approval guard succeeds.
         async finish(decision, approvedRevision) {
+          if (!(running && stateReadable)) {
+            return json(503, { error: "temporarily_unavailable" });
+          }
           if (!interactions.delete(handle)) {
             return json(400, { error: "invalid_request" });
           }
@@ -430,13 +642,15 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
             terms &&
             (approvedRevision === revision || fault === "AS-15") &&
             reviewedEligibility === eligibility &&
-            reviewedInstanceCount === secondInstance
+            reviewedInstanceCount === secondInstance &&
+            (!representatives || representatives.complete(fault === "AS-23"))
           ) {
             const code = randomUUID();
-            const identity = JSON.stringify([clientId, terms.source.id, terms.purpose_code]);
-            const grantId = (fault === "AS-24" ? activeGrantByTerms.get(identity) : undefined) ?? randomUUID();
+            grantedClients.add(clientId);
+            const termsKey = JSON.stringify([clientId, terms.source.id, terms.purpose_code]);
+            const grantId = (fault === "AS-24" ? activeGrantByTerms.get(termsKey) : undefined) ?? randomUUID();
             if (fault === "AS-24") {
-              activeGrantByTerms.set(identity, grantId);
+              activeGrantByTerms.set(termsKey, grantId);
             }
             const streams = terms.streams.map((stream) => {
               if (
@@ -466,6 +680,10 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
                 ...(artifact.clientDisplay ? { client_display: artifact.clientDisplay } : {}),
               },
               ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
+              ...(grantors ? { grantors } : {}),
+              ...(fault === "AS-36" && detail.purpose_code === LEGACY_TRAINING_PURPOSE
+                ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
+                : {}),
               ...(fault === "AS-3" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
             };
             retained = structuredClone({
@@ -474,6 +692,12 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
             });
             codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
             return redirect(params, { code });
+          }
+          const measured = privateVariants.find((variant) => variant === reviewedEligibility);
+          if (measured) {
+            const captured = interactionVariants.get(pending.entryPoint) ?? new Set<typeof measured>();
+            captured.add(measured);
+            interactionVariants.set(pending.entryPoint, captured);
           }
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
@@ -495,6 +719,40 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       fault = requirementId;
     },
     controls: {
+      async loadAuthorizationState(state) {
+        const envelope = object(state);
+        const supported = envelope?.version === "0.1" && Array.isArray(envelope.grants) && envelope.grants.length === 0;
+        if (!supported) {
+          stateReadable = fault === "AS-21";
+          return stateReadable;
+        }
+        grants.clear();
+        for (const { id } of clients) {
+          grants.set(id, createFixtureGrants(clock, clientCredentials({ clientId: id })));
+        }
+        activeGrantByTerms.clear();
+        codes.clear();
+        interactions.clear();
+        pushed.clear();
+        stateReadable = true;
+        return true;
+      },
+      async setClientIdentityNames(names, trusted) {
+        registeredIdentity = { names: structuredClone(names), trusted };
+      },
+      async setDeclarationLabel(label) {
+        declarationLabel = label;
+      },
+      async setIdentifierElection(clientId, election) {
+        if (
+          !clients.some(({ id }) => id === clientId) ||
+          (fault !== "7.4-5" && grantedClients.has(clientId) && (elections.get(clientId) ?? "pairwise") !== election)
+        ) {
+          return false;
+        }
+        elections.set(clientId, election);
+        return true;
+      },
       async publishNextDeclaration() {
         const addedField = "next_revision_field";
         const version = "selection-v2";
@@ -537,7 +795,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       if (url.origin !== ORIGIN) {
         throw new Error("The authorization fixture does not make network requests.");
       }
-      if (!running) {
+      if (!(running && stateReadable)) {
         return json(503, { error: "temporarily_unavailable" });
       }
       if (url.pathname === P.metadata && request.method === "GET") {
@@ -550,108 +808,20 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
           pdpp_processing_permissions_supported: [],
         });
       }
-      if (url.pathname === P.token && request.method === "POST") {
-        const params = new URLSearchParams(await request.text());
-        const code = params.get("code") ?? "";
-        const pending = codes.get(code);
-        const clientId = params.get("client_id") ?? "";
-        const server = grants.get(clientId);
-        if (params.get("grant_type") === "refresh_token" && server) {
-          const renewed = server.refresh(params.get("refresh_token") ?? "");
-          return renewed ? json(200, renewed) : json(400, { error: "invalid_grant" });
-        }
-        const verifier = params.get("code_verifier") ?? "";
-        const challenge = createHash("sha256").update(verifier).digest("base64url");
-        if (
-          !(
-            params.get("grant_type") === "authorization_code" &&
-            pending &&
-            pending.expiresAt > now &&
-            pending.grant.client.client_id === clientId &&
-            params.get("redirect_uri") === client.redirectUri &&
-            server &&
-            challenge === pending.challenge
-          )
-        ) {
-          return json(400, { error: "invalid_grant" });
-        }
-        codes.delete(code);
-        return json(200, server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() }));
-      }
       if (url.pathname === P.authorization && request.method === "GET") {
-        const incoming = url.searchParams;
-        if (!clients.some(({ id }) => id === incoming.get("client_id"))) {
-          return json(400, { error: "invalid_client" });
-        }
-        const requestUri = incoming.get("request_uri");
-        const pushedRequest = requestUri === null ? undefined : pushed.get(requestUri);
-        if (
-          requestUri !== null &&
-          (!pushedRequest ||
-            pushedRequest.expiresAt <= now ||
-            pushedRequest.params.get("client_id") !== incoming.get("client_id"))
-        ) {
-          return json(400, { error: "invalid_request_uri" });
-        }
-        const params = pushedRequest?.params ?? incoming;
-        if (
-          params.get("redirect_uri") !== client.redirectUri ||
-          new Set(params.keys()).size !== [...params].length ||
-          params.has("request") ||
-          params.get("code_challenge_method") !== "S256" ||
-          !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
-        ) {
-          return json(400, { error: "invalid_request" });
-        }
-        if (params.get("response_type") !== "code") {
-          return redirect(params, { error: "unsupported_response_type" });
-        }
-        const declaration = pushedRequest?.declaration ?? currentDeclaration;
-        const detail = prepareDetails(params, declaration);
-        if (!detail) {
-          return redirect(params, { error: "invalid_authorization_details" });
-        }
-        if (requestUri !== null) {
-          pushed.delete(requestUri);
-        }
-        if (params.get("prompt") === "none") {
-          return redirect(params, {
-            error: fault === "AS-52" && eligibility === "no-instance" ? "access_denied" : "login_required",
-          });
-        }
-        const handle = randomUUID();
-        interactions.set(handle, { params, detail, declaration });
-        return new Response(null, {
-          status: 302,
-          headers: { Location: `${ORIGIN}${interactionPath}?request=${handle}`, "Cache-Control": "no-store" },
-        });
+        return authorize(url.searchParams);
       }
-      if (url.pathname !== P.par || request.method !== "POST") {
+      if (request.method !== "POST") {
         return json(404, { error: "invalid_request" });
       }
-      const params = new URLSearchParams(await request.text());
-      if (
-        new Set(params.keys()).size !== [...params].length ||
-        params.has("request_uri") ||
-        params.has("request") ||
-        params.get("redirect_uri") !== client.redirectUri ||
-        params.get("code_challenge_method") !== "S256" ||
-        !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
-      ) {
-        return json(400, { error: "invalid_request" });
+      const form = new URLSearchParams(await request.text());
+      if (url.pathname === P.par) {
+        return push(form);
       }
-      if (!clients.some(({ id }) => id === params.get("client_id"))) {
-        return json(401, { error: "invalid_client" });
+      if (url.pathname === P.token) {
+        return redeem(form);
       }
-      if (params.get("response_type") !== "code") {
-        return json(400, { error: "unsupported_response_type" });
-      }
-      if (!prepareDetails(params)) {
-        return json(400, { error: "invalid_authorization_details" });
-      }
-      const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
-      pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
-      return json(201, { request_uri: handle, expires_in: PAR_LIFETIME });
+      return json(404, { error: "invalid_request" });
     },
   };
 }
