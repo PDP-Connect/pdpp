@@ -2344,7 +2344,7 @@ describe("signed fixture URL lifetime", () => {
     token: { limit: 30_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 30_000 } },
     grant: { limit: 35_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 45_000, grantExpiresAt: 35_000 } },
   };
-  type Mode = "correct" | "late" | "outside-fixture" | "unsigned";
+  type Mode = "correct" | "late" | "late-control-down" | "outside-fixture" | "unsigned";
   const STORAGE_PATH = "/signed-fixture";
 
   async function runExpiryCase(kind: SignedBlobDeadline, mode: Mode) {
@@ -2394,7 +2394,10 @@ describe("signed fixture URL lifetime", () => {
           now = time;
           return Promise.resolve(true);
         },
-        controlUrl: () => Promise.resolve(mint(now + 1000, "independent-control")),
+        controlUrl: () =>
+          mode === "late-control-down"
+            ? Promise.reject(new Error("control minting is unavailable"))
+            : Promise.resolve(mint(now + 1000, "independent-control")),
       };
       const result = await runWireFixture(
         `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
@@ -2402,7 +2405,7 @@ describe("signed fixture URL lifetime", () => {
           assert.equal(bearer, "Bearer fixture-attachment-client");
           assert.equal(url.searchParams.get("instance_id"), "fixture-instance");
           const lateExpiry = kind === "introspection" ? now + 60_000 : bound.limit + 1000;
-          const expiry = mode === "late" ? lateExpiry : bound.limit;
+          const expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
           const location =
             mode === "outside-fixture"
               ? `${origin}/different-fixture-path?mode=inert`
@@ -2435,6 +2438,8 @@ describe("signed fixture URL lifetime", () => {
       const late = await runExpiryCase(kind, "late");
       assert.equal(late.outcome, "fail", late.detail ?? "");
     }
+    const down = await runExpiryCase("cache", "late-control-down");
+    assert.equal(down.outcome, "fail", down.detail ?? "");
     const outside = await runExpiryCase("cache", "outside-fixture");
     assert.equal(outside.outcome, "not-verified", outside.detail ?? "");
     const unsigned = await runExpiryCase("cache", "unsigned");

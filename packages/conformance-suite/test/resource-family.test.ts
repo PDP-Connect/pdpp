@@ -385,3 +385,49 @@ test("RS-1 is not verified when the fixture holds no known bytes to compare, and
     await peer.close();
   }
 });
+
+test("RS-1 keeps a recorded failure when the blob read has no declared bytes to compare", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const blind = {
+      ...front.family,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 fetches the blob of the seeded record, not the first row that carries a blob_ref", async () => {
+  const peer = await startResourceStandIn();
+  const { blobbed } = peer.fixture.cast.records;
+  const front = await through(peer, {
+    reply: (body) => {
+      const parsed: unknown = URL.canParse(body) ? undefined : JSON.parse(body.startsWith("{") ? body : "{}");
+      const list = parsed as { data?: { id?: string }[] };
+      const seeded = Array.isArray(list.data) ? list.data.find((row) => row.id === blobbed) : undefined;
+      if (!(list.data && seeded)) {
+        return body;
+      }
+      const blobId = peer.fixture.blobs[0]?.id ?? "";
+      const decoy = JSON.parse(JSON.stringify(seeded).replaceAll(blobId, "decoy-blob"));
+      decoy.id = "decoy-record";
+      decoy.data.id = "decoy-record";
+      return JSON.stringify({ ...list, data: [decoy, ...list.data] });
+    },
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});

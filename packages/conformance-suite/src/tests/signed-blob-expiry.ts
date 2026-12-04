@@ -97,6 +97,11 @@ async function checkStorageLifetime(
   }
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
+  // A signature that still serves the exact bytes at the deadline fails on its own;
+  // the control is needed only to read a denial as a pass.
+  if (expired.matches) {
+    return fail("At the observed deadline the original signature still served the exact fixture bytes.", evidence);
+  }
   const fresh = fixtureUrl(await arrange("mint a valid independent loopback control", fixture.controlUrl), fixture);
   if (!fresh || fresh.href === signed.href) {
     return unverified("The adapter did not supply a distinct control from the configured storage authority.");
