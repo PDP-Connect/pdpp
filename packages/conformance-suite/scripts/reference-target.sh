@@ -182,14 +182,35 @@ build_outputs_present() {
   done
 }
 
-# Everything the run needs is on disk AND was built from the checkout's current
-# HEAD. Presence of build output alone says nothing about which commit it is.
-# A dirty checkout is never considered built: its build cannot be attributed.
+# Bind all vendored dist files (including dynamically imported chunks), not
+# just the entrypoints or the saved revision. Use checkout-relative paths.
+build_cache_identity() (
+  cd "$PDPP_DC_REF" || return 1
+  local entry dir irregular digest head
+  local -a trees=()
+  head=$(checkout_head) || return 1
+  for entry in "${VENDORED_BUILDS[@]}"; do
+    dir="${entry%%|*}"
+    [ -d "$dir" ] || continue
+    [ ! -L "$dir" ] && [ ! -L "$dir/dist" ] && [ -d "$dir/dist" ] || return 1
+    irregular=$(find "$dir/dist" ! -type d ! -type f -print -quit) || return 1
+    [ -z "$irregular" ] || return 1
+    trees+=("$dir/dist")
+  done
+  digest=$(
+    if [ "${#trees[@]}" -gt 0 ]; then
+      find "${trees[@]}" -type f -print0 || return 1
+    fi | LC_ALL=C sort -z | xargs -0 -r sha256sum -z -- | sha256sum
+  ) || return 1
+  printf '%s %s\n' "$head" "${digest%% *}"
+)
+
+# A dirty checkout is never reusable, and a revision-only stamp is stale.
 is_installed() {
-  [ -d "$PDPP_DC_REF/node_modules" ] &&
-    build_outputs_present &&
-    ! checkout_dirty &&
-    [ "$(cat "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" 2>/dev/null || true)" = "$(checkout_head)" ]
+  local identity
+  [ -d "$PDPP_DC_REF/node_modules" ] && build_outputs_present && ! checkout_dirty || return 1
+  identity=$(build_cache_identity) || return 1
+  [ "$(cat "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" 2>/dev/null || true)" = "$identity" ]
 }
 
 # Succeeds when nothing listens on 127.0.0.1:$1.
@@ -310,7 +331,8 @@ install_locked() {
 # There is no tolerated failure: a build that "emits usable JavaScript but exits
 # non-zero" cannot be told from one that left stale files behind.
 build_vendored_and_stamp() {
-  local entry dir buildlog
+  local entry dir buildlog initial_head identity stamp_tmp
+  initial_head=$(checkout_head)
   rm -f "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"
   log "cleaning vendored build outputs"
   for entry in "${VENDORED_BUILDS[@]}"; do
@@ -340,8 +362,15 @@ build_vendored_and_stamp() {
 
   build_outputs_present ||
     die "a vendored build exited zero but left a required output missing or empty; the reference server cannot boot (it statically imports vendor/mcp-server at server/index.ts:16)."
+  [ "$(checkout_head)" = "$initial_head" ] || die "checkout HEAD changed during the build; refusing to stamp it."
   if ! checkout_dirty; then
-    checkout_head > "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"
+    identity=$(build_cache_identity) || die "could not fingerprint the vendored build; refusing to stamp it."
+    stamp_tmp=$(mktemp "$PDPP_DC_REF/$BUILT_SHA_FILE_REL.XXXXXX")
+    if ! printf '%s\n' "$identity" > "$stamp_tmp" ||
+        ! mv -f -- "$stamp_tmp" "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"; then
+      rm -f -- "$stamp_tmp"
+      die "could not publish the build stamp."
+    fi
   fi
 }
 
@@ -737,6 +766,11 @@ cmd_run_inner() {
   port_is_free "$AS_PORT" || die "AS port $AS_PORT is already in use"
   port_is_free "$RS_PORT" || die "RS port $RS_PORT is already in use"
 
+  # Recheck in the launch process as well; the outer install lock has ended.
+  # A dirty run is deliberately rebuilt without a reusable cache stamp.
+  if [ -f "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" ] || ! checkout_dirty; then
+    is_installed || die "reference build cache changed before launch; run: $0 install"
+  fi
   boot_server
   cmd_seed
   write_target_config
