@@ -1373,9 +1373,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "An operation confined to data outside this scope MUST NOT change the value.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2187,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "An operation confined to data outside this scope",
     },
   },
   {

@@ -55,3 +55,13 @@ test("O9a-1 applies while no supported registered profile can yet supply valid p
   // O9a-2 is the duty that starts once such a profile exists.
   assert.equal(trigger("O9a-2").condition, "A supported registered profile can supply valid processing authority");
 });
+
+test("8.L2187a applies to an operation confined to data outside the freshness scope", () => {
+  assert.deepEqual(trigger("8.L2187a"), {
+    kind: "optional-capability",
+    coreLine: 2187,
+    capability: "freshness-metadata",
+    condition: "An operation confined to data outside this scope",
+  });
+  sound("8.L2187a");
+});
