@@ -127,3 +127,107 @@ test("a line naming the cases below conformance requirements binds their rows", 
   assert.match(lines[force - 1] ?? "", /conformance requirement/u);
   assert.doesNotMatch(lines[force - 1] ?? "", /\b(?:MUST|REQUIRED|SHALL)\b/u);
 });
+
+// Oracle strictness: a record cannot sit on the wrong Core sentence or carry a made-up condition.
+
+const aliasLine = lineOf("A recipient MUST NOT transfer its token");
+const tokenRecord: RequirementRecord = {
+  coreLine: aliasLine,
+  evidenceMethod: "signed-statement",
+  id: "3.x-token-transfer",
+  level: "must-not",
+  role: "client",
+  text: "A recipient MUST NOT transfer its token or let an ungranted party exercise it.",
+  trigger: { kind: "unconditional" },
+};
+
+test("an unconditional duty cannot be made conditional with an unrelated Core line", () => {
+  const unrelated = lineOf("The owner MAY revoke a grant at the AS by a deployment-defined means.");
+  assert.ok(unrelated > 0);
+  const record: RequirementRecord = {
+    ...tokenRecord,
+    trigger: { kind: "core-condition", coreLine: unrelated, condition: "The deployment is a test deployment." },
+  };
+  assert.match(requirementRecordProblems(spec, record).join(), /cites no Core line|does not state the condition/u);
+});
+
+test("a condition line that is a heading or blank states nothing", () => {
+  const heading = lineOf("### Revocation {#revocation}");
+  const record: RequirementRecord = {
+    ...tokenRecord,
+    trigger: { kind: "core-condition", coreLine: heading, condition: "The owner revokes a grant." },
+  };
+  assert.match(requirementRecordProblems(spec, record).join(), /cites no Core line|does not state the condition/u);
+});
+
+test("a condition Core states in the governing sentence is accepted", () => {
+  const line = lineOf("An AS that offers clients a way to disconnect SHOULD support");
+  const record: RequirementRecord = {
+    ...tokenRecord,
+    id: "9.x-rfc7009",
+    coreLine: line,
+    level: "should",
+    role: "authorization-server",
+    text: lines[line - 1]?.match(/An AS that offers clients a way to disconnect SHOULD support[^.]*\./u)?.[0] ?? "",
+    trigger: { kind: "core-condition", coreLine: line, condition: "The AS offers clients a way to disconnect." },
+  };
+  assert.deepEqual(requirementRecordProblems(spec, record), []);
+});
+
+test("text that starts mid-sentence is refused", () => {
+  assert.match(
+    requirementRecordProblems(spec, { ...tokenRecord, text: "MUST NOT transfer its token or let an ungranted party exercise it." }).join(),
+    /does not start at coreLine/u
+  );
+});
+
+test("text that stops before its sentence ends is refused", () => {
+  assert.match(
+    requirementRecordProblems(spec, { ...tokenRecord, text: "A recipient MUST NOT transfer its token" }).join(),
+    /does not end at a sentence boundary/u
+  );
+});
+
+test("a lead-in from an earlier section cannot give a list item its keyword", () => {
+  const farLead = lineOf("An authorization server that issues a grant with `grantors` MUST:");
+  const stray = lineOf("Support is OPTIONAL.");
+  assert.ok(stray > 0);
+  const record: RequirementRecord = { ...listItem, coreLine: stray + 4, leadInLine: farLead, text: lines[stray + 3]?.replace(/^\s*(?:\d+\.|[-*])\s+/u, "").trim() ?? "" };
+  assert.match(requirementRecordProblems(spec, record).join(), /lead-in does not govern/u);
+});
+
+test("a lead-in separated from its item by a heading does not govern it", () => {
+  const force = lineOf("A conformant resource server MUST implement this interface");
+  const later = lineOf("### Revocation {#revocation}") + 2;
+  const record: RequirementRecord = {
+    coreLine: later,
+    evidenceMethod: "exchange",
+    id: "9.x-other-section",
+    leadInLine: force,
+    level: "normative-statement",
+    role: "resource-server",
+    text: lines[later - 1]?.trim() ?? "",
+    trigger: { kind: "unconditional" },
+  };
+  assert.match(requirementRecordProblems(spec, record).join(), /lead-in does not govern/u);
+});
+
+test("NOT RECOMMENDED is a should-not duty and not a should duty", () => {
+  const synthetic = "## Caching\n\nA server is NOT RECOMMENDED to cache grants.\n";
+  const base: RequirementRecord = {
+    coreLine: 3,
+    evidenceMethod: "exchange",
+    id: "x.not-recommended",
+    level: "should-not",
+    role: "authorization-server",
+    text: "A server is NOT RECOMMENDED to cache grants.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.deepEqual(requirementRecordProblems(synthetic, base), []);
+  assert.match(requirementRecordProblems(synthetic, { ...base, level: "should" }).join(), /no should keyword/u);
+});
+
+test("a duty with MUST and a recommendation does not let one keyword certify the other level", () => {
+  const record: RequirementRecord = { ...tokenRecord, level: "should" };
+  assert.match(requirementRecordProblems(spec, record).join(), /no should keyword/u);
+});
