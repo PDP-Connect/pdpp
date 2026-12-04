@@ -808,7 +808,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 447,
-      condition: "unless the profile defines retrieval, access control, and integrity binding for it",
+      condition: "the profile does not define retrieval, access control, and integrity binding for it",
     },
   },
   {

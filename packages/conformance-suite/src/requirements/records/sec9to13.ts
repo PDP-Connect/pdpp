@@ -438,7 +438,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2536,
-      condition: "The token response covers only single_use Core grants.",
+      condition: "For a token response that covers only Core `data-access` grants",
     },
     text: "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization.",
   },
@@ -4656,7 +4656,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2707,
-      condition: "A supported registered profile can supply valid processing authority",
+      condition:
+        "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority",
     },
     text: "Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed.",
   },
@@ -5111,7 +5112,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2777,
-      condition: "A client revokes an access token",
+      condition: "A client revokes an access token and no refresh-token family covers the token's grants",
       capability: "client-initiated revocation",
     },
     text: "The AS MUST also end the token's grants, but only when no refresh-token family covers them.",
@@ -5186,7 +5187,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "The revocation request MAY carry `pdpp_disposition`, with the value `keep` or `delete`, to convey the owner's choice for every grant the revoked refresh-token family or package covers, including grants already ended or consumed ([Disconnect in the client](#client-disconnect)).",
   },
   {
-    id: "S10-revocation-12",
+    id: "S10-revocation-12a",
     coreLine: 2781,
     level: "must-not",
     role: "authorization-server",
@@ -5194,7 +5195,22 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "The AS supports RFC 7009 revocation",
+      condition:
+        "The request carries current client authentication and the grant had already expired or been revoked",
+      capability: "RFC 7009 token revocation",
+    },
+    text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
+  },
+  {
+    id: "S10-revocation-12b",
+    coreLine: 2781,
+    level: "must-not",
+    role: "authorization-server",
+    evidenceMethod: "exchange",
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2781,
+      condition: "The request carries current client authentication",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",

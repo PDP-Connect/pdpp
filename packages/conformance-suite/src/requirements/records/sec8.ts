@@ -1373,9 +1373,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "An operation confined to data outside this scope MUST NOT change the value.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2187,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "An operation confined to data outside this scope",
     },
   },
   {
@@ -1429,9 +1429,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Coarsening. In a client-token response, the resource server MUST truncate each `last_success_at` value to the granularity that it declares as `pdpp_freshness_granularity_seconds` in its [protected resource metadata](#protected-resource-metadata).",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2195,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "In a client-token response",
     },
   },
   {
@@ -1457,9 +1457,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "The resource server MUST NOT report a truncated value before its interval ends.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2195,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "In a client-token response",
     },
   },
   {
@@ -2644,9 +2644,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "The signed URL MUST expire no later than the positive-status cache expiry.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2372,
+      coreLine: 2376,
       capability: "signed-url-blob-delivery",
-      condition: "The RS answers with a redirect response (HTTP 302)",
+      condition: "A positive status result was cached",
     },
   },
   {
@@ -2658,9 +2658,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "If no result was cached, it MUST expire no later than 60 seconds after the RS sent the introspection request that validated the token.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2372,
+      coreLine: 2376,
       capability: "signed-url-blob-delivery",
-      condition: "The RS answers with a redirect response (HTTP 302)",
+      condition: "If no result was cached",
     },
   },
   {
@@ -2672,9 +2672,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "It MUST also expire no later than the access token or grant expiration when present.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2372,
+      coreLine: 2376,
       capability: "signed-url-blob-delivery",
-      condition: "The RS answers with a redirect response (HTTP 302)",
+      condition: "the access token or grant expiration when present",
     },
   },
   {
