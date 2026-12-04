@@ -356,3 +356,30 @@ export function requirementRecordProblems(specText: string, record: RequirementR
   ];
   return found.filter((problem): problem is string => Boolean(problem)).map((problem) => `${record.id}: ${problem}`);
 }
+
+/**
+ * Problems with a record set against the sentences it quotes: records that carry
+ * the same sentence at the same line must include a record of each keyword's level
+ * (MUST NOT is must-not, never must; one record may carry several keywords of its level). The per-record oracle accepts a level if the sentence holds
+ * its keyword anywhere, so in a mixed sentence (a MAY and a MUST NOT) one record
+ * could be downgraded and leave the prohibition with no mandatory record.
+ */
+export function requirementLevelCoverageProblems(records: readonly RequirementRecord[]): readonly string[] {
+  const groups = new Map<string, RequirementRecord[]>();
+  for (const record of records) {
+    const key = `${record.coreLine}\n${normalizeSpecText(record.text)}`;
+    groups.set(key, [...(groups.get(key) ?? []), record]);
+  }
+  const problems: string[] = [];
+  for (const group of groups.values()) {
+    const first = group[0] as RequirementRecord;
+    for (const level of keywordLevels(normalizeSpecText(first.text))) {
+      if (!group.some((record) => record.level === level)) {
+        problems.push(
+          `${group.map((record) => record.id).join("/")}: line ${first.coreLine} holds a ${level} keyword but no ${level} record quotes it`
+        );
+      }
+    }
+  }
+  return problems;
+}

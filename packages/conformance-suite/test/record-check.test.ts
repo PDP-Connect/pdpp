@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
-import { requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { requirementLevelCoverageProblems, requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
@@ -297,4 +298,39 @@ test("a condition that Core states in another section is accepted only when the 
     trigger: { kind: "core-condition", coreLine: 3, condition: "The server offers widgets." },
   };
   assert.match(requirementRecordProblems(synthetic, duty).join(), /another section/u);
+});
+
+// A mixed sentence (MAY ... but MUST NOT ...) is covered only when each keyword has a record of its level.
+test("every Core record set covers each keyword occurrence of the sentences it quotes", () => {
+  assert.deepEqual(requirementLevelCoverageProblems(CORE_RECORDS), []);
+});
+
+test("downgrading the MUST NOT record of a mixed sentence leaves its prohibition uncovered", () => {
+  const downgraded = CORE_RECORDS.map((record) =>
+    record.id === "8.L2110f" ? { ...record, level: "may" as const } : record
+  );
+  const target = CORE_RECORDS.find((record) => record.id === "8.L2110f");
+  assert.ok(target);
+  assert.deepEqual(requirementRecordProblems(spec, { ...target, level: "may" }), [], "the per-record oracle cannot see it");
+  assert.match(requirementLevelCoverageProblems(downgraded).join(), /8\.L2110e\/8\.L2110f: line 2110 holds a must-not keyword/u);
+});
+
+test("a MUST sentence is not covered by a MUST NOT record, and the reverse", () => {
+  const base: RequirementRecord = {
+    coreLine: 1,
+    evidenceMethod: "exchange",
+    id: "x-1",
+    level: "must",
+    role: "client",
+    text: "A client MUST NOT keep data, and MUST report it.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.match(requirementLevelCoverageProblems([{ ...base, level: "must" }]).join(), /must-not/u);
+  assert.deepEqual(
+    requirementLevelCoverageProblems([
+      { ...base, level: "must" },
+      { ...base, id: "x-2", level: "must-not" },
+    ]),
+    []
+  );
 });

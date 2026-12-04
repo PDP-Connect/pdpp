@@ -226,7 +226,7 @@ export {
   requirementsForRole,
   SPEC_SOURCE,
 } from "./requirements/catalog.ts";
-export { requirementRecordProblems } from "./requirements/record-check.ts";
+export { requirementLevelCoverageProblems, requirementRecordProblems } from "./requirements/record-check.ts";
 export { CORE_RECORDS } from "./requirements/records/index.ts";
 export { SOURCE_ARTIFACT_CASES, SOURCE_ARTIFACT_CHECKS } from "./source/family.ts";
 export {
