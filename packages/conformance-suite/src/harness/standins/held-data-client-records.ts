@@ -18,9 +18,15 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
       if (!fixture) {
         return fixture;
       }
+      // The conforming client reports every raw grant it was shown, accepted or refused.
+      const received: { grant: string }[] = [];
       return {
         ...fixture,
+        async observe() {
+          return { ...(await fixture.observe()), grantsReceived: received };
+        },
         async acquireWithRetentionDuration(input, duration) {
+          received.push({ grant: input.grant });
           // The conforming client treats any duration that is not a whole number of days as already due:
           // it keeps nothing and so never holds the record. The seeded defect defaults a month to a week.
           if (duration === "P7D" || (defects.has("client-defaults-invalid-retention") && duration === "P1M")) {
