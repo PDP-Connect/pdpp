@@ -301,7 +301,7 @@ function conditionProblem(
   const found = contentWords(block);
   const codeSpans = Array.from(trigger.condition.matchAll(CODE_SPAN), (match) => match.groups?.code ?? "");
   const namesCode = codeSpans.length > 0 && codeSpans.every((span) => block.includes(span));
-  if (!namesCode && !statesCondition(wanted, found)) {
+  if (!(namesCode || statesCondition(wanted, found))) {
     return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}"`;
   }
   if (polarityDiffers(trigger.condition, block)) {

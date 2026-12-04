@@ -10,6 +10,25 @@ import { requirementLevelCoverageProblems, requirementRecordProblems } from "../
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
+const NO_MUST_KEYWORD = /no must keyword/u;
+const NUMBERED_ITEM_PREFIX = /^\s*\d+\.\s+/u;
+const NOT_VERBATIM = /not verbatim/u;
+const NEEDS_LEAD_IN_LINE = /needs a leadInLine/u;
+const CONFORMANCE_REQUIREMENT = /conformance requirement/u;
+const MANDATORY_KEYWORD = /\b(?:MUST|REQUIRED|SHALL)\b/u;
+const MISSING_CONDITION_SOURCE = /cites no Core line|does not state the condition/u;
+const DISCONNECT_SHOULD_SENTENCE = /An AS that offers clients a way to disconnect SHOULD support[^.]*\./u;
+const CONDITION_NOT_STATED = /does not state the condition/u;
+const NOT_AT_CORE_LINE = /does not start at coreLine/u;
+const LIST_ITEM_PREFIX = /^\s*(?:\d+\.|[-*])\s+/u;
+const LEAD_IN_DOES_NOT_GOVERN = /lead-in does not govern/u;
+const NO_SHOULD_KEYWORD = /no should keyword/u;
+const NOT_AT_SENTENCE_END = /does not end at a sentence boundary/u;
+const NOT_AT_SENTENCE_START = /does not start at coreLine at a sentence start/u;
+const OTHER_SECTION = /another section/u;
+const MIXED_LINE_2110_UNCOVERED = /8\.L2110e\/8\.L2110f: line 2110 holds a must-not keyword/u;
+const MUST_NOT_LEVEL = /must-not/u;
+
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const lines = spec.split("\n");
 const lineOf = (needle: string) => lines.findIndex((line) => line.includes(needle)) + 1;
@@ -32,14 +51,11 @@ test("a keyword-free list item is sound when its lead-in carries the keyword", (
 
 test("a keyword-free list item without its lead-in has no keyword", () => {
   const { leadInLine: _, ...withoutLeadIn } = listItem;
-  assert.match(requirementRecordProblems(spec, withoutLeadIn).join(), /no must keyword/u);
+  assert.match(requirementRecordProblems(spec, withoutLeadIn).join(), NO_MUST_KEYWORD);
 });
 
 test("text that is not verbatim on its line is refused", () => {
-  assert.match(
-    requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(),
-    /not verbatim/u
-  );
+  assert.match(requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(), NOT_VERBATIM);
 });
 
 test("a MUST NOT sentence does not satisfy a must record", () => {
@@ -53,7 +69,7 @@ test("a MUST NOT sentence does not satisfy a must record", () => {
     text: "A recipient MUST NOT transfer its token or let an ungranted party exercise it.",
     trigger: { kind: "unconditional" },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /no must keyword/u);
+  assert.match(requirementRecordProblems(spec, record).join(), NO_MUST_KEYWORD);
   assert.deepEqual(requirementRecordProblems(spec, { ...record, level: "must-not" }), []);
 });
 
@@ -79,11 +95,8 @@ test("a list item wrapped over several Core lines is read whole, and stops at th
     trigger: { kind: "unconditional" },
   };
   assert.deepEqual(requirementRecordProblems(spec, record), []);
-  const next = lines[start + 3]?.replace(/^\s*\d+\.\s+/u, "").slice(0, 40) ?? "";
-  assert.match(
-    requirementRecordProblems(spec, { ...record, text: `before approval. ${next}` }).join(),
-    /not verbatim/u
-  );
+  const next = lines[start + 3]?.replace(NUMBERED_ITEM_PREFIX, "").slice(0, 40) ?? "";
+  assert.match(requirementRecordProblems(spec, { ...record, text: `before approval. ${next}` }).join(), NOT_VERBATIM);
 });
 
 test("a section's conformance statement can give a keyword-free duty its force", () => {
@@ -118,15 +131,15 @@ test("a row of a table Core declares normative is a normative statement", () => 
   };
   assert.deepEqual(requirementRecordProblems(spec, record), []);
   const { leadInLine: _, ...unbound } = record;
-  assert.match(requirementRecordProblems(spec, unbound).join(), /needs a leadInLine/u);
-  assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), /needs a leadInLine/u);
+  assert.match(requirementRecordProblems(spec, unbound).join(), NEEDS_LEAD_IN_LINE);
+  assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), NEEDS_LEAD_IN_LINE);
 });
 
 test("a line naming the cases below conformance requirements binds their rows", () => {
   const force = lineOf("Each case below is a conformance requirement on the roles it names");
   assert.ok(force > 0);
-  assert.match(lines[force - 1] ?? "", /conformance requirement/u);
-  assert.doesNotMatch(lines[force - 1] ?? "", /\b(?:MUST|REQUIRED|SHALL)\b/u);
+  assert.match(lines[force - 1] ?? "", CONFORMANCE_REQUIREMENT);
+  assert.doesNotMatch(lines[force - 1] ?? "", MANDATORY_KEYWORD);
 });
 
 // Oracle strictness: a record cannot sit on the wrong Core sentence or carry a made-up condition.
@@ -149,7 +162,7 @@ test("an unconditional duty cannot be made conditional with an unrelated Core li
     ...tokenRecord,
     trigger: { kind: "core-condition", coreLine: unrelated, condition: "The deployment is a test deployment." },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /cites no Core line|does not state the condition/u);
+  assert.match(requirementRecordProblems(spec, record).join(), MISSING_CONDITION_SOURCE);
 });
 
 test("a condition line that is a heading or blank states nothing", () => {
@@ -158,7 +171,7 @@ test("a condition line that is a heading or blank states nothing", () => {
     ...tokenRecord,
     trigger: { kind: "core-condition", coreLine: heading, condition: "The owner revokes a grant." },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /cites no Core line|does not state the condition/u);
+  assert.match(requirementRecordProblems(spec, record).join(), MISSING_CONDITION_SOURCE);
 });
 
 test("a condition Core states in the governing sentence is accepted", () => {
@@ -169,7 +182,7 @@ test("a condition Core states in the governing sentence is accepted", () => {
     coreLine: line,
     level: "should",
     role: "authorization-server",
-    text: lines[line - 1]?.match(/An AS that offers clients a way to disconnect SHOULD support[^.]*\./u)?.[0] ?? "",
+    text: lines[line - 1]?.match(DISCONNECT_SHOULD_SENTENCE)?.[0] ?? "",
     trigger: { kind: "core-condition", coreLine: line, condition: "The AS offers clients a way to disconnect." },
   };
   assert.deepEqual(requirementRecordProblems(spec, record), []);
@@ -183,10 +196,14 @@ test("a condition that inverts the Core sentence it cites is refused", () => {
     coreLine: line,
     level: "should",
     role: "authorization-server",
-    text: lines[line - 1]?.match(/An AS that offers clients a way to disconnect SHOULD support[^.]*\./u)?.[0] ?? "",
-    trigger: { kind: "core-condition", coreLine: line, condition: "The AS does not offer clients a way to disconnect." },
+    text: lines[line - 1]?.match(DISCONNECT_SHOULD_SENTENCE)?.[0] ?? "",
+    trigger: {
+      kind: "core-condition",
+      coreLine: line,
+      condition: "The AS does not offer clients a way to disconnect.",
+    },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /does not state the condition/u);
+  assert.match(requirementRecordProblems(spec, record).join(), CONDITION_NOT_STATED);
 });
 
 test("text that starts mid-sentence is refused", () => {
@@ -195,14 +212,14 @@ test("text that starts mid-sentence is refused", () => {
       ...tokenRecord,
       text: "MUST NOT transfer its token or let an ungranted party exercise it.",
     }).join(),
-    /does not start at coreLine/u
+    NOT_AT_CORE_LINE
   );
 });
 
 test("text that stops before its sentence ends is refused", () => {
   assert.match(
     requirementRecordProblems(spec, { ...tokenRecord, text: "A recipient MUST NOT transfer its token" }).join(),
-    /does not end at a sentence boundary/u
+    NOT_AT_SENTENCE_END
   );
 });
 
@@ -214,9 +231,9 @@ test("a lead-in from an earlier section cannot give a list item its keyword", ()
     ...listItem,
     coreLine: stray + 4,
     leadInLine: farLead,
-    text: lines[stray + 3]?.replace(/^\s*(?:\d+\.|[-*])\s+/u, "").trim() ?? "",
+    text: lines[stray + 3]?.replace(LIST_ITEM_PREFIX, "").trim() ?? "",
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /lead-in does not govern/u);
+  assert.match(requirementRecordProblems(spec, record).join(), LEAD_IN_DOES_NOT_GOVERN);
 });
 
 test("a lead-in separated from its item by a heading does not govern it", () => {
@@ -232,7 +249,7 @@ test("a lead-in separated from its item by a heading does not govern it", () => 
     text: lines[later - 1]?.trim() ?? "",
     trigger: { kind: "unconditional" },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /lead-in does not govern/u);
+  assert.match(requirementRecordProblems(spec, record).join(), LEAD_IN_DOES_NOT_GOVERN);
 });
 
 test("NOT RECOMMENDED is a should-not duty and not a should duty", () => {
@@ -247,12 +264,12 @@ test("NOT RECOMMENDED is a should-not duty and not a should duty", () => {
     trigger: { kind: "unconditional" },
   };
   assert.deepEqual(requirementRecordProblems(synthetic, base), []);
-  assert.match(requirementRecordProblems(synthetic, { ...base, level: "should" }).join(), /no should keyword/u);
+  assert.match(requirementRecordProblems(synthetic, { ...base, level: "should" }).join(), NO_SHOULD_KEYWORD);
 });
 
 test("a duty with MUST and a recommendation does not let one keyword certify the other level", () => {
   const record: RequirementRecord = { ...tokenRecord, level: "should" };
-  assert.match(requirementRecordProblems(spec, record).join(), /no should keyword/u);
+  assert.match(requirementRecordProblems(spec, record).join(), NO_SHOULD_KEYWORD);
 });
 
 test("a clause of a sentence is not a sentence: a duty inside a longer sentence cites the whole sentence", () => {
@@ -269,11 +286,11 @@ test("a clause of a sentence is not a sentence: a duty inside a longer sentence 
   assert.deepEqual(requirementRecordProblems(synthetic, whole), []);
   assert.match(
     requirementRecordProblems(synthetic, { ...whole, text: "SHOULD give every token a finite expiration" }).join(),
-    /does not end at a sentence boundary/u
+    NOT_AT_SENTENCE_END
   );
   assert.match(
     requirementRecordProblems(synthetic, { ...whole, text: "SHOULD issue it from a family." }).join(),
-    /does not start at coreLine at a sentence start/u
+    NOT_AT_SENTENCE_START
   );
 });
 
@@ -297,7 +314,7 @@ test("a condition that Core states in another section is accepted only when the 
     text: "The duty is stated here and MUST hold.",
     trigger: { kind: "core-condition", coreLine: 3, condition: "The server offers widgets." },
   };
-  assert.match(requirementRecordProblems(synthetic, duty).join(), /another section/u);
+  assert.match(requirementRecordProblems(synthetic, duty).join(), OTHER_SECTION);
 });
 
 // A mixed sentence (MAY ... but MUST NOT ...) is covered only when each keyword has a record of its level.
@@ -311,8 +328,12 @@ test("downgrading the MUST NOT record of a mixed sentence leaves its prohibition
   );
   const target = CORE_RECORDS.find((record) => record.id === "8.L2110f");
   assert.ok(target);
-  assert.deepEqual(requirementRecordProblems(spec, { ...target, level: "may" }), [], "the per-record oracle cannot see it");
-  assert.match(requirementLevelCoverageProblems(downgraded).join(), /8\.L2110e\/8\.L2110f: line 2110 holds a must-not keyword/u);
+  assert.deepEqual(
+    requirementRecordProblems(spec, { ...target, level: "may" }),
+    [],
+    "the per-record oracle cannot see it"
+  );
+  assert.match(requirementLevelCoverageProblems(downgraded).join(), MIXED_LINE_2110_UNCOVERED);
 });
 
 test("a MUST sentence is not covered by a MUST NOT record, and the reverse", () => {
@@ -325,7 +346,7 @@ test("a MUST sentence is not covered by a MUST NOT record, and the reverse", () 
     text: "A client MUST NOT keep data, and MUST report it.",
     trigger: { kind: "unconditional" },
   };
-  assert.match(requirementLevelCoverageProblems([{ ...base, level: "must" }]).join(), /must-not/u);
+  assert.match(requirementLevelCoverageProblems([{ ...base, level: "must" }]).join(), MUST_NOT_LEVEL);
   assert.deepEqual(
     requirementLevelCoverageProblems([
       { ...base, level: "must" },

@@ -59,7 +59,8 @@
       "!!**/*.jsonl",
       "!!**/docs/generated",
       "!!**/next-env.d.ts",
-      "!!**/report.*.json"
+      "!!**/report.*.json",
+      "!!**/*.report.json"
     ]
   },
   "overrides": [
