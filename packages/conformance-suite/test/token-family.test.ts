@@ -88,9 +88,7 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
     caseId: second.caseId,
     outcome: "not-applicable",
     condition: trigger,
-    evidence: [
-      { source: "Synthetic AS metadata", observation: "The metadata advertises no revocation_endpoint." },
-    ],
+    evidence: [{ source: "Synthetic AS metadata", observation: "The metadata advertises no revocation_endpoint." }],
   };
   const signedStatements: SignedStatement[] = [
     {

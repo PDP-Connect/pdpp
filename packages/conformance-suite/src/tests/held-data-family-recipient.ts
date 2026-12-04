@@ -33,7 +33,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
 ];
 
 export const HELD_DATA_RECIPIENT_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {
-  const legacy = [...INDEPENDENT_RECIPIENT_CASES, learnedParameterException].find((candidate) => candidate.caseId === caseId);
+  const legacy = [...INDEPENDENT_RECIPIENT_CASES, learnedParameterException].find(
+    (candidate) => candidate.caseId === caseId
+  );
   if (!legacy) {
     throw new Error(`No independent-recipient case ${caseId}`);
   }

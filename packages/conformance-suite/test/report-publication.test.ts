@@ -13,13 +13,11 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { AttestationContext, AttestedStatement } from "../src/report/attestation.ts";
-import { ed25519Verifier, statementPayload, statementSha256, subjectSha256 } from "../src/report/attestation.ts";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
-import type { AssessmentPlan } from "../src/report/plan.ts";
-import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import type { AttestationContext, AttestedStatement } from "../src/report/attestation.ts";
+import { ed25519Verifier, statementPayload, statementSha256, subjectSha256 } from "../src/report/attestation.ts";
 import {
   assertNoDrops,
   importLegacyAssessment,
@@ -27,6 +25,8 @@ import {
   renderMigratedMarkdown,
   renderMigratedText,
 } from "../src/report/legacy-import.ts";
+import type { AssessmentPlan } from "../src/report/plan.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { screenAssessment } from "../src/report/publish.ts";
 import { buildReport } from "../src/report/result.ts";
 import { ReviewEvidenceError } from "../src/report/review-evidence.ts";
@@ -61,14 +61,22 @@ describe("the run's subject pins reach the report path", () => {
   const packet = (subject?: SubjectPins) => ({
     clauseId: "3.0-2",
     role: "client",
-    target: { id: "t", version: "1", baseUrl: "https://t.invalid", reviewIdentity: identity, ...(subject && { subject }) },
+    target: {
+      id: "t",
+      version: "1",
+      baseUrl: "https://t.invalid",
+      reviewIdentity: identity,
+      ...(subject && { subject }),
+    },
     specSha256: SPEC_SOURCE.sha256,
     suiteSha256: SUITE_SHA256,
     claim: "The client behaves as described.",
     reviewedBy: "Reviewer",
     reviewedOn: "2026-01-02",
     outcome: "pass",
-    evidenceFiles: [{ path: "capture.txt", description: "capture", sha256: createHash("sha256").update(bytes).digest("hex") }],
+    evidenceFiles: [
+      { path: "capture.txt", description: "capture", sha256: createHash("sha256").update(bytes).digest("hex") },
+    ],
   });
   const build = (runTarget: Parameters<typeof buildReport>[0]["target"], packets: readonly unknown[]) =>
     buildReport({
@@ -90,9 +98,15 @@ describe("the run's subject pins reach the report path", () => {
 
   it("attributes the review to production only when the production release equals the tested pins", () => {
     const pinned = { ...target, roles: [...target.roles], subject: SUBJECT };
-    assert.equal(build({ ...pinned, production: PRODUCTION }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope, "production");
+    assert.equal(
+      build({ ...pinned, production: PRODUCTION }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope,
+      "production"
+    );
     const drifted = { artifactSha256: [hex("image-b")], configSha256: hex("config") };
-    assert.equal(build({ ...pinned, production: drifted }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope, "test-deployment");
+    assert.equal(
+      build({ ...pinned, production: drifted }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope,
+      "test-deployment"
+    );
   });
 
   it("carries an adapter's subject and production release from setup into the report", async () => {
@@ -184,12 +198,19 @@ describe("a statement is screened before the report shows it", () => {
       const published = screenAssessment(report, [candidate], context(overrides));
       assert.equal(published.counts.attested, 0, reason);
       assert.equal(published.slots?.length, 0, reason);
-      assert.ok(published.refused?.some(({ refusals }) => refusals.some((r) => r.reason === reason)), reason);
+      assert.ok(
+        published.refused?.some(({ refusals }) => refusals.some((r) => r.reason === reason)),
+        reason
+      );
     }
   });
 
   it("shows refusal reasons in the text and Markdown renderings and counts attested by screened slots", () => {
-    const published = screenAssessment(report, [statement([slot.record.id]), statement([uncased.record.id])], context());
+    const published = screenAssessment(
+      report,
+      [statement([slot.record.id]), statement([uncased.record.id])],
+      context()
+    );
     for (const output of [renderAssessmentText(published), renderAssessmentMarkdown(published)]) {
       assert.match(output, /executable-observation-required/u);
       assert.match(output, /Attested, not reviewed/u);
@@ -242,26 +263,47 @@ function legacyUu() {
     assertion: `${LEAK} assertion text ${index}`,
     outcome,
     detail: `${LEAK} detail`,
-    evidence: [{ request: { method: "GET", url: `https://${LEAK}.invalid/` }, response: { status: 200, headers: {}, body: LEAK } }],
+    evidence: [
+      {
+        request: { method: "GET", url: `https://${LEAK}.invalid/` },
+        response: { status: 200, headers: {}, body: LEAK },
+      },
+    ],
     ...(index < 4 ? { observation: { kind: "protocol-visible" } } : {}),
   }));
   return {
     disclosure: "shareable",
     reportVersion: "2",
-    target: { id: `sha256:${hex("uu")}`, version: `sha256:${hex("build")}`, baseUrl: `sha256:${hex("url")}`, roles: ["client"] },
+    target: {
+      id: `sha256:${hex("uu")}`,
+      version: `sha256:${hex("build")}`,
+      baseUrl: `sha256:${hex("url")}`,
+      roles: ["client"],
+    },
     requirements: [{ requirement: { id: "CL-1" }, cases, missingCaseIds: [] }],
     clauseCases: [],
   };
 }
-const caseIdsOf = (legacy: ReturnType<typeof legacyUu>) => legacy.requirements.flatMap(({ cases }) => cases.map(({ caseId }) => caseId));
+const caseIdsOf = (legacy: ReturnType<typeof legacyUu>) =>
+  legacy.requirements.flatMap(({ cases }) => cases.map(({ caseId }) => caseId));
 
 describe("a legacy UU assessment migrates without losing a case or reading as a pass", () => {
   const legacy = legacyUu();
   const migrated = importLegacyAssessment(legacy, UU_SUBJECT);
 
   it("keeps every case, its legacy outcome and the legacy tallies", () => {
-    assert.deepEqual(migrated.rows.map(({ caseId }) => caseId), caseIdsOf(legacy));
-    assert.deepEqual(migrated.legacyTallies, { pass: 8, fail: 0, advisory: 0, skip: 126, unsupported: 1, "not-tested": 0 });
+    assert.deepEqual(
+      migrated.rows.map(({ caseId }) => caseId),
+      caseIdsOf(legacy)
+    );
+    assert.deepEqual(migrated.legacyTallies, {
+      pass: 8,
+      fail: 0,
+      advisory: 0,
+      skip: 126,
+      unsupported: 1,
+      "not-tested": 0,
+    });
     assert.equal(migrated.rows.length, 135);
     assert.equal(migrated.counts.pass, 8);
     assert.equal(migrated.counts.notVerified, 127);
@@ -282,10 +324,10 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   });
 
   it("labels the method and the subject of every row and of the whole assessment", () => {
-    assert.deepEqual(
-      [...new Set(migrated.rows.map(({ method }) => method))].sort(),
-      ["not recorded", "protocol-visible"]
-    );
+    assert.deepEqual([...new Set(migrated.rows.map(({ method }) => method))].sort(), [
+      "not recorded",
+      "protocol-visible",
+    ]);
     assert.equal(migrated.subject.id, "UU API");
     assert.equal(migrated.subject.version, "c421ab74");
     assert.equal(migrated.deploymentScope, "test-deployment");
@@ -312,8 +354,14 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
       assert.ok(!output.includes(LEAK));
       assert.ok(!output.includes("https://"));
     }
-    assert.throws(() => importLegacyAssessment({ cases: { [`CL-1/${LEAK} ../x`]: "pass" } }, UU_SUBJECT), LegacyImportError);
-    assert.throws(() => importLegacyAssessment({ cases: { "CL-1/a\u001b[31m": "pass" } }, UU_SUBJECT), LegacyImportError);
+    assert.throws(
+      () => importLegacyAssessment({ cases: { [`CL-1/${LEAK} ../x`]: "pass" } }, UU_SUBJECT),
+      LegacyImportError
+    );
+    assert.throws(
+      () => importLegacyAssessment({ cases: { "CL-1/a\u001b[31m": "pass" } }, UU_SUBJECT),
+      LegacyImportError
+    );
   });
 
   it("rejects a dropped assertion, a repeated one and an outcome it does not know", () => {
@@ -340,13 +388,22 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
 });
 
 describe("the AS and RS baseline migrates the same way", () => {
-  const baseline = JSON.parse(readFileSync(join(import.meta.dirname, "..", "targets", "reference-implementation.expected.json"), "utf8"));
+  const baseline = JSON.parse(
+    readFileSync(join(import.meta.dirname, "..", "targets", "reference-implementation.expected.json"), "utf8")
+  );
   const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
 
   it("keeps all 418 cases with their tallies and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, 418);
     assert.deepEqual(migrated.rows.map(({ caseId }) => caseId).sort(), Object.keys(baseline.cases).sort());
-    assert.deepEqual(migrated.legacyTallies, { pass: 16, fail: 10, advisory: 1, skip: 383, unsupported: 8, "not-tested": 0 });
+    assert.deepEqual(migrated.legacyTallies, {
+      pass: 16,
+      fail: 10,
+      advisory: 1,
+      skip: 383,
+      unsupported: 8,
+      "not-tested": 0,
+    });
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);
   });
@@ -374,7 +431,20 @@ describe("the command line migrates a legacy assessment and exits incomplete", (
     writeFileSync(subject, JSON.stringify(UU_SUBJECT));
     const failure = await run(
       process.execPath,
-      ["--import", "tsx", cli, "--import-legacy", input, "--subject", subject, "--json", json, "--markdown", md, "--quiet"],
+      [
+        "--import",
+        "tsx",
+        cli,
+        "--import-legacy",
+        input,
+        "--subject",
+        subject,
+        "--json",
+        json,
+        "--markdown",
+        md,
+        "--quiet",
+      ],
       { cwd: join(here, "..") }
     ).then(
       () => ({ code: 0 }),
@@ -383,7 +453,7 @@ describe("the command line migrates a legacy assessment and exits incomplete", (
     assert.equal(failure.code, 2);
     for (const path of [json, md]) {
       const text = readFileSync(path, "utf8");
-      assert.ok(!text.includes(LEAK) && !text.includes("https://"), path);
+      assert.ok(!(text.includes(LEAK) || text.includes("https://")), path);
     }
     assert.equal(JSON.parse(readFileSync(json, "utf8")).rows.length, 135);
     const check = await run(process.execPath, ["--import", "tsx", cli, "--check-classification", json], {

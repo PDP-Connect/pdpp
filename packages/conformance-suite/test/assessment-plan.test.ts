@@ -43,7 +43,9 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
     await Promise.all(
       registeredFamilyCaseList().map(async (testCase) => {
         const [first] = testCase.requirements;
-        if (!first || !planned.has(assertionId(testCase, first))) return [];
+        if (!(first && planned.has(assertionId(testCase, first)))) {
+          return [];
+        }
         return runFamilyAssertions(testCase, adapter);
       })
     )
@@ -85,7 +87,10 @@ test("a record with several cases takes the worst outcome of its cases", () => {
   const [firstRecord] = first.requirements;
   assert.ok(firstRecord);
   const second = { ...first, caseId: `${firstRecord.id}/second-case` };
-  const plan = buildAssessmentPlan({ roles: ["authorization-server"], cases: [...familyPlanItems(first), ...familyPlanItems(second)] });
+  const plan = buildAssessmentPlan({
+    roles: ["authorization-server"],
+    cases: [...familyPlanItems(first), ...familyPlanItems(second)],
+  });
   const entry = plan.entries.find(({ record }) => record.id === firstRecord.id);
   assert.ok(entry && entry.kind === "cases");
   assert.equal(entry.cases.length, 2);

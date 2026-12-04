@@ -74,7 +74,8 @@ const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
 export const AUTHORIZATION_REVIEW_CASES = [
-  defineAuthorizationCase(["AS-7a", "AS-7b", "AS-7c", "AS-7d"],
+  defineAuthorizationCase(
+    ["AS-7a", "AS-7b", "AS-7c", "AS-7d"],
     "attributed-claims-and-requester-display",
     async (family) => {
       const client = await oauth(family);
@@ -146,88 +147,83 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Requester links, distinct presentation and exact attributed claims were preserved.",
         "Requester identity, claim attribution, presentation, or approval binding differed."
       );
-    }),
+    }
+  ),
 
-  defineAuthorizationCase(["AS-34a", "AS-34b", "AS-34c", "AS-34d"],
-    "localized-display-binding",
-    async (family) => {
-      const client = await oauth(family);
-      const vectors = [
-        { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
-        { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },
-        { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
-        { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
-      ];
-      const results = await Promise.all(
-        vectors.map(async (vector) => {
-          const result = await client.direct([selection()], { ui_locales: vector.locale });
-          const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
-          const expected = { member: "display.name", language: vector.tag, text: vector.label };
-          await review.finish("approve", review.revision);
-          return [review.shown, review.artifact, await review.retained()].every((surface) =>
-            isDeepStrictEqual(surface?.declarationLabel, expected)
-          );
-        })
-      );
-      return observed(
-        "Localized consent and immutable approval record",
-        results.every(Boolean),
-        "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
-        `A chosen display language, text or binding differed: ${results.join(", ")}.`
-      );
-    }),
+  defineAuthorizationCase(["AS-34a", "AS-34b", "AS-34c", "AS-34d"], "localized-display-binding", async (family) => {
+    const client = await oauth(family);
+    const vectors = [
+      { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
+      { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },
+      { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
+      { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
+    ];
+    const results = await Promise.all(
+      vectors.map(async (vector) => {
+        const result = await client.direct([selection()], { ui_locales: vector.locale });
+        const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
+        const expected = { member: "display.name", language: vector.tag, text: vector.label };
+        await review.finish("approve", review.revision);
+        return [review.shown, review.artifact, await review.retained()].every((surface) =>
+          isDeepStrictEqual(surface?.declarationLabel, expected)
+        );
+      })
+    );
+    return observed(
+      "Localized consent and immutable approval record",
+      results.every(Boolean),
+      "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
+      `A chosen display language, text or binding differed: ${results.join(", ")}.`
+    );
+  }),
 
-  defineAuthorizationCase(["AS-45"],
-    "post-ending-disclosure",
-    async (family) => {
-      const client = await oauth(family);
-      const expected = [
-        "keep-use-for-purpose",
-        "deletion-any-time",
-        "learns-on-answer",
-        "attempt-not-answer",
-        "not-running-does-not-check",
-        "erasure-scope",
-      ];
-      const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
-      const unlimited = await reviewFrom(family, await client.direct([selection()]));
-      const limitedRows = limited.shown?.disclosureStatements ?? [];
-      const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
-      return observed(
-        "Final owner review for ordinary access",
-        [limitedRows, unlimitedRows].every((rows) =>
-          expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
+  defineAuthorizationCase(["AS-45"], "post-ending-disclosure", async (family) => {
+    const client = await oauth(family);
+    const expected = [
+      "keep-use-for-purpose",
+      "deletion-any-time",
+      "learns-on-answer",
+      "attempt-not-answer",
+      "not-running-does-not-check",
+      "erasure-scope",
+    ];
+    const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
+    const unlimited = await reviewFrom(family, await client.direct([selection()]));
+    const limitedRows = limited.shown?.disclosureStatements ?? [];
+    const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
+    return observed(
+      "Final owner review for ordinary access",
+      [limitedRows, unlimitedRows].every((rows) =>
+        expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
+      ) &&
+        limitedRows.some(
+          (row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
         ) &&
-          limitedRows.some(
-            (row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
-          ) &&
-          unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
-          unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
-        "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
-        "A required post-ending disclosure was absent or inconsistent with the terms."
-      );
-    }),
+        unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
+        unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
+      "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
+      "A required post-ending disclosure was absent or inconsistent with the terms."
+    );
+  }),
 
-  defineAuthorizationCase(["5.10-8"],
-    "inert-client-review-text",
-    async (family) => {
-      const client = await oauth(family);
-      const ordinaryText = "Fiction & <history>";
-      const detail = selection({ purpose_description: ordinaryText, client_claims: { commitments: [ordinaryText] } });
-      const review = await reviewFrom(
-        family,
-        await client.direct([detail], {
-          client_display: JSON.stringify({ name: ordinaryText }),
-        })
-      );
-      const html = input(review.renderedHtml, "Captured HTML consent output");
-      return observed(
-        "HTML text sinks for requester name, purpose and client claim",
-        !html.includes(ordinaryText) && html.split("Fiction &amp; &lt;history&gt;").length >= 4,
-        "The inert text reached all exercised review sinks as escaped text.",
-        "An exercised sink interpreted untrusted text as markup or lost the text."
-      );
-    }),
+  defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
+    const client = await oauth(family);
+    const ordinaryText = "Fiction & <history>";
+    const detail = selection({ purpose_description: ordinaryText, client_claims: { commitments: [ordinaryText] } });
+    const review = await reviewFrom(
+      family,
+      await client.direct([detail], {
+        client_display: JSON.stringify({ name: ordinaryText }),
+      })
+    );
+    const html = input(review.renderedHtml, "Captured HTML consent output");
+    return observed(
+      "HTML text sinks for requester name, purpose and client claim",
+      !html.includes(ordinaryText) && html.split("Fiction &amp; &lt;history&gt;").length >= 4,
+      "The inert text reached all exercised review sinks as escaped text.",
+      "An exercised sink interpreted untrusted text as markup or lost the text."
+    );
+  }),
 
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
     const trial = await comparison(family, "eligible", "pushed");
@@ -288,48 +284,47 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["6.12-22"],
-    "privacy-observation-inventory",
-    async (family) => {
-      const published = input(family.privacyReport, "Published privacy observation inventory");
-      const entries = input(family.entryPoints, "Independent inventory of supported authorization entry points");
-      const observedVariants = new Map<string, readonly string[]>();
-      for (const entry of ["direct", "pushed"] as const) {
-        const captured: string[] = [];
-        // biome-ignore lint/performance/noAwaitInLoops: Each comparison changes isolated owner state.
-        await comparison(family, "eligible", entry);
-        for (const variant of variants) {
-          // biome-ignore lint/performance/noAwaitInLoops: Observe one owner eligibility variant before changing it.
-          const trial = await comparison(family, variant, entry);
-          if (trial.terminal.status === 302 && trial.pre.prior.status === 302) {
-            captured.push(variant);
-          }
+  defineAuthorizationCase(["6.12-22"], "privacy-observation-inventory", async (family) => {
+    const published = input(family.privacyReport, "Published privacy observation inventory");
+    const entries = input(family.entryPoints, "Independent inventory of supported authorization entry points");
+    const observedVariants = new Map<string, readonly string[]>();
+    for (const entry of ["direct", "pushed"] as const) {
+      const captured: string[] = [];
+      // biome-ignore lint/performance/noAwaitInLoops: Each comparison changes isolated owner state.
+      await comparison(family, "eligible", entry);
+      for (const variant of variants) {
+        // biome-ignore lint/performance/noAwaitInLoops: Observe one owner eligibility variant before changing it.
+        const trial = await comparison(family, variant, entry);
+        if (trial.terminal.status === 302 && trial.pre.prior.status === 302) {
+          captured.push(variant);
         }
-        observedVariants.set(entry, captured);
       }
-      const rows = await published();
-      return observed(
-        "Authorization entry-point inventory and published privacy findings",
-        entries.length > 0 &&
-          new Set(entries).size === entries.length &&
-          rows.length === entries.length &&
-          entries.every((entry) => {
-            const matches = rows.filter(({ entryPoint }) => entryPoint === entry);
-            const [row] = matches;
-            return (
-              matches.length === 1 &&
-              !!row?.timingMethod.trim() &&
-              !!row.observationLimits.trim() &&
-              isDeepStrictEqual(row.variants, observedVariants.get(entry) ?? []) &&
-              row.status === (row.variants.length === variants.length ? "exercised" : "unverified")
-            );
-          }),
-        "Every supported entry point records its variants, timing method, limits and observation status.",
-        "One or more supported entry points have incomplete or overstated privacy evidence."
-      );
-    }),
+      observedVariants.set(entry, captured);
+    }
+    const rows = await published();
+    return observed(
+      "Authorization entry-point inventory and published privacy findings",
+      entries.length > 0 &&
+        new Set(entries).size === entries.length &&
+        rows.length === entries.length &&
+        entries.every((entry) => {
+          const matches = rows.filter(({ entryPoint }) => entryPoint === entry);
+          const [row] = matches;
+          return (
+            matches.length === 1 &&
+            !!row?.timingMethod.trim() &&
+            !!row.observationLimits.trim() &&
+            isDeepStrictEqual(row.variants, observedVariants.get(entry) ?? []) &&
+            row.status === (row.variants.length === variants.length ? "exercised" : "unverified")
+          );
+        }),
+      "Every supported entry point records its variants, timing method, limits and observation status.",
+      "One or more supported entry points have incomplete or overstated privacy evidence."
+    );
+  }),
 
-  defineAuthorizationCase(["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
+  defineAuthorizationCase(
+    ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
     "independent-recipient-disclosure",
     async (family) => {
       const client = await oauth(family);
@@ -349,7 +344,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
         "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
       );
-    }),
+    }
+  ),
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;

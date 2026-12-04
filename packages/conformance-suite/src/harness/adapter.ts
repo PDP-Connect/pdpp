@@ -1340,6 +1340,8 @@ export interface TargetAdapter {
    */
   passiveOperatorEvidence?: () => Promise<PassiveOperatorEvidence | null>;
   readonly processingSupport?: ProcessingSupportEvidence;
+  /** The release that serves production. Production attribution needs the tested pins to equal it. */
+  readonly production?: ProductionRelease;
   projectionMeaningFixture?: () => Promise<ProjectionMeaningFixture | null>;
   /**
    * Sibling grants over one record that differ only in `source.kind`, with the RS's own record of
@@ -1401,10 +1403,6 @@ export interface TargetAdapter {
   ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
   /** Deployment and fixture pins supplied by the operator for governance review. */
   readonly reviewIdentity?: TargetReviewIdentity;
-  /** The release that serves production. Production attribution needs the tested pins to equal it. */
-  readonly production?: ProductionRelease;
-  /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
-  readonly subject?: SubjectPins;
 
   /**
    * Revoke a previously issued grant, for the revocation negative oracles.
@@ -1486,6 +1484,8 @@ export interface TargetAdapter {
    * separable review step reports those cases Not verified rather than `fail`.
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
+  /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
+  readonly subject?: SubjectPins;
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report

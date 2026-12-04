@@ -9,8 +9,8 @@ import type {
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
-import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
+import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 
 async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
   if (!(fixture.disclose && holds(await fixture.observe(), id))) {

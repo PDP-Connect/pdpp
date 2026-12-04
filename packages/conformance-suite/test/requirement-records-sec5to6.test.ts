@@ -31,18 +31,24 @@ test("every keyword sentence in the range has a record", () => {
   let seen = 0;
   for (const block of scanNormativeBlocks(spec)) {
     for (const { sentence } of block.sentences) {
-      if (sentence.inFence || !inRange(sentence.line)) continue;
+      if (sentence.inFence || !inRange(sentence.line)) {
+        continue;
+      }
       const hasKeyword =
         keywordSpans(sentence.text, "must").length + keywordSpans(sentence.text, "should").length > 0 ||
         /\bMAY\b/u.test(sentence.text);
-      if (!hasKeyword) continue;
+      if (!hasKeyword) {
+        continue;
+      }
       seen++;
       const covered = SEC5TO6_RECORDS.some(
         (record) =>
           (record.coreLine === sentence.line && normalizeSpecText(record.text).includes(sentence.text)) ||
-          record.leadInLine === sentence.line,
+          record.leadInLine === sentence.line
       );
-      if (!covered) uncovered.push(`${sentence.line}: ${sentence.text}`);
+      if (!covered) {
+        uncovered.push(`${sentence.line}: ${sentence.text}`);
+      }
     }
   }
   assert.ok(seen > 0);
@@ -61,7 +67,7 @@ test("ids are unique and no id names a different sentence than the clause invent
   const ids = SEC5TO6_RECORDS.map((r) => r.id);
   assert.deepEqual(
     ids.filter((id, i) => ids.indexOf(id) !== i),
-    [],
+    []
   );
   const wrong = SEC5TO6_RECORDS.flatMap((record) => {
     const clause = CLAUSE_MATRIX.find((c) => c.clauseId === record.id);
@@ -73,6 +79,6 @@ test("ids are unique and no id names a different sentence than the clause invent
 test("records stay inside the range", () => {
   assert.deepEqual(
     SEC5TO6_RECORDS.filter((r) => !inRange(r.coreLine)).map((r) => r.id),
-    [],
+    []
   );
 });

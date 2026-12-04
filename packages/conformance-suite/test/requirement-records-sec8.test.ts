@@ -16,7 +16,8 @@ const LAST = 2503;
 const inRange = (line: number) => line >= FIRST && line <= LAST;
 
 // Every keyword the scan knows, plus MAY and OPTIONAL which the scan's two families omit.
-const KEYWORD = /\b(?:MUST NOT|SHALL NOT|SHOULD NOT|NOT RECOMMENDED|MUST|SHALL|SHOULD|REQUIRED|RECOMMENDED|MAY|OPTIONAL)\b/;
+const KEYWORD =
+  /\b(?:MUST NOT|SHALL NOT|SHOULD NOT|NOT RECOMMENDED|MUST|SHALL|SHOULD|REQUIRED|RECOMMENDED|MAY|OPTIONAL)\b/u;
 
 /** Keyword sentences Core restates from an RFC or only describes. No duty of this section's roles. */
 const NOT_A_DUTY: ReadonlyMap<number, string> = new Map([
@@ -24,14 +25,14 @@ const NOT_A_DUTY: ReadonlyMap<number, string> = new Map([
 ]);
 
 const sentences = scanNormativeBlocks(spec).flatMap((block) =>
-  block.sentences.map(({ sentence }) => sentence).filter((sentence) => !sentence.inFence && inRange(sentence.line)),
+  block.sentences.map(({ sentence }) => sentence).filter((sentence) => !sentence.inFence && inRange(sentence.line))
 );
 
 /** A sentence is covered when a record at its line quotes it, or a record names its line as lead-in. */
 function covered(line: number, text: string): boolean {
   return SEC8_RECORDS.some(
     (record) =>
-      record.leadInLine === line || (record.coreLine === line && normalizeSpecText(record.text).includes(text)),
+      record.leadInLine === line || (record.coreLine === line && normalizeSpecText(record.text).includes(text))
   );
 }
 
@@ -39,7 +40,7 @@ test("every Section 8 record is sound against locked Core", () => {
   assert.ok(SEC8_RECORDS.length > 0);
   assert.deepEqual(
     SEC8_RECORDS.flatMap((record) => requirementRecordProblems(spec, record)),
-    [],
+    []
   );
   for (const record of SEC8_RECORDS) {
     assert.ok(inRange(record.coreLine), `${record.id} is outside Section 8`);
@@ -54,7 +55,7 @@ test("every keyword occurrence in Section 8 has a record", () => {
   assert.ok(scanned.length > 0);
   assert.deepEqual(
     scanned.filter((s) => !keyworded.some((k) => k.line === s.line && k.text === s.text)).map((s) => s.line),
-    [],
+    []
   );
   const missing = keyworded
     .filter((sentence) => !NOT_A_DUTY.get(sentence.line)?.startsWith(sentence.text.slice(0, 40)))
@@ -77,7 +78,7 @@ test("every keyword-free numbered, listed or tabled duty has a record", () => {
   const free = new Set(SEC8_RECORDS.filter((record) => !KEYWORD.test(record.text)).map((record) => record.coreLine));
   assert.deepEqual(
     KEYWORD_FREE_LINES.filter((line) => !free.has(line)),
-    [],
+    []
   );
 });
 
@@ -93,13 +94,13 @@ test("record IDs are unique, and a shared ID names the same sentence as the matr
   const ids = SEC8_RECORDS.map((record) => record.id);
   assert.deepEqual(
     ids.filter((id, index) => ids.indexOf(id) !== index),
-    [],
+    []
   );
   const matrix = new Map(CLAUSE_MATRIX.map((clause) => [clause.clauseId, normalizeSpecText(clause.text)]));
   const reused = SEC8_RECORDS.filter((record) => matrix.has(record.id));
   assert.ok(reused.length > 0);
   assert.deepEqual(
     reused.filter((record) => matrix.get(record.id) !== normalizeSpecText(record.text)).map((record) => record.id),
-    [],
+    []
   );
 });

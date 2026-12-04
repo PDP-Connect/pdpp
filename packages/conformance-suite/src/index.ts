@@ -48,34 +48,23 @@ export type {
   AuthorizationStandIn,
 } from "./harness/families/authorization.ts";
 export { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "./harness/families/authorization.ts";
+export type { HeldDataFamily } from "./harness/families/held-data.ts";
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {
   ResourceControls,
   ResourceFault,
   ResourceGrant,
   ResourceStreamSelection,
+  ResourcesFamily,
   ResourceWrite,
 } from "./harness/families/resources.ts";
 export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
-export type { SourceArtifactFault, SourceArtifactStandIn } from "./harness/families/source-artifacts.ts";
+export type {
+  SourceArtifactFault,
+  SourceArtifactStandIn,
+  SourceArtifactsFamily,
+} from "./harness/families/source-artifacts.ts";
 export { SOURCE_ARTIFACT_ALSO_FAILS, SOURCE_ARTIFACT_FAULTS } from "./harness/families/source-artifacts.ts";
-export { createAuthorizationStandIn } from "./harness/standins/authorization.ts";
-export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
-export { startResourceStandIn } from "./harness/standins/resources.ts";
-export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
-export { SOURCE_ARTIFACT_CASES, SOURCE_ARTIFACT_CHECKS } from "./source/family.ts";
-export {
-  EXTERNAL_ACTOR_STATEMENT_DUTIES,
-  SOURCE_DECLARATION_STATEMENT_DUTIES,
-  SOURCE_SIGNED_STATEMENT_DUTIES,
-} from "./source/family-statements.ts";
-export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
-export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
-export { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "./tests/held-data-family-records.ts";
-export { RESOURCE_CASES } from "./tests/resource-family.ts";
-export type { HeldDataFamily } from "./harness/families/held-data.ts";
-export type { ResourcesFamily } from "./harness/families/resources.ts";
-export type { SourceArtifactsFamily } from "./harness/families/source-artifacts.ts";
 export type {
   TokenLifecycleControls,
   TokenLifecycleFamily,
@@ -155,11 +144,22 @@ export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
+export { createAuthorizationStandIn } from "./harness/standins/authorization.ts";
+export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
+export { startResourceStandIn } from "./harness/standins/resources.ts";
+export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
 export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 export { renderAssessmentText } from "./report/assessment-text.ts";
 export { assessmentView } from "./report/assessment-view.ts";
+export type {
+  AttestationContext,
+  AttestedStatement,
+  RefusedStatement,
+  SlotAttestation,
+} from "./report/attestation.ts";
+export { ed25519Verifier, screenAttestations, statementSha256 } from "./report/attestation.ts";
 export type { MigratedAssessment, MigratedRow } from "./report/legacy-import.ts";
 export {
   assertNoDrops,
@@ -168,18 +168,10 @@ export {
   renderMigratedMarkdown,
   renderMigratedText,
 } from "./report/legacy-import.ts";
-export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
-export type {
-  AttestationContext,
-  AttestedStatement,
-  RefusedStatement,
-  SlotAttestation,
-} from "./report/attestation.ts";
-export { ed25519Verifier, screenAttestations, statementSha256 } from "./report/attestation.ts";
-export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
+export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
 export type {
   ClauseCaseEntry,
   ClauseCaseOutcome,
@@ -217,6 +209,7 @@ export type { ReviewEvidence, ReviewEvidenceFile, ReviewEvidenceInput } from "./
 export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./report/section9-scenarios.ts";
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";
+export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
 export type {
   CoreCondition,
   EvidenceMethod,
@@ -235,5 +228,15 @@ export {
 } from "./requirements/catalog.ts";
 export { requirementRecordProblems } from "./requirements/record-check.ts";
 export { CORE_RECORDS } from "./requirements/records/index.ts";
+export { SOURCE_ARTIFACT_CASES, SOURCE_ARTIFACT_CHECKS } from "./source/family.ts";
+export {
+  EXTERNAL_ACTOR_STATEMENT_DUTIES,
+  SOURCE_DECLARATION_STATEMENT_DUTIES,
+  SOURCE_SIGNED_STATEMENT_DUTIES,
+} from "./source/family-statements.ts";
 export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
+export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
+export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
+export { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "./tests/held-data-family-records.ts";
+export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";

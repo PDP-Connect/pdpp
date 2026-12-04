@@ -11,10 +11,16 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
-import type { ClientFixtureRecord } from "../client-resources.ts";
-import type { ResourceFault, ResourceGrant, ResourceStandIn, ResourceStreamSelection, ResourceWrite } from "../families/resources.ts";
-import { RESOURCE_FAULTS } from "../families/resources.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
+import type { ClientFixtureRecord } from "../client-resources.ts";
+import type {
+  ResourceFault,
+  ResourceGrant,
+  ResourceStandIn,
+  ResourceStreamSelection,
+  ResourceWrite,
+} from "../families/resources.ts";
+import { RESOURCE_FAULTS } from "../families/resources.ts";
 import { BLOB, initialRecords, SOURCE_ID, SOURCES, STREAM_FIXTURES } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
@@ -111,7 +117,9 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
       ).json()
     );
     const accessToken = String(token.access_token);
-    const grant = object(object(Array.isArray(token.authorization_details) ? token.authorization_details[0] : {}).grant);
+    const grant = object(
+      object(Array.isArray(token.authorization_details) ? token.authorization_details[0] : {}).grant
+    );
     issued.set(accessToken, streams);
     return { token: accessToken, grantId: String(grant.grant_id) };
   }
@@ -169,13 +177,18 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     }
     const raw = Buffer.from(await upstream.arrayBuffer());
     const type = upstream.headers.get("content-type") ?? "";
-    const body = type.includes("json") || type.startsWith("text/")
-      ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
-      : raw;
+    const body =
+      type.includes("json") || type.startsWith("text/")
+        ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
+        : raw;
     const reply = { status: upstream.status, headers: outHeaders, body };
     // The authorization server stays at the peer's own origin; only the resource moves behind this front.
     if (exchange.path.startsWith("/.well-known/oauth-protected-resource") && upstream.ok) {
-      return jsonReply(200, { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] }, outHeaders);
+      return jsonReply(
+        200,
+        { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] },
+        outHeaders
+      );
     }
     return reply;
   }
@@ -188,7 +201,9 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     }
     const now = new Date().toISOString();
     const data = body.data.map((entry) =>
-      object(entry).deleted === true ? { ...object(entry), removal: "deleted", deleted_at: now, emitted_at: now } : entry
+      object(entry).deleted === true
+        ? { ...object(entry), removal: "deleted", deleted_at: now, emitted_at: now }
+        : entry
     );
     return jsonReply(200, { ...body, data }, reply.headers);
   }
@@ -223,7 +238,9 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
       method: request.method ?? "GET",
       path: url.pathname,
       query: url.searchParams,
-      headers: Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")])),
+      headers: Object.fromEntries(
+        Object.entries(request.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")])
+      ),
       body: await readBody(request),
     };
     const presented = BEARER.exec(exchange.headers.authorization ?? "")?.groups?.token;
@@ -232,7 +249,11 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
       reply = applyOwnerDelete(exchange);
     } else if (exchange.method === "DELETE" && RECORD_PATH.test(exchange.path) && presented !== undefined) {
-      reply = jsonReply(403, { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } }, { "PDPP-Version": "0.1" });
+      reply = jsonReply(
+        403,
+        { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } },
+        { "PDPP-Version": "0.1" }
+      );
     } else {
       const ownerGrant = owner ? await widen("", "scope") : undefined;
       const call = async (change: Partial<Exchange>): Promise<Reply> => {
@@ -305,7 +326,9 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     resource: frontUrl,
     protectedUrl: `${frontUrl}${QUERY_BASE}/streams`,
     queryBase: `${frontUrl}${QUERY_BASE}`,
-    limits: ["The record store, grants and authorization server are in memory and belong to this one fixture instance."],
+    limits: [
+      "The record store, grants and authorization server are in memory and belong to this one fixture instance.",
+    ],
     fixture: {
       sourceId: SOURCE_ID,
       streams: STREAM_FIXTURES,

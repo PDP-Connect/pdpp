@@ -1,20 +1,28 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { AssessmentReport } from "./result.ts";
+
 import { assessmentView } from "./assessment-view.ts";
+import type { AssessmentReport } from "./result.ts";
 
 type View = ReturnType<typeof assessmentView>;
 type Finding = View["roles"][number]["assertions"][number];
 export function findingLines(item: Finding): string[] {
   const lines = [`${item.outcome.toUpperCase()} · ${item.requirementId} · Core line ${item.coreLine} · ${item.caseId}`];
   lines.push(`  Core: ${item.coreText}`);
-  if ("detail" in item) lines.push(`  Detail: ${item.detail}`);
-  if ("condition" in item)
+  if ("detail" in item) {
+    lines.push(`  Detail: ${item.detail}`);
+  }
+  if ("condition" in item) {
     lines.push(`  Core condition (line ${item.condition.coreLine}): ${item.condition.condition}`);
-  if ("missingInput" in item) lines.push(`  Missing input: ${item.missingInput}`);
-  if ("evidence" in item)
-    for (const evidence of item.evidence)
+  }
+  if ("missingInput" in item) {
+    lines.push(`  Missing input: ${item.missingInput}`);
+  }
+  if ("evidence" in item) {
+    for (const evidence of item.evidence) {
       lines.push(`  Evidence: ${evidence.observation} (source: ${evidence.source})`);
+    }
+  }
   return lines;
 }
 
@@ -45,28 +53,37 @@ export function renderAssessmentText(report: AssessmentReport): string {
       "",
       `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, attested ${c.attested}`
     );
-    for (const assertion of role.assertions) lines.push(...findingLines(assertion));
-    for (const gap of role.gaps) lines.push(...gapLines(gap));
+    for (const assertion of role.assertions) {
+      lines.push(...findingLines(assertion));
+    }
+    for (const gap of role.gaps) {
+      lines.push(...gapLines(gap));
+    }
   }
   for (const [label, assertions] of [
     ["SHOULD", view.should],
     ["MAY", view.may],
   ] as const) {
     lines.push("", label);
-    for (const assertion of assertions) lines.push(`${assertion.role}:`, ...findingLines(assertion));
+    for (const assertion of assertions) {
+      lines.push(`${assertion.role}:`, ...findingLines(assertion));
+    }
   }
   lines.push("", view.screened ? "Signed statements" : "Signed statements (Not screened, not counted)");
-  for (const statement of view.signedStatements)
+  for (const statement of view.signedStatements) {
     lines.push(
       `${statement.label}${statement.reviewer ? ` (${statement.reviewer})` : ""}: ${statement.signer} · ${statement.requirementIds.join(", ")} · ${statement.statement}`
     );
+  }
   if (view.refused.length > 0) {
     lines.push("", "Refused statements");
-    for (const entry of view.refused)
-      for (const refusal of entry.refusals)
+    for (const entry of view.refused) {
+      for (const refusal of entry.refusals) {
         lines.push(
           `Refused: ${entry.signer} · ${refusal.requirementId ?? entry.requirementIds.join(", ")} · ${refusal.reason} · ${refusal.detail}`
         );
+      }
+    }
   }
   return `${lines.join("\n")}\n`;
 }

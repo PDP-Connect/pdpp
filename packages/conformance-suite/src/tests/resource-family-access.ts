@@ -4,7 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation, rows } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, Observation, object, rows } from "./resource-family-kit.ts";
 
 const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
@@ -19,7 +19,11 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   const authorization = { token };
   const streams = await seen.get(family, "/streams", authorization);
   seen.expect(
-    streams.status === 200 && rows(object(streams.json).data).map((row) => object(row).name).sort().join() === "folders,notes",
+    streams.status === 200 &&
+      rows(object(streams.json).data)
+        .map((row) => object(row).name)
+        .sort()
+        .join() === "folders,notes",
     "List streams returned the two granted streams.",
     `List streams returned ${streams.status} without exactly the granted streams.`
   );
@@ -30,13 +34,28 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get stream metadata returned ${metadata.status}.`
   );
   const list = await seen.get(family, "/streams/notes/records", { ...authorization, query: { limit: "100" } });
-  seen.expect(list.status === 200 && idsOf(list).includes("inst-a/n2"), "List records returned granted records.", `List records returned ${list.status}.`);
-  const single = await seen.get(family, "/streams/notes/records/n1", { ...authorization, query: { instance_id: "inst-a" } });
-  seen.expect(single.status === 200 && object(single.json).id === "n1", "Get a record returned it.", `Get a single record returned ${single.status}.`);
+  seen.expect(
+    list.status === 200 && idsOf(list).includes("inst-a/n2"),
+    "List records returned granted records.",
+    `List records returned ${list.status}.`
+  );
+  const single = await seen.get(family, "/streams/notes/records/n1", {
+    ...authorization,
+    query: { instance_id: "inst-a" },
+  });
+  seen.expect(
+    single.status === 200 && object(single.json).id === "n1",
+    "Get a record returned it.",
+    `Get a single record returned ${single.status}.`
+  );
   const withBlob = dataOf(list).find((row) => object(object(row.data).blob_ref).blob_id);
   const fetchUrl = object(object(object(withBlob?.data).blob_ref)).fetch_url;
   const blob = typeof fetchUrl === "string" ? await seen.raw(family, fetchUrl, authorization) : undefined;
-  seen.expect(blob?.status === 200, "Get a blob returned the bytes.", `Get a blob returned ${blob?.status ?? "no fetch_url to follow"}.`);
+  seen.expect(
+    blob?.status === 200,
+    "Get a blob returned the bytes.",
+    `Get a blob returned ${blob?.status ?? "no fetch_url to follow"}.`
+  );
 
   const clientDelete = await seen.get(family, "/streams/notes/records/n3", {
     ...authorization,
@@ -57,9 +76,20 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     method: "DELETE",
     query: { instance_id: "inst-a" },
   });
-  seen.expect(deleted.status === 204, "The owner's DELETE returned 204.", `The owner's DELETE returned ${deleted.status}, not 204.`);
-  const after = await seen.get(family, "/streams/notes/records/n3", { token: ownerToken, query: { instance_id: "inst-a" } });
-  seen.expect(after.status === 404, "The deleted record is gone for the owner.", `The deleted record still read as ${after.status}.`);
+  seen.expect(
+    deleted.status === 204,
+    "The owner's DELETE returned 204.",
+    `The owner's DELETE returned ${deleted.status}, not 204.`
+  );
+  const after = await seen.get(family, "/streams/notes/records/n3", {
+    token: ownerToken,
+    query: { instance_id: "inst-a" },
+  });
+  seen.expect(
+    after.status === 404,
+    "The deleted record is gone for the owner.",
+    `The deleted record still read as ${after.status}.`
+  );
   return seen.outcome();
 });
 
@@ -81,11 +111,21 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     "Only the granted resources were returned.",
     `The resources filter returned ${idsOf(list).join(", ") || list.status}.`
   );
-  const hidden = await seen.get(family, "/streams/notes/records/n3", { ...authorization, query: { instance_id: "inst-a" } });
-  seen.expect(hidden.status === 404, "A record outside the resources filter read as not found.", `A record outside the resources filter returned ${hidden.status}.`);
+  const hidden = await seen.get(family, "/streams/notes/records/n3", {
+    ...authorization,
+    query: { instance_id: "inst-a" },
+  });
+  seen.expect(
+    hidden.status === 404,
+    "A record outside the resources filter read as not found.",
+    `A record outside the resources filter returned ${hidden.status}.`
+  );
 
   const other = await grantOf(family, [{ name: "notes", fields: ["id", "title", "body"], instanceIds: ["inst-b"] }]);
-  const instanceList = await seen.get(family, "/streams/notes/records", { token: other.token, query: { limit: "100" } });
+  const instanceList = await seen.get(family, "/streams/notes/records", {
+    token: other.token,
+    query: { limit: "100" },
+  });
   seen.expect(
     instanceList.status === 200 && sameSet(idsOf(instanceList), ["inst-b/n1", "inst-b/n6"]),
     "Only records of the granted instance were returned.",
@@ -115,7 +155,9 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
 
 const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
   const seen = new Observation("Client record list with request-time predicates");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] },
+  ]);
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
     const response = await seen.get(family, "/streams/notes/records", { token, query });
     seen.expect(
@@ -131,11 +173,46 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   const seen = new Observation("Errors from client reads");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const probes = [
-    { label: "missing token", path: "/streams", options: {}, status: 401, type: "authentication_error", code: "authentication_error" },
-    { label: "stream outside the grant", path: "/streams/tags", options: { token }, status: 403, type: "permission_error", code: "grant_stream_not_allowed" },
-    { label: "unknown record", path: "/streams/notes/records/nope", options: { token, query: { instance_id: "inst-a" } }, status: 404, type: "not_found_error", code: "not_found" },
-    { label: "malformed limit", path: "/streams/notes/records", options: { token, query: { limit: "0" } }, status: 400, type: "invalid_request_error", code: "invalid_request" },
-    { label: "unknown cursor", path: "/streams/notes/records", options: { token, query: { cursor: "not-issued" } }, status: 400, type: "invalid_request_error", code: "invalid_cursor" },
+    {
+      label: "missing token",
+      path: "/streams",
+      options: {},
+      status: 401,
+      type: "authentication_error",
+      code: "authentication_error",
+    },
+    {
+      label: "stream outside the grant",
+      path: "/streams/tags",
+      options: { token },
+      status: 403,
+      type: "permission_error",
+      code: "grant_stream_not_allowed",
+    },
+    {
+      label: "unknown record",
+      path: "/streams/notes/records/nope",
+      options: { token, query: { instance_id: "inst-a" } },
+      status: 404,
+      type: "not_found_error",
+      code: "not_found",
+    },
+    {
+      label: "malformed limit",
+      path: "/streams/notes/records",
+      options: { token, query: { limit: "0" } },
+      status: 400,
+      type: "invalid_request_error",
+      code: "invalid_request",
+    },
+    {
+      label: "unknown cursor",
+      path: "/streams/notes/records",
+      options: { token, query: { cursor: "not-issued" } },
+      status: 400,
+      type: "invalid_request_error",
+      code: "invalid_cursor",
+    },
   ];
   for (const probe of probes) {
     const response = await seen.get(family, probe.path, probe.options);
@@ -188,14 +265,25 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
   const read = (headers: Record<string, string>) =>
     seen.get(family, "/streams/notes/records", { token, headers, query: { limit: "1" } });
   const absent = await read({});
-  seen.expect(absent.status === 200 && absent.headers.get("pdpp-version") === "0.1", "An absent header selected 0.1.", `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`);
+  seen.expect(
+    absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
+    "An absent header selected 0.1.",
+    `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`
+  );
   const exact = await read({ "PDPP-Version": "0.1" });
-  seen.expect(exact.status === 200 && exact.headers.get("pdpp-version") === "0.1", "An explicit 0.1 was selected.", `An explicit 0.1 returned ${exact.status}.`);
+  seen.expect(
+    exact.status === 200 && exact.headers.get("pdpp-version") === "0.1",
+    "An explicit 0.1 was selected.",
+    `An explicit 0.1 returned ${exact.status}.`
+  );
   for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
     const response = await read({ "PDPP-Version": alias });
     const error = errorOf(response);
     seen.expect(
-      response.status === 400 && error.code === "unsupported_version" && error.param === "PDPP-Version" && !response.headers.has("pdpp-version"),
+      response.status === 400 &&
+        error.code === "unsupported_version" &&
+        error.param === "PDPP-Version" &&
+        !response.headers.has("pdpp-version"),
       `${alias} was rejected as unsupported without a selected contract.`,
       `${alias} returned ${response.status} ${String(error.code)}; it is not an alias of 0.1.`
     );
@@ -210,19 +298,25 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     );
   }
   const refused = await seen.get(family, "/streams/tags", { token, headers: { "PDPP-Version": "0.1" } });
-  seen.expect(refused.status === 403 && refused.headers.get("pdpp-version") === "0.1", "An error response reported the selected contract.", "An error response omitted the selected PDPP-Version.");
+  seen.expect(
+    refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
+    "An error response reported the selected contract.",
+    "An error response omitted the selected PDPP-Version."
+  );
   const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href);
   seen.expect(
     object(metadata.json).pdpp_provider_connect_version === "0.1",
     "Protected resource metadata publishes 0.1 as the default contract.",
-    "Protected resource metadata did not publish pdpp_provider_connect_version \"0.1\"."
+    'Protected resource metadata did not publish pdpp_provider_connect_version "0.1".'
   );
   return seen.outcome();
 });
 
 const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
   const seen = new Observation("Stream metadata read with a client token");
-  const sorted = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] }]);
+  const sorted = await grantOf(family, [
+    { name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] },
+  ]);
   const unsorted = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
   for (const [label, grant, fields, sortField] of [
@@ -250,19 +344,31 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
 const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
   const seen = new Observation("RFC 9728 metadata and unauthenticated request");
   const resource = new URL(family.resource);
-  const metadataUrl = new URL(`/.well-known/oauth-protected-resource${resource.pathname.replace(/\/$/u, "")}`, resource.origin);
+  const metadataUrl = new URL(
+    `/.well-known/oauth-protected-resource${resource.pathname.replace(/\/$/u, "")}`,
+    resource.origin
+  );
   const metadata = await seen.raw(family, metadataUrl.href);
   const document = object(metadata.json);
   const challenged = await seen.raw(family, family.protectedUrl, { headers: { "PDPP-Version": "0.1" } });
   const challenge = challenged.headers.get("www-authenticate") ?? "";
-  const required = ["pdpp_core_query_base", "pdpp_token_kinds_supported", "pdpp_self_export_supported", "pdpp_provider_connect_version"];
+  const required = [
+    "pdpp_core_query_base",
+    "pdpp_token_kinds_supported",
+    "pdpp_self_export_supported",
+    "pdpp_provider_connect_version",
+  ];
   seen.expect(
-    metadata.status === 200 && document.resource === family.resource && required.every((key) => Object.hasOwn(document, key)),
+    metadata.status === 200 &&
+      document.resource === family.resource &&
+      required.every((key) => Object.hasOwn(document, key)),
     "Metadata carried resource and the four required members.",
     "Metadata omitted resource or a required pdpp_ member."
   );
   seen.expect(
-    challenged.status === 401 && /\bBearer\b/iu.test(challenge) && challenge.includes(`resource_metadata="${metadataUrl.href}"`),
+    challenged.status === 401 &&
+      /\bBearer\b/iu.test(challenge) &&
+      challenge.includes(`resource_metadata="${metadataUrl.href}"`),
     "The 401 challenge named the metadata document.",
     "The 401 challenge omitted Bearer or the resource_metadata parameter."
   );
@@ -275,15 +381,23 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
     headers: { "PDPP-Version": "9.9" },
   });
   const document = object(metadata.json);
-  seen.expect(metadata.status === 200, "Metadata was served regardless of PDPP-Version.", `Metadata returned ${metadata.status} when a PDPP-Version was sent.`);
   seen.expect(
-    rows(document.authorization_servers).length > 0 && rows(document.authorization_servers).every((entry) => typeof entry === "string"),
+    metadata.status === 200,
+    "Metadata was served regardless of PDPP-Version.",
+    `Metadata returned ${metadata.status} when a PDPP-Version was sent.`
+  );
+  seen.expect(
+    rows(document.authorization_servers).length > 0 &&
+      rows(document.authorization_servers).every((entry) => typeof entry === "string"),
     "authorization_servers named the issuer.",
     "Metadata omitted authorization_servers although the issuer set is enumerable."
   );
   const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
   seen.expect(
-    URL.canParse(base) && Array.isArray(document.pdpp_token_kinds_supported) && typeof document.pdpp_self_export_supported === "boolean" && typeof document.pdpp_provider_connect_version === "string",
+    URL.canParse(base) &&
+      Array.isArray(document.pdpp_token_kinds_supported) &&
+      typeof document.pdpp_self_export_supported === "boolean" &&
+      typeof document.pdpp_provider_connect_version === "string",
     "The Core query base and the other members have their documented types.",
     "A required pdpp_ member was missing or had the wrong type."
   );

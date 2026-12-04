@@ -11,7 +11,6 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
-import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
 import {
   DAY,
   DELETE_BOUND,
@@ -25,6 +24,7 @@ import {
   T0,
   unverified,
 } from "./held-data.ts";
+import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
 
 const BASIS = "Synthetic invoice retention rule";
 const MODES = [

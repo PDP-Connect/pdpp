@@ -5,7 +5,7 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, Observation, object } from "./resource-family-kit.ts";
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
@@ -52,39 +52,59 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], 
   return seen.outcome();
 });
 
-const invalidExcluded = defineCase("absent-or-invalid-time-excluded-everywhere", ["RS-22c", "RS-22a"], async (family) => {
-  const seen = new Observation("Reads under a time constraint");
-  const moments = await grantOf(family, [
-    {
-      name: "moments",
-      fields: ["id", "at"],
-      instanceIds: ["inst-a"],
-      timeRange: { since: "2016-12-31T00:00:00Z", until: "2027-01-01T00:00:00Z" },
-    },
-  ]);
-  const days = await grantOf(family, [
-    { name: "days", fields: ["id", "day"], instanceIds: ["inst-a"], timeRange: { since: "2026-01-01", until: "2027-01-01" } },
-  ]);
-  const read = (stream: string, id: string, token: string) =>
-    seen.get(family, `/streams/${stream}/records/${id}`, { token, query: { instance_id: "inst-a" } });
-  for (const [stream, id, token, why] of [
-    ["moments", "m2", moments.token, "an invalid leap second"],
-    ["days", "d4", days.token, "a date-time in a date field"],
-    ["days", "d5", days.token, "a null value"],
-  ] as const) {
-    const response = await read(stream, id, token);
-    seen.expect(response.status === 404, `The record with ${why} read as not found.`, `The record with ${why} returned ${response.status}; it must not be readable.`);
+const invalidExcluded = defineCase(
+  "absent-or-invalid-time-excluded-everywhere",
+  ["RS-22c", "RS-22a"],
+  async (family) => {
+    const seen = new Observation("Reads under a time constraint");
+    const moments = await grantOf(family, [
+      {
+        name: "moments",
+        fields: ["id", "at"],
+        instanceIds: ["inst-a"],
+        timeRange: { since: "2016-12-31T00:00:00Z", until: "2027-01-01T00:00:00Z" },
+      },
+    ]);
+    const days = await grantOf(family, [
+      {
+        name: "days",
+        fields: ["id", "day"],
+        instanceIds: ["inst-a"],
+        timeRange: { since: "2026-01-01", until: "2027-01-01" },
+      },
+    ]);
+    const read = (stream: string, id: string, token: string) =>
+      seen.get(family, `/streams/${stream}/records/${id}`, { token, query: { instance_id: "inst-a" } });
+    for (const [stream, id, token, why] of [
+      ["moments", "m2", moments.token, "an invalid leap second"],
+      ["days", "d4", days.token, "a date-time in a date field"],
+      ["days", "d5", days.token, "a null value"],
+    ] as const) {
+      const response = await read(stream, id, token);
+      seen.expect(
+        response.status === 404,
+        `The record with ${why} read as not found.`,
+        `The record with ${why} returned ${response.status}; it must not be readable.`
+      );
+    }
+    const valid = await read("moments", "m1", moments.token);
+    seen.expect(
+      valid.status === 200,
+      "A valid record under the same constraint was readable.",
+      `A valid record returned ${valid.status}.`
+    );
+    const sync = await seen.get(family, "/streams/days/records", {
+      token: days.token,
+      query: { changes_since: "beginning", limit: "100" },
+    });
+    seen.expect(
+      sync.status === 200 && sameSet(ids(sync), ["d1", "d2", "d3"]),
+      "An incremental sync disclosed only records with a valid time.",
+      `An incremental sync returned ${ids(sync).join(", ") || sync.status}, not d1, d2, d3.`
+    );
+    return seen.outcome();
   }
-  const valid = await read("moments", "m1", moments.token);
-  seen.expect(valid.status === 200, "A valid record under the same constraint was readable.", `A valid record returned ${valid.status}.`);
-  const sync = await seen.get(family, "/streams/days/records", { token: days.token, query: { changes_since: "beginning", limit: "100" } });
-  seen.expect(
-    sync.status === 200 && sameSet(ids(sync), ["d1", "d2", "d3"]),
-    "An incremental sync disclosed only records with a valid time.",
-    `An incremental sync returned ${ids(sync).join(", ") || sync.status}, not d1, d2, d3.`
-  );
-  return seen.outcome();
-});
+);
 
 const instances = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
   const seen = new Observation("Reads over a grant that lists two instances");
@@ -93,7 +113,9 @@ const instances = defineCase("instance-handles-on-records-and-reads", ["RS-23a"]
   ]);
   const list = await seen.get(family, "/streams/notes/records", { token, query: { limit: "100" } });
   seen.expect(
-    list.status === 200 && dataOf(list).length > 0 && dataOf(list).every((row) => typeof row.instance_id === "string" && row.instance_id.length > 0),
+    list.status === 200 &&
+      dataOf(list).length > 0 &&
+      dataOf(list).every((row) => typeof row.instance_id === "string" && row.instance_id.length > 0),
     "Every record carried its instance_id.",
     "A listed record carried no instance_id."
   );
@@ -105,12 +127,18 @@ const instances = defineCase("instance-handles-on-records-and-reads", ["RS-23a"]
   );
   const second = await seen.get(family, "/streams/notes/records/n1", { token, query: { instance_id: "inst-b" } });
   seen.expect(
-    second.status === 200 && object(object(second.json).data).title === "Alpha in b" && object(second.json).instance_id === "inst-b",
+    second.status === 200 &&
+      object(object(second.json).data).title === "Alpha in b" &&
+      object(second.json).instance_id === "inst-b",
     "The same key in two instances was told apart by instance_id.",
     `A read of n1 in inst-b returned ${second.status} ${second.text.slice(0, 160)}.`
   );
   const uncovered = await seen.get(family, "/streams/notes/records/n1", { token, query: { instance_id: "inst-zzz" } });
-  seen.expect(uncovered.status === 404, "An instance the grant does not cover read as not found.", `An uncovered instance returned ${uncovered.status}, not 404.`);
+  seen.expect(
+    uncovered.status === 404,
+    "An instance the grant does not cover read as not found.",
+    `An uncovered instance returned ${uncovered.status}, not 404.`
+  );
   return seen.outcome();
 });
 
@@ -123,7 +151,11 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
     return seen.outcome();
   }
-  seen.expect(new URL(fetchUrl).searchParams.has("instance_id"), "The injected fetch_url carries instance_id.", "The injected fetch_url omitted instance_id.");
+  seen.expect(
+    new URL(fetchUrl).searchParams.has("instance_id"),
+    "The injected fetch_url carries instance_id.",
+    "The injected fetch_url omitted instance_id."
+  );
   const bare = new URL(fetchUrl);
   bare.searchParams.delete("instance_id");
   const response = await seen.raw(family, bare.href, { token });
@@ -140,23 +172,33 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (fam
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const list = await seen.get(family, "/streams/notes/records", { token, query: { limit: "100" } });
   seen.expect(
-    list.status === 200 && dataOf(list).length > 0 && dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
+    list.status === 200 &&
+      dataOf(list).length > 0 &&
+      dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
     "Disclosed data held only granted members, with nothing standing in for withheld ones.",
-    `A record carried members beyond the grant (${dataOf(list).map((row) => keys(row.data).join("+")).join(" | ")}); a withheld member must be absent, not null.`
+    `A record carried members beyond the grant (${dataOf(list)
+      .map((row) => keys(row.data).join("+"))
+      .join(" | ")}); a withheld member must be absent, not null.`
   );
   return seen.outcome();
 });
 
 const requiredFloor = defineCase("required-fields-survive-narrowing", ["RS-30c"], async (family) => {
   const seen = new Observation("Sparse fieldset under a grant");
-  const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title", "body"], instanceIds: ["inst-a"] }]);
+  const { token } = await grantOf(family, [
+    { name: "notes", fields: ["id", "title", "body"], instanceIds: ["inst-a"] },
+  ]);
   const list = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title", limit: "100" } });
   seen.expect(
     list.status === 200 &&
       dataOf(list).length > 0 &&
-      dataOf(list).every((row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"),
+      dataOf(list).every(
+        (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
+      ),
     "A sparse request kept the grant's required id with the requested title.",
-    `A sparse request returned members ${dataOf(list).map((row) => keys(row.data).join("+")).join(" | ")}; the required field must stay in every projection.`
+    `A sparse request returned members ${dataOf(list)
+      .map((row) => keys(row.data).join("+"))
+      .join(" | ")}; the required field must stay in every projection.`
   );
   return seen.outcome();
 });
@@ -164,12 +206,18 @@ const requiredFloor = defineCase("required-fields-survive-narrowing", ["RS-30c"]
 const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"], async (family) => {
   const seen = new Observation("Client list with granted and ungranted fields");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
-  const response = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title,body,created_at" } });
+  const response = await seen.get(family, "/streams/notes/records", {
+    token,
+    query: { fields: "title,body,created_at" },
+  });
   const error = errorOf(response);
   const message = String(error.message ?? "");
   const named = message.replace(NAMES, "").replace(/\.$/u, "").split(/,\s*/u);
   seen.expect(
-    response.status === 403 && error.code === "field_not_granted" && error.param === "fields" && object(response.json).data === undefined,
+    response.status === 403 &&
+      error.code === "field_not_granted" &&
+      error.param === "fields" &&
+      object(response.json).data === undefined,
     "The whole read was refused as field_not_granted with no records.",
     `The mixed request returned ${response.status} ${String(error.code)}; it must be 403 field_not_granted with no records.`
   );
@@ -190,7 +238,11 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     const headers = Object.fromEntries(
       [...response.headers].filter(([header]) => !["date", "request-id", "content-length"].includes(header))
     );
-    return JSON.stringify({ status: response.status, headers, error: { ...rest, message: String(rest.message ?? "").replaceAll(name, "<name>") } });
+    return JSON.stringify({
+      status: response.status,
+      headers,
+      error: { ...rest, message: String(rest.message ?? "").replaceAll(name, "<name>") },
+    });
   };
   const existing = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title,body" } });
   const invented = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title,zzzzzz" } });
@@ -205,23 +257,34 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
 const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
   const seen = new Observation("List order under two grants");
   const keyed = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a", "inst-b"] }]);
-  const dated = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a", "inst-b"] }]);
+  const dated = await grantOf(family, [
+    { name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a", "inst-b"] },
+  ]);
   const order = (response: PdppResponse) => idsOf(response).join(" ");
-  const withoutField = await seen.get(family, "/streams/notes/records", { token: keyed.token, query: { limit: "100" } });
+  const withoutField = await seen.get(family, "/streams/notes/records", {
+    token: keyed.token,
+    query: { limit: "100" },
+  });
   const keyDesc = "inst-b/n6 inst-b/n1 inst-a/n5 inst-a/n4 inst-a/n3 inst-a/n2 inst-a/n1";
   seen.expect(
     order(withoutField) === keyDesc,
     "Without the cursor field the list followed descending instance and key.",
     `Without the cursor field the order was ${order(withoutField)}, not ${keyDesc}.`
   );
-  const ascending = await seen.get(family, "/streams/notes/records", { token: keyed.token, query: { limit: "100", order: "asc" } });
+  const ascending = await seen.get(family, "/streams/notes/records", {
+    token: keyed.token,
+    query: { limit: "100", order: "asc" },
+  });
   seen.expect(
     order(ascending) === keyDesc.split(" ").reverse().join(" "),
     "order=asc reversed the key order.",
     `order=asc returned ${order(ascending)}.`
   );
   const withField = await seen.get(family, "/streams/notes/records", { token: dated.token, query: { limit: "100" } });
-  const dateDesc = "inst-a/n3 inst-b/n6 inst-a/n2 inst-b/n1 inst-a/n1 inst-b/n5 inst-a/n5 inst-a/n4".replace(" inst-b/n5", "");
+  const dateDesc = "inst-a/n3 inst-b/n6 inst-a/n2 inst-b/n1 inst-a/n1 inst-b/n5 inst-a/n5 inst-a/n4".replace(
+    " inst-b/n5",
+    ""
+  );
   seen.expect(
     order(withField) === dateDesc,
     "With the cursor field granted the list followed the frozen sort field, invalid values last.",

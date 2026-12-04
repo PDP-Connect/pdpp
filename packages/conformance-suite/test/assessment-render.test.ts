@@ -2,20 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  buildReport,
-  buildAssessmentReport,
-  type AssertionPlanItem,
-  type AssertionResult,
-} from "../src/report/result.ts";
-import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
-import { renderMarkdown } from "../src/report/markdown.ts";
+import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
+import { buildAssessmentReport, buildReport } from "../src/report/result.ts";
 
 const hostile = "bad|`<script>\u001b";
 const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
@@ -77,15 +73,16 @@ test("renders all findings and counts, and shows unscreened statements without c
       "fixture",
       "Not screened, not counted",
       "reviewer",
-    ])
+    ]) {
       assert.ok(output.includes(value), value);
+    }
     assert.ok(!output.includes("<script>"));
     assert.ok(!output.includes("\u001b"));
   }
   assert.equal(assessmentView(report).roles[0]?.counts.pass, 1);
   // These statements were never screened, so none counts as attested.
   assert.equal(assessmentView(report).roles[0]?.counts.attested, 0);
-  assert.match(renderAssessmentMarkdown(report), /bad\\\|\\`&lt;script&gt;/);
+  assert.match(renderAssessmentMarkdown(report), /bad\\\|\\`&lt;script&gt;/u);
 });
 
 test("CLI prints a report and returns its assessment exit code", () => {
@@ -108,7 +105,7 @@ test("CLI prints a report and returns its assessment exit code", () => {
         encoding: "utf8",
       });
       assert.equal(run.status, code, run.stderr);
-      assert.match(run.stdout, /subject/);
+      assert.match(run.stdout, /subject/u);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -137,5 +134,5 @@ test("legacy review table escapes untrusted values without code spans", () => {
   const row = output.split("\n").find((line) => line.includes("&lt;script&gt;"));
   assert.ok(row);
   assert.ok(row.includes("bad\\|\\`&lt;script&gt;"));
-  assert.equal((row.match(/(?<!\\)\|/g) ?? []).length, 8);
+  assert.equal((row.match(/(?<!\\)\|/gu) ?? []).length, 8);
 });

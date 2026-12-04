@@ -37,10 +37,14 @@ try {
     throw new Error(USAGE);
   }
   let report = json(positionals[0]!) as AssessmentReport;
-  if (![0, 1, 2].includes(report.exitCode)) throw new Error("Invalid assessment exit code");
+  if (![0, 1, 2].includes(report.exitCode)) {
+    throw new Error("Invalid assessment exit code");
+  }
   if (screening) {
     const now = values.now === undefined ? new Date() : new Date(values.now);
-    if (Number.isNaN(now.getTime())) throw new Error("--now must be an ISO timestamp");
+    if (Number.isNaN(now.getTime())) {
+      throw new Error("--now must be an ISO timestamp");
+    }
     const context = buildAttestationContext({
       now,
       subject: json(values.subject!) as never,

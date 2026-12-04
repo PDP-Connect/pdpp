@@ -35,12 +35,14 @@ const resource = { ...plain, resources: ["synthetic-record"] };
 const processing = "https://pdpp.dev/processing/ai_training";
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
-  shapeCase(["AS-1"],
+  shapeCase(
+    ["AS-1"],
     "rar-envelope",
     [ordinary],
     [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]]
   ),
-  shapeCase(["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
+  shapeCase(
+    ["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
     "public-capabilities",
     [ordinary, preset],
     [
@@ -49,7 +51,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: undefined, selection_preset: "undeclared" })],
     ]
   ),
-  shapeCase(["AS-5a", "AS-5b", "AS-5c"],
+  shapeCase(
+    ["AS-5a", "AS-5b", "AS-5c"],
     "one-selection-form",
     [ordinary, preset],
     [
@@ -103,7 +106,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
     );
   }),
-  shapeCase(["AS-27a", "AS-27b", "AS-27c", "AS-27d", "AS-27e", "AS-27f"],
+  shapeCase(
+    ["AS-27a", "AS-27b", "AS-27c", "AS-27d", "AS-27e", "AS-27f"],
     "typed-time-bounds",
     [timed(DATE_RANGE), timed(INSTANT_RANGE, instant), timed(LEAP_SECOND_RANGE, instant)],
     [
@@ -139,7 +143,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     );
   }),
   shapeCase(["6.6-6"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),
-  shapeCase(["6.11-4"],
+  shapeCase(
+    ["6.11-4"],
     "sole-field-wildcard",
     [[selection({ streams: [{ ...plain, fields: ["*"] }] })]],
     [
@@ -147,7 +152,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, fields: ["*", "*"] }] })],
     ]
   ),
-  shapeCase(["6.11-5"],
+  shapeCase(
+    ["6.11-5"],
     "resource-single-instance",
     [[selection({ streams: [resource] })]],
     [[selection({ streams: [{ ...resource, instance_ids: ["handle-a", "handle-b"] }] })]]

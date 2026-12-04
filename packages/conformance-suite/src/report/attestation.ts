@@ -304,7 +304,8 @@ function slotRefusal(report: AssessmentReport, requirementId: string): Refusal |
   if (items.length === 0 && !record) {
     return { reason: "wrong-scope", requirementId, detail: `${requirementId} is not in this report's plan.` };
   }
-  const methods = items.length > 0 ? items.map(({ requirement }) => requirement.evidenceMethod) : [record?.record.evidenceMethod];
+  const methods =
+    items.length > 0 ? items.map(({ requirement }) => requirement.evidenceMethod) : [record?.record.evidenceMethod];
   if (methods.some((method) => method !== "signed-statement")) {
     return {
       reason: "executable-observation-required",

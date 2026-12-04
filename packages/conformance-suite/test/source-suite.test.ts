@@ -866,7 +866,10 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
       assert.equal((await runCase(admissionCase, context)).outcome, "not-verified");
       const { adapter: _, ...otherContext } = context;
       const withoutDocumentHook = Object.create(adapter, { submitDeclarationDocument: { value: undefined } });
-      assert.equal((await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome, "not-verified");
+      assert.equal(
+        (await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome,
+        "not-verified"
+      );
     });
   }
 });

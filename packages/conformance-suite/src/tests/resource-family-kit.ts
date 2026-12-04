@@ -3,7 +3,7 @@
 //
 // Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
-import type { ResourceFault, ResourcesFamily, ResourceStreamSelection } from "../harness/families/resources.ts";
+import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";

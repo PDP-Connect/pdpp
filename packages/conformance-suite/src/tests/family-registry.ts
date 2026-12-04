@@ -5,11 +5,11 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { familyPlanItems } from "../harness/runner.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
+import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
-import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding

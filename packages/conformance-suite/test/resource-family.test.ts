@@ -9,8 +9,8 @@ import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
-import { requirementRecord } from "../src/requirements/records/index.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 
 async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
@@ -40,7 +40,10 @@ test("every fault keys a case and every case cites a fault", () => {
     assert.ok(cited.has(fault), fault);
   }
   for (const { caseId, requirements } of RESOURCE_CASES) {
-    assert.ok(requirements.some(({ id }) => (RESOURCE_FAULTS as readonly string[]).includes(id)), caseId);
+    assert.ok(
+      requirements.some(({ id }) => (RESOURCE_FAULTS as readonly string[]).includes(id)),
+      caseId
+    );
   }
 });
 
@@ -57,7 +60,9 @@ for (const fault of RESOURCE_FAULTS) {
     const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
     assert.deepEqual(
       failing,
-      RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === fault)).map(({ caseId }) => caseId),
+      RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === fault)).map(
+        ({ caseId }) => caseId
+      ),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     for (const result of results) {

@@ -24,7 +24,10 @@ function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) 
 
 test("every authorization case passes clean and contributes to the scoped report", async () => {
   for (const fault of AUTHORIZATION_FAULTS) {
-    assert.ok(AUTHORIZATION_CASES.some((testCase) => cites(testCase, fault)), fault);
+    assert.ok(
+      AUTHORIZATION_CASES.some((testCase) => cites(testCase, fault)),
+      fault
+    );
   }
   for (const testCase of AUTHORIZATION_CASES) {
     assert.ok(

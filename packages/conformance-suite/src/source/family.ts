@@ -4,7 +4,8 @@
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import { isObject, SOURCE_ARTIFACT_ORACLES, type Verdict } from "./family-oracles.ts";
+import type { Verdict } from "./family-oracles.ts";
+import { isObject, SOURCE_ARTIFACT_ORACLES } from "./family-oracles.ts";
 
 interface CheckDefinition {
   /** The inventory record this check judges. It is also the id of the check's calibration fault. */
@@ -44,30 +45,32 @@ function evidenceFor(id: string, verdict: Verdict) {
   return [{ source: "Parsed source declaration", observation }] as const;
 }
 
-export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = SOURCE_ARTIFACT_CHECKS.map((definition) => {
-  const requirement = requirementRecord(definition.id);
-  const oracle = SOURCE_ARTIFACT_ORACLES[definition.id];
-  return {
-    caseId: `${definition.id}/${definition.slug}`,
-    family: "sourceArtifacts",
-    requirements: [requirement],
-    async run({ declaration }) {
-      const verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
-      const evidence = evidenceFor(definition.id, verdict);
-      switch (verdict) {
-        case "violation":
-          return { outcome: "fail", detail: `Declaration violates ${definition.id}.`, evidence };
-        case "unreadable":
-          return { outcome: "not-verified", missingInput: `Declaration valid enough to evaluate ${definition.id}` };
-        case "inapplicable":
-          if (requirement.trigger.kind !== "unconditional") {
-            const { condition, coreLine } = requirement.trigger;
-            return { outcome: "not-applicable", condition: { condition, coreLine }, evidence };
-          }
-          return { outcome: "pass", evidence };
-        default:
-          return { outcome: "pass", evidence };
-      }
-    },
-  };
-});
+export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = SOURCE_ARTIFACT_CHECKS.map(
+  (definition) => {
+    const requirement = requirementRecord(definition.id);
+    const oracle = SOURCE_ARTIFACT_ORACLES[definition.id];
+    return {
+      caseId: `${definition.id}/${definition.slug}`,
+      family: "sourceArtifacts",
+      requirements: [requirement],
+      async run({ declaration }) {
+        const verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
+        const evidence = evidenceFor(definition.id, verdict);
+        switch (verdict) {
+          case "violation":
+            return { outcome: "fail", detail: `Declaration violates ${definition.id}.`, evidence };
+          case "unreadable":
+            return { outcome: "not-verified", missingInput: `Declaration valid enough to evaluate ${definition.id}` };
+          case "inapplicable":
+            if (requirement.trigger.kind !== "unconditional") {
+              const { condition, coreLine } = requirement.trigger;
+              return { outcome: "not-applicable", condition: { condition, coreLine }, evidence };
+            }
+            return { outcome: "pass", evidence };
+          default:
+            return { outcome: "pass", evidence };
+        }
+      },
+    };
+  }
+);

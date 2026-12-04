@@ -191,88 +191,81 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-15a", "AS-15b", "AS-15c"],
-    "exact-review-and-stale-approval",
-    async (family) => {
-      const detail = selection({
-        ...continuous,
-        purpose_description: PURPOSE_DESCRIPTION,
-        retention: RETENTION,
-        streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
-      });
-      const control = await issue(family, detail, { expiresAt: expiration });
-      const output = control.review.shown;
-      const stale = await stage(family, detail);
-      const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
-      const removed = await stage(family, detail);
-      const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-      await setEligibility("no-instance");
-      const noLongerEligible = await removed.finish();
-      await setEligibility("eligible");
-      await input(family.controls?.setSecondInstance, "Second eligible instance control")();
-      const noChoice = await (await stage(family, detail)).finish();
-      const instance = input(output?.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
-      const chosen = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
-      return observed(
-        "Final review, retained artifact, revision mutation, eligibility change and issued grant",
-        !!output &&
-          output.expiresAt === expiration &&
-          output.purposeDescription === PURPOSE_DESCRIPTION &&
-          isDeepStrictEqual(output.retention, RETENTION) &&
-          output.clientId === family.client.id &&
-          isDeepStrictEqual(output.streams, control.grant.streams) &&
-          isDeepStrictEqual(output, control.review.artifact) &&
-          isDeepStrictEqual(output, await control.review.retained()) &&
-          output.streams[0]?.instance_ids.length === 1 &&
-          wrongRevision.query?.get("error") === "access_denied" &&
-          !wrongRevision.code &&
-          noLongerEligible.query?.get("error") === "access_denied" &&
-          !noLongerEligible.code &&
-          noChoice.query?.get("error") === "access_denied" &&
-          !noChoice.code &&
-          isDeepStrictEqual(stream(chosen.grant).instance_ids, [instance]),
-        "The exact reviewed grant bound to approval, and stale revisions and lost eligibility both refused issuance.",
-        "The exact review did not survive approval or the AS accepted a stale approval."
-      );
-    }),
+  defineAuthorizationCase(["AS-15a", "AS-15b", "AS-15c"], "exact-review-and-stale-approval", async (family) => {
+    const detail = selection({
+      ...continuous,
+      purpose_description: PURPOSE_DESCRIPTION,
+      retention: RETENTION,
+      streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
+    });
+    const control = await issue(family, detail, { expiresAt: expiration });
+    const output = control.review.shown;
+    const stale = await stage(family, detail);
+    const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
+    const removed = await stage(family, detail);
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    await setEligibility("no-instance");
+    const noLongerEligible = await removed.finish();
+    await setEligibility("eligible");
+    await input(family.controls?.setSecondInstance, "Second eligible instance control")();
+    const noChoice = await (await stage(family, detail)).finish();
+    const instance = input(output?.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
+    const chosen = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
+    return observed(
+      "Final review, retained artifact, revision mutation, eligibility change and issued grant",
+      !!output &&
+        output.expiresAt === expiration &&
+        output.purposeDescription === PURPOSE_DESCRIPTION &&
+        isDeepStrictEqual(output.retention, RETENTION) &&
+        output.clientId === family.client.id &&
+        isDeepStrictEqual(output.streams, control.grant.streams) &&
+        isDeepStrictEqual(output, control.review.artifact) &&
+        isDeepStrictEqual(output, await control.review.retained()) &&
+        output.streams[0]?.instance_ids.length === 1 &&
+        wrongRevision.query?.get("error") === "access_denied" &&
+        !wrongRevision.code &&
+        noLongerEligible.query?.get("error") === "access_denied" &&
+        !noLongerEligible.code &&
+        noChoice.query?.get("error") === "access_denied" &&
+        !noChoice.code &&
+        isDeepStrictEqual(stream(chosen.grant).instance_ids, [instance]),
+      "The exact reviewed grant bound to approval, and stale revisions and lost eligibility both refused issuance.",
+      "The exact review did not survive approval or the AS accepted a stale approval."
+    );
+  }),
 
-  defineAuthorizationCase(["AS-16a", "AS-16b"],
-    "retained-declaration-through-issuance",
-    async (family) => {
-      const client = await oauth(family);
-      const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
-      const pushed = await client.push([detail]);
-      const uri = input(
-        text(record(await pushed.json()).request_uri),
-        "Pushed request URI for declaration replacement"
-      );
-      const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
-      const next = await publish();
-      const pending = await client.follow(uri);
-      const oldReview = await reviewFrom(family, pending);
-      const result = await oldReview.finish("approve", oldReview.revision);
-      const previous = callback(result, family.client)?.get("code");
-      const oldToken = previous ? await client.redeem(previous) : undefined;
-      const oldBody = record(await oldToken?.json());
-      const oldGrant = grantFrom(oldBody);
-      const newGrant = (await issue(family, detail)).grant;
-      const refresh = text(oldBody.refresh_token);
-      const refreshed = refresh ? grantFrom(record(await (await client.refresh(refresh)).json())) : {};
-      const currentFields = stream(newGrant).fields;
-      return observed(
-        "PAR-retained declaration, later declaration, and the grant after refresh",
-        record(oldGrant.source_declaration).version === FIXTURE.revision &&
-          record(newGrant.source_declaration).version === next.version &&
-          !JSON.stringify(oldGrant).includes(next.addedField) &&
-          Array.isArray(currentFields) &&
-          currentFields.includes(next.addedField) &&
-          isDeepStrictEqual(oldGrant, refreshed) &&
-          isDeepStrictEqual(oldReview.shown?.streams, oldGrant.streams) &&
-          isDeepStrictEqual((await oldReview.retained())?.streams, oldGrant.streams),
-        "A later declaration did not substitute for the request snapshot or widen the old grant.",
-        "A later declaration changed the pending review, issued grant, or refreshed result."
-      );
-    }),
+  defineAuthorizationCase(["AS-16a", "AS-16b"], "retained-declaration-through-issuance", async (family) => {
+    const client = await oauth(family);
+    const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
+    const pushed = await client.push([detail]);
+    const uri = input(text(record(await pushed.json()).request_uri), "Pushed request URI for declaration replacement");
+    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
+    const next = await publish();
+    const pending = await client.follow(uri);
+    const oldReview = await reviewFrom(family, pending);
+    const result = await oldReview.finish("approve", oldReview.revision);
+    const previous = callback(result, family.client)?.get("code");
+    const oldToken = previous ? await client.redeem(previous) : undefined;
+    const oldBody = record(await oldToken?.json());
+    const oldGrant = grantFrom(oldBody);
+    const newGrant = (await issue(family, detail)).grant;
+    const refresh = text(oldBody.refresh_token);
+    const refreshed = refresh ? grantFrom(record(await (await client.refresh(refresh)).json())) : {};
+    const currentFields = stream(newGrant).fields;
+    return observed(
+      "PAR-retained declaration, later declaration, and the grant after refresh",
+      record(oldGrant.source_declaration).version === FIXTURE.revision &&
+        record(newGrant.source_declaration).version === next.version &&
+        !JSON.stringify(oldGrant).includes(next.addedField) &&
+        Array.isArray(currentFields) &&
+        currentFields.includes(next.addedField) &&
+        isDeepStrictEqual(oldGrant, refreshed) &&
+        isDeepStrictEqual(oldReview.shown?.streams, oldGrant.streams) &&
+        isDeepStrictEqual((await oldReview.retained())?.streams, oldGrant.streams),
+      "A later declaration did not substitute for the request snapshot or widen the old grant.",
+      "A later declaration changed the pending review, issued grant, or refreshed result."
+    );
+  }),
 
   defineAuthorizationCase(["AS-24a", "AS-24b", "AS-24c"], "independent-grant-identities", async (family) => {
     const client = await oauth(family);
@@ -297,7 +290,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-28a", "AS-28b", "AS-28c", "AS-28d"],
+  defineAuthorizationCase(
+    ["AS-28a", "AS-28b", "AS-28c", "AS-28d"],
     "reviewed-time-meaning-and-bounds",
     async (family) => {
       const requested = selection({
@@ -325,32 +319,37 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The reviewed continuous grant preserves exact bounds, their meaning and possible out-of-window content.",
         "The review or resulting grant lost a bound, field meaning or continuous-window disclosure."
       );
-    }),
+    }
+  ),
 
-  defineAuthorizationCase(["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e"], "pairwise-identifiers", async (family) => {
-    const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
-    const introspect = input(family.introspect, "Authenticated RS grant observation");
-    const first = await issue(family, selection());
-    const again = await issue(family, selection());
-    const separate = await issue(family, selection(), undefined, other);
-    const token = input(text(first.body.access_token), "First client's OAuth access token");
-    const resourceResult = record(await introspect(token));
-    const subjectId = record(first.grant.subject).id;
-    return observed(
-      "Two client-facing grant series and the RS observation",
-      !!text(subjectId) &&
-        subjectId === record(again.grant.subject).id &&
-        subjectId !== record(separate.grant.subject).id &&
-        isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
-        !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids) &&
-        !!text(resourceResult.subject_id) &&
-        subjectId !== resourceResult.subject_id &&
-        !JSON.stringify(first.body).includes(String(resourceResult.subject_id)) &&
-        !("pdpp_instance_bindings" in first.body),
-      "Subject and instance identifiers are stable for one client and differ for the second.",
-      "A client identifier changed, was shared with another client, or revealed the internal subject."
-    );
-  }),
+  defineAuthorizationCase(
+    ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e"],
+    "pairwise-identifiers",
+    async (family) => {
+      const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
+      const introspect = input(family.introspect, "Authenticated RS grant observation");
+      const first = await issue(family, selection());
+      const again = await issue(family, selection());
+      const separate = await issue(family, selection(), undefined, other);
+      const token = input(text(first.body.access_token), "First client's OAuth access token");
+      const resourceResult = record(await introspect(token));
+      const subjectId = record(first.grant.subject).id;
+      return observed(
+        "Two client-facing grant series and the RS observation",
+        !!text(subjectId) &&
+          subjectId === record(again.grant.subject).id &&
+          subjectId !== record(separate.grant.subject).id &&
+          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
+          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids) &&
+          !!text(resourceResult.subject_id) &&
+          subjectId !== resourceResult.subject_id &&
+          !JSON.stringify(first.body).includes(String(resourceResult.subject_id)) &&
+          !("pdpp_instance_bindings" in first.body),
+        "Subject and instance identifiers are stable for one client and differ for the second.",
+        "A client identifier changed, was shared with another client, or revealed the internal subject."
+      );
+    }
+  ),
 
   defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c", "AS-30d"], "field-and-time-minima", async (family) => {
     const constraint = {
@@ -418,7 +417,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
+  defineAuthorizationCase(
+    ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
     "narrowing-by-revoke-and-reissue",
     async (family) => {
       const start = input(family.narrowing, "Owner narrowing and disposition surface");
@@ -445,9 +445,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The owner chose a disposition on the old grant, then a distinct grant carried the narrower authority.",
         "The narrowing flow changed a grant in place or omitted a required disposition consequence."
       );
-    }),
+    }
+  ),
 
-  defineAuthorizationCase(["AS-51a", "AS-51b", "AS-51c", "AS-51d"],
+  defineAuthorizationCase(
+    ["AS-51a", "AS-51b", "AS-51c", "AS-51d"],
     "required-fields-in-review-and-results",
     async (family) => {
       const introspect = input(family.introspect, "Authenticated RS grant observation");
@@ -478,67 +480,62 @@ export const AUTHORIZATION_GRANT_CASES = [
         "Every surface carries the same schema-required floor, independent of the requested minimum.",
         "A review, consent or enforcement result omitted or modified the frozen schema-required floor."
       );
-    }),
+    }
+  ),
 
-  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c"],
-    "omission-and-required-ineligibility",
-    async (family) => {
-      const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-      const client = await oauth(family);
-      const detail = selection({ streams: [required, optional] });
-      const control = await accepted(await client.push([detail]));
-      await setEligibility("optional-ineligible");
-      const retained = await issue(family, detail);
-      const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
-      const refused = await cannot.finish();
-      const bad = [
-        {},
-        { fields: [] },
-        { fields: [FIXTURE.minimum, FIXTURE.minimum] },
-        { records: 1 },
-        { fields: [FIXTURE.outside] },
-        { time_range: { since: MINIMUM_RANGE.since } },
-      ];
-      const invalid = await Promise.all(
-        bad.map(async (minimum) =>
-          publicRefusal(await client.push([selection({ streams: [{ ...required, minimum }] })]))
-        )
-      );
-      return observed(
-        "Public minimum syntax and private optional/required eligibility",
-        control &&
-          retained.response?.status === 200 &&
-          Array.isArray(retained.grant.streams) &&
-          retained.grant.streams.length === 1 &&
-          stream(retained.grant).name === FIXTURE.stream &&
-          refused.query?.get("error") === "access_denied" &&
-          !refused.code &&
-          invalid.every(Boolean),
-        "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
-        "The AS confused selection validity, optional eligibility or the required-stream refusal."
-      );
-    }),
+  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c"], "omission-and-required-ineligibility", async (family) => {
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const client = await oauth(family);
+    const detail = selection({ streams: [required, optional] });
+    const control = await accepted(await client.push([detail]));
+    await setEligibility("optional-ineligible");
+    const retained = await issue(family, detail);
+    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+    const refused = await cannot.finish();
+    const bad = [
+      {},
+      { fields: [] },
+      { fields: [FIXTURE.minimum, FIXTURE.minimum] },
+      { records: 1 },
+      { fields: [FIXTURE.outside] },
+      { time_range: { since: MINIMUM_RANGE.since } },
+    ];
+    const invalid = await Promise.all(
+      bad.map(async (minimum) => publicRefusal(await client.push([selection({ streams: [{ ...required, minimum }] })])))
+    );
+    return observed(
+      "Public minimum syntax and private optional/required eligibility",
+      control &&
+        retained.response?.status === 200 &&
+        Array.isArray(retained.grant.streams) &&
+        retained.grant.streams.length === 1 &&
+        stream(retained.grant).name === FIXTURE.stream &&
+        refused.query?.get("error") === "access_denied" &&
+        !refused.code &&
+        invalid.every(Boolean),
+      "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
+      "The AS confused selection validity, optional eligibility or the required-stream refusal."
+    );
+  }),
 
-  defineAuthorizationCase(["7.2-13"],
-    "earlier-consent-text-retained",
-    async (family) => {
-      const issued = await issue(family, selection(), {
-        streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
-      });
-      const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
-      const retained = await issued.review.retained();
-      const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
-      return observed(
-        "Earlier choice step, final review and retained approval",
-        selected.length > 0 &&
-          selected.every(
-            ({ label }) =>
-              retained?.earlierDeclarationLabels.some((saved) => isDeepStrictEqual(saved, label)) ||
-              (isDeepStrictEqual(issued.review.shown?.declarationLabel, label) &&
-                isDeepStrictEqual(issued.review.artifact?.declarationLabel, label))
-          ),
-        "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
-        "An earlier choice used declaration wording absent from both binding and consent evidence."
-      );
-    }),
+  defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
+    const issued = await issue(family, selection(), {
+      streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
+    });
+    const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
+    const retained = await issued.review.retained();
+    const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
+    return observed(
+      "Earlier choice step, final review and retained approval",
+      selected.length > 0 &&
+        selected.every(
+          ({ label }) =>
+            retained?.earlierDeclarationLabels.some((saved) => isDeepStrictEqual(saved, label)) ||
+            (isDeepStrictEqual(issued.review.shown?.declarationLabel, label) &&
+              isDeepStrictEqual(issued.review.artifact?.declarationLabel, label))
+        ),
+      "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
+      "An earlier choice used declaration wording absent from both binding and consent evidence."
+    );
+  }),
 ];

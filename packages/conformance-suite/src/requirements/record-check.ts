@@ -10,32 +10,34 @@ import type { RequirementLevel, RequirementRecord } from "./catalog.ts";
 import { normalizeSpecText } from "./spec-scan.ts";
 
 const LEVEL_KEYWORD: Readonly<Record<RequirementLevel, RegExp | undefined>> = {
-  must: /\b(?:MUST|REQUIRED|SHALL)\b(?! NOT\b)/,
-  "must-not": /\b(?:MUST|SHALL) NOT\b/,
-  should: /\b(?:SHOULD|RECOMMENDED)\b(?! NOT\b)/,
-  "should-not": /\b(?:SHOULD NOT|NOT RECOMMENDED)\b/,
-  may: /\b(?:MAY|OPTIONAL)\b/,
+  must: /\b(?:MUST|REQUIRED|SHALL)\b(?! NOT\b)/u,
+  "must-not": /\b(?:MUST|SHALL) NOT\b/u,
+  should: /\b(?:SHOULD|RECOMMENDED)\b(?! NOT\b)/u,
+  "should-not": /\b(?:SHOULD NOT|NOT RECOMMENDED)\b/u,
+  may: /\b(?:MAY|OPTIONAL)\b/u,
   "normative-statement": undefined,
 };
 
 // What makes a keyword-free statement binding: a conformance lead-in, a table
 // declared normative, a line naming its cases conformance requirements, or a
 // requirement keyword.
-const FORCE = /^A conformant\b|\bnormative\b|\bconformance requirement\b|\b(?:MUST|REQUIRED|SHALL)\b/;
+const FORCE = /^A conformant\b|\bnormative\b|\bconformance requirement\b|\b(?:MUST|REQUIRED|SHALL)\b/u;
 
-const LIST_MARKER = /^\s*(?:\d+\.|[-*])\s+/;
+const LIST_MARKER = /^\s*(?:\d+\.|[-*])\s+/u;
 
 function lineText(lines: readonly string[], line: number): string | undefined {
   const text = lines[line - 1];
   return text === undefined ? undefined : normalizeSpecText(text.replace(LIST_MARKER, ""));
 }
 
-const BLOCK_END = /^\s*(?:$|\d+\.\s|[-*]\s|#|```|\|)/;
+const BLOCK_END = /^\s*(?:$|\d+\.\s|[-*]\s|#|```|\|)/u;
 
 /** The line plus its wrapped continuation lines, up to a blank line, list item, heading, fence or table. */
 function blockText(lines: readonly string[], line: number): string | undefined {
   const first = lines[line - 1];
-  if (first === undefined) return undefined;
+  if (first === undefined) {
+    return undefined;
+  }
   const parts = [first.replace(LIST_MARKER, "")];
   for (let next = line; next < lines.length && !BLOCK_END.test(lines[next] ?? ""); next++) {
     parts.push(lines[next] ?? "");
@@ -51,7 +53,7 @@ export function requirementRecordProblems(specText: string, record: RequirementR
   const text = normalizeSpecText(record.text);
   if (at === undefined) {
     problems.push(`${record.id}: coreLine ${record.coreLine} is outside Core`);
-  } else if (!text || !at.includes(text)) {
+  } else if (!(text && at.includes(text))) {
     problems.push(`${record.id}: text is not verbatim on line ${record.coreLine}`);
   }
   const keyword = LEVEL_KEYWORD[record.level];
@@ -63,7 +65,7 @@ export function requirementRecordProblems(specText: string, record: RequirementR
     if (leadIn === undefined || !FORCE.test(leadIn)) {
       problems.push(`${record.id}: normative-statement needs a leadInLine that makes it binding`);
     }
-  } else if (!keyword.test(text) && !(leadIn !== undefined && keyword.test(leadIn))) {
+  } else if (!(keyword.test(text) || (leadIn !== undefined && keyword.test(leadIn)))) {
     problems.push(`${record.id}: no ${record.level} keyword in its text or lead-in`);
   }
   if (record.trigger.kind !== "unconditional") {

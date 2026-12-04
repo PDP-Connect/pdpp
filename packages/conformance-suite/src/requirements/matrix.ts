@@ -38,7 +38,7 @@
 //  6. The matrix quotes the adopted spec-core.md v0.1.0, anchored to its
 //     headings. DEFAULT_SPEC_VERSION names the version for every entry.
 
-import type { Applicability, ClauseRole, NormativeLevel, Role } from "./catalog.ts";
+import type { Applicability, ClauseRole, NormativeLevel } from "./catalog.ts";
 
 export type SpecVersion = "0.1";
 export const DEFAULT_SPEC_VERSION: SpecVersion = "0.1";

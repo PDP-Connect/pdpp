@@ -823,11 +823,13 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
     caseId: "RS-23/client-detail-refuses-instance-outside-grant",
-    proof: "oracle-discrimination.test.ts: detail read naming an uncovered instance passes on the reference and fails when the target serves the record under any instance",
+    proof:
+      "oracle-discrimination.test.ts: detail read naming an uncovered instance passes on the reference and fails when the target serves the record under any instance",
   },
   {
     caseId: "RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
-    proof: "oracle-discrimination.test.ts: freshness entry with a staleness member fails and a Core-only entry passes, on stubbed list responses",
+    proof:
+      "oracle-discrimination.test.ts: freshness entry with a staleness member fails and a Core-only entry passes, on stubbed list responses",
   },
   {
     caseId: "RS-21/owner-page-cursor-binds-exact-filter",

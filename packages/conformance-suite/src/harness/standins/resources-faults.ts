@@ -29,10 +29,10 @@ export interface FaultContext {
   readonly exchange: Exchange;
   readonly forward: (change: Partial<Exchange>) => Promise<Reply>;
   readonly frontUrl: string;
-  /** Every page cursor and synchronization token this stand-in has issued. */
-  readonly issuedTokens: ReadonlySet<string>;
   /** Whether the presented grant froze a time range on any stream. */
   readonly hasTimeRange: (token: string) => boolean;
+  /** Every page cursor and synchronization token this stand-in has issued. */
+  readonly issuedTokens: ReadonlySet<string>;
   /** Whether the presented bearer is the owner token. */
   readonly owner: boolean;
   readonly peerUrl: string;
@@ -62,7 +62,9 @@ const object = (value: unknown): Record<string, unknown> =>
 export const parsed = (reply: Reply): Record<string, unknown> => {
   try {
     const value: unknown = JSON.parse(reply.body?.toString("utf8") ?? "");
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
@@ -93,16 +95,18 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // and time range are kept: those are different requirements).
   "RS-2a": async ({ exchange, forward, token, widen }) => {
     if (token === undefined || !isRecordsRead(exchange.path)) {
-      return undefined;
+      return;
     }
     return forward({ token: await widen(token, "scope") });
   },
 
   // The filter on a declared field is evaluated instead of rejected.
   "RS-5b": async ({ exchange, forward, reply }) => {
-    const declared = [...exchange.query.keys()].some((name) => DECLARED_FIELDS.has(FILTER.exec(name)?.groups?.field ?? ""));
+    const declared = [...exchange.query.keys()].some((name) =>
+      DECLARED_FIELDS.has(FILTER.exec(name)?.groups?.field ?? "")
+    );
     if (!(isRecordsList(exchange.path) && declared && reply.status === 400)) {
-      return undefined;
+      return;
     }
     return forward({ query: without(exchange.query, (name) => FILTER.test(name)) });
   },
@@ -111,7 +115,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-6": ({ reply }) => {
     const error = parsed(reply).error;
     if (reply.status < 400 || typeof error !== "object" || error === null) {
-      return undefined;
+      return;
     }
     const { type: _type, ...rest } = error as Record<string, unknown>;
     return withJson(reply, { error: rest });
@@ -124,7 +128,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       return field !== undefined && !DECLARED_FIELDS.has(field);
     });
     if (!(unknown && reply.status === 400)) {
-      return undefined;
+      return;
     }
     const error = parsed(reply).error;
     return withJson(reply, { error: { ...(error as object), code: "unknown_field" } });
@@ -134,19 +138,21 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-10": async ({ exchange, forward, reply }) => {
     const unknown = (name: string) => name === "bogus" || name === "view" || name.startsWith("expand");
     if (reply.status !== 400 || exchange.query.has("changes_since") || ![...exchange.query.keys()].some(unknown)) {
-      return undefined;
+      return;
     }
     return forward({ query: without(exchange.query, unknown) });
   },
 
   // `0.1.0` is treated as an alias for `0.1`.
   "RS-11a": async ({ exchange, forward }) =>
-    exchange.headers["pdpp-version"] === "0.1.0" ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } }) : undefined,
+    exchange.headers["pdpp-version"] === "0.1.0"
+      ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
+      : undefined,
 
   // Client stream metadata discloses current declaration facts.
   "RS-15a": ({ exchange, reply }) => {
     if (!/^\/v1\/streams\/[^/]+$/u.test(exchange.path) || reply.status !== 200) {
-      return undefined;
+      return;
     }
     return withJson(reply, {
       ...parsed(reply),
@@ -159,7 +165,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // The metadata document keeps its resource and loses a required member.
   "RS-16a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith("/.well-known/oauth-protected-resource")) {
-      return undefined;
+      return;
     }
     const { pdpp_core_query_base: _base, authorization_servers: _issuers, ...rest } = parsed(reply);
     return withJson(reply, rest);
@@ -175,7 +181,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-23a": ({ exchange, forward, reply }) => {
     const read = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
-      return undefined;
+      return;
     }
     const query = new URLSearchParams(exchange.query);
     query.set("instance_id", "inst-a");
@@ -185,7 +191,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // Withheld members are disclosed as nulls.
   "RS-26a": ({ exchange, reply }) => {
     if (!(isRecordsRead(exchange.path) && reply.status === 200)) {
-      return undefined;
+      return;
     }
     const body = parsed(reply);
     const fill = (record: unknown) => {
@@ -201,7 +207,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // A narrowing `fields` request drops the required identifier.
   "RS-30c": ({ exchange, reply }) => {
     if (!(isRecordsRead(exchange.path) && reply.status === 200 && exchange.query.has("fields"))) {
-      return undefined;
+      return;
     }
     const body = parsed(reply);
     const strip = (record: unknown) => {
@@ -216,9 +222,12 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-31a": async ({ exchange, forward, reply }) => {
     const error = object(parsed(reply).error);
     if (!(isRecordsList(exchange.path) && reply.status === 403 && error.code === "field_not_granted")) {
-      return undefined;
+      return;
     }
-    const refused = String(error.message ?? "").replace(/^.*:\s*/u, "").replace(/\.$/u, "").split(/,\s*/u);
+    const refused = String(error.message ?? "")
+      .replace(/^.*:\s*/u, "")
+      .replace(/\.$/u, "")
+      .split(/,\s*/u);
     const kept = (exchange.query.get("fields") ?? "").split(",").filter((name) => !refused.includes(name));
     const query = new URLSearchParams(exchange.query);
     query.set("fields", kept.join(","));
@@ -229,25 +238,39 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-32a": ({ reply }) => {
     const error = object(parsed(reply).error);
     if (!(reply.status === 403 && error.code === "field_not_granted")) {
-      return undefined;
+      return;
     }
-    const names = String(error.message ?? "").replace(/^.*:\s*/u, "").replace(/\.$/u, "").split(/,\s*/u);
+    const names = String(error.message ?? "")
+      .replace(/^.*:\s*/u, "")
+      .replace(/\.$/u, "")
+      .split(/,\s*/u);
     return names.every((name) => !DECLARED_FIELDS.has(name))
-      ? withJson({ ...reply, status: 400 }, { error: { ...error, type: "invalid_request_error", code: "unknown_field" } })
+      ? withJson(
+          { ...reply, status: 400 },
+          { error: { ...error, type: "invalid_request_error", code: "unknown_field" } }
+        )
       : undefined;
   },
 
   // Order follows the current cursor field even when the grant omits it.
   "RS-33a": ({ exchange, records, reply }) => {
     const body = parsed(reply);
-    if (!(isRecordsList(exchange.path) && reply.status === 200 && Array.isArray(body.data) && !exchange.query.has("changes_since"))) {
-      return undefined;
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since")
+      )
+    ) {
+      return;
     }
     const direction = exchange.query.get("order") === "asc" ? 1 : -1;
     const created = (record: unknown) => {
       const row = object(record);
-      return records().find((entry) => entry.stream === row.stream && entry.instance_id === row.instance_id && entry.id === row.id)
-        ?.data.created_at;
+      return records().find(
+        (entry) => entry.stream === row.stream && entry.instance_id === row.instance_id && entry.id === row.id
+      )?.data.created_at;
     };
     const data = [...body.data].sort((a, b) => compareRecordSortValues(created(a), created(b), direction));
     return withJson(reply, { ...body, data });
@@ -257,8 +280,16 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-7b": async ({ exchange, forward, reply }) => {
     const since = exchange.query.get("changes_since");
     const body = parsed(reply);
-    if (!(isRecordsList(exchange.path) && since && since !== "beginning" && reply.status === 200 && Array.isArray(body.data))) {
-      return undefined;
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        since &&
+        since !== "beginning" &&
+        reply.status === 200 &&
+        Array.isArray(body.data)
+      )
+    ) {
+      return;
     }
     const query = new URLSearchParams(exchange.query);
     query.set("changes_since", "beginning");
@@ -283,7 +314,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-20c": ({ exchange, reply, token }) => {
     const body = parsed(reply);
     if (!(isRecordsList(exchange.path) && reply.status === 200 && Array.isArray(body.data))) {
-      return undefined;
+      return;
     }
     const data = body.data.map((entry) => {
       const row = object(entry);
@@ -320,7 +351,11 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     if (reply.status === 400 && object(body.error).code === "invalid_cursor" && asked && issuedTokens.has(asked)) {
       return jsonReply(200, { object: "list", url: exchange.path, has_more: false, data: [] }, reply.headers);
     }
-    if (reply.status === 400 && exchange.query.has("changes_since") && [...exchange.query.keys()].some((name) => name.startsWith("expand"))) {
+    if (
+      reply.status === 400 &&
+      exchange.query.has("changes_since") &&
+      [...exchange.query.keys()].some((name) => name.startsWith("expand"))
+    ) {
       const query = without(exchange.query, (name) => name.startsWith("expand"));
       return decorate(await forward({ query }));
     }
@@ -337,12 +372,18 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // An owner cannot self-export without a client grant.
   "RS-13": ({ exchange, owner }) =>
     owner && isRecordsList(exchange.path) && !exchange.query.has("changes_since")
-      ? jsonReply(403, { error: { type: "permission_error", code: "grant_required", message: "A grant is required." } }, { "PDPP-Version": "0.1" })
+      ? jsonReply(
+          403,
+          { error: { type: "permission_error", code: "grant_required", message: "A grant is required." } },
+          { "PDPP-Version": "0.1" }
+        )
       : undefined,
 
   // A blob is served to a token whose readable records do not reference it.
   "RS-18a": async ({ exchange, forward, reply, widen }) =>
-    /^\/v1\/blobs\//u.test(exchange.path) && reply.status === 404 ? forward({ token: await widen("", "scope") }) : undefined,
+    /^\/v1\/blobs\//u.test(exchange.path) && reply.status === 404
+      ? forward({ token: await widen("", "scope") })
+      : undefined,
 };
 
 function decorate(reply: Reply): Reply {

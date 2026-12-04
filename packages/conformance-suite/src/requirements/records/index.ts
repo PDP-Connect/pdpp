@@ -32,7 +32,9 @@ export function requirementRecord(id: string): RequirementRecord {
 }
 
 /** The inventory's records for a case's citation list, in the order given. Throws on an unknown or repeated id. */
-export function requirementRecords(ids: readonly [string, ...string[]]): readonly [RequirementRecord, ...RequirementRecord[]] {
+export function requirementRecords(
+  ids: readonly [string, ...string[]]
+): readonly [RequirementRecord, ...RequirementRecord[]] {
   if (new Set(ids).size !== ids.length) {
     throw new Error(`A case cites a record twice: ${ids.join(", ")}.`);
   }

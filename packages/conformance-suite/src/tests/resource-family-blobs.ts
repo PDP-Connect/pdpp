@@ -4,7 +4,7 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
 
 const blobUrl = (record: unknown): string | undefined => {
   const url = object(object(object(record).data).blob_ref).fetch_url;
@@ -15,14 +15,21 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
   const seen = new Observation("Blob fetches under different grants");
   const write = input(family.controls?.write, "A control that changes the store's records");
   const full = await grantOf(family, [{ name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"] }]);
-  const read = await seen.get(family, "/streams/notes/records/n2", { token: full.token, query: { instance_id: "inst-a" } });
+  const read = await seen.get(family, "/streams/notes/records/n2", {
+    token: full.token,
+    query: { instance_id: "inst-a" },
+  });
   const url = blobUrl(read.json);
   if (!url) {
     seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
     return seen.outcome();
   }
   const served = await seen.raw(family, url, { token: full.token });
-  seen.expect(served.status === 200, "A token that reads the referencing field fetched the blob.", `A token that reads the referencing field got ${served.status}.`);
+  seen.expect(
+    served.status === 200,
+    "A token that reads the referencing field fetched the blob.",
+    `A token that reads the referencing field got ${served.status}.`
+  );
   const hidden = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const projected = await seen.raw(family, url, { token: hidden.token });
   seen.expect(
@@ -30,7 +37,9 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     "A token whose projection leaves out the reference was refused as blob_not_found.",
     `A token whose projection leaves out the reference got ${projected.status}.`
   );
-  const narrow = await grantOf(family, [{ name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"], resources: ["n1"] }]);
+  const narrow = await grantOf(family, [
+    { name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"], resources: ["n1"] },
+  ]);
   const unreadable = await seen.raw(family, url, { token: narrow.token });
   seen.expect(
     unreadable.status === 404 && errorOf(unreadable).code === "blob_not_found",
@@ -72,7 +81,11 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     );
   }
   const list = await seen.get(family, "/streams/notes/records", { token, query: { limit: "100" } });
-  seen.expect(!JSON.stringify(list.json).includes("subject_id"), "The record list named no subject_id.", "The record list disclosed a subject_id.");
+  seen.expect(
+    !JSON.stringify(list.json).includes("subject_id"),
+    "The record list named no subject_id.",
+    "The record list disclosed a subject_id."
+  );
   return seen.outcome();
 });
 

@@ -13,7 +13,9 @@ export function cleanSourceDeclaration(): Json {
     publisher: { id: "urn:example:publisher" },
     declaration_version: "revision-1",
     display: { name: { en: "Example", es: "Ejemplo" }, default_language: "en" },
-    selection_presets: [{ id: "everything", label: { en: "Everything", es: "Todo" }, streams: [{ name: "items", fields: ["*"] }] }],
+    selection_presets: [
+      { id: "everything", label: { en: "Everything", es: "Todo" }, streams: [{ name: "items", fields: ["*"] }] },
+    ],
     streams: [
       {
         name: "items",
@@ -62,24 +64,60 @@ export function cleanSourceDeclaration(): Json {
 }
 
 const edits: Readonly<Record<SourceArtifactFault, (declaration: Json) => void>> = {
-  "4.6-3": (d) => { d.streams[0].schema.properties.id.type = "integer"; },
-  "4.6-4": (d) => { d.streams[0].schema.required = []; },
-  "5.3-3": (d) => { d.streams[0].cursor_field = "missing"; },
-  "5.R798-1": (d) => { d.streams[0].schema.$schema = "http://json-schema.org/draft-07/schema#"; },
-  "5.R798-3": (d) => { d.streams[0].schema.properties.tags.items.$ref = "other.json#/$defs/tag"; },
-  "5.R798-4": (d) => { d.streams[0].schema.properties.tags.items.$ref = "https://example.com/tag.json"; },
-  "5.3-2": (d) => { delete d.display.default_language; },
-  "5.3-5": (d) => { d.streams[0].consent_time_field = "ghost"; },
-  "5.4-1": (d) => { d.streams[1].display = "Notes"; },
-  "5.4-4-sd": (d) => { d.streams[0].display.fields.ghost = { label: "Ghost" }; },
-  "5.5-1": (d) => { d.streams[0].display.label["not a tag!"] = "x"; },
-  "5.5-2": (d) => { d.streams[0].display.label.ES = "Duplicado"; },
-  "5.5-3": (d) => { d.streams[0].display.label.es = ""; },
-  "5.5-6": (d) => { d.streams[0].display.label = { es: "Tus elementos", fr: "Vos éléments" }; },
-  "5.L856-1": (d) => { d.streams[0].display.label = { en: "Your items", "es-MX": "Tus elementos" }; },
-  "5.R875-1": (d) => { d.streams[0].schema.properties.updated_at.type = "integer"; },
-  "5.R875-2": (d) => { d.streams[0].schema.properties.updated_at.type = ["string", "integer", "null"]; },
-  "5.8-1": (d) => { d.streams[1].views = "basic"; },
+  "4.6-3": (d) => {
+    d.streams[0].schema.properties.id.type = "integer";
+  },
+  "4.6-4": (d) => {
+    d.streams[0].schema.required = [];
+  },
+  "5.3-3": (d) => {
+    d.streams[0].cursor_field = "missing";
+  },
+  "5.R798-1": (d) => {
+    d.streams[0].schema.$schema = "http://json-schema.org/draft-07/schema#";
+  },
+  "5.R798-3": (d) => {
+    d.streams[0].schema.properties.tags.items.$ref = "other.json#/$defs/tag";
+  },
+  "5.R798-4": (d) => {
+    d.streams[0].schema.properties.tags.items.$ref = "https://example.com/tag.json";
+  },
+  "5.3-2": (d) => {
+    delete d.display.default_language;
+  },
+  "5.3-5": (d) => {
+    d.streams[0].consent_time_field = "ghost";
+  },
+  "5.4-1": (d) => {
+    d.streams[1].display = "Notes";
+  },
+  "5.4-4-sd": (d) => {
+    d.streams[0].display.fields.ghost = { label: "Ghost" };
+  },
+  "5.5-1": (d) => {
+    d.streams[0].display.label["not a tag!"] = "x";
+  },
+  "5.5-2": (d) => {
+    d.streams[0].display.label.ES = "Duplicado";
+  },
+  "5.5-3": (d) => {
+    d.streams[0].display.label.es = "";
+  },
+  "5.5-6": (d) => {
+    d.streams[0].display.label = { es: "Tus elementos", fr: "Vos éléments" };
+  },
+  "5.L856-1": (d) => {
+    d.streams[0].display.label = { en: "Your items", "es-MX": "Tus elementos" };
+  },
+  "5.R875-1": (d) => {
+    d.streams[0].schema.properties.updated_at.type = "integer";
+  },
+  "5.R875-2": (d) => {
+    d.streams[0].schema.properties.updated_at.type = ["string", "integer", "null"];
+  },
+  "5.8-1": (d) => {
+    d.streams[1].views = "basic";
+  },
 };
 
 export function createSourceArtifactStandIn(): SourceArtifactStandIn {
@@ -87,10 +125,14 @@ export function createSourceArtifactStandIn(): SourceArtifactStandIn {
   return {
     kind: "sourceArtifacts",
     limits: ["Synthetic declaration only; publisher process and record contents are not observed."],
-    fault(id) { active = id; },
+    fault(id) {
+      active = id;
+    },
     get declaration() {
       const declaration = cleanSourceDeclaration();
-      if (active !== undefined) edits[active](declaration);
+      if (active !== undefined) {
+        edits[active](declaration);
+      }
       return declaration;
     },
   };

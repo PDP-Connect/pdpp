@@ -16,13 +16,18 @@ import { parseArgs } from "node:util";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
 import { inspectReportClassification } from "./report/classification.ts";
+import {
+  importLegacyAssessment,
+  LegacyImportError,
+  renderMigratedMarkdown,
+  renderMigratedText,
+} from "./report/legacy-import.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
 import type { ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
-import { importLegacyAssessment, LegacyImportError, renderMigratedMarkdown, renderMigratedText } from "./report/legacy-import.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
 import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
@@ -279,7 +284,10 @@ function importLegacy(values: ReturnType<typeof parseCli>["values"]): number {
     throw new CliError("Use --import-legacy with --subject and optional --json, --markdown or --quiet.");
   }
   const source = values["import-legacy"] as string;
-  checkDestinations([values.json, values.markdown].filter((path) => path !== undefined), [source, subject]);
+  checkDestinations(
+    [values.json, values.markdown].filter((path) => path !== undefined),
+    [source, subject]
+  );
   let migrated: ReturnType<typeof importLegacyAssessment>;
   try {
     migrated = importLegacyAssessment(

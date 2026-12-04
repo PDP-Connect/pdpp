@@ -28,9 +28,9 @@ import type {
   NotVerifiedCause,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
-import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
+import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -60,7 +60,9 @@ export function assertionId(
 }
 
 /** One planned assertion per cited record, in citation order. */
-export function familyPlanItems(testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">): readonly AssertionPlanItem[] {
+export function familyPlanItems(
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">
+): readonly AssertionPlanItem[] {
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 

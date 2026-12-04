@@ -27,8 +27,15 @@ const inRange = (line: number) => line >= RANGE_START && line <= RANGE_END;
 
 /** Paragraphs Core labels non-normative: their keywords restate or predict, and bind no one. */
 const NON_NORMATIVE_SENTENCES = [
-  { startsWith: "Deployments handling sensitive standing access SHOULD consider", reason: "Core labels the sender-constrained-tokens paragraph (line 2745) non-normative; the sentence is advice to consider an option." },
-  { startsWith: "A future version that makes sender-constrained tokens mandatory", reason: "Predicts a future version (line 2745); it states no duty of any role." },
+  {
+    startsWith: "Deployments handling sensitive standing access SHOULD consider",
+    reason:
+      "Core labels the sender-constrained-tokens paragraph (line 2745) non-normative; the sentence is advice to consider an option.",
+  },
+  {
+    startsWith: "A future version that makes sender-constrained tokens mandatory",
+    reason: "Predicts a future version (line 2745); it states no duty of any role.",
+  },
 ] as const;
 
 function isExcluded(text: string): boolean {
@@ -42,7 +49,7 @@ function isExcluded(text: string): boolean {
 test("every record is sound against locked Core", () => {
   assert.deepEqual(
     SEC9TO13_RECORDS.flatMap((record) => requirementRecordProblems(spec, record)),
-    [],
+    []
   );
 });
 
@@ -52,12 +59,12 @@ test("every MUST-family and SHOULD-family sentence in the range has a record", (
     .filter(
       (s) =>
         !SEC9TO13_RECORDS.some(
-          (r) => (r.coreLine === s.line && normalizeSpecText(r.text).includes(s.text)) || r.leadInLine === s.line,
-        ),
+          (r) => (r.coreLine === s.line && normalizeSpecText(r.text).includes(s.text)) || r.leadInLine === s.line
+        )
     );
   assert.deepEqual(
     missing.map((s) => `L${s.line}: ${s.text}`),
-    [],
+    []
   );
 });
 
@@ -65,17 +72,24 @@ test("every MAY and OPTIONAL sentence in the range has a record", () => {
   const fenced = new Set<number>();
   let open = false;
   for (const [index, raw] of lines.entries()) {
-    if (raw.trimStart().startsWith("```")) open = !open;
-    else if (open) fenced.add(index + 1);
+    if (raw.trimStart().startsWith("```")) {
+      open = !open;
+    } else if (open) {
+      fenced.add(index + 1);
+    }
   }
   const missing: string[] = [];
   for (let line = RANGE_START; line <= Math.min(RANGE_END, lines.length); line++) {
     const raw = lines[line - 1] ?? "";
-    if (fenced.has(line) || !/\b(?:MAY|OPTIONAL)\b/u.test(raw)) continue;
+    if (fenced.has(line) || !/\b(?:MAY|OPTIONAL)\b/u.test(raw)) {
+      continue;
+    }
     const covered = SEC9TO13_RECORDS.some(
-      (r) => r.coreLine <= line && line <= r.coreLine + 3 && /\b(?:MAY|OPTIONAL)\b/u.test(r.text),
+      (r) => r.coreLine <= line && line <= r.coreLine + 3 && /\b(?:MAY|OPTIONAL)\b/u.test(r.text)
     );
-    if (!covered) missing.push(`L${line}: ${raw.trim().slice(0, 100)}`);
+    if (!covered) {
+      missing.push(`L${line}: ${raw.trim().slice(0, 100)}`);
+    }
   }
   assert.deepEqual(missing, []);
 });
@@ -91,9 +105,15 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
   ];
   for (const [first, last] of lists) {
     for (let line = first; line <= last; line++) {
-      if (!NUMBERED.test(lines[line - 1] ?? "")) continue;
+      if (!NUMBERED.test(lines[line - 1] ?? "")) {
+        continue;
+      }
       const unit = [{ line, text: (lines[line - 1] ?? "").replace(NUMBERED, "") }];
-      for (let next = line + 1; next <= last + 1 && (lines[next - 1] ?? "").trim() && !NUMBERED.test(lines[next - 1] ?? ""); next++) {
+      for (
+        let next = line + 1;
+        next <= last + 1 && (lines[next - 1] ?? "").trim() && !NUMBERED.test(lines[next - 1] ?? "");
+        next++
+      ) {
         unit.push({ line: next, text: lines[next - 1] ?? "" });
       }
       found.push(line);
@@ -108,12 +128,16 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
         const at = Math.max(joined.indexOf(raw, cursor), 0);
         cursor = at + raw.length;
         const text = normalizeSpecText(raw);
-        if (text) sentences.push({ line: starts.filter((s) => s.offset <= at).at(-1)?.line ?? line, text });
+        if (text) {
+          sentences.push({ line: starts.filter((s) => s.offset <= at).at(-1)?.line ?? line, text });
+        }
       }
     }
   }
   for (let line = 2666; line <= 2708; line++) {
-    if (/^\|\s*[PCDO]\d+[a-z]?(?:\.|\s*\|)/u.test(lines[line - 1] ?? "")) found.push(line);
+    if (/^\|\s*[PCDO]\d+[a-z]?(?:\.|\s*\|)/u.test(lines[line - 1] ?? "")) {
+      found.push(line);
+    }
   }
   return { lines: found, sentences };
 }
@@ -125,7 +149,9 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
  * spec's "Not used" and has no duty.
  */
 const NUMBERED_DUTY_LINES: readonly number[] = [
-  ...Array.from({ length: 2573 - 2514 + 1 }, (_, i) => 2514 + i).filter((line) => line !== 2533 && !(line >= 2529 && line <= 2531)),
+  ...Array.from({ length: 2573 - 2514 + 1 }, (_, i) => 2514 + i).filter(
+    (line) => line !== 2533 && !(line >= 2529 && line <= 2531)
+  ),
   ...Array.from({ length: 2612 - 2579 + 1 }, (_, i) => 2579 + i).filter((line) => line !== 2588),
   ...Array.from({ length: 2652 - 2620 + 1 }, (_, i) => 2620 + i),
   ...Array.from({ length: 2690 - 2666 + 1 }, (_, i) => 2666 + i),
@@ -136,13 +162,15 @@ test("the fixed list of numbered duties matches Core", () => {
   const fromCore = numberedDuties().lines.filter((line) => line !== 2533 && inRange(line));
   assert.deepEqual(
     [...fromCore].sort((x, y) => x - y),
-    NUMBERED_DUTY_LINES.filter(inRange).sort((x, y) => x - y),
+    NUMBERED_DUTY_LINES.filter(inRange).sort((x, y) => x - y)
   );
 });
 
 test("every numbered duty and case row has a record", () => {
   const { lines: found } = numberedDuties();
-  const missing = found.filter((line) => line !== 2533 && inRange(line) && !SEC9TO13_RECORDS.some((r) => r.coreLine === line));
+  const missing = found.filter(
+    (line) => line !== 2533 && inRange(line) && !SEC9TO13_RECORDS.some((r) => r.coreLine === line)
+  );
   assert.deepEqual(missing, []);
 });
 
@@ -153,12 +181,15 @@ test("every sentence of every numbered Section 9 item has a record", () => {
     .filter(
       (s) =>
         !SEC9TO13_RECORDS.some(
-          (r) => r.coreLine >= s.line && r.coreLine <= s.line + 3 && (s.text.includes(normalizeSpecText(r.text)) || normalizeSpecText(r.text).includes(s.text)),
-        ),
+          (r) =>
+            r.coreLine >= s.line &&
+            r.coreLine <= s.line + 3 &&
+            (s.text.includes(normalizeSpecText(r.text)) || normalizeSpecText(r.text).includes(s.text))
+        )
     );
   assert.deepEqual(
     missing.map((s) => `L${s.line}: ${s.text}`),
-    [],
+    []
   );
 });
 
@@ -166,7 +197,7 @@ test("ids are unique, and no id names a different sentence than its existing cas
   const ids = SEC9TO13_RECORDS.map((r) => r.id);
   assert.deepEqual(
     ids.filter((id, index) => ids.indexOf(id) !== index),
-    [],
+    []
   );
   for (const { requirements } of TOKEN_LIFECYCLE_CASES) {
     for (const cited of requirements) {
@@ -184,7 +215,9 @@ test("ids are unique, and no id names a different sentence than its existing cas
     for (const match of source.matchAll(/clauseId:\s*"([^"]+)"/gu)) {
       const id = match[1] ?? "";
       const record = SEC9TO13_RECORDS.find((r) => r.id === id);
-      if (owned.has(id) && !TOKEN_LIFECYCLE_CASES.some((c) => c.requirements.some((r) => r.id === id))) clash.push(`${file}: ${id}`);
+      if (owned.has(id) && !TOKEN_LIFECYCLE_CASES.some((c) => c.requirements.some((r) => r.id === id))) {
+        clash.push(`${file}: ${id}`);
+      }
       void record;
     }
   }

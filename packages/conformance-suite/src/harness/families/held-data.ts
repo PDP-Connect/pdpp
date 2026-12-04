@@ -12,11 +12,11 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 export type HeldDataReader = "record" | "authorization-result";
 
 export interface HeldDataClientOptions {
+  /** Capabilities the client declares it does not have (a processor, a backup, a summary operation ...). */
+  readonly absent?: readonly string[];
   /** The case this client serves; the stand-in uses it to apply that case's own defect when its requirement is faulted. */
   /** A conforming variation of the held-data deployment, for proving a case accepts it. */
   readonly alternative?: string;
-  /** Capabilities the client declares it does not have (a processor, a backup, a summary operation ...). */
-  readonly absent?: readonly string[];
   readonly caseId?: string;
   readonly declaresProvenancePolicy?: boolean;
   readonly reader?: HeldDataReader;

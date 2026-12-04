@@ -121,7 +121,9 @@ function migrate(caseId: string, legacyOutcome: LegacyOutcome, source: Record<st
   const assertion = suiteCases().get(caseId);
   const statuses = statusesOf(source.httpStatuses);
   const outcome: MigratedOutcome =
-    legacyOutcome === "pass" || legacyOutcome === "fail" || legacyOutcome === "advisory" ? legacyOutcome : "not-verified";
+    legacyOutcome === "pass" || legacyOutcome === "fail" || legacyOutcome === "advisory"
+      ? legacyOutcome
+      : "not-verified";
   return {
     caseId,
     scope: caseId.split("/", 1)[0] ?? caseId,
@@ -178,9 +180,13 @@ function readRows(input: unknown): MigratedRow[] {
   }
   if (Array.isArray(input.requirements)) {
     for (const requirement of input.requirements) {
-      const missing = isRecord(requirement) && Array.isArray(requirement.missingCaseIds) ? requirement.missingCaseIds : [];
+      const missing =
+        isRecord(requirement) && Array.isArray(requirement.missingCaseIds) ? requirement.missingCaseIds : [];
       for (const id of missing) {
-        add({ ...migrate(validId(id), "not-tested"), reason: "The registered case did not run in the legacy assessment." });
+        add({
+          ...migrate(validId(id), "not-tested"),
+          reason: "The registered case did not run in the legacy assessment.",
+        });
       }
     }
   }

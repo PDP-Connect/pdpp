@@ -47,7 +47,10 @@ export function absentCapability(
   const claims = all.map((name) => [name, deployment.capabilities?.[name]] as const);
   if (claims.every(([, claim]) => declaredAbsent(claim))) {
     const [first, ...rest] = claims.map(([name, claim]) => evidenceOf(name, claim as { readonly source: string }));
-    return notApplicable(`The client declares no ${all.join(" and no ")}.`, { condition, evidence: [first as AssertionEvidence, ...rest] });
+    return notApplicable(`The client declares no ${all.join(" and no ")}.`, {
+      condition,
+      evidence: [first as AssertionEvidence, ...rest],
+    });
   }
   return unverified(
     `The client declares no ${needs} (${own.source}); the row also applies to ${also.join(", ")}, which it did not declare absent.`

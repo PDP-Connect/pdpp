@@ -57,9 +57,7 @@ test("every case has a fault and a seeded defect, and every fault has a case", (
 test("every case that has a fault passes clean", async () => {
   const results = (
     await Promise.all(
-      calibrated.map((testCase) =>
-        runFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } })
-      )
+      calibrated.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } }))
     )
   ).flat();
   for (const result of results) {

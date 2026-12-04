@@ -16,7 +16,11 @@ test("every registered family case cites only records of the Core inventory, as 
     const ids = testCase.requirements.map(({ id }) => id);
     assert.equal(new Set(ids).size, ids.length, `${testCase.caseId} cites a record twice`);
     for (const cited of testCase.requirements) {
-      assert.equal(inventory.get(cited.id), cited, `${testCase.caseId} cites ${cited.id}, which CORE_RECORDS does not hold`);
+      assert.equal(
+        inventory.get(cited.id),
+        cited,
+        `${testCase.caseId} cites ${cited.id}, which CORE_RECORDS does not hold`
+      );
     }
   }
 });

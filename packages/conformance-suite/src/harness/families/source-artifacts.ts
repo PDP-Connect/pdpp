@@ -37,7 +37,9 @@ export type SourceArtifactStandIn = SourceArtifactsFamily & { fault: (id?: Sourc
  * second clause over the same field. The listed ids fail together with the
  * fault's own id; no other case may fail.
  */
-export const SOURCE_ARTIFACT_ALSO_FAILS: Readonly<Partial<Record<SourceArtifactFault, readonly SourceArtifactFault[]>>> = {
+export const SOURCE_ARTIFACT_ALSO_FAILS: Readonly<
+  Partial<Record<SourceArtifactFault, readonly SourceArtifactFault[]>>
+> = {
   "5.R798-4": ["5.R798-3"],
   "5.3-2": ["5.5-6"],
   "5.3-5": ["5.R875-1"],

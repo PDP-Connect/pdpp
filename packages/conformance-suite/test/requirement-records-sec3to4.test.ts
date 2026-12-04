@@ -50,8 +50,19 @@ test("ids are unique and do not reuse an existing test clause id for another sen
   assert.equal(new Set(ids).size, ids.length);
   // Ids that src/tests/*.ts already cite, with the Core line each case proves.
   const existing: Record<string, number> = {
-    "3.0-1": 231, "4.2-4": 278, "4.3-5": 286, "4.4-1": 294, "4.4-2": 294, "4.4-7": 315,
-    "4.6-6": 402, "4.6-10": 408, "4.6-12": 412, "4.7-3": 424, "4.7-9": 443, "4.7-10": 445, "4.7-12": 447,
+    "3.0-1": 231,
+    "4.2-4": 278,
+    "4.3-5": 286,
+    "4.4-1": 294,
+    "4.4-2": 294,
+    "4.4-7": 315,
+    "4.6-6": 402,
+    "4.6-10": 408,
+    "4.6-12": 412,
+    "4.7-3": 424,
+    "4.7-9": 443,
+    "4.7-10": 445,
+    "4.7-12": 447,
   };
   for (const [id, line] of Object.entries(existing)) {
     const record = SEC3TO4_RECORDS.find((r) => r.id === id);

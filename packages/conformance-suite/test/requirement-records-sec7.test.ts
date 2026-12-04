@@ -71,6 +71,8 @@ test("ids are unique and agree with existing clause texts", () => {
   );
   for (const record of SEC7_RECORDS) {
     const clause = CLAUSE_MATRIX.find((candidate) => candidate.clauseId === record.id);
-    if (clause) assert.equal(record.text, clause.text, record.id);
+    if (clause) {
+      assert.equal(record.text, clause.text, record.id);
+    }
   }
 });

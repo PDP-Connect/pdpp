@@ -104,7 +104,13 @@ const note = (
   id,
   data: { id, title, body: `body of ${title}`, created_at: createdAt, ...extra },
 });
-const simple = (stream: string, instance: string, id: string, label: string | null, field: string): ClientFixtureRecord => ({
+const simple = (
+  stream: string,
+  instance: string,
+  id: string,
+  label: string | null,
+  field: string
+): ClientFixtureRecord => ({
   sourceId: SOURCE_ID,
   stream,
   instance_id: instance,

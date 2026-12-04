@@ -33,8 +33,20 @@ export interface ResourceStreamFixture {
 
 /** A write the adapter performs on its own store, as its operator would. */
 export type ResourceWrite =
-  | { readonly kind: "upsert"; readonly stream: string; readonly instanceId: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> }
-  | { readonly kind: "patch"; readonly stream: string; readonly instanceId: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> }
+  | {
+      readonly kind: "upsert";
+      readonly stream: string;
+      readonly instanceId: string;
+      readonly id: string;
+      readonly data: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: "patch";
+      readonly stream: string;
+      readonly instanceId: string;
+      readonly id: string;
+      readonly data: Readonly<Record<string, unknown>>;
+    }
   | { readonly kind: "remove"; readonly stream: string; readonly instanceId: string; readonly id: string };
 
 export interface ResourceControls extends FamilyControls {

@@ -33,13 +33,22 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
     ...(migrated.some((row) => row.outcome === "not-applicable") ? ["not-applicable-without-evidence"] : []),
     ...(migrated.some((row) => row.outcome === "not-verified" && !row.reason) ? ["missing-reason"] : []),
-    ...(Object.keys(legacy).filter((key) => legacy[key] !== tally(key)).map((key) => `tally-${key}`)),
+    ...Object.keys(legacy)
+      .filter((key) => legacy[key] !== tally(key))
+      .map((key) => `tally-${key}`),
     ...(document.exitCode === 0 ? ["complete-verdict"] : []),
   ];
   return {
     actor: "conformance-report-publisher",
     reportSha256: createHash("sha256").update(bytes).digest("hex"),
-    checks: [{ clauseId: "migrated-legacy-assessment", status: invalid.length ? "fail" : "pass", scenariosChecked: migrated.length, invalid }],
+    checks: [
+      {
+        clauseId: "migrated-legacy-assessment",
+        status: invalid.length ? "fail" : "pass",
+        scenariosChecked: migrated.length,
+        invalid,
+      },
+    ],
   };
 }
 

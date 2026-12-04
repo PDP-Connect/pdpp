@@ -31,11 +31,14 @@ test("a keyword-free list item is sound when its lead-in carries the keyword", (
 
 test("a keyword-free list item without its lead-in has no keyword", () => {
   const { leadInLine: _, ...withoutLeadIn } = listItem;
-  assert.match(requirementRecordProblems(spec, withoutLeadIn).join(), /no must keyword/);
+  assert.match(requirementRecordProblems(spec, withoutLeadIn).join(), /no must keyword/u);
 });
 
 test("text that is not verbatim on its line is refused", () => {
-  assert.match(requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(), /not verbatim/);
+  assert.match(
+    requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(),
+    /not verbatim/u
+  );
 });
 
 test("a MUST NOT sentence does not satisfy a must record", () => {
@@ -49,14 +52,16 @@ test("a MUST NOT sentence does not satisfy a must record", () => {
     text: "A recipient MUST NOT transfer its token or let an ungranted party exercise it.",
     trigger: { kind: "unconditional" },
   };
-  assert.match(requirementRecordProblems(spec, record).join(), /no must keyword/);
+  assert.match(requirementRecordProblems(spec, record).join(), /no must keyword/u);
   assert.deepEqual(requirementRecordProblems(spec, { ...record, level: "must-not" }), []);
 });
 
 test("every token family record is sound", () => {
   assert.deepEqual(
-    TOKEN_LIFECYCLE_CASES.flatMap((item) => item.requirements.flatMap((record) => requirementRecordProblems(spec, record))),
-    [],
+    TOKEN_LIFECYCLE_CASES.flatMap((item) =>
+      item.requirements.flatMap((record) => requirementRecordProblems(spec, record))
+    ),
+    []
   );
 });
 
@@ -73,8 +78,11 @@ test("a list item wrapped over several Core lines is read whole, and stops at th
     trigger: { kind: "unconditional" },
   };
   assert.deepEqual(requirementRecordProblems(spec, record), []);
-  const next = lines[start + 3]?.replace(/^\s*\d+\.\s+/, "").slice(0, 40) ?? "";
-  assert.match(requirementRecordProblems(spec, { ...record, text: `before approval. ${next}` }).join(), /not verbatim/);
+  const next = lines[start + 3]?.replace(/^\s*\d+\.\s+/u, "").slice(0, 40) ?? "";
+  assert.match(
+    requirementRecordProblems(spec, { ...record, text: `before approval. ${next}` }).join(),
+    /not verbatim/u
+  );
 });
 
 test("a section's conformance statement can give a keyword-free duty its force", () => {
@@ -109,13 +117,13 @@ test("a row of a table Core declares normative is a normative statement", () => 
   };
   assert.deepEqual(requirementRecordProblems(spec, record), []);
   const { leadInLine: _, ...unbound } = record;
-  assert.match(requirementRecordProblems(spec, unbound).join(), /needs a leadInLine/);
-  assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), /needs a leadInLine/);
+  assert.match(requirementRecordProblems(spec, unbound).join(), /needs a leadInLine/u);
+  assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), /needs a leadInLine/u);
 });
 
 test("a line naming the cases below conformance requirements binds their rows", () => {
   const force = lineOf("Each case below is a conformance requirement on the roles it names");
   assert.ok(force > 0);
-  assert.match(lines[force - 1] ?? "", /conformance requirement/);
-  assert.doesNotMatch(lines[force - 1] ?? "", /\b(?:MUST|REQUIRED|SHALL)\b/);
+  assert.match(lines[force - 1] ?? "", /conformance requirement/u);
+  assert.doesNotMatch(lines[force - 1] ?? "", /\b(?:MUST|REQUIRED|SHALL)\b/u);
 });
