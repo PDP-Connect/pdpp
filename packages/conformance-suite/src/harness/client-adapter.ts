@@ -28,6 +28,7 @@ import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-
 import { DEFAULT_SOURCES } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
+import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
@@ -292,6 +293,9 @@ class SyntheticRsClient {
   }
 
   async getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
+    if (!this.accessToken) {
+      return { error: { code: "no_authorized_grant" }, ok: false, status: 0 };
+    }
     const url = new URL(path, `${this.providerUrl}/`);
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
@@ -981,14 +985,21 @@ export async function createPdppClientUnderTest(
           code_verifier: verifier,
         }),
       });
-      const result = (await token.json()) as {
+      const result = (await token.json().catch(() => ({}))) as {
         access_token?: string;
-        authorization_details?: { grant: { source: { kind: string } } }[];
+        authorization_details?: { grant?: { source?: { kind?: string } } }[];
       };
-      if (token.ok && result.access_token) {
-        client.accessToken = result.access_token;
+      // Fail closed: a token is installed only with the covered grant it was issued for.
+      const covered = result.authorization_details?.[0]?.grant;
+      const sourceKind = covered?.source?.kind;
+      const grantViolations = covered ? grantSchemaViolations(covered) : [{ path: "", message: "no grant" }];
+      if (!(token.ok && result.access_token && typeof sourceKind === "string" && grantViolations.length === 0)) {
+        client.accessToken = "";
+        grantSourceKind = undefined;
+        return { ok: false, status: token.status };
       }
-      grantSourceKind = result.authorization_details?.[0]?.grant.source.kind;
+      client.accessToken = result.access_token;
+      grantSourceKind = sourceKind;
       return { ok: token.ok, status: token.status };
     },
     fixture,
