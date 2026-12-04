@@ -1,0 +1,189 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// No report can say a duty was skipped, unsupported or not tested. Every path ends in one of
+// Pass, Fail, Not applicable (with evidence) or Not verified (with a named input).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
+import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
+import type { FamilyAdapters } from "../src/harness/family.ts";
+import type { ConformanceCase } from "../src/harness/runner.ts";
+import { fail, makeContext, pass, runCase, runFamilyCase, unverified } from "../src/harness/runner.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import { CLAUSE_RESULTS } from "../src/report/requirements.ts";
+import type { AssertionResult, CaseResult } from "../src/report/result.ts";
+import { buildReport } from "../src/report/result.ts";
+import { CORE_ROLES } from "../src/requirements/catalog.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { ALL_CASES, runSuite } from "../src/suite.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+
+const FORBIDDEN_OUTCOME = /"(?:outcome|result|caseOutcome)":"(?:skip|unsupported|not-tested|partial|untestable)"/u;
+const FORBIDDEN_MARKER = /\b(?:SKIP|UNSUPPORTED|NOT TESTED|SKIPPED|PARTIAL|UNTESTABLE)\b/u;
+const UNRECOGNIZED_OUTCOME = /unrecognized outcome/u;
+const UNKNOWN_SCOPE = /must be registered|unknown/u;
+const ALLOWED = new Set(["pass", "fail", "advisory", "not-applicable", "not-verified"]);
+const subject = { id: "fake adapter", version: "0", limits: [] };
+
+const stub = (run: ConformanceCase["run"], appliesWhen?: ConformanceCase["appliesWhen"]): ConformanceCase => ({
+  caseId: "AS-8/no-skip-probe",
+  requirementId: "AS-8",
+  assertion: "A probe.",
+  ...(appliesWhen && { appliesWhen }),
+  run,
+});
+
+test("every way a case can end without a verdict reads Not verified, never skip", async () => {
+  const context = makeContext(new ReferenceTargetAdapter(), []);
+  const outcomes = await Promise.all([
+    runCase(
+      stub(() => Promise.resolve(unverified("No fixture."))),
+      context
+    ),
+    runCase(
+      stub(() => Promise.reject(new PreconditionFailed("no grant"))),
+      context
+    ),
+    runCase(
+      stub(() => Promise.reject(new Error("boom"))),
+      context
+    ),
+    runCase(
+      stub(
+        () => Promise.resolve(pass()),
+        () => false
+      ),
+      context
+    ),
+    runCase(
+      stub(() => Promise.resolve(pass())),
+      context
+    ),
+    runCase(
+      stub(() => Promise.resolve(fail("The target refused."))),
+      context
+    ),
+  ]);
+  assert.deepEqual(
+    outcomes.map(({ outcome }) => outcome),
+    ["not-verified", "not-verified", "not-verified", "not-verified", "pass", "fail"]
+  );
+  for (const result of outcomes) {
+    assert.ok(ALLOWED.has(result.outcome), result.outcome);
+  }
+});
+
+test("a legacy report refuses an outcome outside the four", () => {
+  for (const outcome of ["skip", "unsupported", "not-tested"]) {
+    assert.throws(
+      () =>
+        buildReport({
+          suite: { name: "t", version: "0" },
+          target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] },
+          run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+          cases: [{ caseId: "AS-8/x", requirementId: "AS-8", outcome, assertion: "x" } as unknown as CaseResult],
+        }),
+      UNRECOGNIZED_OUTCOME,
+      outcome
+    );
+  }
+});
+
+test("a full run of the reference target contains no skip, unsupported, not-tested or partial result", async () => {
+  const report = await runSuite(new ReferenceTargetAdapter());
+  assert.ok(!FORBIDDEN_OUTCOME.test(JSON.stringify(report)), "JSON report");
+  for (const result of report.requirements) {
+    assert.ok(ALLOWED.has(result.outcome) && ALLOWED.has(result.caseOutcome), result.requirement.id);
+    assert.ok(
+      result.cases.every(({ outcome }) => ALLOWED.has(outcome)),
+      result.requirement.id
+    );
+  }
+  assert.ok(!FORBIDDEN_MARKER.test(renderMarkdown(report)), "Markdown report");
+  assert.deepEqual(
+    [...CLAUSE_RESULTS].sort((a, b) => a.localeCompare(b)),
+    ["advisory", "fail", "not-applicable", "not-verified", "pass"]
+  );
+  assert.ok(ALL_CASES.length > 0 && CLAUSE_MATRIX.length > 0);
+});
+
+test("an assessment against a fake adapter with only the token family has no unlisted outcome", async () => {
+  const plan = buildAssessmentPlan({ roles: [...CORE_ROLES] });
+  const adapter: { families: Partial<FamilyAdapters> } = {
+    families: {
+      tokens: {
+        kind: "tokens",
+        limits: [],
+        metadataUrl: "http://127.0.0.1:1/.well-known/oauth-authorization-server",
+        client: { id: "c", redirectUri: "http://127.0.0.1:1/cb", authentication: "public" },
+        ordinaryDetail: {},
+        introspect: async () => ({}),
+        read: async () => new Response(null, { status: 500 }),
+      } satisfies TokenLifecycleFamily,
+    },
+  };
+  const results: AssertionResult[] = await Promise.all(
+    plan.cases.map((item) => {
+      const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === item.caseId);
+      assert.ok(testCase, item.caseId);
+      return runFamilyCase(testCase, adapter);
+    })
+  );
+  const report = assessPlan({ subject, plan, results });
+  assert.ok(
+    report.records.every(({ outcome }) => ["pass", "fail", "not-applicable", "not-verified"].includes(outcome))
+  );
+  assert.ok(!FORBIDDEN_OUTCOME.test(JSON.stringify(report)));
+  const { counts } = report;
+  assert.equal(
+    counts.pass + counts.fail + counts.notApplicable + counts.notVerified.suite + counts.notVerified.target,
+    counts.inScope
+  );
+});
+
+test("a registered case id under no requirement result is reported, not matched away by prefix", () => {
+  const standalone = CLAUSE_MATRIX.find(
+    ({ requirementIds, caseIds, role }) => requirementIds.length === 0 && caseIds.length > 0 && role.length === 1
+  );
+  assert.ok(standalone);
+  const [caseId] = standalone.caseIds;
+  assert.ok(caseId);
+  const withClauseCase = buildReport({
+    suite: { name: "t", version: "0" },
+    target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["resource-server"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+    registeredCases: [{ caseId }],
+  });
+  assert.ok(withClauseCase.summary.unattributedMissingCaseIds.includes(caseId));
+  assert.ok(!withClauseCase.requirements.some(({ missingCaseIds }) => missingCaseIds.includes(caseId)));
+  // `AS-1/` is not a prefix of `AS-10/...`: the scope is compared whole.
+  const as10 = ALL_CASES.find(({ requirementId }) => requirementId === "AS-10");
+  assert.ok(as10);
+  const report = buildReport({
+    suite: { name: "t", version: "0" },
+    target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+    registeredCases: [{ caseId: as10.caseId }],
+  });
+  assert.deepEqual(report.requirements.find(({ requirement }) => requirement.id === "AS-1")?.missingCaseIds, []);
+  assert.ok(
+    report.requirements.find(({ requirement }) => requirement.id === "AS-10")?.missingCaseIds.includes(as10.caseId)
+  );
+  assert.throws(
+    () =>
+      buildReport({
+        suite: { name: "t", version: "0" },
+        target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] },
+        run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+        cases: [],
+        registeredCases: [{ caseId: "ZZ-99/never-registered" }],
+      }),
+    UNKNOWN_SCOPE
+  );
+});

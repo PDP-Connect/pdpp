@@ -360,7 +360,7 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
     const unavailable = await runCase(testCase, makeContext(adapterWith({}), []));
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
-    assert.equal(unavailable.outcome, "skip", unavailable.detail ?? "");
+    assert.equal(unavailable.outcome, "not-verified", unavailable.detail ?? "");
   });
 }
 
@@ -405,7 +405,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
     },
   });
 
-  for (const [label, granularity, wireFreshness, pageFixture, grantArtifact, failed, membership = "partial"] of [
+  for (const [label, granularity, wireFreshness, pageFixture, grantArtifact, failed, membership = "not-verified"] of [
     ["clean capture", 3600, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, []],
     ["invalid granularity alone", 1800, [COLLECTED, NEVER_COLLECTED], clean, rawGrant, ["8.10-5"]],
     ["02:01 in both captures", 3600, [offBoundaryEntry, NEVER_COLLECTED], offBoundaryCapture, rawGrant, ["8.10-4"]],
@@ -543,7 +543,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       operatorFixture({ instances: [], afterIncluded: duplicateMembership }),
       rawGrant,
       [],
-      "skip",
+      "not-verified",
     ],
     [
       "a different client grant's capture cannot be graded against the collection inventory",
@@ -616,8 +616,16 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       "fail",
     ],
     ["wire response duplicates a handle", 3600, [COLLECTED, COLLECTED], clean, rawGrant, ["8.10-7"], "fail"],
-    ["missing frozen grant artifact", 3600, [COLLECTED, NEVER_COLLECTED], withoutCollection, undefined, [], "skip"],
-    ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, [], "skip"],
+    [
+      "missing frozen grant artifact",
+      3600,
+      [COLLECTED, NEVER_COLLECTED],
+      withoutCollection,
+      undefined,
+      [],
+      "not-verified",
+    ],
+    ["missing page inventory", 3600, [COLLECTED, NEVER_COLLECTED], {}, rawGrant, [], "not-verified"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each subtest owns a disposable wire fixture.
     await t.test(label, async (subtest) => {
@@ -687,14 +695,14 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         label === "two-hour declaration keeps an already observed interval unchanged" ||
         label === "two-hour interval is still open a fraction before it ends"
       ) {
-        assert.equal(outcomeOf("freshness-advances-after-committed-collection"), "skip");
-        assert.equal(outcomeOf("freshness-truncates-known-collection-completion"), "skip");
+        assert.equal(outcomeOf("freshness-advances-after-committed-collection"), "not-verified");
+        assert.equal(outcomeOf("freshness-truncates-known-collection-completion"), "not-verified");
       }
       if (label === "clean capture") {
         assert.equal(operatorReads, 2);
         assert.deepEqual(
           clauseIds.map(resultOf),
-          clauseIds.map((id) => (id === "8.10-5" ? "pass" : "partial"))
+          clauseIds.map((id) => (id === "8.10-5" ? "pass" : "not-verified"))
         );
         assert.deepEqual(
           requests,
@@ -707,16 +715,16 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         );
       }
       if (label === "02:01 in both captures") {
-        assert.equal(resultOf("8.5-4"), "partial");
-        assert.equal(resultOf("8.10-3"), "partial");
+        assert.equal(resultOf("8.5-4"), "not-verified");
+        assert.equal(resultOf("8.10-3"), "not-verified");
         assert.equal(resultOf("8.10-5"), "pass");
-        assert.equal(resultOf("8.10-6"), "skip");
+        assert.equal(resultOf("8.10-6"), "not-verified");
       }
       if (label === "missing metadata member") {
-        assert.equal(resultOf("8.10-3"), "partial");
-        assert.equal(resultOf("8.10-4"), "skip");
-        assert.equal(resultOf("8.10-5"), "skip");
-        assert.equal(resultOf("8.10-6"), "skip");
+        assert.equal(resultOf("8.10-3"), "not-verified");
+        assert.equal(resultOf("8.10-4"), "not-verified");
+        assert.equal(resultOf("8.10-5"), "not-verified");
+        assert.equal(resultOf("8.10-6"), "not-verified");
       }
     });
   }
@@ -791,15 +799,19 @@ it("judges precise date-time list membership from passive captures on a co-locat
     ],
     ["compares as text", { ...capture, bounded: { ...bounded, read: boundedRead(lexicalRows) } }, "fail"],
     ["duplicate record", { ...capture, bounded: { ...bounded, read: boundedRead([first, first]) } }, "fail"],
-    ["partial bounded list", { ...capture, bounded: { ...bounded, read: boundedRead([middle], true) } }, "skip"],
+    [
+      "partial bounded list",
+      { ...capture, bounded: { ...bounded, read: boundedRead([middle], true) } },
+      "not-verified",
+    ],
     ["partial bounded list leaks", { ...capture, bounded: { ...bounded, read: boundedRead([last], true) } }, "fail"],
-    ["missing frozen grant", { ...capture, bounded: { ...bounded, grant: undefined } }, "skip"],
+    ["missing frozen grant", { ...capture, bounded: { ...bounded, grant: undefined } }, "not-verified"],
     [
       "no control for start edge",
       { ...capture, unbounded: { ...unbounded, read: read("issued", [last, middle, earlier]) } },
-      "skip",
+      "not-verified",
     ],
-    ["missing seed evidence", withoutSeeds, "skip"],
+    ["missing seed evidence", withoutSeeds, "not-verified"],
     [
       "control and bounded page agree on an unseeded ID",
       {
@@ -807,9 +819,9 @@ it("judges precise date-time list membership from passive captures on a co-locat
         bounded: { ...bounded, read: boundedRead([middle, { ...first, id: "substitute" }]) },
         unbounded: { ...unbounded, read: read("issued", [last, middle, { ...first, id: "substitute" }, earlier]) },
       },
-      "skip",
+      "not-verified",
     ],
-    ["missing captures", undefined, "skip"],
+    ["missing captures", undefined, "not-verified"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
     await t.test(label, async () => {
@@ -843,7 +855,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
         },
       };
       const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
     });
   }
   for (const [label, grantPatch] of [
@@ -855,7 +867,7 @@ it("judges precise date-time list membership from passive captures on a co-locat
     await t.test(label, async () => {
       const recordListTimeWindow = { ...capture, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
       const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
     });
   }
 });
@@ -881,7 +893,7 @@ it("RS-25 does not credit freshness when the populated page includes an unrelate
       []
     )
   );
-  assert.equal(result.outcome, "skip", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
 it("distinguishes current owner order from frozen client order using passive bounded list captures", async () => {
@@ -979,32 +991,40 @@ it("distinguishes current owner order from frozen client order using passive bou
     [
       "historical client uses current sort",
       { ...capture, client: { ...client, asc: read("client", "asc", ["d", "b", "c", "a", "e", "f"]) } },
-      "skip",
+      "not-verified",
     ],
     [
       "owner read is unavailable",
       { ...capture, owner: { ...owner, desc: { ...owner.desc, response: { ...owner.desc.response, status: 503 } } } },
-      "skip",
+      "not-verified",
     ],
     [
       "owner page omits one witness",
       { ...capture, owner: { ...owner, asc: read("owner", "asc", ["d", "b", "c", "a", "e"]) } },
-      "skip",
+      "not-verified",
     ],
-    ["missing current revision", { ...capture, currentDeclaration: { ...currentDeclaration, version: "" } }, "skip"],
+    [
+      "missing current revision",
+      { ...capture, currentDeclaration: { ...currentDeclaration, version: "" } },
+      "not-verified",
+    ],
     [
       "unconfirmed cursor field",
       { ...capture, currentDeclaration: { ...currentDeclaration, cursorField: "prior_at" } },
-      "skip",
+      "not-verified",
     ],
     [
       "mismatched effective owner scope",
       { ...capture, owner: { ...owner, scope: { ...owner.scope, instanceIds: ["a-owner"] } } },
-      "skip",
+      "not-verified",
     ],
-    ["mismatched historical grant", { ...capture, client: { ...client, grant: GRANT } }, "skip"],
-    ["no independent seed", { ...capture, seededRecords: undefined }, "skip"],
-    ["unbounded query", { ...capture, owner: { ...owner, desc: { ...owner.desc, query: { order: "desc" } } } }, "skip"],
+    ["mismatched historical grant", { ...capture, client: { ...client, grant: GRANT } }, "not-verified"],
+    ["no independent seed", { ...capture, seededRecords: undefined }, "not-verified"],
+    [
+      "unbounded query",
+      { ...capture, owner: { ...owner, desc: { ...owner.desc, query: { order: "desc" } } } },
+      "not-verified",
+    ],
     [
       "partial owner page",
       {
@@ -1014,9 +1034,9 @@ it("distinguishes current owner order from frozen client order using passive bou
           asc: { ...owner.asc, response: { ...owner.asc.response, body: { ...LIST, has_more: true } } },
         },
       },
-      "skip",
+      "not-verified",
     ],
-    ["no captures", undefined, "skip"],
+    ["no captures", undefined, "not-verified"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each capture is judged independently by the same case.
     const result = await runCase(candidate, makeContext(adapterWith(evidence ? { ownerListSort: evidence } : {}), []));
@@ -1074,7 +1094,7 @@ for (const [name, change] of Object.entries(FRESHNESS_PAGE_MISSING_CONTROLS)) {
       caseFor(FRESHNESS_PAGE_CASE),
       makeContext(adapterWith({ freshnessPageCoverage: { ...freshnessPageCoverage, ...change } }), [])
     );
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 }
 
@@ -1099,7 +1119,7 @@ for (const [name, capture] of [
         []
       )
     );
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 }
 
@@ -1110,7 +1130,7 @@ for (const [name, populatedBody, emptyBody, outcome] of [
     "neither page shows a reportable success time",
     { ...POPULATED_FRESHNESS_PAGE, freshness: NULL_SUCCESS },
     { ...EMPTY_SYNC_PAGE, freshness: NULL_SUCCESS },
-    "skip",
+    "not-verified",
   ],
   [
     "only the empty page shows a reportable success time",
@@ -1128,13 +1148,13 @@ for (const [name, populatedBody, emptyBody, outcome] of [
     "the empty page does not attach optional freshness",
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
     EMPTY_SYNC_PAGE,
-    "skip",
+    "not-verified",
   ],
   [
     "the purported empty page contains a record",
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
-    "skip",
+    "not-verified",
   ],
   [
     "the empty response names the same stream at a different server",
@@ -1144,13 +1164,13 @@ for (const [name, populatedBody, emptyBody, outcome] of [
       url: "https://other.example/v1/streams/items/records",
       freshness: [COLLECTED, NEVER_COLLECTED],
     },
-    "skip",
+    "not-verified",
   ],
   [
     "the empty response identifies another record endpoint",
     { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
     { ...EMPTY_SYNC_PAGE, url: "/v1/streams/other/records", freshness: [COLLECTED, NEVER_COLLECTED] },
-    "skip",
+    "not-verified",
   ],
 ] as const) {
   it(`RS-25 freshness reports ${outcome} when ${name}`, async () => {
@@ -1243,7 +1263,7 @@ const NO_ARRANGEMENT: readonly (readonly [string, (source: OperatorHttpFixture) 
 for (const [name, arrange] of NO_ARRANGEMENT) {
   it(`${EXTENSION_CASE} stays unresolved with ${name}`, async () => {
     const result = await runCase(caseFor(EXTENSION_CASE), makeContext(adapterWith(arrange(fixture())), []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 }
 

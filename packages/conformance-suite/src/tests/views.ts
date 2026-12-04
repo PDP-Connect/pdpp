@@ -25,7 +25,7 @@
 //
 // EVERY case here is gated on the target actually supporting views. A target
 // that declares `capabilities.views: false`, or that offers no view through the
-// `declaredViews` hook, reports `skip` naming what is missing. None of these
+// `declaredViews` hook, reports Not verified naming what is missing. None of these
 // clauses can be established by a target that has no views: there is nothing to
 // observe, and reporting `pass` on that basis would be a coverage claim resting
 // on absence of evidence.
@@ -33,7 +33,7 @@
 import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_VIEW_HOOK =
@@ -84,11 +84,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(
+        return unverified(
           `The declared view '${declared.view}' names stream '${declared.stream}', which this run did not seed, so its fields cannot be compared against a declared schema.`
         );
       }
@@ -127,7 +127,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: declared.view }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       evidence.push(outcomeEvidence(`selection: view ${declared.view}`, outcome));
       if (outcome.status >= 400) {
@@ -152,14 +152,14 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
       if (!adapter.widenView) {
-        return skip(
+        return unverified(
           "The adapter has no widenView hook, so the view cannot be evolved after issuance and the obligation has nothing to act on. An unevolved view is consistent with both a correct server and one that would widen."
         );
       }
@@ -170,7 +170,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // frozen — the case would pass for the wrong reason.
       const widenWith = seeded.fields.find((f) => !declared.fields.includes(f));
       if (widenWith === undefined) {
-        return skip(
+        return unverified(
           `View '${declared.view}' already covers every declared field of '${declared.stream}', so there is no schema-valid field to widen it with. Closing this needs a view that is a strict subset of its stream's schema.`
         );
       }
@@ -179,7 +179,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, fields: [...declared.fields], view: declared.view }],
       });
       if (!issued) {
-        return skip(
+        return unverified(
           `This target did not issue a grant for view '${declared.view}', so there is nothing to widen against.`
         );
       }
@@ -206,10 +206,12 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
       const widened = await adapter.widenView(declared.stream, declared.view, widenWith);
       if (!widened) {
-        return skip(`This target could not widen view '${declared.view}', so the obligation has nothing to act on.`);
+        return unverified(
+          `This target could not widen view '${declared.view}', so the obligation has nothing to act on.`
+        );
       }
       if (!widened.includes(widenWith)) {
-        return skip(
+        return unverified(
           `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
         );
       }
@@ -244,15 +246,15 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       "An unrecognized view URI is treated as an opaque identifier: it is refused as undefined, never parsed or matched against a similar known view.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public view capabilities independent of owner eligibility.");
+        return unverified("The adapter has not established public view capabilities independent of owner eligibility.");
       }
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
 
       // A URI built to tempt a server into parsing it: it CONTAINS the name of
@@ -266,7 +268,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: opaque }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       const evidence = [outcomeEvidence(`selection: opaque view URI ${opaque}`, outcome)];
       if (outcome.status < 400) {
@@ -295,11 +297,11 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
 
       // The positive control: the SAME request carrying only the view. Without
@@ -309,10 +311,10 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: declared.view }],
       });
       if (!control) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       if (control.status >= 400) {
-        return skip(
+        return unverified(
           `The positive control was refused (${control.status}): this target rejects even a view-only selection, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
         );
       }
@@ -323,7 +325,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: declared.view, fields: [...seeded.fields] }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       const evidence = [
         outcomeEvidence("selection: view only (control)", control),

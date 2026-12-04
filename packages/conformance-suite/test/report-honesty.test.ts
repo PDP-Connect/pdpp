@@ -159,8 +159,8 @@ describe("the report cannot present a partial run as complete", () => {
     writeFileSync(artifactPath, contents);
     const report = build(packet);
     assert.equal(report.reviewEvidence.length, 1);
-    assert.ok(report.summary.untestableMustClauses.includes("7.18-29"));
-    assert.ok(report.summary.notTestedRequirements.includes("AS-43"));
+    assert.ok(report.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "7.18-29"));
+    assert.ok(report.summary.notVerifiedRequirements.includes("AS-43"));
     assert.equal(report.coverage[0]?.tested, 0);
     assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
     assert.equal(exitCodeFor(report), 2);
@@ -185,20 +185,24 @@ describe("the report cannot present a partial run as complete", () => {
     const withoutFinding = build({ ...finding, outcome: "pending" }, [observation]);
     const combined = build(finding, [observation]);
     assert.deepEqual(combined.coverage, withoutFinding.coverage);
-    assert.deepEqual(combined.summary.incompleteMustClauses, withoutFinding.summary.incompleteMustClauses);
+    // The review closes only the review slot of the mixed clause. Once the executable observation
+    // also passes, 6.6-3 has no open slot; without the finding it stays Not verified.
+    assert.ok(withoutFinding.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
+    assert.ok(!combined.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
     assert.equal(withoutFinding.evidenceReadiness[0]?.reviewed, 0);
-    assert.equal(combined.evidenceReadiness[0]?.reviewed, 1);
-    assert.ok(
-      combined.summary.incompleteMustClauses.some(
-        ({ clauseId, result }) => clauseId === "6.6-3" && result === "partial"
-      )
-    );
+    assert.equal(combined.evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(combined.evidenceReadiness[0]?.tested, (withoutFinding.evidenceReadiness[0]?.tested ?? 0) + 1);
     assert.equal(exitCodeFor(combined), 2);
-    assert.equal(build(finding, [{ ...observation, outcome: "skip" }]).evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(build(finding, [{ ...observation, outcome: "not-verified" }]).evidenceReadiness[0]?.reviewed, 0);
     assert.equal(exitCodeFor(build(finding, [{ ...observation, outcome: "fail" }])), 1);
     const markdown = renderMarkdown(report);
     assert.ok(markdown.includes("The governance review uses these findings."));
-    assert.ok(markdown.includes("&lt;img src=hidden&gt;"));
+    assert.ok(
+      markdown.includes(
+        "The review describes client duties without asserting remote deletion. &lt;img src=hidden&gt; \\|"
+      ),
+      "The review claim is displayed in full, escaped, with its trailing pipe."
+    );
     assert.ok(!(markdown.includes(contents) || JSON.stringify(report).includes(contents)));
     assert.throws(() => build({ ...packet, target: { ...target, version: "later" } }), REVIEW_SCOPE_MISMATCH);
     assert.throws(() => build({ ...packet, specSha256: "changed" }), REVIEW_SCOPE_MISMATCH);
@@ -245,16 +249,16 @@ describe("the report cannot present a partial run as complete", () => {
     const covered = new Set(coveredRequirementIds());
     const uncovered = expected.filter((id) => !(covered.has(id) || REQUIREMENTS.find((r) => r.id === id)?.retired));
     const unexecuted = await runSuite(new ReferenceTargetAdapter(), []);
-    assert.ok(unexecuted.summary.notTestedRequirements.includes("AS-1"));
+    assert.ok(unexecuted.summary.notVerifiedRequirements.includes("AS-1"));
     for (const id of uncovered) {
       assert.ok(
-        report.summary.notTestedRequirements.includes(id),
-        `Requirement ${id} has no case but is absent from notTestedRequirements.`
+        report.summary.notVerifiedRequirements.includes(id),
+        `Requirement ${id} has no case but is absent from notVerifiedRequirements.`
       );
     }
 
     const retired = report.requirements.find((result) => result.requirement.id === "AS-17");
-    assert.equal(retired?.outcome, "unsupported");
+    assert.equal(retired?.outcome, "not-applicable");
     assert.ok(retired.reason?.startsWith("Not used."));
   });
 
@@ -285,18 +289,18 @@ describe("the report cannot present a partial run as complete", () => {
     );
   });
 
-  it("never counts unsupported or not-tested requirements as passes", async () => {
+  it("never counts not-applicable or not-verified requirements as passes", async () => {
     const report = await runSuite(new ReferenceTargetAdapter());
     for (const coverage of report.coverage) {
       assert.equal(
-        coverage.passed + coverage.failed + coverage.skipped + coverage.unsupported + coverage.notTested,
+        coverage.passed + coverage.failed + coverage.notApplicable + coverage.notVerified,
         coverage.total,
         `Role ${coverage.role}: outcome counts must partition the requirement total.`
       );
       assert.equal(
         coverage.applicable,
-        coverage.total - coverage.unsupported,
-        `Role ${coverage.role}: unsupported requirements must leave the applicable denominator.`
+        coverage.total - coverage.notApplicable,
+        `Role ${coverage.role}: not-applicable requirements must leave the applicable denominator.`
       );
       assert.ok(coverage.tested <= coverage.applicable, `Role ${coverage.role}: tested cannot exceed applicable.`);
     }
@@ -323,7 +327,7 @@ describe("the report cannot present a partial run as complete", () => {
         {
           caseId: "AS-24/core-request-allows-only-one-data-access-detail",
           requirementId: "AS-24",
-          outcome: "skip",
+          outcome: "not-verified",
           assertion: "No observation.",
         },
       ] satisfies CaseResult[],
@@ -332,9 +336,9 @@ describe("the report cannot present a partial run as complete", () => {
     const outcome = (id: string) => report.requirements.find(({ requirement }) => requirement.id === id)?.outcome;
     assert.equal(outcome("AS-12"), "pass");
     assert.equal(outcome("AS-19"), "pass");
-    assert.equal(outcome("AS-24"), "skip");
-    assert.equal(outcome("AS-17"), "unsupported");
-    assert.equal(outcome("AS-43"), "not-tested");
+    assert.equal(outcome("AS-24"), "not-verified");
+    assert.equal(outcome("AS-17"), "not-applicable");
+    assert.equal(outcome("AS-43"), "not-verified");
     assert.equal(report.coverage[0]?.passed, 2);
     assert.equal(report.coverage[0]?.tested, 2);
     assert.equal(exitCodeFor(report), 2);
@@ -363,7 +367,7 @@ describe("the report cannot present a partial run as complete", () => {
     });
     assert.deepEqual(
       report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "2.2-1"),
-      { clauseId: "2.2-1", result: "partial" }
+      { clauseId: "2.2-1", result: "not-verified" }
     );
     assert.equal(exitCodeFor(report), 2);
   });
@@ -538,11 +542,8 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     // Exit 0 here would let a CI gate treat 30% coverage as conformance, which
     // is precisely the misreading the three-valued contract exists to prevent.
     //
-    // This uses an append-only-only fixture module, not `--target reference`:
-    // the in-repo reference target seeds a `mutable_state` stream and does
-    // not implement `changes_since`, so it now genuinely fails RS-8 (see
-    // report-honesty's "does not report all-musts-passed..." case above) and
-    // can no longer stand in for the "zero failures" half of this scenario.
+    // This uses an append-only-only fixture module, not `--target reference`,
+    // so the run has no failures and only the coverage gap decides the exit code.
     const cli = path.join(here, "..", "src", "cli.ts");
     const fixtureTarget = path.join(here, "fixtures", "append-only-only-target.ts");
     const scratch = mkdtempSync(path.join(tmpdir(), "pdpp-report-"));
@@ -617,7 +618,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
     assert.equal(coverage?.failed, 0, "An advisory must not increment the failed count.");
     const result = report.requirements.find(({ requirement }) => requirement.id === "AS-8");
     assert.equal(result?.caseOutcome, "advisory");
-    assert.equal(result?.outcome, "not-tested");
+    assert.equal(result?.outcome, "not-verified");
     assert.equal(coverage?.advisory, 0);
   });
 

@@ -10,7 +10,7 @@ import type {
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import {
   DAY,
   DELETE_BOUND,
@@ -93,7 +93,7 @@ const processorRecords = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.processor;
     if (support?.supported === false && support.source) {
-      return unsupported(`Processor arrangement absent (${support.source}).`);
+      return unverified(`Processor arrangement absent (${support.source}).`);
     }
     const probe = fixture.processorEvidence;
     if (!(probe && fixture.disclose)) {
@@ -160,7 +160,7 @@ async function arrangeMixedProcessorCopy(
 ): Promise<MixedProcessorArrangement | CaseVerdict> {
   const support = deployment.capabilities?.processor;
   if (support?.supported === false && support.source) {
-    return unsupported(`Processor arrangement absent (${support.source}).`);
+    return unverified(`Processor arrangement absent (${support.source}).`);
   }
   if (!(fixture.disclose && fixture.processorEvidence)) {
     return unverified("No processor egress or confirmation readback.");

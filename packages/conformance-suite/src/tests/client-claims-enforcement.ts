@@ -11,7 +11,7 @@
 
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 interface Page {
   readonly data?: readonly { readonly data?: Readonly<Record<string, unknown>> }[];
@@ -35,14 +35,14 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((candidate) => candidate.fields.length >= 2);
       if (!stream) {
-        return skip("A stream with at least two declared fields is required to narrow a projection.");
+        return unverified("A stream with at least two declared fields is required to narrow a projection.");
       }
       const keep = [...new Set([...stream.primaryKey, stream.fields[0]])].filter(
         (field): field is string => typeof field === "string"
       );
       const omitted = stream.fields.find((field) => !keep.includes(field));
       if (omitted === undefined) {
-        return skip("Narrowing left no omitted field for a claim to name.");
+        return unverified("Narrowing left no omitted field for a claim to name.");
       }
       const request = { streams: [{ name: stream.name, fields: keep }] };
       const plain = await adapter.issueGrant(request);
@@ -56,7 +56,7 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
         },
       });
       if (!(plain && claimed)) {
-        return skip("The target could not issue both the claim-free and the claims-bearing grant.");
+        return unverified("The target could not issue both the claim-free and the claims-bearing grant.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const observe = async (token: string) => ({
@@ -67,7 +67,7 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       const evidence = [control.list.evidence, withClaims.list.evidence, withClaims.omitted.evidence];
       const baseline = servedFields(control.list.json);
       if (control.list.status !== 200 || !baseline?.length) {
-        return skip(
+        return unverified(
           "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
         );
       }

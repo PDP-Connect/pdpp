@@ -20,7 +20,7 @@ import type {
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { arrange, fail, pass, topologyGate, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { introspectByAnyRoute } from "./authorization-server.ts";
 import type { ownerReads } from "./record-operator.ts";
@@ -217,32 +217,32 @@ const TOKEN_LIMIT =
 async function checkSyncTokens(context: CaseContext) {
   const arranged = await seedWitnesses(context);
   if (!arranged) {
-    return skip("Requires a fresh mutable recordOperatorFixture that accepts three witness records.");
+    return unverified("Requires a fresh mutable recordOperatorFixture that accepts three witness records.");
   }
   const { fixture } = arranged;
   const full = await ownerList(context, fixture, { changes_since: "beginning", limit: "100" });
   const initial = terminal(full);
   const evidence: Evidence[] = [full.evidence];
   if (initial?.records.length !== WITNESSES.length) {
-    return skip("The owner sync did not return the three seeded witnesses in one terminal session.");
+    return unverified("The owner sync did not return the three seeded witnesses in one terminal session.");
   }
   const quiet = await ownerList(context, fixture, { changes_since: initial.checkpoint, limit: "100" });
   const empty = terminal(quiet);
   evidence.push(quiet.evidence);
   if (empty?.records.length !== 0) {
-    return skip("The unchanged control session did not return an empty terminal page.");
+    return unverified("The unchanged control session did not return an empty terminal page.");
   }
   if (
     (await arrange("insert the late witness", () => fixture.write(witnessWrite(fixture.stream, LATE_WITNESS)))) !==
     "accepted"
   ) {
-    return skip("The fixture did not accept the late witness record.");
+    return unverified("The fixture did not accept the late witness record.");
   }
   const changed = await ownerList(context, fixture, { changes_since: empty.checkpoint, limit: "100" });
   const delta = terminal(changed);
   evidence.push(changed.evidence);
   if (delta?.records.length !== 1) {
-    return skip("The change session did not return exactly the late witness.");
+    return unverified("The change session did not return exactly the late witness.");
   }
   const leak = revealedBy(
     [
@@ -258,7 +258,7 @@ async function checkSyncTokens(context: CaseContext) {
 async function checkPageCursors(context: CaseContext) {
   const arranged = await seedWitnesses(context);
   if (!arranged) {
-    return skip("Requires a fresh mutable recordOperatorFixture that accepts three witness records.");
+    return unverified("Requires a fresh mutable recordOperatorFixture that accepts three witness records.");
   }
   const { fixture } = arranged;
   const evidence: Evidence[] = [];
@@ -272,14 +272,14 @@ async function checkPageCursors(context: CaseContext) {
     const cursor = object(first.json)?.next_cursor;
     evidence.push(first.evidence);
     if (first.status !== 200 || object(first.json)?.has_more !== true || typeof cursor !== "string") {
-      return skip(`${label} did not continue after one of three records.`);
+      return unverified(`${label} did not continue after one of three records.`);
     }
     const second = await ownerList(context, fixture, { ...query, cursor });
     const later = object(second.json)?.next_cursor;
     evidence.push(second.evidence);
     tokens.push([`${label} (first page)`, cursor]);
     if (second.status !== 200 || typeof later !== "string") {
-      return skip(`${label} did not continue after two of three records.`);
+      return unverified(`${label} did not continue after two of three records.`);
     }
     tokens.push([`${label} (second page)`, later]);
   }
@@ -297,7 +297,7 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
   if (!sync) {
-    return skip("Requires an independent write and stored-value readback on the disposable sparse fixture.");
+    return unverified("Requires an independent write and stored-value readback on the disposable sparse fixture.");
   }
   const expected = Object.fromEntries(
     Object.entries(record.data).filter(([name]) => name === requestedField || requiredFields.includes(name))
@@ -312,14 +312,14 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   const baseline = terminal(opening);
   const evidence: Evidence[] = [opening.evidence];
   if (!(baseline && isDeepStrictEqual(sameRows(opening, record.id, record.instanceId)[0]?.data, expected))) {
-    return skip("The initial sparse sync did not return the seeded projection and a terminal checkpoint.");
+    return unverified("The initial sparse sync did not return the seeded projection and a terminal checkpoint.");
   }
   const first = await read(baseline.checkpoint);
   const second = await read(baseline.checkpoint);
   evidence.push(first.evidence, second.evidence);
   const quiet = [terminal(first), terminal(second)];
   if (!(quiet[0] && quiet[1]) || quiet.some((page) => page?.records.length)) {
-    return skip("The unchanged control sessions did not return empty terminal pages.");
+    return unverified("The unchanged control sessions did not return empty terminal pages.");
   }
   const repeatsEqual = quiet[0].checkpoint === quiet[1].checkpoint;
   const hidden = await arrange("write only the field outside the grant", () => sync.write(sync.hiddenField));
@@ -327,7 +327,7 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
     !(hidden && isDeepStrictEqual(hidden.before, record.data[sync.hiddenField])) ||
     isDeepStrictEqual(hidden.before, hidden.after)
   ) {
-    return skip("The adapter did not verify a stored change to the field outside the grant.");
+    return unverified("The adapter did not verify a stored change to the field outside the grant.");
   }
   const afterHidden = await read(baseline.checkpoint);
   evidence.push(afterHidden.evidence);
@@ -352,13 +352,13 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
     !(visible && isDeepStrictEqual(visible.before, record.data[omittedField])) ||
     isDeepStrictEqual(visible.before, visible.after)
   ) {
-    return skip("The adapter did not verify the visible control change.");
+    return unverified("The adapter did not verify the visible control change.");
   }
   const control = await read(hiddenOnly.checkpoint);
   evidence.push(control.evidence);
   return terminal(control) && sameRows(control, record.id, record.instanceId).length === 1
     ? pass(evidence)
-    : skip("The visible control change was not delivered, so the token comparison above is unattributed.");
+    : unverified("The visible control change was not delivered, so the token comparison above is unattributed.");
 }
 
 // ----------------------------------------------------------- 4.6-12 writes ---
@@ -411,19 +411,19 @@ async function refuseInvalidWrites(
 async function checkAtomicWrite(context: CaseContext) {
   const arranged = await openEmptyOperator(context, "mutable_state");
   if (!arranged) {
-    return skip("Requires a fresh mutable recordOperatorFixture through the normal producer path.");
+    return unverified("Requires a fresh mutable recordOperatorFixture through the normal producer path.");
   }
   const { fixture, read } = arranged;
   const original = witnessWrite(fixture.stream, WITNESSES[0]);
   if ((await arrange("insert the original record", () => fixture.write(original))) !== "accepted") {
-    return skip("The mutable fixture did not accept its initial valid record.");
+    return unverified("The mutable fixture did not accept its initial valid record.");
   }
   const opening = await read.sync("beginning");
   const baseline = terminal(opening);
   const before = await read.detail(original.key as string);
   const evidence: Evidence[] = [opening.evidence, before.evidence];
   if (!(baseline && matchesStored(before, fixture, original))) {
-    return skip("The original record was not readable under its key before the invalid updates.");
+    return unverified("The original record was not readable under its key before the invalid updates.");
   }
   const { history } = fixture;
   const priorHistory = history ? await arrange("read durable counts", () => history(original.key as string)) : null;
@@ -434,7 +434,7 @@ async function checkAtomicWrite(context: CaseContext) {
   if (priorHistory && history) {
     const current = await arrange("read durable counts after the refusals", () => history(original.key as string));
     if (!current) {
-      return skip("The fixture could not read its durable counts after the refused writes.");
+      return unverified("The fixture could not read its durable counts after the refused writes.");
     }
     if (!isDeepStrictEqual(current, priorHistory)) {
       return fail("Refused writes created a durable version or change event.", evidence);
@@ -489,14 +489,14 @@ async function followToTerminal(
 async function checkDeletionAfterPageOne(context: CaseContext, semantics: FixtureSemantics) {
   const arranged = await openEmptyOperator(context, semantics);
   if (!arranged) {
-    return skip(`Requires a fresh ${semantics} recordOperatorFixture.`);
+    return unverified(`Requires a fresh ${semantics} recordOperatorFixture.`);
   }
   const { fixture, read } = arranged;
   const writes = WITNESSES.map((witness) => witnessWrite(fixture.stream, witness));
   for (const write of writes) {
     // biome-ignore lint/performance/noAwaitInLoops: each insert is committed before the next.
     if ((await arrange(`insert ${String(write.key)}`, () => fixture.write(write))) !== "accepted") {
-      return skip("The fixture did not accept its three witness records.");
+      return unverified("The fixture did not accept its three witness records.");
     }
   }
   const query = { limit: "1", order: "desc" };
@@ -505,23 +505,23 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   const evidence: Evidence[] = [first.evidence];
   const page = rows(first.json);
   if (first.status !== 200 || body?.has_more !== true || typeof body.next_cursor !== "string" || page?.length !== 1) {
-    return skip("The first changes_since page did not continue after one of three records.");
+    return unverified("The first changes_since page did not continue after one of three records.");
   }
   const served = String(page[0]?.id);
   const [victim, survivor] = writes.map((write) => String(write.key)).filter((key) => key !== served);
   const victimWrite = writes.find((write) => write.key === victim);
   if (!(victim && survivor && victimWrite)) {
-    return skip("The first page did not return one of the three seeded witnesses.");
+    return unverified("The first page did not return one of the three seeded witnesses.");
   }
   if (
     (await arrange("delete a record not yet served", () => fixture.write(deletion(victimWrite, victim)))) !== "accepted"
   ) {
-    return skip("The fixture did not commit the owner deletion after page one.");
+    return unverified("The fixture did not commit the owner deletion after page one.");
   }
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
   if (gone.status !== 404) {
-    return skip("The deleted record was still directly readable, so the deletion was not committed.");
+    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
   }
   const pages = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
   if (typeof pages === "string") {
@@ -572,16 +572,17 @@ async function localRequiredFields(context: CaseContext, fixture: SparseProjecti
 }
 
 async function checkLocalRequiredFields(context: CaseContext) {
-  if (context.adapter.capabilities.separatedDeployment) {
-    return unsupported("The clause binds a co-located RS; separated RS evidence is 8.3-10.");
+  const gate = topologyGate(context.adapter, "co-located-deployment");
+  if (gate) {
+    return gate;
   }
   const fixture = await context.adapter.sparseProjectionFixture?.();
   if (!fixture) {
-    return skip("Requires sparseProjectionFixture.");
+    return unverified("Requires sparseProjectionFixture.");
   }
   const required = await localRequiredFields(context, fixture);
   if (!required?.length) {
-    return skip("The co-located deployment did not expose a nonempty required_fields set for the issued grant.");
+    return unverified("The co-located deployment did not expose a nonempty required_fields set for the issued grant.");
   }
   const { record, requestedField, omittedField, stream, grant } = fixture;
   if (
@@ -590,7 +591,7 @@ async function checkLocalRequiredFields(context: CaseContext) {
     requestedField === omittedField ||
     !required.some((field) => Object.hasOwn(record.data, field))
   ) {
-    return skip("The grant's local required set did not separate required, requested and withheld stored data.");
+    return unverified("The grant's local required set did not separate required, requested and withheld stored data.");
   }
   const endpoint = context.path(`/streams/${encodeURIComponent(stream)}/records`);
   const evidence: Evidence[] = [];
@@ -638,7 +639,7 @@ export const RECORD_CONTINUATION_CASES: readonly ConformanceCase[] = [
       "A change only to a field outside the grant leaves the equality relation between a resumed session's token and its unchanged controls as it was.",
     async run(context) {
       const fixture = await context.adapter.sparseProjectionFixture?.();
-      return fixture ? await checkHiddenChange(context, fixture) : skip("Requires sparseProjectionFixture.");
+      return fixture ? await checkHiddenChange(context, fixture) : unverified("Requires sparseProjectionFixture.");
     },
   },
   {

@@ -157,7 +157,7 @@ describe("blob exclusion and range cases", () => {
 
   it("does not credit an exclusion the grant's own records contradict", async () => {
     const result = await run(PROJECTION_CASE, "fixture-references-excluded");
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
   it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
@@ -168,8 +168,8 @@ describe("blob exclusion and range cases", () => {
       const result = await run(RANGE_CASE, mode);
       assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
     }
-    assert.equal((await run(RANGE_CASE, "range-ignored")).outcome, "unsupported");
-    assert.equal((await run(RANGE_CASE, "clean", false)).outcome, "skip");
+    assert.equal((await run(RANGE_CASE, "range-ignored")).outcome, "not-verified");
+    assert.equal((await run(RANGE_CASE, "clean", false)).outcome, "not-verified");
   });
 });
 
@@ -234,6 +234,6 @@ describe("owner filter narrowing case", () => {
       const result = await runOwner(mode);
       assert.equal(result.outcome, "fail", `${mode}: ${result.detail ?? result.outcome}`);
     }
-    assert.equal((await runOwner("rejects-filters")).outcome, "unsupported");
+    assert.equal((await runOwner("rejects-filters")).outcome, "not-verified");
   });
 });

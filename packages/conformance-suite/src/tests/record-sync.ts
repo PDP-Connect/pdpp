@@ -6,7 +6,7 @@ import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harne
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -49,11 +49,11 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
   if (!sync) {
-    return skip("Requires an independent write and stored-value readback on the disposable sparse fixture.");
+    return unverified("Requires an independent write and stored-value readback on the disposable sparse fixture.");
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
-    return skip(
+    return unverified(
       "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
     );
   }
@@ -87,7 +87,7 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       !(change && isDeepStrictEqual(change.before, record.data[field])) ||
       isDeepStrictEqual(change.before, change.after)
     ) {
-      return skip(`The adapter did not verify the requested stored-value change to ${field}.`);
+      return unverified(`The adapter did not verify the requested stored-value change to ${field}.`);
     }
     const delta = await read(cursor);
     evidence.push(delta.evidence);
@@ -121,7 +121,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
   const unavailable = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
   if (!unavailable.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
-    return skip(
+    return unverified(
       "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
     );
   }
@@ -149,7 +149,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {
-    return skip(
+    return unverified(
       "The disposable fixture did not independently distinguish the requested field, a granted omitted field and a field outside the grant."
     );
   }
@@ -160,7 +160,7 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
     !(change && isDeepStrictEqual(change.before, record.data[omittedField])) ||
     isDeepStrictEqual(change.before, change.after)
   ) {
-    return skip(`The adapter did not verify the requested stored-value change to ${omittedField}.`);
+    return unverified(`The adapter did not verify the requested stored-value change to ${omittedField}.`);
   }
   const delta = await read(initial.checkpoint);
   evidence.push(delta.evidence);
@@ -181,7 +181,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const { adapter, path } = context;
   const { referring, target, allowed, sync } = fixture;
   if (!sync) {
-    return skip(
+    return unverified(
       "Requires ordinary delete and restore controls for the independently seeded disposable reference target."
     );
   }
@@ -211,7 +211,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     !original ||
     !isDeepStrictEqual(original[referring.field], resolved)
   ) {
-    return skip(
+    return unverified(
       "The independent baseline did not establish two visible rows, a reachable target, and a resolved referring field."
     );
   }
@@ -233,10 +233,12 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     firstRows?.length !== 1 ||
     firstRows.some(identity)
   ) {
-    return skip("The referring record was not independently arranged after the first page of the two-record session.");
+    return unverified(
+      "The referring record was not independently arranged after the first page of the two-record session."
+    );
   }
   if (!(await arrange("delete the disposable reference target", sync.deleteTarget))) {
-    return skip("The adapter could not delete its disposable target.");
+    return unverified("The adapter could not delete its disposable target.");
   }
   const deleted = await targetRead();
   evidence.push(deleted.evidence);
@@ -259,7 +261,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     );
   }
   if (!(await arrange("restore the disposable reference target", sync.restoreTarget))) {
-    return skip("The adapter could not restore its target to the earlier stored state.");
+    return unverified("The adapter could not restore its target to the earlier stored state.");
   }
   const restored = await targetRead();
   const replay = await list({ changes_since: later.checkpoint, limit: "2" });
@@ -284,7 +286,9 @@ async function checkDependencyHistory(
   evidence: Evidence[]
 ) {
   if (!(remove && (await arrange("remove the original reference dependency history", () => remove(old))))) {
-    return skip("Requires independent evidence that the history for the original reference checkpoint is unavailable.");
+    return unverified(
+      "Requires independent evidence that the history for the original reference checkpoint is unavailable."
+    );
   }
   const expired = await list({ changes_since: old, limit: "2" });
   const control = await list({ changes_since: fresh, limit: "2" });
@@ -304,7 +308,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
     assertion: "Sparse fields narrow delivery while sync eligibility follows changes to the full granted projection.",
     async run(context) {
       const fixture = await context.adapter.sparseProjectionFixture?.();
-      return fixture ? await checkSparseChange(context, fixture) : skip("Requires sparseProjectionFixture.");
+      return fixture ? await checkSparseChange(context, fixture) : unverified("Requires sparseProjectionFixture.");
     },
   },
   {
@@ -314,7 +318,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
       "Opening and resumed sparse sync rows keep a required field with no stored value absent and a stored null as null.",
     async run(context) {
       const fixture = await context.adapter.sparseProjectionFixture?.();
-      return fixture ? await checkSparseSyncAbsence(context, fixture) : skip("Requires sparseProjectionFixture.");
+      return fixture ? await checkSparseSyncAbsence(context, fixture) : unverified("Requires sparseProjectionFixture.");
     },
   },
   {
@@ -324,7 +328,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
       "Target-only deletion redacts later pages and changes eligibility, and restoration redelivers a previously redacted referring row.",
     async run(context) {
       const fixture = await context.adapter.resourceReferenceFixture?.();
-      return fixture ? await checkReferenceChange(context, fixture) : skip("Requires resourceReferenceFixture.");
+      return fixture ? await checkReferenceChange(context, fixture) : unverified("Requires resourceReferenceFixture.");
     },
   },
   {
@@ -337,7 +341,7 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
       const fixture = await context.adapter.resourceReferenceFixture?.();
       return fixture?.sync?.removeDependencyHistory
         ? await checkReferenceChange(context, fixture, true)
-        : skip(
+        : unverified(
             "Requires resourceReferenceFixture with ordinary target changes and a controlled dependency-history removal."
           );
     },

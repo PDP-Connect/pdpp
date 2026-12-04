@@ -66,8 +66,8 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
       const result = await runAgainst(caseId, MUTABLE_PLUS_APPEND_ONLY);
       assert.notEqual(
         result.outcome,
-        "unsupported",
-        `${caseId} must not be "unsupported" when a mutable_state stream is seeded: the target's ` +
+        "not-verified",
+        `${caseId} must not be "not-verified" when a mutable_state stream is seeded: the target's ` +
           "false incrementalSync declaration must not hide a requirement its own data obligates."
       );
     }
@@ -75,7 +75,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
 
   it("runs RS-7 and RS-8 to a definite verdict against a seeded mutable_state stream", async () => {
     // Both cases previously asserted the reference target's own defect: RS-8
-    // "fail" (it served no next_changes_since) and RS-7 "skip" (it could not
+    // "fail" (it served no next_changes_since) and RS-7 "not-verified" (it could not
     // produce a resume token to delete against). The target now implements
     // `changes_since` and tombstones, so both pass.
     //
@@ -134,7 +134,7 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
       "RS-6/cursor-not-accepted-as-changes-since",
     ].map(async (caseId) => (await runAgainst(caseId, [])).outcome)
   );
-  assert.deepEqual(outcomes, ["skip", "skip", "skip"]);
+  assert.deepEqual(outcomes, ["not-verified", "not-verified", "not-verified"]);
 });
 
 // Core §4.4 requires the resume field to be absent until the terminal page.
@@ -144,15 +144,15 @@ it("an empty fixture inventory is missing evidence, not append-only inapplicabil
 for (const [scenario, pageCount, outcome, observedPages] of [
   ["complete three-page walk", 3, "pass", 3],
   ["premature field on page two of three", 3, "fail", 2],
-  ["page two falsely claims to be terminal", 3, "skip", 2],
-  ["page two drops a record and omits a checkpoint", 3, "skip", 2],
-  ["terminal page repeats an earlier record identity", 3, "skip", 3],
-  ["record inventory is unavailable", 3, "skip", 3],
+  ["page two falsely claims to be terminal", 3, "not-verified", 2],
+  ["page two drops a record and omits a checkpoint", 3, "not-verified", 2],
+  ["terminal page repeats an earlier record identity", 3, "not-verified", 3],
+  ["record inventory is unavailable", 3, "not-verified", 3],
   ["premature field with no record inventory", 3, "fail", 2],
-  ["walk exceeds the continuation budget", 52, "skip", 51],
-  ["no non-terminal page", 1, "skip", 1],
-  ["terminal page omits the checkpoint", 3, "skip", 3],
-  ["continuation is refused", 3, "skip", 2],
+  ["walk exceeds the continuation budget", 52, "not-verified", 51],
+  ["no non-terminal page", 1, "not-verified", 1],
+  ["terminal page omits the checkpoint", 3, "not-verified", 3],
+  ["continuation is refused", 3, "not-verified", 2],
 ] as const) {
   it(`RS-8 ordinary sync reports ${scenario}`, async (t) => {
     const stream: SeededStream = {
@@ -256,7 +256,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     assert.ok(clause);
     assert.equal(
       assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
-      outcome === "pass" ? "partial" : outcome
+      outcome === "pass" ? "not-verified" : outcome
     );
     if (
       scenario === "complete three-page walk" ||
@@ -276,7 +276,7 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       assert.equal(
         assessClause(enumerationClause, new Map([[enumeration.caseId, enumeration]]), new Set(["resource-server"]))
           .result,
-        complete ? "partial" : "fail"
+        complete ? "not-verified" : "fail"
       );
       if (!complete) {
         assert.ok(enumeration.detail?.includes("1 of 3 independently known visible records still missing"));
@@ -299,7 +299,7 @@ for (const [order, missing, omitInventory, expected] of [
   [["a", "b"], "b", null, "fail"],
   [["b", "a"], "b", null, "fail"],
   [["a", "b"], null, null, "pass"],
-  [["a", "b"], null, "b", "skip"],
+  [["a", "b"], null, "b", "not-verified"],
   [["b", "a"], "a", "b", "fail"],
 ] as const) {
   it(`RS-7 checks all seeded streams (${order.join(",")}; missing=${missing}; unknown=${omitInventory})`, async (t) => {
@@ -405,14 +405,14 @@ for (const [order, missing, omitInventory, expected] of [
     if (expected === "fail") {
       assert.ok(result.detail?.includes(`Stream "${missing}":`), result.detail ?? "");
     }
-    if (expected === "skip") {
+    if (expected === "not-verified") {
       assert.ok(result.detail?.includes(`Stream "${omitInventory}":`), result.detail ?? "");
     }
     const clause = clauseById("4.4-17");
     assert.ok(clause);
     assert.equal(
       assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
-      expected === "pass" ? "partial" : expected
+      expected === "pass" ? "not-verified" : expected
     );
     if (expected === "pass") {
       grants.length = 0;
@@ -421,7 +421,7 @@ for (const [order, missing, omitInventory, expected] of [
         caseById("RS-8/no-sync-token-before-terminal-page"),
         makeContext(adapter, streams)
       );
-      assert.equal(placement.outcome, "skip", "one terminal page cannot observe early checkpoint placement");
+      assert.equal(placement.outcome, "not-verified", "one terminal page cannot observe early checkpoint placement");
       assert.deepEqual(grants, [order[0]]);
       assert.deepEqual(reads, [order[0]]);
     }

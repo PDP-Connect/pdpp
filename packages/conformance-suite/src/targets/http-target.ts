@@ -21,7 +21,7 @@
 //     (field-narrowed projections, revocation) rather than reuse a fixed one.
 //
 // Where a strategy cannot supply what a case needs, the adapter returns null and
-// the case records `skip` with the reason. It never fabricates a token, because
+// the case reads Not verified with the reason. It never fabricates a token, because
 // a case that silently tests nothing is worse than one that reports a gap.
 //
 // Several methods are `async` without awaiting: the TargetAdapter contract is
@@ -131,7 +131,7 @@ function matchesPreprovisionedWindow(
  * Exact match, not superset: a case narrowing a projection to two fields and
  * receiving a three-field grant would "pass" its leak check against a grant that
  * never excluded anything. Matching loosely here would quietly defeat the
- * field-projection oracle, so a near-miss is a skip rather than a substitution.
+ * field-projection oracle, so a near-miss is Not verified rather than a substitution.
  */
 function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: readonly SeededStream[]): boolean {
   if (
@@ -251,7 +251,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
     const endpoint = this.config.grants?.issueEndpoint;
     if (!endpoint) {
-      // No way to obtain this grant shape. The case records `skip`, naming the
+      // No way to obtain this grant shape. The case records Not verified, naming the
       // gap, rather than being silently dropped.
       return null;
     }
@@ -290,7 +290,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const endpoint = this.config.grants?.revokeEndpoint;
     if (!endpoint) {
       // Without a revocation path the AS-8 case cannot establish its precondition
-      // and reports `skip`. A silent return would let it judge a grant that was
+      // and reports Not verified. A silent return would let it judge a grant that was
       // never revoked.
       throw new PreconditionFailed("no grants.revokeEndpoint is configured, so the grant cannot be revoked");
     }

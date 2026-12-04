@@ -29,7 +29,7 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -94,11 +94,11 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const resourceId = adapter.providerNativeResourceId;
       if (!resourceId) {
-        return skip(
+        return unverified(
           "The adapter did not establish the accepted resource identifier for a provider-native positive control."
         );
       }
@@ -108,7 +108,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         source: { kind: "provider_native", id: resourceId },
       });
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitDeclaration?.({
@@ -117,7 +117,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         source: { kind: "provider_native", id: "https://not-the-accepted-resource.example/pdpp" },
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence("declaration: accepted provider-native source (control)", control.outcome),
@@ -145,10 +145,10 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       if (seeded.fields.length < 2) {
-        return skip(
+        return unverified(
           `Stream '${seeded.name}' declares fewer than two fields, so a second document that differs in content cannot be built from it.`
         );
       }
@@ -157,7 +157,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       const first = baselineDeclaration(seeded.name, seeded.fields, version);
       const control = await acceptedControl(adapter, first);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // The SAME key, different content: one field dropped. Core assigns
@@ -169,7 +169,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         streams: [{ name: seeded.name, fields: [...narrowed] }],
       });
       if (!second) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence("declaration: first document accepted under the key", control.outcome),
@@ -187,7 +187,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       // clobbered what it held, which loses the content the owner consented
       // against just as surely as accepting would have.
       if (second.retainedContent === undefined) {
-        return skip(
+        return unverified(
           "The refusal was correct, but this target does not report what it retains for the key, so the second half of the clause — that the previously accepted content survives — is unobserved. The suite will not assume retention from a refusal."
         );
       }
@@ -228,7 +228,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("The adapter seeded no streams, so no preset can name one.");
+        return unverified("The adapter seeded no streams, so no preset can name one.");
       }
       const version = `preset-${Date.now()}`;
       const base = baselineDeclaration(seeded.name, seeded.fields, version);
@@ -241,7 +241,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         selectionPresets: [{ name: "conformance_ok", streams: [seeded.name] }],
       });
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const duplicate = await adapter.submitDeclaration?.({
@@ -250,7 +250,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         selectionPresets: [{ name: "conformance_dup", streams: [seeded.name, seeded.name] }],
       });
       if (!duplicate) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence("declaration: well-formed preset (control)", control.outcome),

@@ -210,12 +210,12 @@ describe("RS-9 refusals require working list controls", () => {
 
   it("leaves owner exclusivity unverified when the view alone is refused", async () => {
     const result = await runAgainst(ownerCase, ["omit-owner-views"]);
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("leaves client filter rejection unverified when the same grant cannot list records", async () => {
     const result = await runAgainst(clientCase, ["refuse-bare-granted-read"]);
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
@@ -224,11 +224,11 @@ describe("RS-9 refusals require working list controls", () => {
     try {
       const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
       const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
-      assert.equal(owner.outcome, "skip", owner.detail ?? "(no detail)");
+      assert.equal(owner.outcome, "not-verified", owner.detail ?? "(no detail)");
 
       const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
       const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
-      assert.equal(client.outcome, "skip", client.detail ?? "(no detail)");
+      assert.equal(client.outcome, "not-verified", client.detail ?? "(no detail)");
     } finally {
       await adapter.teardown();
     }
@@ -264,7 +264,7 @@ it("ordinary continuation reports the unobserved owner subject when its independ
       // biome-ignore lint/performance/noAwaitInLoops: each case reads the same synthetic namespace in isolation.
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
       const detail = result.detail ?? "(no detail)";
-      assert.equal(result.outcome, "skip", detail);
+      assert.equal(result.outcome, "not-verified", detail);
       assert.ok(detail.includes("observed the owner fields selection"), detail);
       assert.ok(
         detail.includes("another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds"),
@@ -283,7 +283,7 @@ it("RS-19/revoked-grant-refused accepts a resource server that lags revocation i
 
 it("AS-6/unregistered-purpose-not-rejected skips, not fails, a refusal under local purpose policy", async () => {
   const result = await runAgainst("AS-6/unregistered-purpose-not-rejected", ["reject-purpose-by-local-policy"]);
-  assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
 });
 
 describe("projection oracles judge the resolved allowlist, not the request", () => {
@@ -459,12 +459,12 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
 
   it("skips, not fails, when the foreign store's content is unknown", async () => {
     const result = await runRs12(new UnknownForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("skips, not fails, when the hook exists but returns null (unknown)", async () => {
     const result = await runRs12(new NullForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 });
 
@@ -536,7 +536,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
     const adapter = new SingleUseReferenceAdapter();
     Object.defineProperty(adapter, "reissueAgainstConsumedGrant", { value: undefined });
     const result = await runSingleUseCase(adapter);
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
   it("marks pinned reference consent replay inconclusive without calling the endpoint", async () => {
@@ -581,7 +581,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
         },
       });
     const result = await runSingleUseCase(adapter);
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.equal(result.evidence?.[0]?.response.status, 200);
   });
 
@@ -594,7 +594,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
       return { ...result, grantId: "unrelated" };
     };
     const result = await runSingleUseCase(adapter);
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
 
@@ -608,7 +608,7 @@ it("AS-14 skips when the selection response is unobserved", async () => {
       caseById("AS-14/reserved-ai-training-permission-refused"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
   } finally {
     await adapter.teardown();
   }
@@ -752,7 +752,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -767,7 +767,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -1062,7 +1062,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
   it("skips a valid 302 to a signed URL without following it", async () => {
     const result = await runBlobCase("redirect-valid");
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(redirectTargetHit, false);
   });
 
@@ -1096,12 +1096,12 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("skips, not passes, a blob_ref that carries no mime_type at all", async () => {
       const result = await runBlobCase("records-blob-ref-without-mime", false, CASE_ID);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
 
     it("skips, not passes, when no served record carries a blob_ref", async () => {
       const result = await runBlobCase("records-no-blob-ref", false, CASE_ID);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
   });
 
@@ -1122,7 +1122,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("is unsupported, not passed, for a direct 200", async () => {
       const result = await runBlobCase("correct", false, CASE_ID);
-      assert.equal(result.outcome, "unsupported", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
   });
 
@@ -1154,7 +1154,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       const adapter = new BlobFixtureAdapter(inner, baseUrl, fixture);
       try {
         const result = await runCase(caseById(CASE_ID), makeContext(adapter, streams));
-        assert.equal(result.outcome, "skip");
+        assert.equal(result.outcome, "not-verified");
         assert.match(result.detail ?? "", OUT_OF_GRANT_BLOB_HOOK);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1224,7 +1224,7 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
         // method would otherwise be inherited.
         const withoutHook = Object.create(inner, { issueMultiInstanceGrant: { value: undefined } }) as TargetAdapter;
         const result = await runCase(caseById(caseId), makeContext(withoutHook, streams));
-        assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
         assert.match(result.detail ?? "", MULTI_INSTANCE_HOOK);
       } finally {
         await inner.teardown();
@@ -1274,7 +1274,7 @@ describe("the single-instance owner read needs independent scope and a working e
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
       assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
     } finally {
       await adapter.teardown();
@@ -1287,7 +1287,7 @@ describe("the single-instance owner read needs independent scope and a working e
       throw new Error("Connection inventory unavailable");
     });
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
   });
 
@@ -1301,7 +1301,7 @@ describe("the single-instance owner read needs independent scope and a working e
         Promise.resolve({ ...fixture, id: "pdpp-conformance-absent" })
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
       assert.deepEqual(
         result.evidence?.map(({ request, response }) => [request.method, response.status]),
         [["GET", 404]]
@@ -1319,7 +1319,7 @@ describe("the single-instance client read needs independent scope and a working 
     const adapter = new ReferenceTargetAdapter();
     t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(null));
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.includes("singleInstanceClientReadFixture"));
   });
 
@@ -1347,7 +1347,7 @@ describe("the single-instance client read needs independent scope and a working 
         rawGrant = variant;
         // biome-ignore lint/performance/noAwaitInLoops: each leg uses the current grant readback.
         const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-        assert.equal(result.outcome, "skip", result.detail ?? "");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "");
       }
       assert.equal(fetchSpy.mock.callCount(), 0);
     } finally {
@@ -1366,7 +1366,7 @@ describe("the single-instance client read needs independent scope and a working 
         Promise.resolve(Response.json({}, { status: 503, headers: { "PDPP-Version": "0.1" } }))
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
       assert.equal(fetchSpy.mock.callCount(), 1);
       const [exchange] = result.evidence ?? [];
       assert.ok(exchange);
@@ -1390,7 +1390,7 @@ describe("single-instance read payload", () => {
     readonly fields?: readonly string[];
     readonly name: string;
     readonly omittedData?: typeof seededData;
-    readonly outcome: "pass" | "fail" | "skip";
+    readonly outcome: "pass" | "fail" | "not-verified";
     readonly selectors: readonly (string | null)[];
     readonly withoutSeed?: true;
   }
@@ -1418,10 +1418,10 @@ describe("single-instance read payload", () => {
       name: "the explicit read also has the wrong payload",
       explicitData: wrongData,
       omittedData: wrongData,
-      outcome: "skip",
+      outcome: "not-verified",
       selectors: [instanceId],
     },
-    { name: "the independent seed is absent", withoutSeed: true, outcome: "skip", selectors: [] },
+    { name: "the independent seed is absent", withoutSeed: true, outcome: "not-verified", selectors: [] },
   ];
 
   for (const role of ["client", "owner"] as const) {
@@ -1429,7 +1429,12 @@ describe("single-instance read payload", () => {
       role === "client"
         ? [
             ...scenarios,
-            { name: "the frozen grant excludes the seeded label", fields: ["id"], outcome: "skip", selectors: [] },
+            {
+              name: "the frozen grant excludes the seeded label",
+              fields: ["id"],
+              outcome: "not-verified",
+              selectors: [],
+            },
           ]
         : scenarios;
     for (const scenario of cases) {
@@ -1484,7 +1489,7 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
 
   it("skips with zero DELETE calls when the adapter does not declare the namespace disposable", async () => {
     const { result, deletes } = await runCountingDeletes(undeclared(), OWNER_CASE);
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", OWNER_NAMESPACE_DISPOSITION);
     assert.deepEqual(deletes, []);
   });
@@ -1495,7 +1500,7 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
   ] as const) {
     it(`still sends zero DELETE calls to a target with defect "${defect}" when undeclared`, async () => {
       const { result, deletes } = await runCountingDeletes(undeclared([defect]), OWNER_CASE);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
   }
@@ -1538,19 +1543,19 @@ describe("tombstone and window cases delete only declared disposable records, bo
       it(`${caseId} skips when DELETE returns ${status} before any tombstone can be observed`, async () => {
         const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, undefined, status);
         assert.equal(deletes.length, 1);
-        assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       });
     }
 
     it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
       const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withoutDeclaration);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
 
     it(`${caseId} sends zero DELETE calls when a declared id does not match the observed instance`, async () => {
       const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withOtherInstance);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.deepEqual(deletes, []);
     });
 
@@ -1745,7 +1750,7 @@ describe("AS-15 claim binding in the reference consent review response", () => {
         makeContext(adapter, streams)
       );
       assert.equal(fetch.mock.callCount(), 3);
-      assert.equal(result.outcome, replay.detail ? "skip" : "pass", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, replay.detail ? "not-verified" : "pass", result.detail ?? "(no detail)");
       if (replay.detail) {
         assert.ok(result.detail?.includes(replay.detail), result.detail ?? "(no detail)");
       }
@@ -1758,7 +1763,7 @@ describe("AS-15 claim binding in the synthetic review format", () => {
     { name: "accepts the fixture's exact bindings", outcome: "pass" },
     { name: "fails if the fixture edits the claims", defect: "mutate-bound-client-claims", outcome: "fail" },
     { name: "fails if the fixture drops attribution", defect: "drop-client-claim-attribution", outcome: "fail" },
-    { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "skip" },
+    { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "not-verified" },
   ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
     it(name, async (t) => {
       const adapter = new ReferenceTargetAdapter(undefined, new Set<Defect>(defect ? [defect] : []));
@@ -1870,7 +1875,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
       [[{ ...claim, verified: true }], "fail"],
       [[{ ...claim, covers: ["/withheld"] }], "fail"],
       [[linked], "fail"],
-      [undefined, "skip"],
+      [undefined, "not-verified"],
     ] as const) {
       const record = { ...row, evidence: items };
       // biome-ignore lint/performance/noAwaitInLoops: each independent fixture server closes before switching its observed response.
@@ -1991,9 +1996,9 @@ describe("Core record evidence, references and freshness wire controls", () => {
     const sample = { instance_id: instance, last_success_at: previous };
     for (const [granularity, entry, expected] of [
       [3600, sample, "pass"],
-      [undefined, sample, "skip"],
-      [3600, { ...sample, last_success_at: null }, "skip"],
-      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "skip"],
+      [undefined, sample, "not-verified"],
+      [3600, { ...sample, last_success_at: null }, "not-verified"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "not-verified"],
       [3600, { ...sample, last_success_at: new Date(currentInterval + hour).toISOString() }, "fail"],
     ] as const) {
       const freshness = [entry];
@@ -2118,7 +2123,7 @@ describe("staged field refusal and sync visibility", () => {
       [traced, "reads-schema", "fail"],
       [traced, "reads-record", "fail"],
       [traced, "compares-first", "fail"],
-      [traced, "no-trace", "skip"],
+      [traced, "no-trace", "not-verified"],
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each planned fault owns an isolated loopback fixture.
       const result = await fieldCase(caseId, fault);
@@ -2431,7 +2436,7 @@ describe("signed fixture URL lifetime", () => {
       assert.equal(late.outcome, "fail", late.detail ?? "");
     }
     const outside = await runExpiryCase("cache", "outside-fixture");
-    assert.equal(outside.outcome, "skip", outside.detail ?? "");
+    assert.equal(outside.outcome, "not-verified", outside.detail ?? "");
     const unsigned = await runExpiryCase("cache", "unsigned");
     assert.equal(unsigned.outcome, "fail", unsigned.detail ?? "");
   });
@@ -2693,33 +2698,33 @@ describe("ordinary disposable Section 4 operator cases", () => {
       assert.equal(result.outcome, defect === "clean" ? "pass" : "fail", `${defect}: ${result.detail ?? ""}`);
     }
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
-    assert.equal(occupied.outcome, "skip", occupied.detail ?? "");
+    assert.equal(occupied.outcome, "not-verified", occupied.detail ?? "");
   });
 
   for (const [variant, expected] of [
     ["clean", "pass"],
     ["paired-handles", "pass"],
-    ["time-field-ungranted", "skip"],
-    ["stale-opening-sync", "skip"],
-    ["missing-opening-detail-time", "skip"],
-    ["unbound-client-handle", "skip"],
+    ["time-field-ungranted", "not-verified"],
+    ["stale-opening-sync", "not-verified"],
+    ["missing-opening-detail-time", "not-verified"],
+    ["unbound-client-handle", "not-verified"],
     ["deletions-only", "fail"],
     ["always-outside-tombstone", "fail"],
     ["wrong-instance", "fail"],
     ["duplicate-tombstone", "fail"],
     ["owner-removal-reason", "fail"],
-    ["uncommitted-edit", "skip"],
-    ["owner-tombstone", "skip"],
+    ["uncommitted-edit", "not-verified"],
+    ["owner-tombstone", "not-verified"],
     ["client-still-served", "fail"],
-    ["stale-client-detail", "skip"],
-    ["incomplete-delta", "skip"],
+    ["stale-client-detail", "not-verified"],
+    ["incomplete-delta", "not-verified"],
     ["premature-checkpoint", "fail"],
-    ["expired-checkpoint", "skip"],
+    ["expired-checkpoint", "not-verified"],
     ["malformed-expiry", "fail"],
     ["rejected-checkpoint", "fail"],
-    ["no-grant-capture", "skip"],
-    ["missing-grant-id", "skip"],
-    ["wrong-grant-id", "skip"],
+    ["no-grant-capture", "not-verified"],
+    ["missing-grant-id", "not-verified"],
+    ["wrong-grant-id", "not-verified"],
   ] as const) {
     it(`checks a witnessed mutable window exit (${variant})`, async () => {
       const caseId = "RS-7/consent-time-update-outside-window-emits-tombstone";
@@ -3106,7 +3111,7 @@ describe("8.13-6: a detail read naming an instance the grant does not list is re
         );
       });
       const result = await runCase(caseById(caseId), makeContext(adapter, []));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
       assert.equal(fetchSpy.mock.callCount(), 1);
     });
   }
@@ -3169,7 +3174,7 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
         )
       );
       const result = await runCase(caseById(caseId), makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
     } finally {
       await adapter.teardown();
     }

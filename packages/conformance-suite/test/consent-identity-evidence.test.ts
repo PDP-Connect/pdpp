@@ -312,7 +312,7 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     const bare: SelectionFixture = { clientId: CLIENT, instanceId: INSTANCE, submit: async () => null };
     // biome-ignore lint/performance/noAwaitInLoops: each case reads its own absent hook.
     const result = await runCase(testCase, makeContext(adapterFor(bare), []));
-    assert.equal(result.outcome, "skip", `${testCase.caseId}: ${result.detail ?? ""}`);
+    assert.equal(result.outcome, "not-verified", `${testCase.caseId}: ${result.detail ?? ""}`);
   }
   const rejectedControl = {
     ...fixture(),
@@ -322,7 +322,7 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema",
     rejectedControl
   );
-  assert.equal(control.outcome, "skip", control.detail ?? "");
+  assert.equal(control.outcome, "not-verified", control.detail ?? "");
   const unsupported: SelectionFixture = {
     ...fixture(),
     identifierElection: { begin: async () => null, change: async () => null },
@@ -331,5 +331,5 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     "7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
     unsupported
   );
-  assert.equal(chosen.outcome, "skip", chosen.detail ?? "");
+  assert.equal(chosen.outcome, "not-verified", chosen.detail ?? "");
 });

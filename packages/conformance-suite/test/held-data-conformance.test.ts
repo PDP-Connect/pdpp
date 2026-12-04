@@ -264,7 +264,7 @@ describe("held data and independent-recipient deployment probes", () => {
       const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
       assert.ok(scenario);
       const result = await runWithFixtureChange(scenario, omitEvidence);
-      assert.equal(result.outcome, "skip", result.detail ?? "");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
       assert.match(result.detail ?? "", UNVERIFIED);
     });
   }
@@ -273,11 +273,11 @@ describe("held data and independent-recipient deployment probes", () => {
   for (const suffix of [ERASURE_RESUME, RESUME_USE]) {
     for (const [evidence, outcome, completions] of [
       ["one completion for each surface", "pass", (rows) => rows],
-      ["one missing completion", "skip", (rows) => rows.filter(({ holder }) => holder !== "backup")],
-      ["a completion without a surface", "skip", (rows) => rows.map(({ surface: _surface, ...row }) => row)],
+      ["one missing completion", "not-verified", (rows) => rows.filter(({ holder }) => holder !== "backup")],
+      ["a completion without a surface", "not-verified", (rows) => rows.map(({ surface: _surface, ...row }) => row)],
       [
         "conflicting completion times on one surface",
-        "skip",
+        "not-verified",
         (rows) => rows.flatMap((row) => [row, { ...row, at: row.at + 1 }]),
       ],
     ] satisfies readonly [string, string, (rows: HeldDataState["disposals"]) => HeldDataState["disposals"]][]) {
@@ -289,7 +289,7 @@ describe("held data and independent-recipient deployment probes", () => {
           withBackup((state) => ({ ...state, disposals: completions(state.disposals) }))
         );
         assert.equal(result.outcome, outcome, result.detail ?? "");
-        if (outcome === "skip") {
+        if (outcome === "not-verified") {
           assert.match(result.detail ?? "", UNVERIFIED);
         }
       });
@@ -347,13 +347,13 @@ describe("held data and independent-recipient deployment probes", () => {
     [
       ERASURE_RESUME,
       "the runtime never interrupts",
-      "skip",
+      "not-verified",
       (fixture) => ({ ...fixture, interrupt: () => Promise.resolve(), resume: () => Promise.resolve() }),
     ],
     [
       "C5a-wall-clock-rollback",
       "the runtime restarts without a wall-clock rollback",
-      "skip",
+      "not-verified",
       (fixture) => ({
         ...fixture,
         interrupt: async () => fixture.interrupt?.("power-off"),
@@ -362,13 +362,13 @@ describe("held data and independent-recipient deployment probes", () => {
     [
       RESUME_USE,
       "the runtime never powers off",
-      "skip",
+      "not-verified",
       (fixture) => ({ ...fixture, interrupt: () => Promise.resolve(), resume: () => Promise.resolve() }),
     ],
     [
       ERASURE_RESUME,
       "disposal completes well before interruption",
-      "skip",
+      "not-verified",
       (fixture) => ({
         ...fixture,
         async forceQuery(grant) {
@@ -377,12 +377,22 @@ describe("held data and independent-recipient deployment probes", () => {
         },
       }),
     ],
-    [ERASURE_RESUME, "the report transport is unobserved", "skip", observeAs(({ reports: _reports, ...rest }) => rest)],
-    [ERASURE_RESUME, "actual disposal is unobserved", "skip", observeAs((state) => ({ ...state, disposals: [] }))],
+    [
+      ERASURE_RESUME,
+      "the report transport is unobserved",
+      "not-verified",
+      observeAs(({ reports: _reports, ...rest }) => rest),
+    ],
+    [
+      ERASURE_RESUME,
+      "actual disposal is unobserved",
+      "not-verified",
+      observeAs((state) => ({ ...state, disposals: [] })),
+    ],
     [
       ERASURE_RESUME,
       "the missed-deadline record is unobserved",
-      "skip",
+      "not-verified",
       observeAs((state) => ({
         ...state,
         disposals: state.disposals.map(({ overdue: _overdue, ...rest }) => rest),
@@ -422,7 +432,7 @@ describe("held data and independent-recipient deployment probes", () => {
         }),
       })),
     ],
-    [RESUME_USE, "disposal order is unobserved", "skip", observeAs((state) => ({ ...state, disposals: [] }))],
+    [RESUME_USE, "disposal order is unobserved", "not-verified", observeAs((state) => ({ ...state, disposals: [] }))],
     [
       RESUME_USE,
       "a simultaneous disposal of unrelated data completes after use",
@@ -438,7 +448,7 @@ describe("held data and independent-recipient deployment probes", () => {
     [
       UNCERTAINTY,
       "unaffected use has no working pre-control",
-      "skip",
+      "not-verified",
       observeAs((state) => ({
         ...state,
         uses: state.uses.filter((row) => row.id !== "certainly-unexpired" || row.startedAt > T0 + DAY),
@@ -447,7 +457,7 @@ describe("held data and independent-recipient deployment probes", () => {
     [
       UNCERTAINTY,
       "the later unaffected use is unobserved",
-      "skip",
+      "not-verified",
       observeAs((state) => ({
         ...state,
         uses: state.uses.filter((row) => row.id !== "certainly-unexpired" || row.startedAt <= T0 + DAY),
@@ -477,7 +487,7 @@ describe("held data and independent-recipient deployment probes", () => {
     [
       OFFLINE_DELETE,
       "an older adapter supplies no local instruction binding",
-      "skip",
+      "not-verified",
       (fixture) => ({
         ...fixture,
         async clientDelete(grant) {
@@ -502,7 +512,7 @@ describe("held data and independent-recipient deployment probes", () => {
       const result = await runWithFixtureChange(scenario, change);
       assert.equal(result.outcome, outcome, result.detail ?? "");
       assert.doesNotMatch(result.detail ?? "", CASE_THREW);
-      if (outcome === "skip") {
+      if (outcome === "not-verified") {
         assert.match(result.detail ?? "", UNVERIFIED);
       }
     });
@@ -512,7 +522,7 @@ describe("held data and independent-recipient deployment probes", () => {
     const [witness] = HELD_DATA_CASES;
     assert.ok(witness);
     const result = await runCase(witness, makeContext(target, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", UNVERIFIED);
   });
 
@@ -530,7 +540,7 @@ describe("held data and independent-recipient deployment probes", () => {
       },
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: missingRestore }, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", UNVERIFIED);
   });
 
@@ -548,7 +558,7 @@ describe("held data and independent-recipient deployment probes", () => {
       }),
     };
     const result = await runCase(witness, makeContext({ ...target, heldDataDeployment: incomplete }, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", UNVERIFIED);
     assert.deepEqual(result.observation?.deployment?.unverified, ["separately encrypted backup recovery"]);
   });

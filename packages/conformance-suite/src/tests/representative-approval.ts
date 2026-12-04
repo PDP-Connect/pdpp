@@ -19,7 +19,7 @@ import type {
   RepresentativeRefusalTrace,
 } from "../harness/representative-approval.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
 const key = ({ id, capacity }: GrantorBinding) => `${id}\u0000${capacity}`;
@@ -50,12 +50,12 @@ function approvalCase(
   return selectionCase("AS-23", slug, assertion, async (fixture) => {
     const trace = await fixture.representativeApproval?.();
     if (!trace?.approvals.length) {
-      return skip("Requires a completed ordinary representative approval and the AS's own approval records.");
+      return unverified("Requires a completed ordinary representative approval and the AS's own approval records.");
     }
     const listed = bindings(trace.grant.grantors);
     return listed
       ? check(trace, listed)
-      : skip("The observed grant listed no `grantors`, so it is not a representative approval.");
+      : unverified("The observed grant listed no `grantors`, so it is not a representative approval.");
   });
 }
 
@@ -88,7 +88,7 @@ export function evaluateSameRevisionBeforeIssuance(trace: Trace, listed: readonl
 export function evaluateAuthorityOrder(trace: Trace): CaseVerdict {
   const positions = trace.approvals.flatMap((entry) => [entry.authorityVerifiedAt, entry.subjectInformationShownAt]);
   if (positions.some((position) => position === null)) {
-    return skip("The trace omitted when authority was verified or subject-specific information was first shown.");
+    return unverified("The trace omitted when authority was verified or subject-specific information was first shown.");
   }
   return trace.approvals.every(
     ({ authorityVerifiedAt, subjectInformationShownAt, approvedAt }) =>
@@ -119,7 +119,7 @@ export function evaluateBoundGrantors(trace: Trace, listed: readonly GrantorBind
 export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   const surfaces = trace.approvals.map(({ surface }) => surface);
   if (surfaces.some((surface) => surface === undefined)) {
-    return skip("The approval surface could not be captured for every grantor.");
+    return unverified("The approval surface could not be captured for every grantor.");
   }
   const texts = surfaces.map((surface) => surface?.text.trim() ?? "");
   if (texts.some((text) => text === "")) {
@@ -136,7 +136,7 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   });
   return states.every(Boolean)
     ? pass()
-    : skip(
+    : unverified(
         "Human review must determine whether alternative wording tells each grantor they approve on the subject's behalf and in which capacity."
       );
 }
@@ -144,7 +144,7 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
 export function evaluateSubjectSeparation(trace: Trace, listed: readonly GrantorBinding[]): CaseVerdict {
   const subject = object(trace.grant.subject);
   if (typeof subject?.id !== "string") {
-    return skip("The observed grant carried no `subject.id` to compare with the grantors.");
+    return unverified("The observed grant carried no `subject.id` to compare with the grantors.");
   }
   const grantorIds = new Set([...listed, ...trace.artifact.grantors, ...trace.retained.grantors].map(({ id }) => id));
   const subjects = [subject.id, trace.artifact.subjectId, trace.retained.subjectId];
@@ -155,7 +155,7 @@ export function evaluateSubjectSeparation(trace: Trace, listed: readonly Grantor
 
 export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict {
   if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {
-    return skip(
+    return unverified(
       "Requires an authenticated grantor refused by authority verification and seeded subject-specific markers."
     );
   }
@@ -198,7 +198,9 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
     "An authenticated grantor whom the authority policy does not authorize sees no subject-specific information, has no approval accepted and leads to no grant.",
     async (fixture) => {
       const trace = await fixture.representativeRefusal?.();
-      return trace ? evaluateRefusal(trace) : skip("Requires an authenticated grantor outside the authority policy.");
+      return trace
+        ? evaluateRefusal(trace)
+        : unverified("Requires an authenticated grantor outside the authority policy.");
     }
   ),
 ];

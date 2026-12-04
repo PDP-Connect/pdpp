@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
+import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 test("every Core record id is unique across all sections", () => {
@@ -17,17 +18,18 @@ test("every Core record id is unique across all sections", () => {
   assert.deepEqual(duplicates, []);
 });
 
-test("every family case requirement is the inventory's record for that id", () => {
-  const byId = new Map(CORE_RECORDS.map((record) => [record.id, record]));
-  const drift = TOKEN_LIFECYCLE_CASES.map((item) => item.requirement).filter((requirement) => {
-    const record = byId.get(requirement.id);
-    return (
-      record === undefined ||
-      record.coreLine !== requirement.coreLine ||
-      record.text !== requirement.text ||
-      record.level !== requirement.level ||
-      record.role !== requirement.role
-    );
-  });
-  assert.deepEqual(drift.map((requirement) => requirement.id), []);
+test("requirementRecord returns the inventory's record and throws on an unknown id", () => {
+  for (const record of CORE_RECORDS) {
+    assert.equal(requirementRecord(record.id), record);
+  }
+  assert.throws(() => requirementRecord("AS-999"), { message: 'No Core record has id "AS-999".' });
+});
+
+test("every case of every registered family uses its inventory record unchanged", () => {
+  const cases = registeredFamilyCases();
+  assert.ok(cases.length >= TOKEN_LIFECYCLE_CASES.length);
+  for (const { caseId, requirement } of cases) {
+    assert.ok(caseId.startsWith(`${requirement.id}/`), caseId);
+    assert.equal(requirement, requirementRecord(requirement.id), caseId);
+  }
 });

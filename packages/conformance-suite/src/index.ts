@@ -118,7 +118,7 @@ export type {
   ConformanceCase,
   FamilyCase,
 } from "./harness/runner.ts";
-export { fail, MissingFamilyInput, pass, runFamilyCase, skip, unsupported } from "./harness/runner.ts";
+export { fail, MissingFamilyInput, notApplicable, pass, runFamilyCase, unverified } from "./harness/runner.ts";
 export type { SelectionFixture } from "./harness/selection-fixture.ts";
 export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
@@ -130,6 +130,8 @@ export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 export { renderAssessmentText } from "./report/assessment-text.ts";
 export { assessmentView } from "./report/assessment-view.ts";
 export { renderMarkdown } from "./report/markdown.ts";
+export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
+export { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
 export type {
   ClauseCaseEntry,
   ClauseCaseOutcome,
@@ -145,6 +147,7 @@ export type {
   AssertionPlanItem,
   AssertionResult,
   AssessedAssertion,
+  AssessmentCounts,
   AssessmentReport,
   AssessmentSubject,
   CaseObservation,
@@ -154,6 +157,8 @@ export type {
   DeploymentObservation,
   Evidence,
   Outcome,
+  RecordAssessment,
+  RecordOutcome,
   RequirementResult,
   RoleCoverage,
   RoleEvidenceReadiness,

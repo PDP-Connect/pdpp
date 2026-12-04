@@ -18,7 +18,7 @@
 
 import type { RecordOperatorFixture } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { matchesStored, openEmptyOperator, ownerReads, sample } from "./record-operator.ts";
 
@@ -76,7 +76,7 @@ function judgeUnrecognized(probe: Probe, evidence: readonly Evidence[]): CaseVer
   if ((insert === "rejected" && stored === "absent") || (rewrite === "rejected" && stored === "original")) {
     return pass(evidence);
   }
-  return skip(
+  return unverified(
     `The unrecognized stream's outcomes (insert ${insert}, rewrite ${rewrite}, stored ${stored}) show neither known behavior nor an explicit refusal.`
   );
 }
@@ -91,7 +91,7 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const unrecognized = await context.adapter.unrecognizedSemanticsFixture?.();
       if (!unrecognized) {
-        return skip(
+        return unverified(
           "Requires unrecognizedSemanticsFixture: a disposable stream whose stored semantics value the resource server cannot recognize."
         );
       }
@@ -100,19 +100,19 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
         !unrecognized.semantics ||
         RECOGNIZED.has(unrecognized.semantics)
       ) {
-        return skip("The fixture's semantics value is empty or one that Core recognizes.");
+        return unverified("The fixture's semantics value is empty or one that Core recognizes.");
       }
       const appendOnly = await control(context, "append_only");
       const mutable = await control(context, "mutable_state");
       if (!(appendOnly && mutable)) {
-        return skip("Requires fresh empty append_only and mutable_state recordOperatorFixture controls.");
+        return unverified("Requires fresh empty append_only and mutable_state recordOperatorFixture controls.");
       }
       const showsConflict =
         appendOnly.insert === "accepted" && appendOnly.rewrite === "conflict" && appendOnly.stored === "original";
       const showsReplacement =
         mutable.insert === "accepted" && mutable.rewrite === "accepted" && mutable.stored === "replaced";
       if (!(showsConflict && showsReplacement)) {
-        return skip(
+        return unverified(
           "The known-semantics controls did not show the append-only conflict and the mutable replacement through the fixture path, so a probe on the unrecognized stream cannot tell them apart."
         );
       }

@@ -4,7 +4,7 @@
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, request, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, shareObservation, skip, unsupported } from "../harness/runner.ts";
+import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -47,27 +47,27 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   if (!stream) {
     return {
       kind: "unavailable" as const,
-      verdict: skip("Requires a seeded stream whose authorized collections can produce freshness."),
+      verdict: unverified("Requires a seeded stream whose authorized collections can produce freshness."),
     };
   }
   const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
   if (!grant) {
     return {
       kind: "unavailable" as const,
-      verdict: skip("Could not issue the fixture grant to read client freshness."),
+      verdict: unverified("Could not issue the fixture grant to read client freshness."),
     };
   }
   const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
   if (!samples) {
     return {
       kind: "unavailable" as const,
-      verdict: skip("Requires successful reads of the sampled Core freshness surfaces.", evidence),
+      verdict: unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence),
     };
   }
   if (!samples.length) {
     return {
       kind: "unavailable" as const,
-      verdict: unsupported("The stream listing, metadata and record page attached no freshness.", evidence),
+      verdict: unverified("The stream listing, metadata and record page attached no freshness.", evidence),
     };
   }
   const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
@@ -118,7 +118,7 @@ function freshnessIntervalCase(slug: string, assertion: string, check: "alignmen
     const { metadata: body, evidence } = await metadata();
     const granularity = advertisedGranularity(body);
     if (granularity === undefined || granularity <= 0) {
-      return skip("Requires a declared positive integer freshness granularity to assess timestamps.", evidence);
+      return unverified("Requires a declared positive integer freshness granularity to assess timestamps.", evidence);
     }
     const timestamps = samplesWithEntries.flatMap(({ entry, receivedAt }) => {
       if (entry?.last_success_at === null) {
@@ -138,7 +138,7 @@ function freshnessIntervalCase(slug: string, assertion: string, check: "alignmen
     }
     return timestamps.length > 0 && timestamps.every(({ aligned }) => aligned)
       ? pass(evidence)
-      : skip("Requires an observable success interval to assess client freshness timestamps.", evidence);
+      : unverified("Requires an observable success interval to assess client freshness timestamps.", evidence);
   });
 }
 
@@ -151,7 +151,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const stream = streams.find((entry) => entry.primaryKey.length > 1);
       const owner = await adapter.ownerToken();
       if (!(stream && owner)) {
-        return skip("Requires the full owner schema for a populated stream with a compound primary key.");
+        return unverified("Requires the full owner schema for a populated stream with a compound primary key.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
         token: owner,
@@ -181,7 +181,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async run({ adapter, wellKnownPath }) {
       const expected = adapter.expectedAuthorizationServers;
       if (expected === undefined) {
-        return skip(
+        return unverified(
           "Requires an independently configured issuer inventory or evidence that the deployment cannot enumerate issuers."
         );
       }
@@ -215,11 +215,11 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, wellKnownPath }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("Requires a seeded stream and a grant for the advertised base.");
+        return unverified("Requires a seeded stream and a grant for the advertised base.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return skip("Could not issue the fixture grant to verify the advertised query base.");
+        return unverified("Could not issue the fixture grant to verify the advertised query base.");
       }
       const metadata = await request(adapter.baseUrl, wellKnownPath());
       const body = object(metadata.json);
@@ -265,11 +265,11 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("Requires a seeded stream and an active client grant.");
+        return unverified("Requires a seeded stream and an active client grant.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return skip("Could not issue an active client grant for version negotiation.");
+        return unverified("Could not issue an active client grant for version negotiation.");
       }
       const token = grant.accessToken;
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -339,7 +339,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       }
       return samplesWithEntries.every(({ entry }) => entry)
         ? pass(evidence)
-        : skip("Requires readable client freshness entries to check for last_failure_at.", evidence);
+        : unverified("Requires readable client freshness entries to check for last_failure_at.", evidence);
     }
   ),
   freshnessCase(
@@ -348,7 +348,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     async (capture) => {
       const { metadata, evidence } = await capture.metadata();
       if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
-        return skip("Requires a declared client freshness granularity.", evidence);
+        return unverified("Requires a declared client freshness granularity.", evidence);
       }
       return (advertisedGranularity(metadata) ?? 0) >= 3600
         ? pass(evidence)
@@ -374,19 +374,19 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const { adapter, streams } = context;
       const [stream] = streams;
       if (!stream) {
-        return skip("Requires a seeded stream and a frozen client grant.");
+        return unverified("Requires a seeded stream and a frozen client grant.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       const instances = grant && frozenInstanceIds(grant, stream.name);
       if (!(grant && instances)) {
-        return skip("Requires instance handles from the issued grant for the sampled stream.");
+        return unverified("Requires instance handles from the issued grant for the sampled stream.");
       }
       const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
       if (!samples) {
-        return skip("Requires successful reads of the sampled Core freshness surfaces.", evidence);
+        return unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence);
       }
       if (!samples.length) {
-        return unsupported("The stream listing, metadata and record page attached no freshness.");
+        return unverified("The stream listing, metadata and record page attached no freshness.");
       }
       return samples.every(({ body }) => matchesFreshnessMembership(body.freshness, instances))
         ? pass(evidence)

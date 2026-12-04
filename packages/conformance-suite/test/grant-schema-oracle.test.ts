@@ -506,7 +506,7 @@ describe("AS-3 consumes the returned artifact", () => {
   for (const [variant, expected] of [
     ["valid", "pass"],
     ["missing-version", "fail"],
-    ["absent", "skip"],
+    ["absent", "not-verified"],
   ] as const) {
     it(`${variant} artifact produces ${expected}`, async () => {
       const adapter = new ReferenceTargetAdapter();

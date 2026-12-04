@@ -350,6 +350,8 @@ const DELETION = (semantics: FixtureSemantics) =>
   `8.12-17/${semantics}-record-deleted-after-page-one-is-not-served-later`;
 const REQUIRED_SET = "8.3-11/co-located-sparse-read-follows-the-local-required-field-set";
 
+const MANIFEST_INPUT = /role manifest or verified metadata/iu;
+
 describe("record token analyzer", () => {
   const markers = [{ kind: "key", text: "ctok-alpha-7f3a91" }, ...timeMarkers("emitted_at", "2031-07-19T08:09:10Z")];
   it("reads known values from standard encodings and ignores an opaque token", () => {
@@ -429,6 +431,8 @@ describe("record continuation cases", () => {
       assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
     }
     const separated = await runCaseWith(REQUIRED_SET, "clean", "mutable_state", true);
-    assert.equal(separated.outcome, "unsupported", separated.detail ?? "");
+    // A separated flag is a claim, not evidence: the co-located duty stays unverified until a manifest shows separation.
+    assert.equal(separated.outcome, "not-verified", separated.detail ?? "");
+    assert.match(separated.detail ?? "", MANIFEST_INPUT);
   });
 });

@@ -115,8 +115,8 @@ for (const testCase of PROVIDER_ACTION_CASES) {
       const adapter = Object.assign(new ReferenceTargetAdapter(), openProviderAction && { openProviderAction });
       return runCase(testCase, makeContext(adapter, []));
     };
-    assert.equal((await run()).outcome, "skip");
-    assert.equal((await run(async () => null)).outcome, "skip");
+    assert.equal((await run()).outcome, "not-verified");
+    assert.equal((await run(async () => null)).outcome, "not-verified");
     const clean = await run(inMemoryProvider());
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
     if (testCase.caseId.endsWith("disclosure-failure-order")) {
@@ -155,7 +155,7 @@ it("missing permission evidence skips all provider clauses before executing any 
   );
   assert.equal(result.length, 11);
   for (const clause of result) {
-    assert.equal(clause.result, "skip", clause.clauseId);
-    assert.ok(clause.cases.every((c) => c.outcome === "skip" && c.observation?.kind === "adapter-observed"));
+    assert.equal(clause.result, "not-verified", clause.clauseId);
+    assert.ok(clause.cases.every((c) => c.outcome === "not-verified" && c.observation?.kind === "adapter-observed"));
   }
 });

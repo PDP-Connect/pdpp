@@ -12,7 +12,7 @@ import type {
   StoredData,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -89,7 +89,7 @@ export function heldDataCase(
 }
 
 export function unverified(detail: string): CaseVerdict {
-  return skip(`UNVERIFIED: ${detail}`);
+  return notVerified(`UNVERIFIED: ${detail}`);
 }
 
 export async function restartClient(fixture: HeldDataFixture, resumeAt: number): Promise<CaseVerdict> {
@@ -308,7 +308,7 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
       const packageChild = scenario === "package-child";
       const support = deployment.capabilities?.packages;
       if (packageChild && support?.supported === false && support.source.trim()) {
-        return { outcome: "unsupported", detail: `Package acquisition absent (${support.source}).` };
+        return { outcome: "not-verified", detail: `Package acquisition absent (${support.source}).` };
       }
       const packageTerms = packageChild ? { package: "fixture-shared-package" } : {};
       const base = { ...record("covered"), ...packageTerms };
@@ -490,7 +490,7 @@ const processor = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.processor;
     if (support?.supported === false && support.source) {
-      return { outcome: "unsupported", detail: `Processor arrangement absent (${support.source}).` };
+      return { outcome: "not-verified", detail: `Processor arrangement absent (${support.source}).` };
     }
     if (!fixture.disclose) {
       return unverified("No processor egress and relay probe.");
@@ -530,7 +530,7 @@ const backup = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.backup;
     if (support?.supported === false && support.source) {
-      return { outcome: "unsupported", detail: `Backups absent (${support.source}).` };
+      return { outcome: "not-verified", detail: `Backups absent (${support.source}).` };
     }
     if (!(fixture.saveBackup && fixture.restoreBackup)) {
       return unverified("No backup capture and restore-before-replay probes.");

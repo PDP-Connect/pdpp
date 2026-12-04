@@ -51,7 +51,7 @@ for (const [name, order, outcome] of [
   ["a millisecond tie uses key order too early", [1, 2, 3, 0], "fail"],
   ["canonical key takes precedence over instance", [0, 3, 1, 2], "fail"],
   ["canonical keys compare by UTF-16 code unit", [0, 2, 1, 3], "fail"],
-  ["the adapter does not supply the fixture", [], "skip"],
+  ["the adapter does not supply the fixture", [], "not-verified"],
 ] as const) {
   it(name, async (t) => {
     const conformanceCase = MULTI_INSTANCE_CASES.find((entry) => entry.caseId === "RS-33/list-orders-exact-instants");
@@ -95,7 +95,7 @@ for (const [name, order, outcome] of [
       issueGrant: () => Promise.resolve(null),
       revokeGrant: () => Promise.resolve(),
     };
-    if (outcome !== "skip") {
+    if (outcome !== "not-verified") {
       adapter.exactInstantListFixture = (seed) => {
         assert.deepEqual(
           seed.map(({ instance, id, event_at }) => ({ instance_id: instance === 0 ? "a" : "b", id, event_at })),
@@ -115,6 +115,6 @@ for (const [name, order, outcome] of [
     }
     const result = await runCase(conformanceCase, makeContext(adapter, []));
     assert.equal(result.outcome, outcome, result.detail ?? "");
-    assert.deepEqual(requests, outcome === "skip" ? [] : ["/v1/streams/events/records?limit=4&order=asc"]);
+    assert.deepEqual(requests, outcome === "not-verified" ? [] : ["/v1/streams/events/records?limit=4&order=asc"]);
   });
 }

@@ -14,7 +14,7 @@
 // sibling that is not a configured known kind, and a routing label for the
 // unrecognized read. The unrecognized class may be treated as unknown or refused.
 // It fails only when the read takes a path that only known classes take. A
-// deployment with no policy, or with evidence missing, stays unverified (`skip`).
+// deployment with no policy, or with evidence missing, stays unverified (Not verified).
 //
 // The case reads one record with each grant and mutates nothing. The fixture reads
 // the RS's decision trace passively.
@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import { requestCore } from "../harness/http.ts";
 import type { ProvenancePolicyFixture, ProvenanceSibling } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import { digestFault } from "./evidence-binding.ts";
 import { object } from "./record-wire.ts";
 
@@ -77,19 +77,19 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const fixture = await context.adapter.provenancePolicyFixture?.();
       if (!fixture) {
-        return skip(
+        return unverified(
           "Requires provenancePolicyFixture: a deployment that configures a provenance-dependent RS decision, with independent evidence of the rule and the RS's own routing record. Without a policy the clause is unverified."
         );
       }
       const unpinned = policyFault(fixture, context.adapter.independentPins?.provenancePolicySha256);
       if (unpinned) {
-        return skip(`${unpinned} Unevidenced policy earns no credit.`);
+        return unverified(`${unpinned} Unevidenced policy earns no credit.`);
       }
       const known = await readAs(context, fixture, fixture.siblings.known);
       const knownPath = `${KNOWN_PREFIX}${fixture.knownPath}`;
       const evidence = [known.response.evidence];
       if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
-        return skip(
+        return unverified(
           "The known sibling did not read the record on the named known path, so there is no positive control."
         );
       }
@@ -103,24 +103,26 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!(routing && UNKNOWN_OUTCOMES.has(routing))) {
-        return skip(
+        return unverified(
           `The RS reported no classified routing for the unrecognized sibling (${routing ?? "none"}), so its handling is unverified.`
         );
       }
       if (routing === "refused" && unknown.response.status === 200) {
-        return skip("The RS recorded a refusal but served the record, so the routing label is inconsistent.");
+        return unverified("The RS recorded a refusal but served the record, so the routing label is inconsistent.");
       }
       if (routing === "refused" && ![401, 403, 404].includes(unknown.response.status)) {
-        return skip("The captured response did not establish an authorization refusal.");
+        return unverified("The captured response did not establish an authorization refusal.");
       }
       if (routing === "unknown-class" && unknown.response.status !== 200) {
-        return skip("The fixture did not observe the unknown-class read complete.");
+        return unverified("The fixture did not observe the unknown-class read complete.");
       }
       if (
         unknown.response.status === 200 &&
         (unknown.row?.id !== fixture.recordId || !isDeepStrictEqual(unknown.row?.data, known.row?.data))
       ) {
-        return skip("The sibling rows differ in data as well as source.kind, so the pair does not isolate the kind.");
+        return unverified(
+          "The sibling rows differ in data as well as source.kind, so the pair does not isolate the kind."
+        );
       }
       return pass(evidence);
     },

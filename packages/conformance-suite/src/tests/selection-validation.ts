@@ -6,7 +6,7 @@
 
 import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -61,22 +61,24 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request naming a stream absent from the retained declaration is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declaration to validate against.");
+        return unverified("No seeded stream, so there is no declaration to validate against.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: "pdpp_conformance_undeclared_stream", fields: ["*"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared stream", outcome)];
       if (outcome.status < 400) {
@@ -102,22 +104,24 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request naming a field absent from the declared stream schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared schema to exceed.");
+        return unverified("No seeded stream, so there is no declared schema to exceed.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: seeded.name, fields: [...seeded.fields, "pdpp_conformance_undeclared_field"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared field", outcome)];
       if (outcome.status < 400) {
@@ -143,22 +147,24 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request naming a preset the retained declaration does not define is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so the positive control cannot be established.");
+        return unverified("No seeded stream, so the positive control cannot be established.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         selectionPreset: "pdpp_conformance_unrecognized_preset",
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unrecognized preset", outcome)];
       if (outcome.status < 400) {
@@ -193,20 +199,20 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build the both-present request from.");
+        return unverified("No seeded stream to build the both-present request from.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const selectionPreset = adapter.selectionPresetForControl;
       if (!selectionPreset) {
-        return skip("The adapter did not establish an eligible preset for the preset-only positive control.");
+        return unverified("The adapter did not establish an eligible preset for the preset-only positive control.");
       }
       const presetOnly = await adapter.submitSelection?.({ selectionPreset });
       if (!presetOnly || presetOnly.status < 200 || presetOnly.status >= 400) {
-        return skip("Selection of the preset by itself did not succeed, so a both-present refusal is ambiguous.");
+        return unverified("Selection of the preset by itself did not succeed, so a both-present refusal is ambiguous.");
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -214,7 +220,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         selectionPreset,
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence("selection: preset only", presetOnly),
@@ -244,16 +250,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so the positive control cannot be established.");
+        return unverified("No seeded stream, so the positive control cannot be established.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({});
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: neither streams nor preset", outcome)];
       if (outcome.status < 400) {
@@ -280,13 +286,13 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to request under an unregistered purpose.");
+        return unverified("No seeded stream to request under an unregistered purpose.");
       }
       // The control isolates the variable: if a plain request is refused, a
       // refusal here says nothing about purpose handling.
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const detail = {
@@ -298,7 +304,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         purposeDescription: "Summarize the owner's records for a private catalog.",
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unregistered purpose_code", outcome)];
       if (outcome.status >= 400) {
@@ -308,7 +314,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         // mention the registry), so fail only on the adapter's explicit,
         // independently observed classification.
         if (outcome.refusalReason !== "registry-membership") {
-          return skip(
+          return unverified(
             `The invented purpose_code was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}") and the adapter did not classify the cause as registry membership (refusalReason: ${outcome.refusalReason ?? "unset"}). Section 9 AS item 6 permits rejecting a purpose_code on local policy, so this refusal cannot be attributed to the MUST NOT.`
           );
         }
@@ -319,7 +325,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
       const incomplete = await adapter.submitSelection?.(detail);
       if (!incomplete) {
-        return skip("The adapter did not return an outcome for the unregistered purpose without a description.");
+        return unverified("The adapter did not return an outcome for the unregistered purpose without a description.");
       }
       evidence.push(outcomeEvidence("selection: unregistered purpose without description", incomplete));
       if (incomplete.status < 400 || incomplete.status >= 500 || incomplete.errorCode !== SELECTION_ERROR) {
@@ -342,15 +348,17 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion: "A selection request naming a declared top-level field is accepted.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared field to select.");
+        return unverified("No seeded stream, so there is no declared field to select.");
       }
       const [field] = seeded.fields;
       if (!field) {
-        return skip("Seeded stream declares no fields to select.");
+        return unverified("Seeded stream declares no fields to select.");
       }
       const outcome = await adapter.submitSelection?.({
         streams: [
@@ -358,7 +366,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: declared top-level field", outcome)];
       if (outcome.status >= 400) {
@@ -378,22 +386,24 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request naming a top-level field absent from the declared schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared schema to exceed.");
+        return unverified("No seeded stream, so there is no declared schema to exceed.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: seeded.name, fields: ["pdpp_conformance_nonexistent_field"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: nonexistent top-level field", outcome)];
       if (outcome.status < 400) {
@@ -419,22 +429,22 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no field to build a nested selector from.");
+        return unverified("No seeded stream, so there is no field to build a nested selector from.");
       }
       const [field] = seeded.fields;
       if (!field) {
-        return skip("Seeded stream declares no fields to build a nested selector from.");
+        return unverified("Seeded stream declares no fields to build a nested selector from.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: seeded.name, fields: [`${field}.nested`] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: dotted nested-field selector", outcome)];
       if (outcome.status < 400) {
@@ -477,11 +487,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to pair with a wildcard entry.");
+        return unverified("No seeded stream to pair with a wildcard entry.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -491,7 +501,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: wildcard beside a named stream", outcome)];
       if (outcome.status < 400) {
@@ -523,11 +533,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to name twice.");
+        return unverified("No seeded stream to name twice.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // The two entries carry DIFFERENT field lists where the stream declares
@@ -543,7 +553,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: duplicate stream name", outcome)];
       if (outcome.status < 400) {
@@ -578,11 +588,13 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "A selection request asking for time_range on a stream that declares no consent_time_field is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const incapable = streams.find((s) => s.consentTimeField === undefined);
       if (!incapable) {
-        return skip(
+        return unverified(
           "Every seeded stream declares a consent_time_field, so a request asking for time_range on a time-range-incapable stream cannot be constructed. Closing this needs a target that seeds a stream omitting the field — absence is the normative signal, so it cannot be simulated by naming a bogus field."
         );
       }
@@ -593,7 +605,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       // while supporting no temporal consent at all.
       const capable = streams.find((s) => s.consentTimeField !== undefined);
       if (!capable) {
-        return skip(
+        return unverified(
           "No seeded stream declares a consent_time_field, so there is no positive control and a refusal cannot be attributed to this clause rather than to blanket rejection of time_range."
         );
       }
@@ -602,10 +614,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         timeRange: { since: "2026-01-01T00:00:00Z" },
       });
       if (!control) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       if (control.status >= 400) {
-        return skip(
+        return unverified(
           `The positive control was refused (${control.status}): this target rejects time_range even on '${capable.name}', which declares consent_time_field '${capable.consentTimeField}'. A refusal on the incapable stream therefore proves nothing about this clause.`
         );
       }
@@ -615,7 +627,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         timeRange: { since: "2026-01-01T00:00:00Z" },
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence(`selection: time_range on ${capable.name} (control, capable)`, control),
@@ -643,16 +655,20 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return skip("The adapter has not established public source capabilities independent of owner eligibility.");
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
       }
       const cursorOnly = streams.find((s) => s.cursorField !== undefined && s.consentTimeField === undefined);
       const capable = streams.find((s) => s.consentTimeField !== undefined && s.consentTimeFieldFormat !== undefined);
       if (!(cursorOnly && capable)) {
-        return skip("Requires a cursor-only stream and a consent-time stream with a known format for the control.");
+        return unverified(
+          "Requires a cursor-only stream and a consent-time stream with a known format for the control."
+        );
       }
       const ordinary = await adapter.submitSelection?.({ streams: [{ name: cursorOnly.name, fields: ["*"] }] });
       if (!ordinary || ordinary.status < 200 || ordinary.status >= 400 || ordinary.errorCode !== undefined) {
-        return skip("The cursor-only stream could not be selected without time_range.");
+        return unverified("The cursor-only stream could not be selected without time_range.");
       }
 
       const timeRange = {
@@ -663,7 +679,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         timeRange,
       });
       if (!control || control.status < 200 || control.status >= 400 || control.errorCode !== undefined) {
-        return skip("The time_range control did not succeed on the stream that declares consent_time_field.");
+        return unverified("The time_range control did not succeed on the stream that declares consent_time_field.");
       }
 
       const outcome = await adapter.submitSelection?.({
@@ -671,7 +687,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         timeRange,
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence(`selection: ordinary selection on ${cursorOnly.name} (control)`, ordinary),

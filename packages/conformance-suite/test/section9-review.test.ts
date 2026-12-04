@@ -303,7 +303,7 @@ test("a case that declares unsupported with a reason still needs evidence of ina
   const result: CaseResult = {
     caseId: "CL-26/C4-synthetic",
     requirementId: "CL-26",
-    outcome: "unsupported",
+    outcome: "not-verified",
     assertion: "Synthetic clock check",
     detail: "Adapter disabled this hook",
   };
@@ -487,7 +487,10 @@ test("the AS operator training restriction can complete its governance review wi
   assert.equal(pending(build([{ ...finding, role: "resource-server" }])), true);
   const reviewed = build([finding]);
   assert.equal(pending(reviewed), false);
-  assert.equal(reviewed.requirements.find(({ requirement }) => requirement.id === "AS-38")?.caseOutcome, "not-tested");
+  assert.equal(
+    reviewed.requirements.find(({ requirement }) => requirement.id === "AS-38")?.caseOutcome,
+    "not-verified"
+  );
   assert.equal(reviewed.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(build([{ ...finding, outcome: "fail" }]).governanceReview.status, "failed");
 });

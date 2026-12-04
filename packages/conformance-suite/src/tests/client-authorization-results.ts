@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { controlOutcome, details, grant, ROW, readRow, withReader } from "./client-records.ts";
 
 const OTHER_STREAM = "other_stream";
@@ -34,19 +34,19 @@ async function refreshAndRead(client: ClientUnderTest | undefined, variant: "val
     async (session) => {
       const { reader, fixture, bearer } = session;
       if (!reader.refresh) {
-        return skip("Requires the application's ordinary credential refresh.");
+        return unverified("Requires the application's ordinary credential refresh.");
       }
       const control = controlOutcome(await readRow(session, ROW), ROW);
       if (control.outcome !== "pass") {
         return control;
       }
       if (fixture.issuedRefresh?.()) {
-        return skip("The application refreshed before the controlled refresh action.");
+        return unverified("The application refreshed before the controlled refresh action.");
       }
       const before = fixture.requestLog().length;
       await reader.refresh();
       if (!fixture.issuedRefresh?.()) {
-        return skip("The fixture did not deliver the controlled refresh response for the original credential.");
+        return unverified("The fixture did not deliver the controlled refresh response for the original credential.");
       }
 
       const freshRow = freshRecord(ROW);
@@ -122,7 +122,7 @@ async function refreshMultiGrantResult(client: ClientUnderTest | undefined, vari
     async (session) => {
       const { reader, fixture } = session;
       if (!reader.refresh) {
-        return skip("Requires the application's ordinary credential refresh.");
+        return unverified("Requires the application's ordinary credential refresh.");
       }
       const initialFirst = controlOutcome(await readRow(session, ROW), ROW);
       if (initialFirst.outcome !== "pass") {
@@ -133,12 +133,12 @@ async function refreshMultiGrantResult(client: ClientUnderTest | undefined, vari
         return initialSecond;
       }
       if (fixture.issuedRefresh?.()) {
-        return skip("The application refreshed before the controlled refresh action.");
+        return unverified("The application refreshed before the controlled refresh action.");
       }
       const beforeRefresh = fixture.requestLog().length;
       await reader.refresh();
       if (!fixture.issuedRefresh?.()) {
-        return skip("The fixture did not deliver the controlled refresh response for the original credential.");
+        return unverified("The fixture did not deliver the controlled refresh response for the original credential.");
       }
 
       const refreshed = { ...session, bearer: `Bearer ${accessToken}` };

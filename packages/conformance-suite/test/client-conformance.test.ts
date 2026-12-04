@@ -79,7 +79,7 @@ it("CL-8/reads-source-kind-from-grant is unsupported for a client with no proven
       ...makeContext(target, []),
       client,
     });
-    assert.equal(result.outcome, "unsupported", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   } finally {
     await client.fixture.close();
   }
@@ -93,7 +93,7 @@ it("CL-1/selected-view-uri-is-sent-as-an-opaque-identifier is unresolved for an 
       ...makeContext(target, []),
       client,
     });
-    assert.equal(result.outcome, "unsupported", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   } finally {
     await client.fixture.close();
   }

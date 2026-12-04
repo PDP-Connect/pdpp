@@ -106,7 +106,7 @@ export type Defect =
   /**
    * CONFORMANT, not a violation: refuses every purpose outside the PDPP
    * namespace under a local policy whose prose mentions the registry only to deny it (AS item
-   * 6 "MAY reject a purpose_code based on local policy"). AS-6 must skip.
+   * 6 "MAY reject a purpose_code based on local policy"). AS-6 must read Not verified.
    */
   | "reject-purpose-by-local-policy"
   /** Accepts or advertises the reserved AI training permission. */

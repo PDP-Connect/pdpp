@@ -6,7 +6,7 @@
 // identifier continuity, and independent per-grant results of a multi-grant
 // action. Every case uses synthetic owners and grants and the adapter's
 // declared restore and write-interruption controls. A missing control is an
-// UNVERIFIED skip, never a pass.
+// Not verified result, never a pass.
 
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";

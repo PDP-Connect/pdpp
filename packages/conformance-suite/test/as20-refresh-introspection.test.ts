@@ -144,25 +144,25 @@ describe("AS-20 requires an observed inactive state from introspection", () => {
 
   it("skips when the endpoint refuses the suite's credentials and no other route answers", async () => {
     const result = await runWithIntrospection({ status: 401, body: '{"error":"invalid_client"}' });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_NO_ROUTE);
   });
 
   it("skips when the metadata publishes no introspection endpoint", async () => {
     const result = await runWithIntrospection("no-endpoint");
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_NO_ROUTE);
   });
 
   it("skips when the endpoint answers 404, which means there is no route at all", async () => {
     const result = await runWithIntrospection({ status: 404, body: "{}" });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_ENDPOINT_404);
   });
 
   it("skips when the endpoint answers 500, which is not an answer about the token", async () => {
     const result = await runWithIntrospection({ status: 500, body: "{}" });
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_ENDPOINT_500);
   });
 });

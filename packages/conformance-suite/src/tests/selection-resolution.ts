@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -63,7 +63,7 @@ export function selectionCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
-      return fixture ? exercise(fixture) : skip("Requires the disposable OAuth/RAR selectionFixture.");
+      return fixture ? exercise(fixture) : unverified("Requires the disposable OAuth/RAR selectionFixture.");
     },
   };
 }
@@ -78,10 +78,10 @@ export async function select(
 > {
   const staged = await fixture.submit([payload], options);
   if (!staged) {
-    return { verdict: skip("No target observation for the staged selection.") } as const;
+    return { verdict: unverified("No target observation for the staged selection.") } as const;
   }
   if (!staged.choose && staged.outcome.refusalReason === "local-policy") {
-    return { verdict: skip("Local authorization policy prevented the requested owner review.") } as const;
+    return { verdict: unverified("Local authorization policy prevented the requested owner review.") } as const;
   }
   if (!(staged.choose && accepted(staged.outcome))) {
     return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
@@ -94,7 +94,7 @@ export async function select(
   const result = await staged.choose(choice);
   return result
     ? { ...result, streamChoices }
-    : { verdict: skip("This owner choice was not exercised on the fixture's consent surface.") };
+    : { verdict: unverified("This owner choice was not exercised on the fixture's consent surface.") };
 }
 
 export async function finish(observed: Awaited<ReturnType<typeof select>>) {
@@ -107,7 +107,7 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>) {
   const decision = await observed.review.approve();
   return decision
     ? { decision, review: observed.review }
-    : { verdict: skip("Approval returned no observed client result.") };
+    : { verdict: unverified("Approval returned no observed client result.") };
 }
 
 export function object(value: unknown): Record<string, unknown> | undefined {
@@ -160,7 +160,7 @@ function checkCapturedTerms(
     return fail(`The ${changed[0]} omitted or changed ${expectation}.`);
   }
   const unread = captures.find(([, terms]) => terms === undefined);
-  return unread ? skip(`Requires an independent read of the ${unread[0]}.`) : undefined;
+  return unread ? unverified(`Requires an independent read of the ${unread[0]}.`) : undefined;
 }
 
 function exactRow(value: unknown, fixture: SelectionFixture): boolean {
@@ -243,7 +243,7 @@ function checkTemporalWording(
   additionalWording: readonly string[] = []
 ) {
   if (text === undefined) {
-    return skip("The owner-facing temporal explanation was not captured.");
+    return unverified("The owner-facing temporal explanation was not captured.");
   }
   const lines =
     text
@@ -254,7 +254,7 @@ function checkTemporalWording(
     return fail("The owner review explicitly misstated the temporal scope of the approved grant.");
   }
   if (lines.some((line) => !(expected.includes(line) || additionalWording.includes(line)))) {
-    return skip("Human review must judge the complete alternative temporal wording.");
+    return unverified("Human review must judge the complete alternative temporal wording.");
   }
   return expected.every((line) => lines.includes(line))
     ? pass()
@@ -267,7 +267,7 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
     !(declaration && isDeepStrictEqual(declaration, { ...DECLARATION.period, format: "date", contentMayExceed: true }))
   ) {
     return {
-      verdict: skip(
+      verdict: unverified(
         "Requires an independently read statement declaration with a date boundary and the wider-content flag."
       ),
     } as const;
@@ -285,7 +285,7 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
   const grant = grantFrom(result.decision);
   if (!(grant && result.review)) {
     return {
-      verdict: skip("The observed statement authorization did not complete final review and issuance."),
+      verdict: unverified("The observed statement authorization did not complete final review and issuance."),
     } as const;
   }
   const row = singleStream(grant.streams);
@@ -316,7 +316,7 @@ const INSTANT_BOUND_LINE = /^Includes events (?<edge>at or after|before) (?<valu
 function instantWording(terms: SelectionReviewTerms | undefined, expected: readonly string[]): CaseVerdict {
   const text = terms?.timeExplanation;
   if (text !== null && terms?.timeExplanationLanguage !== "en") {
-    return skip("Requires an observed English explanation for the controlled wording comparison.");
+    return unverified("Requires an observed English explanation for the controlled wording comparison.");
   }
   const misstated = text?.split("\n").some((line) => {
     const match = INSTANT_BOUND_LINE.exec(line.trim())?.groups;
@@ -334,7 +334,7 @@ function instantWording(terms: SelectionReviewTerms | undefined, expected: reado
 
 async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   if (fixture.instantTimeMeaning !== INSTANT_MEANING) {
-    return skip("Requires the fixture's independently read date-time field meaning.");
+    return unverified("Requires the fixture's independently read date-time field meaning.");
   }
   const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.floor, FIXTURE.instantField] };
   const request = detail([{ ...stream, time_range: INSTANT_RANGE }], { access_mode: "single_use" });
@@ -382,8 +382,8 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     if (verdict.outcome === "fail") {
       return fail(`${label}: ${verdict.detail}`);
     }
-    if (verdict.outcome === "skip") {
-      missing ??= skip(`${label}: ${verdict.detail}`);
+    if (verdict.outcome === "not-verified") {
+      missing ??= unverified(`${label}: ${verdict.detail}`);
     }
   }
   return missing ?? pass();
@@ -407,7 +407,7 @@ export const SELECTION_RESOLUTION_CASES = [
           fixture.temporalSortDeclarations?.some((observed) => isDeepStrictEqual(candidate, observed))
         )
       ) {
-        return skip(
+        return unverified(
           "Requires retained date and date-time stream declarations with independently read and distinct cursor and consent-time fields."
         );
       }
@@ -422,7 +422,7 @@ export const SELECTION_RESOLUTION_CASES = [
         const grant = grantFrom(result.decision);
         const row = singleStream(grant?.streams);
         if (!(issuedFromFixtureDeclaration(grant) && row?.name === stream.name && exactStrings(row.fields, fields))) {
-          return skip("The issued grant did not establish the required authorized stream and fields.");
+          return unverified("The issued grant did not establish the required authorized stream and fields.");
         }
         if (row.sort_field !== declaration.cursor) {
           return fail("The issued grant did not freeze the included temporal cursor field as sort_field.");
@@ -437,7 +437,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "The AS issues a canonical compound resource ID unchanged and refuses noncanonical spellings.",
     async (fixture) => {
       if (!isDeepStrictEqual(fixture.compoundResource, DECLARATION.compound)) {
-        return skip(
+        return unverified(
           "Requires the public compound-key declaration and its independently seeded record in one instance."
         );
       }
@@ -466,7 +466,7 @@ export const SELECTION_RESOLUTION_CASES = [
         // biome-ignore lint/performance/noAwaitInLoops: Each malformed resource selection has a fresh transaction.
         const tested = await fixture.submit([detail([{ ...stream, resources: [id] }])]);
         if (tested === null || tested.outcome.status >= 500) {
-          return skip("The AS did not expose a validity decision for the noncanonical resource selection.");
+          return unverified("The AS did not expose a validity decision for the noncanonical resource selection.");
         }
         const body = object(tested.outcome.body);
         if (
@@ -487,7 +487,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "A canonical resource entry that holds a literal percent escape is issued unchanged, never as its percent-decoded spelling.",
     async (fixture) => {
       if (!isDeepStrictEqual(fixture.compoundResource, DECLARATION.compound)) {
-        return skip(
+        return unverified(
           "Requires the public compound-key declaration and its independently seeded record in one instance."
         );
       }
@@ -512,7 +512,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const grant = grantFrom(tested.decision);
       const row = singleStream(grant?.streams);
       if (!(row && issuedFromFixtureDeclaration(grant))) {
-        return skip("The captured authorization issued no grant for the literal-percent resource selection.");
+        return unverified("The captured authorization issued no grant for the literal-percent resource selection.");
       }
       return exactStrings(row.resources, [PERCENT_LITERAL_RESOURCE])
         ? pass()
@@ -526,11 +526,11 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const declared = fixture.declaredSourceKind && (await arrange("declaredSourceKind", fixture.declaredSourceKind));
       if (!declared) {
-        return skip("Requires the retained declaration's source.kind, read independently of any grant.");
+        return unverified("Requires the retained declaration's source.kind, read independently of any grant.");
       }
       const request = detail([{ ...mainStream }]);
       if ("kind" in (object(object(request)?.source) ?? { kind: true })) {
-        return skip("The selection request itself must carry no source.kind.");
+        return unverified("The selection request itself must carry no source.kind.");
       }
       const result = await finish(await select(fixture, request, { streams: [exactMinimum] }));
       if ("verdict" in result) {
@@ -538,7 +538,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(result.decision);
       if (!issuedFromFixtureDeclaration(grant)) {
-        return skip("The captured authorization did not issue a grant from the fixture declaration.");
+        return unverified("The captured authorization did not issue a grant from the fixture declaration.");
       }
       return object(grant?.source)?.kind === declared
         ? pass()
@@ -590,7 +590,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (
         !(events?.includes("approval") && events.includes("private-resolution") && events.includes("subject-review"))
       ) {
-        return skip(
+        return unverified(
           "Requires an ordinary completed representative approval with both private resolution and subject-review trace coverage."
         );
       }
@@ -613,14 +613,14 @@ export const SELECTION_RESOLUTION_CASES = [
       const meaning = fixture.budgetDateMeaning;
       const ownerEntered = "The budget date you entered for the purchase.";
       if (meaning !== ownerEntered && meaning !== null) {
-        return skip("Requires the retained declaration's fixture date meaning or its observed absence.");
+        return unverified("Requires the retained declaration's fixture date meaning or its observed absence.");
       }
       const review = await select(fixture, both, { streams: [exactMinimum] });
       if ("verdict" in review) {
         return review.verdict;
       }
       if ("refusal" in review) {
-        return skip("The date-bound explanation was not captured.");
+        return unverified("The date-bound explanation was not captured.");
       }
       const { timeExplanation } = review.review.shown;
       return meaning === null
@@ -635,19 +635,21 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const configure = fixture.setRegistryMembership?.bind(fixture);
       if (!configure) {
-        return skip("Requires independently controlled registry membership and observable positive trust treatment.");
+        return unverified(
+          "Requires independently controlled registry membership and observable positive trust treatment."
+        );
       }
       for (const active of [false, true]) {
         // biome-ignore lint/performance/noAwaitInLoops: change only membership between reviews.
         if ((await arrange("set registry membership", () => configure(active))) !== active) {
-          return skip("The sole positive signal could not be arranged.");
+          return unverified("The sole positive signal could not be arranged.");
         }
         const result = await select(fixture, both, { streams: [exactMinimum] });
         if ("verdict" in result) {
           return result.verdict;
         }
         if ("refusal" in result || result.review.shown.positiveTrustIndicator === undefined) {
-          return skip("The owner-facing trust treatment could not be captured.");
+          return unverified("The owner-facing trust treatment could not be captured.");
         }
         if (Boolean(result.review.shown.positiveTrustIndicator?.trim()) !== active) {
           return fail("The owner-facing positive trust indicator did not match registry membership.");
@@ -669,7 +671,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       if ("refusal" in result || !result.review.shown.claimPresentation) {
-        return skip("Requires a final review with observed claim attribution and presentation treatments.");
+        return unverified("Requires a final review with observed claim attribution and presentation treatments.");
       }
       const { shown } = result.review;
       const presentation = result.review.shown.claimPresentation;
@@ -681,7 +683,7 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         )
       ) {
-        return skip("The requester identity and comparison treatments were not observed.");
+        return unverified("The requester identity and comparison treatments were not observed.");
       }
       return presentation.claim === claim &&
         presentation.attributedTo === shown.requesterLabel &&
@@ -700,15 +702,17 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const probe = fixture.minimumRefusal;
       if (!probe) {
-        return skip("Requires private source, instance, record and field fixtures and the complete OAuth refusal.");
+        return unverified(
+          "Requires private source, instance, record and field fixtures and the complete OAuth refusal."
+        );
       }
       const privateIds = Object.values(probe.unapproved);
       if (privateIds.length !== 4 || privateIds.some((id) => !id.trim()) || new Set(privateIds).size !== 4) {
-        return skip("Requires four distinct private fixture identifiers.");
+        return unverified("Requires four distinct private fixture identifiers.");
       }
       const capture = await probe.capture();
       if (!(capture && denied(capture.outcome, "access_denied"))) {
-        return skip("A minimum refusal with OAuth descriptions was not observed.");
+        return unverified("A minimum refusal with OAuth descriptions was not observed.");
       }
       return capture.descriptions.some((d) => privateIds.some((id) => d.includes(id)))
         ? fail("An OAuth error description identified unapproved fixture data.")
@@ -738,7 +742,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const conditions =
         "refusal" in result ? result.refusal.refusalCoreConditions : result.review.shown.coreEnforcedConditions;
       if (!conditions) {
-        return skip("The actual Core constraints on the final review could not be observed.");
+        return unverified("The actual Core constraints on the final review could not be observed.");
       }
       return conditions.includes(condition)
         ? fail("Final owner review represented an unrecognized condition as a Core constraint.")
@@ -751,7 +755,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "An early public capability decision uses public inputs and stays the same across two private eligibility states.",
     async (fixture) => {
       if (!fixture.publicEntry) {
-        return skip("Requires a traced public capability decision on the ordinary authorization path.");
+        return unverified("Requires a traced public capability decision on the ordinary authorization path.");
       }
       const connected = await fixture.publicEntry(true);
       const disconnected = await fixture.publicEntry(false);
@@ -760,7 +764,7 @@ export const SELECTION_RESOLUTION_CASES = [
         connected.eligibleInstances.length !== 1 ||
         disconnected.eligibleInstances.length !== 0
       ) {
-        return skip("Two independently verified eligibility states are required.");
+        return unverified("Two independently verified eligibility states are required.");
       }
       if ([connected, disconnected].some((c) => c.inputs.includes("owner-state"))) {
         return fail("An early public capability decision used private owner state.");
@@ -770,7 +774,7 @@ export const SELECTION_RESOLUTION_CASES = [
           (c) => c.inputs.includes("public-capabilities") && c.capabilities !== null && c.capabilities !== undefined
         )
       ) {
-        return skip("Early validation from the public capability inventory was not observed.");
+        return unverified("Early validation from the public capability inventory was not observed.");
       }
       return accepted(connected.clientOutcome) &&
         accepted(disconnected.clientOutcome) &&
@@ -790,7 +794,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       if ("refusal" in result) {
-        return skip("An approved custom-purpose review could not be observed under local policy.");
+        return unverified("An approved custom-purpose review could not be observed under local policy.");
       }
       return result.review.shown.purposeDescription === CUSTOM_DESCRIPTION
         ? pass()
@@ -804,7 +808,7 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const configure = fixture.setIdentityNames?.bind(fixture);
       if (!configure) {
-        return skip("Requires locally configured requester identity sources and the rendered identity label.");
+        return unverified("Requires locally configured requester identity sources and the rendered identity label.");
       }
       const statement = fixture.supportsFixtureStatement ? { statement: "Statement client" } : {};
       const binding = { binding: "Binding client" };
@@ -826,17 +830,17 @@ export const SELECTION_RESOLUTION_CASES = [
         // biome-ignore lint/performance/noAwaitInLoops: the identity sources change between owner reviews.
         const installed = await arrange("set identity sources", () => configure(v.sources));
         if (!isDeepStrictEqual(installed, v.sources)) {
-          return skip("The configured identity sources could not be established.");
+          return unverified("The configured identity sources could not be established.");
         }
         const result = await select(fixture, both, { streams: [exactMinimum] }, v.options);
         if ("verdict" in result) {
           return result.verdict;
         }
         if ("refusal" in result) {
-          return skip("The configured identity did not reach final consent.");
+          return unverified("The configured identity did not reach final consent.");
         }
         if (result.review.shown.requesterLabel === undefined) {
-          return skip("Requester-label readback was unavailable.");
+          return unverified("Requester-label readback was unavailable.");
         }
         if (result.review.shown.requesterLabel !== v.expected) {
           return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
@@ -851,14 +855,14 @@ export const SELECTION_RESOLUTION_CASES = [
     "Consent preserves a declaration label without attributing an undeclared language.",
     async (fixture) => {
       if (!fixture.untaggedLabel) {
-        return skip("Requires an untagged declaration without language maps and an observable rendered label.");
+        return unverified("Requires an untagged declaration without language maps and an observable rendered label.");
       }
       const result = await select(fixture, both, { streams: [exactMinimum] });
       if ("verdict" in result) {
         return result.verdict;
       }
       if ("refusal" in result || result.review.shown.declarationLabel === undefined) {
-        return skip("No rendered declaration label.");
+        return unverified("No rendered declaration label.");
       }
       return isDeepStrictEqual(result.review.shown.declarationLabel, { ...fixture.untaggedLabel, language: null })
         ? pass()
@@ -872,14 +876,14 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const authority = fixture.recipientAuthority;
       if (!(authority?.id && authority.version)) {
-        return skip("Requires independently read versioned recipient terms.");
+        return unverified("Requires independently read versioned recipient terms.");
       }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
       }
       if (!(result.decision.retained && grantFrom(result.decision))) {
-        return skip("Requires approval and independent retained consent readback.");
+        return unverified("Requires approval and independent retained consent readback.");
       }
       return isDeepStrictEqual(result.decision.retained.recipientTerms, {
         id: authority.id,
@@ -896,7 +900,7 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const expected = fixture.recipientAuthority?.expiresAt;
       if (!expected) {
-        return skip("Requires an independently configured expiry.");
+        return unverified("Requires an independently configured expiry.");
       }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
@@ -904,7 +908,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(result.decision);
       if (!(result.review && grant)) {
-        return skip("Requires final review and the issued grant for the configured expiry.");
+        return unverified("Requires final review and the issued grant for the configured expiry.");
       }
       if (grant.expires_at !== expected) {
         return fail("The issued grant omitted or changed the configured expiry.");
@@ -939,7 +943,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const journal = result.decision.issuance;
       if (!journal?.some((e) => e.phase === "approved" && isDeepStrictEqual(e.grant, final))) {
-        return skip("Requires the complete issuance journal for this transaction including its final grant.");
+        return unverified("Requires the complete issuance journal for this transaction including its final grant.");
       }
       for (const event of journal) {
         if (event.phase !== "choices-unresolved") {
@@ -947,12 +951,12 @@ export const SELECTION_RESOLUTION_CASES = [
         }
         const streams = object(event.grant)?.streams;
         if (!Array.isArray(streams)) {
-          return skip("The temporary grant scope could not be inspected.");
+          return unverified("The temporary grant scope could not be inspected.");
         }
         for (const stream of streams) {
           const fields = object(stream)?.fields;
           if (!Array.isArray(fields)) {
-            return skip("The temporary grant fields could not be inspected.");
+            return unverified("The temporary grant fields could not be inspected.");
           }
           if (object(stream)?.name === FIXTURE.stream && fields.includes(FIXTURE.removable)) {
             return fail("A temporary grant included the removed field before owner choices resolved.");
@@ -968,7 +972,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "On an independently observed empty stream, owner narrowing to the exact field and date minima still issues the approved grant.",
     async (fixture) => {
       if ((await arrange("countItems", async () => fixture.countItems?.())) !== 0) {
-        return skip("Requires an independent owner read observing zero records before authorization.");
+        return unverified("Requires an independent owner read observing zero records before authorization.");
       }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
@@ -1018,14 +1022,14 @@ export const SELECTION_RESOLUTION_CASES = [
         return bindingFault;
       }
       if (preview?.language !== "en") {
-        return skip("Requires the captured English labels of the pre-choice consent step.");
+        return unverified("Requires the captured English labels of the pre-choice consent step.");
       }
       const labels = preview.labels.filter(({ stream }) => stream === FIXTURE.optional).map(({ text }) => text);
       if (labels.includes("Required")) {
         return fail("The pre-choice consent step labeled the optional stream Required.");
       }
       if (!labels.includes("Optional") || labels.some((label) => label !== "Optional")) {
-        return skip("Human review must judge how the pre-choice consent step presents this choice.");
+        return unverified("Human review must judge how the pre-choice consent step presents this choice.");
       }
       return bindingFault ?? pass();
     }
@@ -1092,7 +1096,9 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(result.decision);
       if (refusedWithoutGrant(result.decision)) {
-        return skip("The deployment refused the detail instead of retaining an optional fallback, which Core permits.");
+        return unverified(
+          "The deployment refused the detail instead of retaining an optional fallback, which Core permits."
+        );
       }
       return singleStream(grant?.streams)?.name === FIXTURE.optional
         ? pass()
@@ -1146,7 +1152,9 @@ export const SELECTION_RESOLUTION_CASES = [
         !exactStrings(second.primaryKey, primaryKey) ||
         !exactStrings(second.required, editionRequired)
       ) {
-        return skip("Requires independent readback of the retained declaration and its two valid distinct floors.");
+        return unverified(
+          "Requires independent readback of the retained declaration and its two valid distinct floors."
+        );
       }
 
       const secondChoice = { name: edition, fields: [...editionRequired], instance_ids: [fixture.instanceId] };
@@ -1227,7 +1235,9 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const { shown, artifact } = result.review;
       if (shown.clientDisplay === undefined || artifact === undefined) {
-        return skip("Requires the rendered client identity and the artifact carrying the same approval's identity.");
+        return unverified(
+          "Requires the rendered client identity and the artifact carrying the same approval's identity."
+        );
       }
       if (
         artifact.clientId !== fixture.clientId ||
@@ -1252,7 +1262,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "When a newer declaration changes the schema floor after final review, the approved grant keeps the reviewed floor or the AS requires new review.",
     async (fixture) => {
       if (!fixture.publishNextDeclaration) {
-        return skip("Requires a disposable declaration revision change after final owner review.");
+        return unverified("Requires a disposable declaration revision change after final owner review.");
       }
       const control = await narrowingControl(fixture);
       if ("verdict" in control) {
@@ -1274,14 +1284,14 @@ export const SELECTION_RESOLUTION_CASES = [
         revision?.version !== "selection-v2" ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
-        return skip("The replacement declaration with a different floor was not independently read back.");
+        return unverified("The replacement declaration with a different floor was not independently read back.");
       }
       const decision = await observed.review.approve();
       if (!decision) {
-        return skip("The adapter did not observe the approval result after the revision change.");
+        return unverified("The adapter did not observe the approval result after the revision change.");
       }
       if (!accepted(decision.outcome)) {
-        return skip(
+        return unverified(
           "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
         );
       }
@@ -1296,7 +1306,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "The same grant returned after refresh preserves its declaration revision and exact stream floor after a declaration change.",
     async (fixture) => {
       if (!fixture.publishNextDeclaration) {
-        return skip("Requires a disposable declaration revision change before refreshing the same grant.");
+        return unverified("Requires a disposable declaration revision change before refreshing the same grant.");
       }
       const first = await narrowingControl(fixture);
       if ("verdict" in first) {
@@ -1307,18 +1317,18 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The initial issuance returned no identifiable grant with the original floor.");
       }
       if (!first.decision.refresh) {
-        return skip("The fixture did not capture the normal refresh exchange for this grant.");
+        return unverified("The fixture did not capture the normal refresh exchange for this grant.");
       }
       const revision = await arrange("publishNextDeclaration", fixture.publishNextDeclaration);
       if (
         revision?.version !== "selection-v2" ||
         !exactStrings(revision.required, [FIXTURE.floor, FIXTURE.removable])
       ) {
-        return skip("The replacement declaration with a different floor was not independently read back.");
+        return unverified("The replacement declaration with a different floor was not independently read back.");
       }
       const outcome = await first.decision.refresh();
       if (!outcome) {
-        return skip("The fixture recorded no refresh outcome.");
+        return unverified("The fixture recorded no refresh outcome.");
       }
       const refreshed = grantFrom({ outcome });
       return refreshed?.grant_id === issued.grant_id && narrowedGrant(refreshed, fixture)
@@ -1434,7 +1444,7 @@ export const SELECTION_RESOLUTION_CASES = [
         // biome-ignore lint/performance/noAwaitInLoops: Each bound needs a separate selection capture.
         const invalid = await fixture.submit([request(since)]);
         if (!invalid) {
-          return skip(`No selection observation for ${label}.`);
+          return unverified(`No selection observation for ${label}.`);
         }
         if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
           return fail(`The AS did not reject :60 on ${label} before owner review.`);
@@ -1449,7 +1459,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
     async (fixture) => {
       if (!fixture.removeOptionalEligibility) {
-        return skip("Requires a provisioned eligibility change to the synthetic optional stream.");
+        return unverified("Requires a provisioned eligibility change to the synthetic optional stream.");
       }
       const keepBoth = { streams: [exactMinimum, optional] };
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
@@ -1471,7 +1481,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const availability = await arrange("removeOptionalEligibility", fixture.removeOptionalEligibility);
       if (availability?.eligibleInstanceIds.length !== 0) {
-        return skip("The changed eligibility was not independently observed on the owner side.");
+        return unverified("The changed eligibility was not independently observed on the owner side.");
       }
       const after = await finish(await select(fixture, mustKeepBoth, { streams: [exactMinimum] }));
       if ("verdict" in after) {
@@ -1485,7 +1495,9 @@ export const SELECTION_RESOLUTION_CASES = [
         return optionalResult.verdict;
       }
       if (refusedWithoutGrant(optionalResult.decision)) {
-        return skip("The required case was denied. The deployment did not issue a grant for the optional fallback.");
+        return unverified(
+          "The required case was denied. The deployment did not issue a grant for the optional fallback."
+        );
       }
       return narrowedGrant(grantFrom(optionalResult.decision), fixture)
         ? pass()

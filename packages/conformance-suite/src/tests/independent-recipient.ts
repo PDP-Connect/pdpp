@@ -8,7 +8,7 @@ import type {
   HeldDataFixture,
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 
 async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
@@ -42,7 +42,7 @@ const refusal = (surface: DisclosureSurface) =>
     async (fixture, deployment) => {
       const support = deployment.capabilities?.[surface];
       if (surface !== "record" && support?.supported === false && support.source) {
-        return unsupported(`${surface} is absent (${support.source}).`);
+        return unverified(`${surface} is absent (${support.source}).`);
       }
       if (!fixture.disclose) {
         return unverified("No target disclosure operation and egress probes.");
@@ -120,7 +120,7 @@ const processorReuse = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.processor;
     if (support?.supported === false && support.source) {
-      return unsupported(`Processor arrangement absent (${support.source}).`);
+      return unverified(`Processor arrangement absent (${support.source}).`);
     }
     if (!fixture.disclose) {
       return unverified("No processor arrangement and egress probes.");
@@ -176,7 +176,7 @@ const nonIdentifiableException = heldDataCase(
   async (fixture, deployment) => {
     const support = deployment.capabilities?.summary;
     if (support?.supported === false && support.source) {
-      return unsupported(`Summary operation absent (${support.source}).`);
+      return unverified(`Summary operation absent (${support.source}).`);
     }
     if (!fixture.disclose) {
       return unverified("No summary release and lineage probes.");

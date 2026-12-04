@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -95,14 +95,14 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.sparseProjectionFixture?.();
       if (!fixture) {
-        return skip(
+        return unverified(
           "Requires a sparseProjectionFixture whose persisted row has an unavailable frozen-required field and a nullable requested field."
         );
       }
       const { grant, stream, record, requestedField, requiredFields } = fixture;
       const absent = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
       if (!absent.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
-        return skip(
+        return unverified(
           "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
         );
       }
@@ -145,7 +145,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.resourceReferenceFixture?.();
       if (!fixture?.restricted.length) {
-        return skip(
+        return unverified(
           "Requires resourceReferenceFixture with a same-source reference and both allowed and restricted grants."
         );
       }
@@ -212,11 +212,13 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((entry) => entry.recordCount > 0);
       if (!stream) {
-        return skip("Seed a populated stream with a profile-supported evidence item to assess evidence delivery.");
+        return unverified(
+          "Seed a populated stream with a profile-supported evidence item to assess evidence delivery."
+        );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return skip("The target did not issue the grant needed to read the disposable records.");
+        return unverified("The target did not issue the grant needed to read the disposable records.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const token = grant.accessToken;
@@ -245,7 +247,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       }
       return delivered.some((row) => Array.isArray(row.evidence) && row.evidence.length > 0)
         ? pass(evidence)
-        : skip(
+        : unverified(
             "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
           );
     },
@@ -258,13 +260,13 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const stream = streams.find((entry) => entry.recordCount > 0);
       const owner = await adapter.ownerToken();
       if (!(stream && owner && adapter.capabilities.selfExport)) {
-        return skip(
+        return unverified(
           "Requires an owner self-export token and a populated stream that the fixture client can also read."
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
       if (!grant) {
-        return skip("The target did not issue the fixture client grant.");
+        return unverified("The target did not issue the fixture client grant.");
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const ownerList = await requestCore(adapter.baseUrl, endpoint, {
@@ -285,7 +287,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         typeof clientRecord.instance_id !== "string" ||
         typeof ownerRecord?.instance_id !== "string"
       ) {
-        return skip(
+        return unverified(
           "The two list pages did not identify a common fixture record with both token-specific instance handles."
         );
       }
@@ -330,12 +332,12 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.blobFixture?.();
       if (!fixture) {
-        return skip("Requires blobFixture with an authorized stored blob and a record referencing it.");
+        return unverified("Requires blobFixture with an authorized stored blob and a record referencing it.");
       }
       const grant = await adapter.issueGrant(fixture.grantRequest);
       const [stream] = fixture.grantRequest.streams;
       if (!(grant && stream)) {
-        return skip("Could not arrange the blob fixture grant.");
+        return unverified("Could not arrange the blob fixture grant.");
       }
       const token = grant.accessToken;
       const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
@@ -354,7 +356,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return ref ? [{ ref, instance: record.instance_id }] : [];
       });
       if (!match) {
-        return skip("No reference to the arranged blob appeared in the sampled record page.");
+        return unverified("No reference to the arranged blob appeared in the sampled record page.");
       }
       const { ref, instance } = match;
       if (typeof instance !== "string" || !instance || typeof ref.fetch_url !== "string") {

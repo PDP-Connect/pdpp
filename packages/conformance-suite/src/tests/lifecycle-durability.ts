@@ -6,7 +6,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
@@ -731,7 +731,7 @@ const packageCase = (requirementId: string, suffix: string, assertion: string, r
   lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (...inputs) => {
     const support = inputs[2].capabilities?.packages;
     return support?.supported === false && support.source.trim()
-      ? Promise.resolve(unsupported(`Packages are absent (${support.source}).`))
+      ? Promise.resolve(unverified(`Packages are absent (${support.source}).`))
       : run(...inputs);
   });
 

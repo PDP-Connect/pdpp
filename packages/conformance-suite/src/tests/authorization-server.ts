@@ -14,10 +14,10 @@
 // grant but describes it wrongly over introspection causes every downstream RS
 // to enforce the wrong thing, and no RS-side test can detect that.
 //
-// These cases are gated on `separatedDeployment`. A co-located AS+RS may resolve
+// These cases are conditioned on a separated deployment. A co-located AS+RS may resolve
 // the same context through a local equivalent (Core Section 8), in which case
-// there is no introspection endpoint to call and the requirement is unsupported
-// rather than failed.
+// there is no introspection endpoint to call. That makes the duty Not applicable
+// only on a role manifest or verified metadata; a false flag alone leaves it Not verified.
 
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
@@ -25,7 +25,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { advisory, arrange, fail, pass } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
@@ -223,8 +223,8 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // fields apply to every AS, co-located or separated); it is only this case's
   // MECHANISM — RFC 7662 introspection — that a co-located AS may not expose,
   // per Core Section 8's local-equivalent allowance. So the absence of an
-  // introspection endpoint is missing evidence (`skip`), not an inapplicable
-  // requirement (`unsupported`/`appliesWhen`): the obligation still binds a
+  // introspection endpoint is missing evidence (Not verified), not an inapplicable
+  // requirement (`appliesWhen`): the obligation still binds a
   // co-located AS, this suite just has no hook to observe it there yet.
   {
     caseId: "AS-9/introspection-carries-pdpp-extensions",
@@ -234,17 +234,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return skip("The target could not issue a grant for a seeded stream.");
+        return unverified("The target could not issue a grant for a seeded stream.");
       }
       const response = await introspectByAnyRoute(adapter, grant.accessToken);
       if (!response) {
-        return skip(
+        return unverified(
           "AS-9 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe grant-bound token claims here. Missing evidence, not an inapplicable requirement."
         );
       }
@@ -284,17 +284,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return skip("The target could not issue a grant for a seeded stream.");
+        return unverified("The target could not issue a grant for a seeded stream.");
       }
       const response = await introspectByAnyRoute(adapter, grant.accessToken);
       if (!response) {
-        return skip(
+        return unverified(
           "AS-3 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe the resolved grant here. Missing evidence, not an inapplicable requirement."
         );
       }
@@ -339,7 +339,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // separated AS and RS...") it carries no topology qualifier, and Core Section
   // 8 lets a co-located AS satisfy the same obligation through a local
   // equivalent. So a missing introspection endpoint here is missing evidence
-  // (`skip`), not grounds to mark the requirement inapplicable.
+  // (Not verified), not grounds to mark the requirement inapplicable.
   {
     caseId: "AS-8/revoked-token-introspects-inactive",
     requirementId: "AS-8",
@@ -348,13 +348,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return skip("The target could not issue a grant for a seeded stream.");
+        return unverified("The target could not issue a grant for a seeded stream.");
       }
 
       // Establish that introspection reports this token active first; otherwise a
@@ -366,19 +366,19 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
 
       const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
       if (!before) {
-        return skip(
+        return unverified(
           "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
         );
       }
       if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
-        return skip("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
+        return unverified("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
       }
 
       await adapter.revokeGrant(grant.grantId);
 
       const after = await doIntrospect(grant.accessToken);
       if (!after) {
-        return skip(
+        return unverified(
           "The adapter could not observe introspection after revocation; the token state remains unverified."
         );
       }
@@ -427,10 +427,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       if (!adapter.stageApproval) {
-        return skip(
+        return unverified(
           "The adapter cannot stage an authorization request short of approval, so revision binding is not observable. This needs a harness hook, not a different assertion."
         );
       }
@@ -438,10 +438,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!staged) {
-        return skip("The target could not stage an authorization request.");
+        return unverified("The target could not stage an authorization request.");
       }
       if (!staged.reviewRevision) {
-        return skip(
+        return unverified(
           "The target publishes no review revision or digest, so there is no binding to test. Section 9 item 15 assumes one exists."
         );
       }
@@ -459,7 +459,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         staged.approve(staged.reviewRevision)
       );
       if (!genuine) {
-        return skip(
+        return unverified(
           "The forged revision was refused, but so was the genuine one, so this run cannot show the server distinguishes them."
         );
       }
@@ -486,10 +486,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       if (!adapter.stageApproval) {
-        return skip(
+        return unverified(
           "The adapter cannot stage an authorization request short of approval, so code redemption is not observable."
         );
       }
@@ -497,22 +497,22 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!staged) {
-        return skip("The target could not stage an authorization request.");
+        return unverified("The target could not stage an authorization request.");
       }
       if (!staged.replayLastCode) {
-        return skip(
+        return unverified(
           "The adapter has no replayLastCode hook, so a genuine second token-endpoint redemption of the same code cannot be observed."
         );
       }
 
       const first = await arrange("staged.approve", () => staged.approve(staged.reviewRevision));
       if (!first) {
-        return skip("The first approval did not succeed, so code redemption cannot be isolated.");
+        return unverified("The first approval did not succeed, so code redemption cannot be isolated.");
       }
 
       const replayed = await staged.replayLastCode();
       if (!replayed) {
-        return skip(
+        return unverified(
           "The replay attempt did not reach the token endpoint intelligibly (transport failure), so it cannot be distinguished from a correct refusal."
         );
       }
@@ -534,18 +534,18 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-18/introspection-requires-authentication",
     requirementId: "AS-18",
-    appliesWhen: (adapter) => adapter.capabilities.separatedDeployment,
+    topology: "separated-deployment",
     assertion: "The introspection endpoint refuses an unauthenticated caller.",
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return skip("The target could not issue a grant for a seeded stream.");
+        return unverified("The target could not issue a grant for a seeded stream.");
       }
       // Deliberately no credential: RFC 7662 requires the AS to authenticate the
       // caller. An open introspection endpoint turns any leaked token string into
@@ -554,7 +554,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         ? await discoverIntrospectionEndpoint(adapter.authorizationServerUrl)
         : null;
       if (!endpoint) {
-        return skip(
+        return unverified(
           "The target declares a separated deployment but publishes no introspection_endpoint in its RFC 8414 authorization server metadata."
         );
       }
@@ -584,7 +584,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const [stream] = streams;
       const submitSelection = adapter.submitSelection?.bind(adapter);
       if (!(stream && submitSelection)) {
-        return skip("A seeded stream and submitSelection are needed to observe the reserved permission refusal.");
+        return unverified("A seeded stream and submitSelection are needed to observe the reserved permission refusal.");
       }
 
       const ordinary = {
@@ -594,7 +594,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       };
       const control = await arrange("ordinary selection (positive control)", () => submitSelection(ordinary));
       if (!control || control.status < 200 || control.status >= 400) {
-        return skip(
+        return unverified(
           "The ordinary selection did not reach review, so a training-permission refusal would be inconclusive."
         );
       }
@@ -603,7 +603,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         processingPermissions: [AI_TRAINING_PERMISSION],
       });
       if (!denied) {
-        return skip("The adapter did not observe a response to the training-permission detail.");
+        return unverified("The adapter did not observe a response to the training-permission detail.");
       }
       const evidence = [
         {
@@ -624,15 +624,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "Authorization server metadata omits the reserved AI training processing permission.",
     async run({ adapter }) {
       if (!adapter.authorizationServerUrl) {
-        return skip("The adapter has no authorization server URL for observing the permission advertisement.");
+        return unverified("The adapter has no authorization server URL for observing the permission advertisement.");
       }
       const observed = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
       if (!observed) {
-        return skip("The authorization server's metadata document is unobserved.");
+        return unverified("The authorization server's metadata document is unobserved.");
       }
       const { permissions, evidence } = observed;
       if (permissions !== undefined && !Array.isArray(permissions)) {
-        return skip("The malformed permission advertisement cannot establish absence of the reserved permission.");
+        return unverified(
+          "The malformed permission advertisement cannot establish absence of the reserved permission."
+        );
       }
       if (Array.isArray(permissions) && permissions.includes(AI_TRAINING_PERMISSION)) {
         return fail("Metadata advertised AI training before its defining profile was published and registered.", [
@@ -711,14 +713,14 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return skip("The target issued no grant, so there is no artifact to validate.");
+        return unverified("The target issued no grant, so there is no artifact to validate.");
       }
       if (grant.rawGrant === undefined) {
-        return skip(
+        return unverified(
           "The target's approval response carried no grant artifact, so Section 7's full field tables are unobserved. The suite will not synthesize a grant body from its own request to stand in for one."
         );
       }
@@ -757,15 +759,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return skip("The target issued no grant, so there is no token response to inspect.");
+        return unverified("The target issued no grant, so there is no token response to inspect.");
       }
       const headers = grant.tokenResponseHeaders;
       if (!headers) {
-        return skip(
+        return unverified(
           "The adapter does not surface the token endpoint's response headers (IssuedGrant.tokenResponseHeaders), so this deployment's token response is unobserved. An absent header map is not an absent header, and the suite will not read one as the other."
         );
       }
@@ -824,14 +826,14 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return skip("The target issued no grant, so there is no token response to inspect.");
+        return unverified("The target issued no grant, so there is no token response to inspect.");
       }
       if (grant.tokenResponseBody === undefined) {
-        return skip(
+        return unverified(
           "The adapter does not surface the token endpoint's response body (IssuedGrant.tokenResponseBody), so this deployment's token response is unobserved. An absent body is not an absent field."
         );
       }
@@ -863,7 +865,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
 
       const introspection = await introspectByAnyRoute(adapter, grant.accessToken);
       if (introspection?.status !== 200) {
-        return skip(
+        return unverified(
           "The token result carries the complete grant shape, but authenticated introspection was not available to compare grant facts."
         );
       }
@@ -891,7 +893,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   //
   // The clause is conditional on the AS advertising `pre_registered_public` in
   // `pdpp_registration_modes_supported`, and a target that does not advertise
-  // it reports `unsupported` — the obligation genuinely does not bind it.
+  // it reports Not verified until a role manifest or verified metadata shows the mode absent.
   //
   // What makes this worth a case: the endpoint is unauthenticated by design,
   // because its whole purpose is to be discovered by agents and third-party
@@ -908,13 +910,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const asUrl = adapter.authorizationServerUrl;
       if (!asUrl) {
-        return skip(
+        return unverified(
           "The adapter publishes no authorizationServerUrl, so the RFC 8414 metadata document cannot be located and the registration modes this clause is conditional on are unobserved."
         );
       }
       const metadata = await fetchAsMetadata(asUrl);
       if (metadata.status !== 200) {
-        return skip(
+        return unverified(
           `The RFC 8414 metadata document returned ${metadata.status}, so whether this AS advertises pre_registered_public is unknown.`
         );
       }
@@ -927,7 +929,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const modes = body?.pdpp_registration_modes_supported;
       const advertises = Array.isArray(modes) && modes.includes("pre_registered_public");
       if (!advertises) {
-        return unsupported(
+        return unverified(
           "This AS does not advertise `pre_registered_public` in `pdpp_registration_modes_supported`, so the obligations on `pdpp_pre_registered_public_clients` do not bind it."
         );
       }

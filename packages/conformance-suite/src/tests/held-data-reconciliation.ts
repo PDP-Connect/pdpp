@@ -10,7 +10,7 @@ import type {
   ReadFailureCause,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import {
   DAY,
   deliver,
@@ -90,7 +90,7 @@ const processorOnly = heldDataCase(
   async (fixture, deployment) => {
     const claim = deployment.capabilities?.processor;
     if (claim?.supported === false && claim.source.trim()) {
-      return unsupported(`Processor arrangement absent (${claim.source}).`);
+      return unverified(`Processor arrangement absent (${claim.source}).`);
     }
     if (!(fixture.disclose && fixture.clearLocal)) {
       return unverified("No controlled processor egress or local removal.");

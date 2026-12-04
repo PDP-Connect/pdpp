@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import type { DeclarationOutcome } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { CaseScope } from "../report/result.ts";
 
 type Document = Readonly<Record<string, unknown>>;
@@ -81,7 +81,7 @@ function hasDecision(outcome: DeclarationOutcome | null): outcome is Declaration
 
 function controlFailure(outcome: DeclarationOutcome | null, description: string): CaseVerdict | null {
   if (!hasDecision(outcome)) {
-    return skip(`Could not observe a declaration admission decision for ${description}.`);
+    return unverified(`Could not observe a declaration admission decision for ${description}.`);
   }
   return outcome.accepted ? null : fail(`The target refused the valid declaration with ${description}.`);
 }
@@ -99,7 +99,7 @@ function rejectsDeclaration(
     assertion,
     async run({ adapter }) {
       if (!adapter.submitDeclarationDocument) {
-        return skip("Requires an admission surface that submits the exact Core declaration document.");
+        return unverified("Requires an admission surface that submits the exact Core declaration document.");
       }
       for (const [description, change] of Object.entries({ "the baseline fixture": declaration, ...valid })) {
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
@@ -114,14 +114,14 @@ function rejectsDeclaration(
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
         const response = await adapter.submitDeclarationDocument(change(revision));
         if (!hasDecision(response)) {
-          return skip(`Could not observe a declaration admission decision for ${description}.`);
+          return unverified(`Could not observe a declaration admission decision for ${description}.`);
         }
         if (response.accepted) {
           return fail(`The target accepted the declaration with ${description}.`);
         }
         const repaired = await adapter.submitDeclarationDocument(declaration(revision));
         if (!(hasDecision(repaired) && repaired.accepted)) {
-          return skip(`The repaired declaration was not accepted at the same revision after ${description}.`);
+          return unverified(`The repaired declaration was not accepted at the same revision after ${description}.`);
         }
       }
       return pass();

@@ -13,7 +13,7 @@
 // So the allowlist is read only from a source that states what the AS froze:
 // the grant body the approval returned, or failing that the introspection
 // response the resource server itself enforces from. When neither is
-// observable the allowlist is unknown, and the caller must `skip`.
+// observable the allowlist is unknown, and the caller must Not verified.
 
 import type { GrantRequest, IssuedGrant, TargetAdapter } from "../harness/adapter.ts";
 import { frozenWindowMatches } from "../harness/grant-readback.ts";

@@ -11,7 +11,7 @@ import type {
   RecordOperatorFixture,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -89,12 +89,12 @@ export function matchesStored(
 async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict") {
   const arranged = await openEmptyOperator(context, "append_only");
   if (!arranged) {
-    return skip("Requires an independently observed empty append-only instance using the normal producer path.");
+    return unverified("Requires an independently observed empty append-only instance using the normal producer path.");
   }
   const { fixture, read } = arranged;
   const original = sample(fixture.stream, "original");
   if ((await arrange("insert the original append-only record", () => fixture.write(original))) !== "accepted") {
-    return skip("The append-only fixture did not accept its initial valid record.");
+    return unverified("The append-only fixture did not accept its initial valid record.");
   }
   const opened = await read.sync("beginning");
   const before = await read.detail("original");
@@ -131,7 +131,7 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   if (priorHistory && history) {
     const current = await arrange("read durable counts after the duplicate", () => history("original"));
     if (!current) {
-      return skip("The fixture could not read its post-write durable version and history counts.");
+      return unverified("The fixture could not read its post-write durable version and history counts.");
     }
     if (!isDeepStrictEqual(current, priorHistory)) {
       return fail("The duplicate created a durable version or change event.", evidence);
@@ -143,12 +143,12 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
 async function checkKeys(context: CaseContext) {
   const arranged = await openEmptyOperator(context, "mutable_state");
   if (!arranged) {
-    return skip("Requires an independently observed empty mutable instance using the normal producer path.");
+    return unverified("Requires an independently observed empty mutable instance using the normal producer path.");
   }
   const { fixture, read } = arranged;
   const original = sample(fixture.stream, "original");
   if ((await arrange("insert the mutable control record", () => fixture.write(original))) !== "accepted") {
-    return skip("The mutable fixture could not insert a valid control record.");
+    return unverified("The mutable fixture could not insert a valid control record.");
   }
   const baseline = await read.detail("original");
   const evidence = [baseline.evidence];
@@ -187,14 +187,14 @@ export function deletion(input: FixtureRecordWrite, id: string): FixtureRecordWr
 async function checkVisibility(context: CaseContext, semantics: FixtureSemantics) {
   const arranged = await openEmptyOperator(context, semantics);
   if (!arranged) {
-    return skip(`Requires a fresh ${semantics} recordOperatorFixture.`);
+    return unverified(`Requires a fresh ${semantics} recordOperatorFixture.`);
   }
   const { fixture, read } = arranged;
   const original = sample(fixture.stream, "z-original");
   const transient = sample(fixture.stream, "m-transient");
   const late = sample(fixture.stream, "a-late", "2026-01-01T00:00:00Z");
   if ((await arrange("insert the original control record", () => fixture.write(original))) !== "accepted") {
-    return skip("Could not insert the control record before the first horizon.");
+    return unverified("Could not insert the control record before the first horizon.");
   }
   const opening = await read.sync("beginning");
   const baseline = terminal(opening);
@@ -241,7 +241,7 @@ async function checkVisibility(context: CaseContext, semantics: FixtureSemantics
 async function checkTimeWindowExit(context: CaseContext) {
   const fixture = await context.adapter.recordOperatorFixture?.("mutable_state");
   if (!fixture?.issueTimeBoundGrant) {
-    return skip("Requires a fresh mutable producer fixture with an ordinary time-bounded client grant.");
+    return unverified("Requires a fresh mutable producer fixture with an ordinary time-bounded client grant.");
   }
   const { stream, issueTimeBoundGrant } = fixture;
   const leaving = sample(stream, "leaving");
@@ -266,7 +266,7 @@ async function checkTimeWindowExit(context: CaseContext) {
     !hasFrozenSingleInstance(grant, stream, grant.clientInstanceId) ||
     !frozenWindowMatches(grant.rawGrant, grant.grantId, stream, "date-time", timeConstraint)
   ) {
-    return skip(
+    return unverified(
       "The issued grant did not confirm the independent client instance binding and frozen consent-time constraint."
     );
   }
@@ -301,13 +301,13 @@ async function checkTimeWindowExit(context: CaseContext) {
     );
   };
   if (!((await witness(leaving)) && (await witness(outside)))) {
-    return skip("The owner did not observe both seeded live record versions.", evidence);
+    return unverified("The owner did not observe both seeded live record versions.", evidence);
   }
   const initial = await arrange("capture the opening client sync", () => sync("beginning"));
   evidence.push(initial.evidence);
   const baseline = terminal(initial);
   if (!baseline) {
-    return skip("The opening client sync did not capture a complete horizon.", evidence);
+    return unverified("The opening client sync did not capture a complete horizon.", evidence);
   }
   const identity = { object: "record", id: leaving.key, instance_id: grant.clientInstanceId, stream };
   const isLiveClientRecord = (row: Record<string, unknown> | undefined) =>
@@ -321,13 +321,13 @@ async function checkTimeWindowExit(context: CaseContext) {
   const hasSeededTime = (row: Record<string, unknown> | undefined) =>
     compareConsentTimes(object(row?.data)?.event_at, leaving.data.event_at, "date-time") === 0;
   if (!hasSeededTime(baseline.records[0])) {
-    return skip("The opening sync did not establish the owner-witnessed consent time.", evidence);
+    return unverified("The opening sync did not establish the owner-witnessed consent time.", evidence);
   }
   const served = await arrange("read the in-window record as the client", clientDetail);
   evidence.push(served.evidence);
   const initialDetail = object(served.json);
   if (served.status !== 200 || !isLiveClientRecord(initialDetail) || !hasSeededTime(initialDetail)) {
-    return skip("The normal client detail did not establish the live in-window record.", evidence);
+    return unverified("The normal client detail did not establish the live in-window record.", evidence);
   }
 
   const move = (record: FixtureRecordWrite) => ({
@@ -337,7 +337,10 @@ async function checkTimeWindowExit(context: CaseContext) {
   });
   const moved = move(leaving);
   if (!((await witness(moved)) && (await witness(move(outside))))) {
-    return skip("The owner did not observe both updated records still live at their new consent times.", evidence);
+    return unverified(
+      "The owner did not observe both updated records still live at their new consent times.",
+      evidence
+    );
   }
   const excluded = await clientDetail();
   evidence.push(excluded.evidence);
@@ -357,7 +360,7 @@ async function checkTimeWindowExit(context: CaseContext) {
     exclusion.type !== "not_found_error" ||
     returned?.data !== undefined
   ) {
-    return skip("The client detail did not establish that the edited record left the window.", evidence);
+    return unverified("The client detail did not establish that the edited record left the window.", evidence);
   }
 
   const resumed = await sync(baseline.checkpoint);
@@ -376,11 +379,11 @@ function checkWindowExitDelta(
   }
   if (response.status === 410) {
     return refusal?.code === "cursor_expired" && refusal.type === "gone_error"
-      ? skip("The client checkpoint expired before the resumed horizon could be observed.", evidence)
+      ? unverified("The client checkpoint expired before the resumed horizon could be observed.", evidence)
       : fail("The client sync returned 410 without the required cursor_expired error.", evidence);
   }
   if (response.status !== 200) {
-    return skip("The resumed client sync did not capture a complete horizon.", evidence);
+    return unverified("The resumed client sync did not capture a complete horizon.", evidence);
   }
   const delta = terminal(response);
   if (!delta) {
@@ -396,7 +399,7 @@ function checkWindowExitDelta(
     ) {
       return fail("The resumed client sync returned a malformed page or an unexpected record.", evidence);
     }
-    return skip("The resumed client sync was paginated and the complete horizon was not observed.", evidence);
+    return unverified("The resumed client sync was paginated and the complete horizon was not observed.", evidence);
   }
   return isDeepStrictEqual(delta.records, [tombstone])
     ? pass(evidence)
@@ -423,12 +426,12 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const arranged = await openEmptyOperator(context, "mutable_state");
       if (!arranged) {
-        return skip("Requires a disposable mutable record through the normal producer path.");
+        return unverified("Requires a disposable mutable record through the normal producer path.");
       }
       const { fixture, read } = arranged;
       const original = sample(fixture.stream, "original");
       if ((await arrange("insert the mutable original", () => fixture.write(original))) !== "accepted") {
-        return skip("Could not arrange the original mutable record.");
+        return unverified("Could not arrange the original mutable record.");
       }
       const first = await read.sync("beginning");
       const initial = terminal(first);
@@ -501,7 +504,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const arranged = await openEmptyOperator(context, "mutable_state");
       const removeHistory = arranged?.fixture.removeHistory;
       if (!(arranged && removeHistory)) {
-        return skip("Requires an independent control that removes the original horizon's stored history.");
+        return unverified("Requires an independent control that removes the original horizon's stored history.");
       }
       const {
         fixture,
@@ -509,7 +512,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       } = arranged;
       const write = sample(fixture.stream, "original");
       if ((await arrange("insert the history fixture control", () => fixture.write(write))) !== "accepted") {
-        return skip("The fixture could not seed the original horizon.");
+        return unverified("The fixture could not seed the original horizon.");
       }
       const initial = await sync("beginning");
       const baseline = terminal(initial);
@@ -517,7 +520,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
         return fail("The owner could not establish the original visible horizon.", [initial.evidence]);
       }
       if ((await fixture.write(deletion(write, "original"))) !== "accepted") {
-        return skip("The fixture did not commit the original record's deletion.");
+        return unverified("The fixture did not commit the original record's deletion.");
       }
       const before = await sync(baseline.checkpoint);
       const retained = terminal(before);
@@ -526,7 +529,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
         return fail("Before history removal the original horizon did not yield the known removal.", evidence);
       }
       if (!(await arrange("remove only the original history", () => removeHistory(baseline.checkpoint)))) {
-        return skip("The fixture could not establish loss of the history needed to determine visibility.");
+        return unverified("The fixture could not establish loss of the history needed to determine visibility.");
       }
       const refused = await sync(baseline.checkpoint);
       const fresh = await sync(retained.checkpoint);

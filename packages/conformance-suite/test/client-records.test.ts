@@ -190,7 +190,7 @@ for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
     const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
-      assert.equal(missing.outcome, "skip", missing.detail ?? "");
+      assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
       const run = (defect?: string) =>
         runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect) } });
       const clean = await run();
@@ -294,13 +294,13 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
     const run = (behavior?: string) =>
       runCase(testCase, { ...context, client: { ...client, openRecordReader: openResultReader(behavior) } });
 
-    assert.equal((await runCase(testCase, context)).outcome, "skip");
+    assert.equal((await runCase(testCase, context)).outcome, "not-verified");
     const control = await run();
     assert.equal(control.outcome, "pass", control.detail ?? "");
     for (const [variants, outcome] of [
       [defects, "fail"],
       [allowed, "pass"],
-      [incomplete, "skip"],
+      [incomplete, "not-verified"],
     ] as const) {
       for (const variant of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: run each variant with its own reader and token responses.

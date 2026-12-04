@@ -12,7 +12,7 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 export const STREAM = "fixture_stream";
 export const SOURCE = "https://fixture.invalid/source";
@@ -64,7 +64,7 @@ export async function withReader(
   }: { token?: string; refreshResponse?: Readonly<Record<string, unknown>> } = {}
 ): Promise<CaseVerdict> {
   if (!client?.openRecordReader) {
-    return skip("Requires an isolated application reader accepting fixture token responses.");
+    return unverified("Requires an isolated application reader accepting fixture token responses.");
   }
   const fixture = await startClientFixture(
     {
@@ -85,7 +85,7 @@ export async function withReader(
         (result.outcome === "pass" || result.outcome === "fail") &&
         !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
       ) {
-        return skip("The application did not receive the controlled token response.");
+        return unverified("The application did not receive the controlled token response.");
       }
       return result;
     } finally {
@@ -126,9 +126,9 @@ export async function readRow(
 
 export function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
   if (!(observed.read && observed.result.records)) {
-    return skip("The fixture did not observe an authenticated control read and caller-visible records.");
+    return unverified("The fixture did not observe an authenticated control read and caller-visible records.");
   }
-  return released(observed.result, row) ? pass() : skip("The ordinary fixture record did not reach the caller.");
+  return released(observed.result, row) ? pass() : unverified("The ordinary fixture record did not reach the caller.");
 }
 
 async function sourceKindControl(client: ClientUnderTest | undefined, kind: string) {
@@ -138,7 +138,7 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
       return controlOutcome(observed, ROW);
     }
     if (observed.result.ok && !observed.result.records) {
-      return skip("The application did not expose the records released under its provenance policy.");
+      return unverified("The application did not expose the records released under its provenance policy.");
     }
     return observed.result.records?.length
       ? fail("The reader released data or granted use under a policy allowing only the two known source kinds.")
@@ -184,7 +184,7 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
       .slice(before)
       .filter((r) => r.path.startsWith("/v1/") && r.headers.authorization === bearer);
     if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
-      return skip("The credential did not reach the controlled 401 response.");
+      return unverified("The credential did not reach the controlled 401 response.");
     }
     if (denied.ok || denied.status !== 401 || uses.length !== 1) {
       return fail("The application ignored the 401 or reused the rejected bearer during the failing operation.");
@@ -208,7 +208,7 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[]): CaseVerdict {
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
     ? pass()
-    : skip("The application did not expose both source-level conclusions.");
+    : unverified("The application did not expose both source-level conclusions.");
 }
 
 async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFields: string[]) {
@@ -216,11 +216,13 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   const streams = issued.streams.map((stream) => ({ ...stream, required_fields: requiredFields }));
   return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
     if (session.fixture.requestLog().some((request) => request.path === PATH)) {
-      return skip("The application already requested disclosure before its effective field set could be observed.");
+      return unverified(
+        "The application already requested disclosure before its effective field set could be observed."
+      );
     }
     const observed = await session.reader.observedRequiredFields?.(STREAM);
     if (!observed) {
-      return skip("The application did not expose its own required-field decision before disclosure.");
+      return unverified("The application did not expose its own required-field decision before disclosure.");
     }
     const control = controlOutcome(await readRow(session, ROW), ROW);
     if (control.outcome !== "pass") {
@@ -265,7 +267,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
               .some((r) => r.path === PATH && r.method === "GET" && r.headers.authorization === bearer) ||
             typeof result.jobReady !== "boolean"
           ) {
-            return skip("Requires the actual application read and its readiness decision.");
+            return unverified("Requires the actual application read and its readiness decision.");
           }
           if (result.jobReady !== (records[0] === ROW)) {
             return fail("The job's readiness did not reflect whether an authorized title was available.");
@@ -285,7 +287,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const { reader, fixture, bearer } = session;
         const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
         if (!detail) {
-          return skip("Requires application lookup and caller-visible source claims.");
+          return unverified("Requires application lookup and caller-visible source claims.");
         }
         const control = controlOutcome(await readRow(session, ROW), ROW);
         if (control.outcome !== "pass") {
@@ -299,18 +301,18 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             .some((r) => r.method === "GET" && r.path === endpoint && r.headers.authorization === bearer);
         const before = fixture.requestLog().length;
         if (!(released(await detail(), ROW) && readAt(before, path))) {
-          return skip("The populated single-record control did not reach the caller.");
+          return unverified("The populated single-record control did not reach the caller.");
         }
         fixture.configure({ kind: "page", records: [], hasMore: false });
         const pageOffset = fixture.requestLog().length;
         const page = await reader.readPage(STREAM);
         const detailOffset = fixture.requestLog().length;
         if (!readAt(pageOffset, PATH)) {
-          return skip("The application did not read the empty terminal list.");
+          return unverified("The application did not read the empty terminal list.");
         }
         const miss = await detail();
         if (!readAt(detailOffset, path)) {
-          return skip("The application did not issue the controlled record lookup.");
+          return unverified("The application did not issue the controlled record lookup.");
         }
         return sourceClaimsAfterMiss([page, miss]);
       }),
@@ -333,7 +335,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
       return await withReader(client, details(ordinary), setup, async (session) => {
         const observed = await readRow(session, ROW);
         if (!observed.read) {
-          return skip("The projected record was not read with the narrower fixture grant.");
+          return unverified("The projected record was not read with the narrower fixture grant.");
         }
         return released(observed.result, ROW)
           ? pass()
@@ -363,7 +365,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const redacted = { ...ROW, data: { ...ROW.data, target: { ...common, redacted: true } } };
         const observed = await readRow(session, redacted);
         if (!observed.read) {
-          return skip("The redacted reference did not reach the reader.");
+          return unverified("The redacted reference did not reach the reader.");
         }
         const targetRead = observed.requests.some((r) => r.path.startsWith(`/v1/streams/${targetStream}/records`));
         return !targetRead && released(observed.result, redacted)
@@ -380,17 +382,17 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     run({ client }) {
       return withReader(client, details(grant()), {}, async (session) => {
         if (!session.reader.evidenceExamples) {
-          return skip(
+          return unverified(
             "Requires a trusted profile fixture, valid proofs for each variant and an application evidence decision."
           );
         }
         const absent = await readRow(session, ROW);
         if (!(absent.read && isDeepStrictEqual(absent.result.verifiedEvidenceIds, []))) {
-          return skip("The reader did not expose an absent-evidence control decision.");
+          return unverified("The reader did not expose an absent-evidence control decision.");
         }
         const { known, unknownRole, unknownType } = await session.reader.evidenceExamples(ROW);
         if (!independentEvidenceVariants(known, unknownType, unknownRole)) {
-          return skip("The supplied vectors do not independently vary the evidence type and role.");
+          return unverified("The supplied vectors do not independently vary the evidence type and role.");
         }
         const trusted = await readRow(session, { ...ROW, evidence: [known] });
         if (
@@ -400,13 +402,13 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [known.id])
           )
         ) {
-          return skip("The recognized profile and role did not produce the control claim.");
+          return unverified("The recognized profile and role did not produce the control claim.");
         }
         for (const item of [unknownType, unknownRole]) {
           // biome-ignore lint/performance/noAwaitInLoops: the same caller consumes one controlled evidence variant at a time.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            return skip("The application did not expose its evidence decision for the controlled response.");
+            return unverified("The application did not expose its evidence decision for the controlled response.");
           }
           if (
             observed.result.ok !== absent.result.ok ||
@@ -429,10 +431,10 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
       "A reader configured to release records only for the two known source kinds withholds records under an unknown kind.",
     async run({ client }) {
       if (client?.declaresProvenancePolicy === undefined) {
-        return skip("Requires an adapter declaring its provenance policy.");
+        return unverified("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return unsupported("Requires a client with a provenance-dependent local policy.");
+        return unverified("Requires a client with a provenance-dependent local policy.");
       }
       for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
         // biome-ignore lint/performance/noAwaitInLoops: each control establishes applicability before the negative observation.
