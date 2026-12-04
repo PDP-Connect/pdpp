@@ -5196,7 +5196,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2781,
       condition:
-        "The request carries current client authentication and the grant had already expired or been revoked",
+        "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
@@ -5210,7 +5210,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "The request carries current client authentication",
+      condition:
+        "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
