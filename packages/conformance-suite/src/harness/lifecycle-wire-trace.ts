@@ -727,9 +727,42 @@ function disabledTokenFinding(trace: LifecycleWireTrace, transactions: readonly 
   if (leaked.length) {
     return violated(disabledFacet, `A disabled credential still authenticated: ${ids(leaked)}.`);
   }
-  return refusedNever.length
-    ? verified(disabledFacet, "A credential disabled before its first use was refused as invalid_token.")
-    : unobserved(disabledFacet, "No credential disabled before first use was later presented.");
+  // A refusal carrying an unrelated proof or form defect leaves the
+  // disablement condition unobserved: the AS may have refused for that
+  // defect alone. Only a defect-free refusal beside an accepted defect-free
+  // request from the same client and credential kind verifies the facet.
+  const defectFreeRefusals = refusedNever.filter((tx) => tx.defects.length === 0);
+  const paired = defectFreeRefusals.filter((tx) =>
+    transactions.some(
+      (other) =>
+        accepted(other.decision.status) &&
+        other.defects.length === 0 &&
+        other.decision.clientId === tx.decision.clientId &&
+        other.control.kind === tx.control.kind
+    )
+  );
+  if (paired.length) {
+    return verified(
+      disabledFacet,
+      "A credential disabled before its first use was refused as invalid_token in a defect-free request, " +
+        "beside an accepted defect-free request from the same client and credential kind."
+    );
+  }
+  if (defectFreeRefusals.length) {
+    return unobserved(
+      disabledFacet,
+      "A defect-free refusal of a credential disabled before first use has no accepted defect-free request " +
+        "from the same client and credential kind."
+    );
+  }
+  if (refusedNever.length) {
+    return unobserved(
+      disabledFacet,
+      "A credential disabled before first use was refused only with an unrelated proof or form defect, " +
+        "so the disablement condition is unobserved."
+    );
+  }
+  return unobserved(disabledFacet, "No credential disabled before first use was later presented.");
 }
 
 function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
