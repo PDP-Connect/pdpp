@@ -13,6 +13,7 @@
 // ("passed", an expected outcome, a stated reason) never counts.
 
 import { createHash } from "node:crypto";
+import Ajv from "ajv";
 
 /** Epoch milliseconds. */
 export type EpochMs = number;
@@ -1044,7 +1045,167 @@ function clientFindings(
   ];
 }
 
-export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectations, group: WireGroup): WireEvaluation {
+// The export is untrusted JSON. Check types here and let the evaluator decide
+// the significance of captured values, including invalid protocol values.
+interface TraceShape {
+  readonly enum?: readonly string[];
+  readonly items?: TraceShape;
+  readonly properties?: Readonly<Record<string, TraceShape>>;
+  readonly required?: readonly string[];
+  readonly type?: "array" | "boolean" | "number" | "object" | "string";
+}
+
+const textShape = { type: "string" } as const;
+const numberShape = { type: "number" } as const;
+const booleanShape = { type: "boolean" } as const;
+const listOf = (items: TraceShape): TraceShape => ({ type: "array", items });
+const stringsShape = listOf(textShape);
+const fields = (required: Record<string, TraceShape>, optional?: Record<string, TraceShape>): TraceShape => ({
+  type: "object",
+  properties: { ...required, ...optional },
+  required: Object.keys(required),
+});
+
+const requestShape = {
+  transactionId: textShape,
+  clientId: textShape,
+  credentialId: textShape,
+  claimsSha256: textShape,
+  claims: fields(
+    { method: textShape, operation: { enum: ["query", "write"] }, url: textShape },
+    {
+      assertion: fields({ aud: textShape }, { exp: numberShape, jti: textShape }),
+      dpop: fields(
+        {
+          alg: textShape,
+          htm: textShape,
+          htu: textShape,
+          iat: numberShape,
+          jti: textShape,
+          jwkThumbprint: textShape,
+          typ: textShape,
+        },
+        { ath: textShape }
+      ),
+      form: fields(
+        { contentType: textShape, grantIdCount: numberShape, instructionIdPresent: booleanShape },
+        {
+          authMethod: textShape,
+          disposition: textShape,
+          malformed: booleanShape,
+          report: textShape,
+          reportedAt: textShape,
+          retainedUntil: textShape,
+          tokenTypeHint: textShape,
+        }
+      ),
+    }
+  ),
+};
+
+const dispositionShape = { enum: ["keep", "delete"] };
+const traceShape = fields(
+  {
+    provenance: fields({ captureId: textShape, origin: { enum: ["operator-ordinary-traffic", "synthetic-fixture"] } }),
+    proofWindowMs: numberShape,
+    controls: listOf(
+      fields(
+        {
+          id: textShape,
+          clientId: textShape,
+          clientType: { enum: ["public", "confidential"] },
+          grantIds: stringsShape,
+          issuedAt: numberShape,
+          kind: { enum: ["access", "refresh", "recovery", "client-assertion"] },
+        },
+        {
+          boundKeyThumbprint: textShape,
+          disabledAt: numberShape,
+          registeredAuthMethod: textShape,
+          tokenSha256: textShape,
+        }
+      )
+    ),
+    decisions: listOf(
+      fields(
+        {
+          ...requestShape,
+          origin: { enum: ["ordinary-request", "refusal-audit"] },
+          receivedAt: numberShape,
+          status: numberShape,
+        },
+        { error: textShape }
+      )
+    ),
+    egress: listOf(fields({ ...requestShape, sentAt: numberShape })),
+    approvals: listOf(
+      fields({
+        approvalId: textShape,
+        approvedGrantIds: stringsShape,
+        clientId: textShape,
+        dataGrantIdsCreated: stringsShape,
+        issuedAt: numberShape,
+        readAuthority: booleanShape,
+        recoveryCredentialId: textShape,
+        refreshTokenIssued: booleanShape,
+      })
+    ),
+    instructions: listOf(
+      fields(
+        {
+          credentialId: textShape,
+          disposition: dispositionShape,
+          grantId: textShape,
+          instructionId: textShape,
+          recordedAt: numberShape,
+        },
+        { reportedAt: numberShape, transactionId: textShape }
+      )
+    ),
+    retries: listOf(
+      fields(
+        {
+          credentialId: textShape,
+          grantIds: stringsShape,
+          receivedAt: numberShape,
+          status: numberShape,
+          transactionId: textShape,
+        },
+        { disposition: dispositionShape, reportedAt: numberShape, report: textShape }
+      )
+    ),
+    revocations: listOf(
+      fields(
+        {
+          credentialId: textShape,
+          disposition: dispositionShape,
+          effectsAppliedAt: numberShape,
+          requestId: textShape,
+          scopeGrantIds: stringsShape,
+        },
+        { reportedAt: numberShape }
+      )
+    ),
+  },
+  {
+    configuration: fields({ endpoint: textShape, issuer: textShape }, { assertionClockSkewMs: numberShape }),
+    recoveryRequests: listOf(
+      fields({
+        clientId: textShape,
+        detailTypes: stringsShape,
+        requestId: textShape,
+        requestsReadOrProcessing: booleanShape,
+        sentAt: numberShape,
+      })
+    ),
+  }
+);
+
+const validTrace = new Ajv({ allErrors: true, ownProperties: true, strictNumbers: false }).compile<LifecycleWireTrace>(
+  traceShape
+);
+
+export function evaluateWire(trace: unknown, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
   if (!Number.isFinite(expected.proofWindowMs) || expected.proofWindowMs < 0) {
     problems.push("The AS proof acceptance window must be finite and nonnegative.");
@@ -1060,6 +1221,13 @@ export function evaluateWire(trace: LifecycleWireTrace, expected: WireExpectatio
   const skew = expected.assertionClockSkewMs;
   if (skew !== undefined && (!Number.isSafeInteger(skew) || skew < 0)) {
     problems.push("The AS assertion clock allowance must be a nonnegative number of milliseconds.");
+  }
+  if (!validTrace(trace)) {
+    for (const { instancePath, keyword, message, params } of validTrace.errors ?? []) {
+      const missing = keyword === "required" ? `/${params.missingProperty}` : "";
+      problems.push(`Trace${instancePath}${missing} ${message}.`);
+    }
+    return { problems, findings: [] };
   }
   if (trace.provenance.origin !== "operator-ordinary-traffic") {
     problems.push("Only records from the operator's ordinary traffic can verify a deployment.");

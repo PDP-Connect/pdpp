@@ -8,13 +8,7 @@ import type { ClientFixtureAuthorizationMetadata } from "./client-adapter.ts";
 import type { ClientFixtureRegistration } from "./client-credentials.ts";
 import { clientCredentials } from "./client-credentials.ts";
 import { createFixtureGrants, expiryOf, invalidClient, oauthJson } from "./client-grants.ts";
-import type {
-  ClientFixtureApproval,
-  ClientFixtureSource,
-  Detail,
-  FixtureGrant,
-  ResolvedDetail,
-} from "./client-selection.ts";
+import type { ClientFixtureApproval, ClientFixtureSource, Detail, FixtureGrant } from "./client-selection.ts";
 import {
   approveDetail,
   DATA_ACCESS,
@@ -23,7 +17,7 @@ import {
   distinctStrings,
   LIFECYCLE_RECOVERY,
   object,
-  resolveDetail,
+  validDataAccessDetail,
 } from "./client-selection.ts";
 
 export const FIXTURE_SELECTION = {
@@ -80,7 +74,7 @@ function repeats(params: URLSearchParams) {
 }
 
 type PreparedDetails =
-  | { readonly kind: "data"; readonly detail: ResolvedDetail }
+  | { readonly kind: "data"; readonly detail: Detail }
   | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
 
 type Approval =
@@ -157,29 +151,29 @@ export function createFixtureAuthorization(
     }
     if (detail.type === LIFECYCLE_RECOVERY) {
       const ids = detail.grant_ids;
-      if (Object.keys(detail).length === 2 && distinctStrings(ids) && ids.every(grants.ownsGrant)) {
+      if (Object.keys(detail).length === 2 && distinctStrings(ids)) {
         return { kind: "recovery", grantIds: ids };
       }
       return;
     }
-    const resolved = resolveDetail(detail, sources);
-    return resolved ? { kind: "data", detail: resolved } : undefined;
+    return validDataAccessDetail(detail) ? { kind: "data", detail } : undefined;
   }
 
-  function approve(prepared: PreparedDetails): Approval | undefined {
+  // Reaching this step simulates the fixture owner completing authenticated review.
+  function approve(prepared: PreparedDetails): Approval | { error: string } {
     if (owner.deny) {
-      return;
+      return { error: "access_denied" };
     }
     if (prepared.kind === "recovery") {
-      return prepared;
+      return prepared.grantIds.every(grants.ownsGrant) ? prepared : { error: "invalid_authorization_details" };
     }
-    const terms = approveDetail(prepared.detail, owner);
+    const terms = approveDetail(prepared.detail, sources, owner);
     if (!terms) {
-      return;
+      return { error: "access_denied" };
     }
     return {
       kind: "data",
-      selection: prepared.detail.requested,
+      selection: prepared.detail,
       grant: {
         ...terms,
         version: "0.1.0",
@@ -259,8 +253,8 @@ export function createFixtureAuthorization(
     }
     const { prepared } = result;
     const approval = approve(prepared);
-    if (!approval) {
-      redirect(response, params, { error: "access_denied" });
+    if ("error" in approval) {
+      redirect(response, params, approval);
       return;
     }
     const code = randomUUID();
@@ -344,6 +338,7 @@ export function createFixtureAuthorization(
       revocation_endpoint: `${origin}${FIXTURE_AS_PATHS.revocation}`,
       pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
+      pdpp_processing_permissions_supported: [],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: [client.method],

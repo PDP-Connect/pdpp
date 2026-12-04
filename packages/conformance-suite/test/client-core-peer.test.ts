@@ -31,6 +31,7 @@ interface Metadata {
   readonly authorization_endpoint: string;
   readonly issuer: string;
   readonly pdpp_grant_lifecycle_endpoint: string;
+  readonly pdpp_processing_permissions_supported: readonly string[];
   readonly pushed_authorization_request_endpoint: string;
   readonly revocation_endpoint: string;
   readonly token_endpoint: string;
@@ -235,6 +236,129 @@ test("direct authorization rejects two Core data-access details without a code",
   const result = callback(await fetch(`${as.authorization_endpoint}?${params}`, { redirect: "manual" }));
   assert.equal(result.get("error"), "invalid_authorization_details");
   assert.equal(result.has("code"), false);
+});
+
+test("PAR defers private source, stream and instance eligibility to owner review", async (t) => {
+  const { peer, as } = await fixture(t);
+  const required = { name: STREAM, fields: ["id"], necessity: "required" };
+  const requests = [
+    { ...BASIC, streams: [{ ...required, instance_ids: ["instance-a"] }] },
+    { ...BASIC, streams: [{ ...required, instance_ids: ["not-connected"] }] },
+    { ...BASIC, streams: [{ ...required, name: "private-stream" }] },
+    { ...BASIC, source: { id: "urn:fixture:not-connected" }, streams: [required] },
+  ] as const;
+  const pushed = await Promise.all(
+    requests.map((detail) => form(as.pushed_authorization_request_endpoint, selectionParams(as, [detail])))
+  );
+  assert.deepEqual(
+    pushed.map(({ status }) => status),
+    [201, 201, 201, 201]
+  );
+  const [eligible, ...unavailable] = await Promise.all(
+    pushed.map((response) => json<{ request_uri: string }>(response))
+  );
+  peer.configureOwner({ deny: true });
+  assert.ok(eligible);
+  const declined = await resolvePar(as, eligible.request_uri);
+  assert.equal(callback(declined).get("error"), "access_denied");
+
+  peer.configureOwner({});
+  for (const { request_uri: uri } of unavailable) {
+    // biome-ignore lint/performance/noAwaitInLoops: each PAR handle belongs to a separate review.
+    const refused = await resolvePar(as, uri);
+    assert.deepEqual([...callback(refused)], [...callback(declined)]);
+    assert.equal(refused.headers.get("location"), declined.headers.get("location"));
+    assert.equal(refused.headers.get("cache-control"), declined.headers.get("cache-control"));
+  }
+  const query = new URLSearchParams(selectionParams(as, [requests[1]]));
+  const direct = await fetch(`${as.authorization_endpoint}?${query}`, { redirect: "manual" });
+  assert.deepEqual([...callback(direct)], [...callback(declined)]);
+
+  const malformed = { ...requests[3], streams: [{ ...required, instance_ids: ["same", "same"] }] };
+  await error(
+    await form(as.pushed_authorization_request_endpoint, selectionParams(as, [malformed])),
+    400,
+    "invalid_authorization_details"
+  );
+});
+
+test("PAR defers lifecycle recovery grant ownership to owner review", async (t) => {
+  const { as } = await fixture(t);
+  const { grant_id: id } = granted(await issue(as));
+  const recovery = { type: RECOVERY, grant_ids: [id, "unknown-grant"] };
+  const result = callback(await authorize(as, [recovery]));
+  assert.deepEqual(Object.fromEntries(result), { error: "invalid_authorization_details", state: "round-trip" });
+});
+
+test("omits unavailable optional streams and keeps separately approved source grants", async (t) => {
+  const stream = { name: STREAM, fields: ["id", "title"], requiredFields: ["id"], instanceIds: ["instance-a"] };
+  const other = "urn:fixture:other";
+  const { as } = await fixture(t, {
+    sources: [
+      {
+        id: SOURCE,
+        kind: "connector",
+        version: "1",
+        streams: [stream, { ...stream, name: "unavailable", instanceIds: [] }],
+      },
+      { id: other, kind: "connector", version: "2", streams: [{ ...stream, instanceIds: ["instance-b"] }] },
+    ],
+  });
+  const unavailable = { name: "unavailable", fields: ["id"] };
+  const first = granted(await issue(as, [{ ...BASIC, streams: [unavailable, ...BASIC.streams] }]));
+  const second = granted(await issue(as, [{ ...BASIC, source: { id: other } }]));
+  assert.deepEqual(
+    first.streams.map(({ name }) => name),
+    [STREAM]
+  );
+  assert.deepEqual(
+    second.streams.map(({ name }) => name),
+    [STREAM]
+  );
+  assert.equal(first.source.id, SOURCE);
+  assert.equal(second.source.id, other);
+  assert.notEqual(first.grant_id, second.grant_id);
+
+  for (const streams of [[unavailable], [...BASIC.streams, { ...unavailable, necessity: "required" }]]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each selection must complete its own review.
+    const refused = callback(await authorize(as, [{ ...BASIC, streams }]));
+    assert.deepEqual(Object.fromEntries(refused), { error: "access_denied", state: "round-trip" });
+  }
+});
+
+test("advertises an empty processing-permission set and rejects nonempty requests", async (t) => {
+  const { as } = await fixture(t);
+  assert.deepEqual(as.pdpp_processing_permissions_supported, []);
+  const unsupported = ["https://pdpp.dev/processing/ai_training"];
+  const unknown = ["urn:fixture:unknown-processing-permission"];
+  for (const processing_permissions of [unsupported, unknown, [...unknown, ...unknown], "not-an-array", [1]]) {
+    const params = selectionParams(as, [{ ...BASIC, processing_permissions }]);
+    // biome-ignore lint/performance/noAwaitInLoops: each malformed or unsupported detail must be refused.
+    await error(await form(as.pushed_authorization_request_endpoint, params), 400, "invalid_authorization_details");
+  }
+  const grant = granted(await issue(as, [{ ...BASIC, processing_permissions: [] }]));
+  assert.equal(Object.hasOwn(grant, "processing_permissions"), false);
+});
+
+test("overlapping grants disclose only the narrowing bound to each token", async (t) => {
+  const { peer, as } = await fixture(t);
+  const path = `/v1/streams/${STREAM}/records`;
+  const first = await issue(as);
+  peer.configureOwner({ chooseStream: () => ({ fields: ["id"] }) });
+  const second = await issue(as);
+  assert.notEqual(granted(first).grant_id, granted(second).grant_id);
+  const requestedTitle = `${path}?fields=title`;
+  const [wide, narrow] = await Promise.all([
+    get(peer, first.access_token, requestedTitle),
+    get(peer, second.access_token, requestedTitle),
+  ]);
+  assert.equal(wide.status, 200);
+  assert.ok((await json<ListPage>(wide)).data[0]?.data.title);
+  await error(narrow, 403, "field_not_granted");
+
+  const rows = await json<ListPage>(await get(peer, second.access_token, path));
+  assert.ok(rows.data.length);
+  assert.ok(rows.data.every(({ data }) => !Object.hasOwn(data, "title")));
 });
 
 test("separate approvals resolve their declarations and narrow within the requested ceiling", async (t) => {
@@ -798,12 +922,10 @@ test("compound keys and resource references stay within the frozen target grant"
   });
   const selected = { name: source.stream, fields: ["link"] };
   const targetRequest = { name: target.stream, fields: ["*"], resources: [canonical] };
-  const malformed = { ...targetRequest, resources: ['["a/b", "second"]'] };
-  await error(
-    await form(as.pushed_authorization_request_endpoint, selectionParams(as, [{ ...BASIC, streams: [malformed] }])),
-    400,
-    "invalid_authorization_details"
-  );
+  // Core 1190 and 1220–1222 defer canonical-key checks against private declarations.
+  const noncanonical = { ...targetRequest, resources: ['["a/b", "second"]'] };
+  const refused = callback(await authorize(as, [{ ...BASIC, streams: [noncanonical] }]));
+  assert.deepEqual(Object.fromEntries(refused), { error: "access_denied", state: "round-trip" });
   const token = await issue(as, [{ ...BASIC, streams: [selected, targetRequest] }]);
   const path = "/v1/streams/links/records";
   const synced = await json<ListPage>(await get(peer, token.access_token, `${path}?changes_since=beginning`));

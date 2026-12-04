@@ -35,7 +35,7 @@ const NO_CLIENT_CAPTURE = /no capture from the client side/u;
 const CREDENTIAL_MATERIAL = /credential material/u;
 const DUPLICATE_CONTROL = /Duplicate credential control/u;
 const DUPLICATE_CLIENT_REQUEST = /Duplicate client request/u;
-const MISSING_RECEIPT_TIMESTAMP = /finite AS receipt timestamp/u;
+const MISSING_RECEIPT_TIMESTAMP = /finite AS receipt timestamp|receivedAt/u;
 const OUTSIDE_LIFECYCLE_ENDPOINT = /ok-1.*not a POST to the configured lifecycle endpoint/u;
 const INVALID_PROOF_WINDOW = /proof acceptance window must be finite and nonnegative/u;
 const INCOMPLETE_CONFIGURATION = /configured lifecycle endpoint and issuer must be present/u;
@@ -382,6 +382,28 @@ it("verifies every facet from complete operator records", () => {
       result.findings.length > 0 && allIn(fixtureTrace(), group, "verified"),
       `${group}: ${JSON.stringify(states(fixtureTrace(), group))}`
     );
+  }
+});
+
+it("reports malformed operator captures without producing any findings", () => {
+  const trace = fixtureTrace();
+  const { provenance: _provenance, ...withoutProvenance } = trace;
+  const { controls: _controls, ...withoutControls } = trace;
+  const cases = [
+    [withoutProvenance, "provenance"],
+    [withoutControls, "controls"],
+    [{ ...trace, egress: null }, "egress"],
+    [{ ...trace, decisions: [null] }, "decisions"],
+    [{ ...trace, decisions: [{ ...trace.decisions[0], claims: {} }] }, "claims"],
+    [{ ...trace, revocations: [{ ...trace.revocations[0], scopeGrantIds: "not-an-array" }] }, "scopeGrantIds"],
+  ] as const;
+  for (const [capture, member] of cases) {
+    const result = evaluateWire(capture, EXPECTED, "dpop-binding");
+    assert.ok(
+      result.problems.some((problem) => problem.includes(member)),
+      member
+    );
+    assert.deepEqual(result.findings, [], member);
   }
 });
 
@@ -1021,6 +1043,17 @@ it("passes every case on complete operator records and records the exact conditi
   const results = await outcomes((origin) => redigest(retarget(fixtureTrace(), origin)));
   for (const [caseId, { outcome, detail }] of Object.entries(results)) {
     assert.equal(outcome, "pass", `${caseId}: ${detail}`);
+  }
+});
+
+it("reports a truncated export as unusable in every lifecycle wire case", async () => {
+  const results = await outcomes((origin) => {
+    const { provenance: _provenance, ...truncated } = redigest(retarget(fixtureTrace(), origin));
+    return truncated as LifecycleWireTrace;
+  });
+  for (const [caseId, { outcome, detail }] of Object.entries(results)) {
+    assert.equal(outcome, "skip", `${caseId}: ${detail}`);
+    assert.ok(detail.includes("Unusable observation") && detail.includes("provenance"), caseId);
   }
 });
 

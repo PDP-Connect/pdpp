@@ -78,12 +78,16 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
     const verdict = wireVerdict(
       evaluateWire(trace, { ...trace.configuration, proofWindowMs: trace.proofWindowMs }, group)
     );
+    const captureId = trace.provenance?.captureId;
+    if (typeof captureId !== "string") {
+      return verdict;
+    }
     return {
       ...verdict,
       observation: {
         kind: "adapter-observed",
         deployment: {
-          adapterId: trace.provenance.captureId,
+          adapterId: captureId,
           operationSurfaces: ["lifecycle requests as the client captured them"],
           storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
           failureDomains: ["the operator's own captured records"],

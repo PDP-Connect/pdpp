@@ -174,7 +174,6 @@ interface CandidateStream {
 
 function readMinimum(
   raw: unknown,
-  fields: readonly string[],
   range: TimeRange,
   type?: TimeType
 ): { fields: readonly string[]; time?: TimeRange } | undefined {
@@ -185,26 +184,29 @@ function readMinimum(
   if (!(minimum && Object.keys(minimum).length && hasOnly(minimum, ["fields", "time_range"]))) {
     return;
   }
-  const minima = minimum.fields ?? [];
-  if (minimum.fields !== undefined && !(distinctStrings(minima) && subset(minima, fields))) {
+  const { fields = [] } = minimum;
+  if (
+    minimum.fields !== undefined &&
+    !(distinctStrings(fields) && fields.every((field) => TOP_LEVEL_FIELD.test(field)))
+  ) {
     return;
   }
   const time = minimum.time_range === undefined ? undefined : parseRange(minimum.time_range, type, true);
   if (minimum.time_range !== undefined && !(time && type && containsRange(range, time, type))) {
     return;
   }
-  return { fields: minima as readonly string[], ...(time ? { time } : {}) };
+  return { fields: fields as readonly string[], ...(time ? { time } : {}) };
 }
 
 function resolveFields(request: Detail, stream: ClientFixtureStream): readonly string[] | undefined {
   const { fields, view } = request;
-  if (fields !== undefined && view === undefined && distinctStrings(fields)) {
-    if (fields.length === 1 && fields[0] === "*") {
+  if (strings(fields)) {
+    if (fields[0] === "*") {
       return stream.fields;
     }
-    return fields.every((field) => TOP_LEVEL_FIELD.test(field)) && subset(fields, stream.fields) ? fields : undefined;
+    return subset(fields, stream.fields) ? fields : undefined;
   }
-  if (fields === undefined && nonempty(view)) {
+  if (nonempty(view)) {
     return stream.views && Object.hasOwn(stream.views, view) ? stream.views[view] : stream.defaultViewFields;
   }
   return undefined;
@@ -222,50 +224,62 @@ function canonicalResource(id: string, arity: number) {
   }
 }
 
-function resolveInstances(request: Detail, stream: ClientFixtureStream): readonly string[] | undefined {
-  const { instance_ids: ids, resources } = request;
+function validStreamRequest(request: Detail): boolean {
+  const { name, fields, view, necessity, instance_ids: ids, resources, time_range: range, minimum } = request;
   if (
-    resources !== undefined &&
-    (!strings(resources) ||
-      (Array.isArray(ids) && ids.length > 1) ||
-      !resources.every((id) => canonicalResource(id, stream.primaryKey?.length ?? 1)))
+    !(
+      hasOnly(request, ["name", "fields", "view", "necessity", "instance_ids", "resources", "time_range", "minimum"]) &&
+      nonempty(name)
+    ) ||
+    (necessity !== undefined && necessity !== "optional" && necessity !== "required") ||
+    (ids !== undefined && !distinctStrings(ids)) ||
+    (resources !== undefined &&
+      (!(strings(resources) && resources.every(nonempty)) || (Array.isArray(ids) && ids.length > 1)))
   ) {
-    return;
+    return false;
   }
-  if (ids !== undefined) {
-    return distinctStrings(ids) && subset(ids, stream.instanceIds) ? ids : undefined;
+  const validFields =
+    distinctStrings(fields) &&
+    (fields.every((field) => TOP_LEVEL_FIELD.test(field)) || (fields.length === 1 && fields[0] === "*"));
+  if (!(fields === undefined ? nonempty(view) : view === undefined && validFields)) {
+    return false;
   }
-  return stream.instanceIds.length ? stream.instanceIds : undefined;
+  // The retained declaration chooses the type during review. Reject bounds that
+  // cannot describe a valid request for either public time format.
+  return (["date", "date-time"] as const).some((type) => {
+    const parsed = range === undefined ? {} : parseRange(range, type);
+    return parsed !== undefined && readMinimum(minimum, parsed, type) !== undefined;
+  });
 }
 
 function resolveStream(request: Detail, stream: ClientFixtureStream): CandidateStream | undefined {
-  if (
-    !hasOnly(request, ["name", "fields", "view", "necessity", "instance_ids", "resources", "time_range", "minimum"]) ||
-    (request.necessity !== undefined && request.necessity !== "optional" && request.necessity !== "required")
-  ) {
-    return;
-  }
   const requestedFields = resolveFields(request, stream);
   if (!requestedFields) {
     return;
   }
   const fields = [...new Set([...stream.requiredFields, ...requestedFields])];
-  const instances = resolveInstances(request, stream);
-  if (!instances) {
+  const ids = request.instance_ids;
+  const instances = strings(ids) ? ids : stream.instanceIds;
+  const resources = strings(request.resources) ? request.resources : undefined;
+  const primaryKeyArity = stream.primaryKey?.length ?? 1;
+  if (
+    instances.length === 0 ||
+    !subset(instances, stream.instanceIds) ||
+    resources?.some((id) => !canonicalResource(id, primaryKeyArity))
+  ) {
     return;
   }
-  const resources = strings(request.resources) ? request.resources : undefined;
   const range = request.time_range === undefined ? undefined : parseRange(request.time_range, stream.consentTime?.type);
   if (request.time_range !== undefined && !range) {
     return;
   }
-  const minimum = readMinimum(request.minimum, fields, range ?? {}, stream.consentTime?.type);
-  if (!minimum) {
+  const minimum = readMinimum(request.minimum, range ?? {}, stream.consentTime?.type);
+  if (!(minimum && subset(minimum.fields, fields))) {
     return;
   }
   return {
     eligibleInstances: instances,
-    primaryKeyArity: stream.primaryKey?.length ?? 1,
+    primaryKeyArity,
     ownerMustChooseInstance: request.instance_ids === undefined && stream.instanceIds.length > 1,
     required: request.necessity === "required",
     minimumFields: minimum.fields,
@@ -327,7 +341,7 @@ type GrantTerms = Omit<
   FixtureGrant,
   "version" | "grant_id" | "issued_at" | "expires_at" | "subject" | "client" | "streams"
 >;
-export interface ResolvedDetail {
+interface ResolvedDetail {
   readonly requested: Detail;
   readonly streams: readonly CandidateStream[];
   readonly terms: GrantTerms;
@@ -382,42 +396,65 @@ function acceptsDetail(detail: Detail): boolean {
   );
 }
 
-function expandStreams(detail: Detail, source: ClientFixtureSource): readonly Detail[] | undefined {
-  const preset = detail.selection_preset;
-  if (preset !== undefined && !(nonempty(preset) && detail.streams === undefined)) {
+function streamRequests(raw: unknown): readonly Detail[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) {
     return;
   }
-  const requests: unknown = nonempty(preset)
-    ? source.presets && Object.hasOwn(source.presets, preset) && source.presets[preset]
-    : detail.streams;
-  if (!(Array.isArray(requests) && requests.length && requests.every((r) => object(r) && nonempty(r.name)))) {
-    return;
-  }
-  if (requests[0].name === "*" && requests.length === 1) {
-    return source.streams.map((stream) => ({ ...requests[0], name: stream.name }));
-  }
-  const names = requests.map((r) => r.name);
-  return new Set(names).size === names.length && !names.includes("*") ? requests : undefined;
-}
-
-export function resolveDetail(detail: Detail, sources: readonly ClientFixtureSource[]): ResolvedDetail | undefined {
-  if (!acceptsDetail(detail)) {
-    return;
-  }
-  const source = sources.find((row) => row.id === object(detail.source)?.id);
-  const requests = source && expandStreams(detail, source);
-  const retention = readRetention(detail.retention);
-  if (!(source && requests?.length) || (detail.retention !== undefined && !retention)) {
-    return;
-  }
-  const streams: CandidateStream[] = [];
-  for (const request of requests) {
-    const stream = source.streams.find((row) => row.name === request.name);
-    const resolved = stream && resolveStream(request, stream);
-    if (!resolved) {
+  const requests: Detail[] = [];
+  const names = new Set<unknown>();
+  for (const value of raw) {
+    const request = object(value);
+    if (
+      !(request && validStreamRequest(request)) ||
+      names.has(request.name) ||
+      (request.name === "*" && raw.length !== 1)
+    ) {
       return;
     }
-    streams.push(resolved);
+    names.add(request.name);
+    requests.push(request);
+  }
+  return requests;
+}
+
+/** Inspect only public request syntax and the stand-in's supported capabilities. */
+export function validDataAccessDetail(detail: Detail): boolean {
+  return (
+    acceptsDetail(detail) &&
+    (detail.retention === undefined || readRetention(detail.retention) !== undefined) &&
+    (detail.selection_preset === undefined
+      ? streamRequests(detail.streams) !== undefined
+      : nonempty(detail.selection_preset) && detail.streams === undefined)
+  );
+}
+
+/** Resolve the validated request against the owner's retained declaration. */
+function resolveDetail(detail: Detail, sources: readonly ClientFixtureSource[]): ResolvedDetail | undefined {
+  const source = sources.find((row) => row.id === object(detail.source)?.id);
+  if (!source) {
+    return;
+  }
+  const preset = detail.selection_preset;
+  const requests = streamRequests(
+    typeof preset === "string"
+      ? source.presets && Object.hasOwn(source.presets, preset) && source.presets[preset]
+      : detail.streams
+  );
+  if (!requests) {
+    return;
+  }
+  const wildcard = requests.find(({ name }) => name === "*");
+  const expanded: readonly Detail[] = wildcard ? source.streams.map(({ name }) => ({ ...wildcard, name })) : requests;
+  const retention = readRetention(detail.retention);
+  const streams: CandidateStream[] = [];
+  for (const request of expanded) {
+    const stream = source.streams.find((row) => row.name === request.name);
+    const resolved = stream && resolveStream(request, stream);
+    if (resolved) {
+      streams.push(resolved);
+    } else if (request.necessity === "required") {
+      return;
+    }
   }
   return {
     requested: detail,
@@ -435,9 +472,14 @@ export function resolveDetail(detail: Detail, sources: readonly ClientFixtureSou
 }
 
 export function approveDetail(
-  detail: ResolvedDetail,
+  request: Detail,
+  sources: readonly ClientFixtureSource[],
   approval: ClientFixtureApproval
 ): (GrantTerms & { readonly streams: readonly FixtureStreamGrant[] }) | undefined {
+  const detail = resolveDetail(request, sources);
+  if (!detail) {
+    return;
+  }
   const streams: FixtureStreamGrant[] = [];
   for (const candidate of detail.streams) {
     const choice = approval.chooseStream?.(structuredClone(detail.requested), structuredClone(candidate.grant));
