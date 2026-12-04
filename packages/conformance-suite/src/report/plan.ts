@@ -13,6 +13,7 @@ import type {
   AssertionResult,
   AssessmentReport,
   AssessmentSubject,
+  AssessmentSuite,
   SignedStatement,
 } from "./result.ts";
 import { buildAssessmentReport } from "./result.ts";
@@ -110,7 +111,9 @@ export function assessPlan({
   plan,
   results,
   signedStatements,
+  suite,
 }: {
+  readonly suite?: AssessmentSuite;
   readonly subject: AssessmentSubject;
   readonly plan: AssessmentPlan;
   readonly results: readonly AssertionResult[];
@@ -121,6 +124,7 @@ export function assessPlan({
     plan: plan.cases,
     results,
     inventory: plan,
+    ...(suite && { suite }),
     ...(signedStatements && { signedStatements }),
   });
 }

@@ -1,0 +1,364 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The resources family for the Vana Personal Server, built from the server's own routes.
+//
+// The fixture is the stand-in's cast (`resourceData`) seeded through the owner-authenticated
+// ingest and blob routes, and read back through ordinary client grants issued by the real
+// authorization journey (authorize, review, approve, PKCE exchange). Nothing here reaches the
+// server's database. docs/targets/vana-personal-server.md lists what this family supplies and
+// what it cannot.
+//
+// This server derives one instance handle per source (`singleInstanceInventory` in
+// packages/server/src/pdpp/deployment.ts), so the cast's second instance cannot exist. A grant
+// that names it is refused by the server's own eligibility check and reads Not verified.
+
+import type { ClientFixtureRecord } from "../harness/client-resources.ts";
+import type {
+  ResourceCast,
+  ResourceGrant,
+  ResourceStreamFixture,
+  ResourceStreamSelection,
+  ResourcesFamily,
+  ResourceWrite,
+} from "../harness/families/resources.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import { DEFAULT_NAMES, resourceData } from "../harness/standins/resources-data.ts";
+
+type Fetch = typeof fetch;
+type Json = Record<string, unknown>;
+
+/** The source the resource cases read. The boot script declares it and holds a scope row per stream. */
+export const VANA_RESOURCES_SOURCE_ID = "https://registry.pdpp.dev/connectors/conformance-notes";
+
+export interface VanaResourcesConfig {
+  readonly baseUrl: string;
+  readonly clientId: string;
+  readonly ownerBootstrapToken: string;
+  readonly purposeCode: string;
+  readonly redirectUri: string;
+  readonly sourceId?: string;
+}
+
+const TRAILING_SLASH = /\/$/u;
+const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
+const SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+const PKCE_VERIFIER = "pdpp-conformance-verifier-0000000000000000000000000000";
+
+export const VANA_RESOURCES_LIMITS: readonly string[] = [
+  "This server derives one instance handle per source, so a grant that names a second instance is refused and the cases that need one read Not verified.",
+  "The family seeds its own fixture through the owner ingest and blob routes and restores it before each grant.",
+];
+
+const object = (value: unknown): Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
+
+/** The declaration property for one fixture field. The cases fix these names. */
+function property(stream: ResourceStreamFixture, field: string): Json {
+  if (field === "blob_ref" || field === "folder") {
+    return { type: "object" };
+  }
+  if (stream.consentTime?.field === field) {
+    return { type: "string", format: stream.consentTime.type };
+  }
+  return { type: "string" };
+}
+
+/** The source declaration the server boots with, derived from the cast's stream fixtures. */
+export function vanaResourcesDeclaration(sourceId: string = VANA_RESOURCES_SOURCE_ID): Json {
+  const { streamFixtures, sources } = resourceData();
+  const cursors = new Map((sources[0]?.streams ?? []).map((stream) => [stream.name, stream.cursorField]));
+  return {
+    protocol_version: "0.1.0",
+    source: { kind: "connector", id: sourceId },
+    declaration_version: "2026-12-04",
+    publisher: { id: "https://pdpp.dev/conformance-suite" },
+    display: { name: "Conformance notes" },
+    streams: streamFixtures.map((stream) => ({
+      name: stream.name,
+      description: `Seeded ${stream.name} for the resource cases.`,
+      display: { label: stream.name },
+      semantics: "mutable_state",
+      schema: {
+        $schema: SCHEMA_DIALECT,
+        type: "object",
+        properties: Object.fromEntries(stream.fields.map((field) => [field, property(stream, field)])),
+        required: [...stream.requiredFields],
+        additionalProperties: false,
+      },
+      primary_key: ["id"],
+      ...(cursors.get(stream.name) ? { cursor_field: cursors.get(stream.name) } : {}),
+      ...(stream.consentTime ? { consent_time_field: stream.consentTime.field } : {}),
+      selection: { fields: true, resources: stream.name === DEFAULT_NAMES.streams.primary },
+    })),
+    extensions: {},
+  };
+}
+
+/** The scope rows the server needs to serve the declaration: one per stream, `<connector>.<stream>`. */
+export function vanaResourcesScopes(sourceId: string = VANA_RESOURCES_SOURCE_ID): string[] {
+  const connector = sourceId.split("/").filter(Boolean).pop() ?? sourceId;
+  return resourceData().streamFixtures.map((stream) => `${connector}.${stream.name}`);
+}
+
+async function s256(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return Buffer.from(digest).toString("base64url");
+}
+
+export interface VanaResources {
+  readonly family: ResourcesFamily;
+  /** Learn the instance handle, mint the owner bearer and seed the fixture. Run once, before the cases. */
+  readonly prepare: () => Promise<void>;
+}
+
+/** The resources family the server can supply, with the fixture it seeds. Call `prepare` before the cases. */
+export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch): VanaResources {
+  const sourceId = config.sourceId ?? VANA_RESOURCES_SOURCE_ID;
+  const base = config.baseUrl.replace(TRAILING_SLASH, "");
+  const connector = sourceId.split("/").filter(Boolean).pop() ?? sourceId;
+  let owner: string | undefined;
+  let data: ReturnType<typeof resourceData> | undefined;
+  let blobId: string | undefined;
+  let addedWritten = false;
+  const blobs: { id: string; instanceId: string; contentType: string }[] = [];
+
+  const need = <T>(value: T | undefined, name: string): T => {
+    if (value === undefined) {
+      throw new MissingFamilyInput(name);
+    }
+    return value;
+  };
+
+  const ownerBearer = async (): Promise<string> => {
+    const response = await http(`${base}/pdpp/v1/owner/token`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${config.ownerBootstrapToken}` },
+    });
+    const body = object(await response.json().catch(() => undefined));
+    if (!(response.ok && typeof body.access_token === "string")) {
+      throw new MissingFamilyInput("An owner credential the server accepts at /pdpp/v1/owner/token");
+    }
+    return body.access_token;
+  };
+
+  const authorize = async (
+    streams: readonly Json[],
+    bearer: string
+  ): Promise<{ readonly sessionId: string; readonly failed?: undefined } | { readonly failed: string }> => {
+    const response = await http(`${base}/pdpp/v1/authorize`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        code_challenge: await s256(PKCE_VERIFIER),
+        code_challenge_method: "S256",
+        client_display: { name: "pdpp-conformance-suite" },
+        authorization_details: [
+          {
+            type: DATA_ACCESS_TYPE,
+            source: { id: sourceId },
+            purpose_code: config.purposeCode,
+            access_mode: "continuous",
+            streams,
+          },
+        ],
+      }),
+    });
+    const body = object(await response.json().catch(() => undefined));
+    return typeof body.session_id === "string" && response.status === 201
+      ? { sessionId: body.session_id }
+      : { failed: `authorize ${response.status}` };
+  };
+
+  const review = async (sessionId: string, bearer: string): Promise<Json> => {
+    const response = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(sessionId)}/review`, {
+      headers: { authorization: `Bearer ${bearer}` },
+    });
+    return object(object(await response.json().catch(() => undefined)).review);
+  };
+
+  /** The one instance handle the server's review publishes for the source. */
+  const learnInstance = async (bearer: string): Promise<string> => {
+    const { primary } = DEFAULT_NAMES.streams;
+    const session = await authorize([{ name: primary, fields: ["id"] }], bearer);
+    if (session.failed !== undefined) {
+      throw new MissingFamilyInput(`The server's instance handle for ${sourceId} (${session.failed})`);
+    }
+    const reviewed = await review(session.sessionId, bearer);
+    const [stream] = Array.isArray(object(reviewed.data).streams) ? (object(reviewed.data).streams as unknown[]) : [];
+    const [handle] = Array.isArray(object(stream).instance_ids) ? (object(stream).instance_ids as unknown[]) : [];
+    if (typeof handle !== "string") {
+      throw new MissingFamilyInput(`The server's instance handle for ${sourceId} (the review named none)`);
+    }
+    return handle;
+  };
+
+  const ingest = async (stream: string, envelopes: readonly Json[]): Promise<void> => {
+    const response = await http(`${base}/v1/streams/${encodeURIComponent(stream)}/records/ingest`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": "application/json" },
+      body: JSON.stringify(envelopes),
+    });
+    const body = object(await response.json().catch(() => undefined));
+    const rejected = Array.isArray(body.rejected) ? body.rejected.length : 0;
+    if (!response.ok || rejected > 0) {
+      throw new MissingFamilyInput(
+        `A store write the server accepts: ${stream} ingest answered ${response.status} with ${rejected} rejected`
+      );
+    }
+  };
+
+  const now = () => new Date().toISOString();
+
+  const upsertEnvelope = (record: ClientFixtureRecord): Json => ({
+    instance: record.instance_id,
+    key: record.id,
+    emitted_at: now(),
+    data: withBlob(record.data),
+  });
+
+  /** Fixture records name the stand-in's blob; the server mints its own id on upload. */
+  function withBlob(record: Json): Json {
+    const ref = object(record.blob_ref);
+    return blobId && typeof ref.blob_id === "string" ? { ...record, blob_ref: { ...ref, blob_id: blobId } } : record;
+  }
+
+  /** Put the fixture back as the cases expect to find it. */
+  const reseed = async (): Promise<void> => {
+    const seeded = need(data, "The fixture seeded");
+    // Only the instance the server serves. The cast's second instance has no store here.
+    const fixture = seeded.initialRecords().filter(({ instance_id }) => instance_id === seeded.cast.instances.first);
+    const byStream = Map.groupBy(fixture, ({ stream }) => stream);
+    for (const [stream, records] of byStream) {
+      // biome-ignore lint/performance/noAwaitInLoops: one ingest at a time keeps the store's write order stable
+      await ingest(stream, records.map(upsertEnvelope));
+    }
+    if (addedWritten) {
+      const { cast } = need(data, "The fixture seeded");
+      await ingest(cast.streams.primary, [
+        { instance: cast.instances.first, key: cast.records.added, emitted_at: now(), op: "delete" },
+      ]);
+      addedWritten = false;
+    }
+  };
+
+  const uploadBlob = async (): Promise<void> => {
+    const fixture = need(data, "The fixture seeded").blob;
+    const response = await http(`${base}/v1/blobs/ingest`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": fixture.contentType },
+      body: Uint8Array.from(fixture.bytes),
+    });
+    const body = object(await response.json().catch(() => undefined));
+    if (!(response.ok && typeof body.blob_id === "string")) {
+      throw new MissingFamilyInput(`A blob upload the server accepts (/v1/blobs/ingest answered ${response.status})`);
+    }
+    blobId = body.blob_id;
+    blobs.push({ id: body.blob_id, instanceId: fixture.instanceId, contentType: fixture.contentType });
+  };
+
+  const prepare = async (): Promise<void> => {
+    owner = await ownerBearer();
+    family.ownerToken = owner;
+    const first = await learnInstance(owner);
+    // A second and an absent handle in the server's own form. The server serves neither.
+    const [, subject = ""] = first.split(":");
+    data = resourceData({
+      ...DEFAULT_NAMES,
+      instances: { first, second: `${connector}-second:${subject}`, absent: `${connector}-absent:${subject}` },
+    });
+    blobs.length = 0;
+    await uploadBlob();
+    await reseed();
+  };
+
+  const grant = async (selections: readonly ResourceStreamSelection[]): Promise<ResourceGrant> => {
+    const bearer = need(owner, "An owner bearer");
+    await reseed();
+    const streams = selections.map((selection) => ({
+      name: selection.name,
+      fields: [...selection.fields],
+      instance_ids: [...selection.instanceIds],
+      ...(selection.resources ? { resources: [...selection.resources] } : {}),
+      ...(selection.timeRange ? { time_range: { ...selection.timeRange } } : {}),
+    }));
+    const session = await authorize(streams, bearer);
+    if (session.failed !== undefined) {
+      throw new MissingFamilyInput(`A client grant the server issues for this selection (${session.failed})`);
+    }
+    const reviewed = await review(session.sessionId, bearer);
+    const approved = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(session.sessionId)}/approve`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify(typeof reviewed.review_digest === "string" ? { review_digest: reviewed.review_digest } : {}),
+    });
+    const approval = object(await approved.json().catch(() => undefined));
+    const code =
+      typeof approval.redirect_uri === "string" ? new URL(approval.redirect_uri).searchParams.get("code") : null;
+    if (!(approved.ok && code && typeof approval.grant_id === "string")) {
+      throw new MissingFamilyInput(
+        `A client grant the server approves for this selection (approve ${approved.status})`
+      );
+    }
+    const exchanged = await http(`${base}/pdpp/v1/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        code_verifier: PKCE_VERIFIER,
+      }).toString(),
+    });
+    const token = object(await exchanged.json().catch(() => undefined));
+    if (!(exchanged.ok && typeof token.access_token === "string")) {
+      throw new MissingFamilyInput(`A token for the approved grant (token ${exchanged.status})`);
+    }
+    return { grantId: approval.grant_id, token: token.access_token };
+  };
+
+  const write = async (change: ResourceWrite): Promise<void> => {
+    const { cast } = need(data, "The fixture seeded");
+    if (change.kind === "upsert" && change.id === cast.records.added) {
+      addedWritten = true;
+    }
+    if (change.kind === "remove") {
+      await ingest(change.stream, [{ instance: change.instanceId, key: change.id, emitted_at: now(), op: "delete" }]);
+      return;
+    }
+    let existing: Json = {};
+    if (change.kind === "patch") {
+      const read = await http(
+        `${base}/v1/streams/${encodeURIComponent(change.stream)}/records/${encodeURIComponent(change.id)}?instance_id=${encodeURIComponent(change.instanceId)}`,
+        { headers: { authorization: `Bearer ${need(owner, "An owner bearer")}` } }
+      );
+      existing = object(object(await read.json().catch(() => undefined)).data);
+    }
+    await ingest(change.stream, [
+      {
+        instance: change.instanceId,
+        key: change.id,
+        emitted_at: now(),
+        data: { ...existing, ...change.data, id: change.id },
+      },
+    ]);
+  };
+
+  const family: { -readonly [K in keyof ResourcesFamily]: ResourcesFamily[K] } = {
+    kind: "resources",
+    limits: VANA_RESOURCES_LIMITS,
+    controls: { write },
+    get fixture() {
+      const seeded = need(data, "The fixture seeded");
+      return { blobs, cast: seeded.cast as ResourceCast, sourceId, streams: seeded.streamFixtures };
+    },
+    grant,
+    protectedUrl: `${base}/v1/streams`,
+    queryBase: `${base}/v1`,
+    resource: base,
+  };
+  return { prepare, family };
+}

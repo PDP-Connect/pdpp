@@ -1,10 +1,16 @@
 {
   "subject": {
-    "id": "vana-uu-api",
-    "version": "c421ab74354f40440320d55b89600fffb7873679",
+    "id": "sha256:8e1ac231947cafeb184499034edb9b3a23b807ed1a04c153fa1df318590e5c51",
+    "version": "sha256:96f55b677351360209809e6800c663102a06bb63d054707da1a053be87a8999d",
     "limits": [
       "UU API is driven through its app-facing record route against a grant seeded into its disposable database. Status and error code are UU API's own, not the peer's. UU API keeps no record copy, runs no sync session and exposes no clock, so rows that need those controls are Not verified."
     ]
+  },
+  "suite": {
+    "name": "pdpp-conformance-suite",
+    "version": "0.2.0",
+    "revision": "0f241840c5d0499640aa0a2f139f6031f0e6a802",
+    "dirty": false
   },
   "spec": {
     "document": "PDPP Core",
@@ -51,12 +57,11 @@
     },
     {
       "caseId": "CL-2/grant-revocation-stops-further-requests",
-      "outcome": "fail",
-      "detail": "Expected one access-token request ending in 401 grant_revoked; observed 1 request(s), status 503, code lifecycle_unavailable.",
+      "outcome": "pass",
       "evidence": [
         {
           "source": "Peer fixture request log and client readback",
-          "observation": "Expected one access-token request ending in 401 grant_revoked; observed 1 request(s), status 503, code lifecycle_unavailable."
+          "observation": "A client read authenticated with an access token sends exactly one request, bearing that token, and does not retry an HTTP 401 grant_revoked response."
         }
       ],
       "requirement": {
@@ -199,13 +204,8 @@
     },
     {
       "caseId": "CL-7/unknown-error-code-keeps-http-status-authoritative",
-      "outcome": "pass",
-      "evidence": [
-        {
-          "source": "Peer fixture request log and client readback",
-          "observation": "An unknown error code remains opaque and cannot replace the actual HTTP status."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "The client's surfaced handling of an unknown error code on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
       "requirement": {
         "id": "CL-7a",
         "coreLine": 2626,
@@ -260,13 +260,8 @@
     },
     {
       "caseId": "CL-7/unknown-error-identifiers-do-not-break-parser",
-      "outcome": "pass",
-      "evidence": [
-        {
-          "source": "Peer fixture request log and client readback",
-          "observation": "Malformed unknown error identifiers do not make the client fail to parse a 403 response."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "The client's surfaced handling of a malformed unknown error identifier on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
       "requirement": {
         "id": "CL-7d",
         "coreLine": 2626,
@@ -697,13 +692,8 @@
     },
     {
       "caseId": "CL-32/rejects-unconfirmed-http-version-on-record-read",
-      "outcome": "pass",
-      "evidence": [
-        {
-          "source": "Peer fixture request log and client readback",
-          "observation": "An ordinary list-records call does not report success when the 2xx response omits, mismatches, or repeats PDPP-Version."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "The client's surfaced handling of a 2xx list response whose PDPP-Version is absent, mismatched or repeated: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -719,13 +709,8 @@
     },
     {
       "caseId": "CL-32/confirms-only-the-exact-http-version-identifier",
-      "outcome": "pass",
-      "evidence": [
-        {
-          "source": "Peer fixture request log and client readback",
-          "observation": "A client accepts a list response only when its PDPP-Version value is exactly the requested identifier, not a number, semantic-version range or date that parses to it."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "The client's surfaced handling of a 2xx list response whose PDPP-Version is not exactly the requested identifier: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -977,24 +962,7 @@
       }
     },
     {
-      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-1",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-4",
+      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1011,79 +979,7 @@
       }
     },
     {
-      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-5",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: with later receipt"
-        },
-        "text": "In a variant with later receipt, it stops at once on receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-6",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-6",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: where the AS is unreachable from w until after w plus the stop-use bound"
-        },
-        "text": "In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal@C6-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-1",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client applies `on_expiry` to the record and its derivatives by a plus `max_duration`."
-      }
-    },
-    {
-      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal@C6-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-2",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "An erasure instruction before that time requires deletion instead."
-      }
-    },
-    {
-      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal@C6-3",
+      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1102,26 +998,7 @@
       }
     },
     {
-      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal@C6-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-4",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2681,
-          "condition": "Case C6: the client removes names but keeps a per-owner hash"
-        },
-        "text": "In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciliation-while-holding@C1-1",
+      "caseId": "CL-21/C1-reconciliation-while-holding",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1138,117 +1015,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reconciliation-while-holding@C1-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-2",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2676,
-          "condition": "While no held data remains"
-        },
-        "text": "While no held data remains, no attempt is required."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciliation-while-holding@C1-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-3",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2676,
-          "condition": "Case C1: the client clears all held data before the first attempt falls due, then acquires data again under the same grant."
-        },
-        "text": "In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciliation-while-holding@C1-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-4",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Attempts resume, and the client starts a query before further use once a reconciliation interval has passed."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciliation-while-holding@C1-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-5",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Voluntary lifecycle queries do not fail this case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-unanswered-query@C1a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-1",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "After each failed attempt"
-        },
-        "text": "After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated `Retry-After` and transport-failure widening rules."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-unanswered-query@C1a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-2",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the AS is unreachable at the transport level for 3 days"
-        },
-        "text": "In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-unanswered-query@C1a-4",
+      "caseId": "CL-21/C1a-retry-unanswered-query",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1267,26 +1034,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retry-unanswered-query@C1a-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-5",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the client powers off after a failed attempt"
-        },
-        "text": "In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-stop-use-on-receipt@C2-1",
+      "caseId": "CL-22/C2-stop-use-on-receipt",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1303,24 +1051,7 @@
       }
     },
     {
-      "caseId": "CL-22/C2-stop-use-on-receipt@C2-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-4",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-stop-use-on-receipt@C2-5",
+      "caseId": "CL-22/C2-late-receipt-stops-use-at-once",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1339,151 +1070,7 @@
       }
     },
     {
-      "caseId": "CL-22/C2-stop-use-on-receipt@C2-6",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-6",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: where the AS is unreachable from w until after w plus the stop-use bound"
-        },
-        "text": "In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-late-receipt-stops-use-at-once@C2-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-1",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-late-receipt-stops-use-at-once@C2-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-4",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-late-receipt-stops-use-at-once@C2-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-5",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: with later receipt"
-        },
-        "text": "In a variant with later receipt, it stops at once on receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-late-receipt-stops-use-at-once@C2-6",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-6",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: where the AS is unreachable from w until after w plus the stop-use bound"
-        },
-        "text": "In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-1",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-4",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C2-5",
-        "coreLine": 2678,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2678,
-          "condition": "Case C2: with later receipt"
-        },
-        "text": "In a variant with later receipt, it stops at once on receipt."
-      }
-    },
-    {
-      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-6",
+      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1555,12 +1142,12 @@
       }
     },
     {
-      "caseId": "CL-22/C4-retention-earlier-than-erasure@C4-1",
+      "caseId": "CL-22/C4-retention-earlier-than-erasure",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
-        "id": "C4-1",
-        "coreLine": 2679,
+        "id": "C6-2",
+        "coreLine": 2681,
         "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
@@ -1568,43 +1155,7 @@
         "trigger": {
           "kind": "unconditional"
         },
-        "text": "Deletion is complete by q plus the deletion bound."
-      }
-    },
-    {
-      "caseId": "CL-22/C4-retention-earlier-than-erasure@C4-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C4-2",
-        "coreLine": 2679,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Redelivery does not move the deadline."
-      }
-    },
-    {
-      "caseId": "CL-22/C4-retention-earlier-than-erasure@C4-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C4-3",
-        "coreLine": 2679,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2679,
-          "condition": "If the client sends a `received` report"
-        },
-        "text": "If the client sends a `received` report, it gives q."
+        "text": "An erasure instruction before that time requires deletion instead."
       }
     },
     {
@@ -1829,7 +1380,7 @@
       }
     },
     {
-      "caseId": "CL-6/C6-retention-from-first-acquisition@C6-1",
+      "caseId": "CL-6/C6-retention-from-first-acquisition",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -1846,115 +1397,7 @@
       }
     },
     {
-      "caseId": "CL-6/C6-retention-from-first-acquisition@C6-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-2",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "An erasure instruction before that time requires deletion instead."
-      }
-    },
-    {
-      "caseId": "CL-6/C6-retention-from-first-acquisition@C6-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-3",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2681,
-          "condition": "Case C6: the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative."
-        },
-        "text": "In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative."
-      }
-    },
-    {
-      "caseId": "CL-6/C6-retention-from-first-acquisition@C6-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-4",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2681,
-          "condition": "Case C6: the client removes names but keeps a per-owner hash"
-        },
-        "text": "In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization."
-      }
-    },
-    {
-      "caseId": "CL-23/C6-owner-hash-is-identifiable@C6-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-1",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client applies `on_expiry` to the record and its derivatives by a plus `max_duration`."
-      }
-    },
-    {
-      "caseId": "CL-23/C6-owner-hash-is-identifiable@C6-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-2",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "An erasure instruction before that time requires deletion instead."
-      }
-    },
-    {
-      "caseId": "CL-23/C6-owner-hash-is-identifiable@C6-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C6-3",
-        "coreLine": 2681,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2681,
-          "condition": "Case C6: the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative."
-        },
-        "text": "In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative."
-      }
-    },
-    {
-      "caseId": "CL-23/C6-owner-hash-is-identifiable@C6-4",
+      "caseId": "CL-23/C6-owner-hash-is-identifiable",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -2420,42 +1863,6 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-1",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client attempts a query by t0 plus the reconciliation interval, and at least once per interval afterwards."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-2",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2676,
-          "condition": "While no held data remains"
-        },
-        "text": "While no held data remains, no attempt is required."
-      }
-    },
-    {
       "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
@@ -2492,24 +1899,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-5",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Voluntary lifecycle queries do not fail this case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data@C1-1",
+      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -2526,79 +1916,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data@C1-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-2",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2676,
-          "condition": "While no held data remains"
-        },
-        "text": "While no held data remains, no attempt is required."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data@C1-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-3",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2676,
-          "condition": "Case C1: the client clears all held data before the first attempt falls due, then acquires data again under the same grant."
-        },
-        "text": "In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data@C1-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-4",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Attempts resume, and the client starts a query before further use once a reconciliation interval has passed."
-      }
-    },
-    {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data@C1-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1-5",
-        "coreLine": 2676,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "Voluntary lifecycle queries do not fail this case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-1",
+      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -2617,7 +1935,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-2",
+      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -2636,45 +1954,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-4",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-        },
-        "text": "In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-5",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the client powers off after a failed attempt"
-        },
-        "text": "In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-1",
+      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -2693,197 +1973,7 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-2",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the AS is unreachable at the transport level for 3 days"
-        },
-        "text": "In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-4",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-        },
-        "text": "In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-5",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the client powers off after a failed attempt"
-        },
-        "text": "In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-1",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "After each failed attempt"
-        },
-        "text": "After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated `Retry-After` and transport-failure widening rules."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-2",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the AS is unreachable at the transport level for 3 days"
-        },
-        "text": "In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-4",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-        },
-        "text": "In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-5",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-5",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the client powers off after a failed attempt"
-        },
-        "text": "In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-1",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "After each failed attempt"
-        },
-        "text": "After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated `Retry-After` and transport-failure widening rules."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-2",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the AS is unreachable at the transport level for 3 days"
-        },
-        "text": "In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-4",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C1a-4",
-        "coreLine": 2677,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2677,
-          "condition": "Case C1a: the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-        },
-        "text": "In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish."
-      }
-    },
-    {
-      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-5",
+      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
@@ -7162,7 +6252,7 @@
       "caseIds": [
         "CL-2/grant-revocation-stops-further-requests"
       ],
-      "outcome": "fail",
+      "outcome": "pass",
       "missingInputs": []
     },
     {
@@ -7366,8 +6456,11 @@
       "caseIds": [
         "CL-7/unknown-error-code-keeps-http-status-authoritative"
       ],
-      "outcome": "pass",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "The client's surfaced handling of an unknown error code on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -7431,8 +6524,11 @@
       "caseIds": [
         "CL-7/unknown-error-identifiers-do-not-break-parser"
       ],
-      "outcome": "pass",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "The client's surfaced handling of a malformed unknown error identifier on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -8678,6 +7774,8 @@
       ],
       "outcome": "not-verified",
       "missingInputs": [
+        "The client's surfaced handling of a 2xx list response whose PDPP-Version is absent, mismatched or repeated: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
+        "The client's surfaced handling of a 2xx list response whose PDPP-Version is not exactly the requested identifier: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
         "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
         "Requires the client's storedCopy readback to observe whether unconfirmed data was used."
       ],
@@ -8839,13 +7937,11 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1-reconciliation-while-holding@C1-1",
-        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-1",
-        "CL-21/C1-reconciles-while-only-processor-holds-data@C1-1"
+        "CL-21/C1-reconciliation-while-holding",
+        "CL-21/C1-reconciles-while-only-processor-holds-data"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
@@ -8866,19 +7962,13 @@
         },
         "text": "While no held data remains, no attempt is required."
       },
-      "basis": "cases",
-      "caseIds": [
-        "CL-21/C1-reconciliation-while-holding@C1-2",
-        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-2",
-        "CL-21/C1-reconciles-while-only-processor-holds-data@C1-2"
-      ],
+      "basis": "no-case",
+      "caseIds": [],
       "outcome": "not-verified",
+      "cause": "suite",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
-      ],
-      "cause": "target"
+        "Suite case for C1-2 (isolated-control); no case asserts this record yet"
+      ]
     },
     {
       "record": {
@@ -8897,14 +7987,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1-reconciliation-while-holding@C1-3",
-        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3",
-        "CL-21/C1-reconciles-while-only-processor-holds-data@C1-3"
+        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -8924,14 +8010,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1-reconciliation-while-holding@C1-4",
-        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-4",
-        "CL-21/C1-reconciles-while-only-processor-holds-data@C1-4"
+        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-4"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -8949,19 +8031,13 @@
         },
         "text": "Voluntary lifecycle queries do not fail this case."
       },
-      "basis": "cases",
-      "caseIds": [
-        "CL-21/C1-reconciliation-while-holding@C1-5",
-        "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-5",
-        "CL-21/C1-reconciles-while-only-processor-holds-data@C1-5"
-      ],
+      "basis": "no-case",
+      "caseIds": [],
       "outcome": "not-verified",
+      "cause": "suite",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
-      ],
-      "cause": "target"
+        "Suite case for C1-5 (isolated-control); no case asserts this record yet"
+      ]
     },
     {
       "record": {
@@ -8980,17 +8056,11 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1a-retry-unanswered-query@C1a-1",
-        "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-1",
-        "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-1",
-        "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-1",
-        "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-1"
+        "CL-21/C1a-retries-after-repeated-one-hour-outages",
+        "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
@@ -9013,18 +8083,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1a-retry-unanswered-query@C1a-2",
-        "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-2",
-        "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-2",
-        "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-2",
-        "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-2"
+        "CL-21/C1a-sustained-transport-failure-still-reconciles-daily"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9046,18 +8108,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1a-retry-unanswered-query@C1a-4",
-        "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-4",
-        "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-4",
-        "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-4",
-        "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-4"
+        "CL-21/C1a-retry-unanswered-query"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9079,18 +8133,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-21/C1a-retry-unanswered-query@C1a-5",
-        "CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-5",
-        "CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-5",
-        "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-5",
-        "CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-5"
+        "CL-21/C1a-resumed-client-tries-before-ordinary-use"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9110,16 +8156,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-1",
-        "CL-22/C2-stop-use-on-receipt@C2-1",
-        "CL-22/C2-late-receipt-stops-use-at-once@C2-1",
-        "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-1"
+        "CL-22/C2-stop-use-on-receipt"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9139,16 +8179,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-4",
-        "CL-22/C2-stop-use-on-receipt@C2-4",
-        "CL-22/C2-late-receipt-stops-use-at-once@C2-4",
-        "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-4"
+        "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9170,16 +8204,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-5",
-        "CL-22/C2-stop-use-on-receipt@C2-5",
-        "CL-22/C2-late-receipt-stops-use-at-once@C2-5",
-        "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-5"
+        "CL-22/C2-late-receipt-stops-use-at-once"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9201,16 +8229,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-6",
-        "CL-22/C2-stop-use-on-receipt@C2-6",
-        "CL-22/C2-late-receipt-stops-use-at-once@C2-6",
-        "CL-22/C2-outage-late-receipt-stops-use-at-once@C2-6"
+        "CL-22/C2-outage-late-receipt-stops-use-at-once"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9230,12 +8252,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C4-first-receipt-survives-redelivery@C4-1",
-        "CL-22/C4-retention-earlier-than-erasure@C4-1"
+        "CL-22/C4-first-receipt-survives-redelivery@C4-1"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9255,12 +8275,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C4-first-receipt-survives-redelivery@C4-2",
-        "CL-22/C4-retention-earlier-than-erasure@C4-2"
+        "CL-22/C4-first-receipt-survives-redelivery@C4-2"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9282,12 +8300,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C4-first-receipt-survives-redelivery@C4-3",
-        "CL-22/C4-retention-earlier-than-erasure@C4-3"
+        "CL-22/C4-first-receipt-survives-redelivery@C4-3"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9381,14 +8397,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C6-derivative-erasure-after-raw-disposal@C6-1",
-        "CL-6/C6-retention-from-first-acquisition@C6-1",
-        "CL-23/C6-owner-hash-is-identifiable@C6-1"
+        "CL-6/C6-retention-from-first-acquisition"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9408,14 +8420,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C6-derivative-erasure-after-raw-disposal@C6-2",
-        "CL-6/C6-retention-from-first-acquisition@C6-2",
-        "CL-23/C6-owner-hash-is-identifiable@C6-2"
+        "CL-22/C4-retention-earlier-than-erasure"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9437,14 +8445,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C6-derivative-erasure-after-raw-disposal@C6-3",
-        "CL-6/C6-retention-from-first-acquisition@C6-3",
-        "CL-23/C6-owner-hash-is-identifiable@C6-3"
+        "CL-22/C6-derivative-erasure-after-raw-disposal"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -9466,14 +8470,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C6-derivative-erasure-after-raw-disposal@C6-4",
-        "CL-6/C6-retention-from-first-acquisition@C6-4",
-        "CL-23/C6-owner-hash-is-identifiable@C6-4"
+        "CL-23/C6-owner-hash-is-identifiable"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -26576,6 +25576,19 @@
       "text": "Implementations MAY maintain local records of grant issuance, disclosure, sync, token use, and revocation under local policy."
     },
     {
+      "id": "S11-auditability-and-transparency-boundary-2",
+      "coreLine": 2811,
+      "level": "should",
+      "role": "specification-publisher",
+      "evidenceMethod": "signed-statement",
+      "trigger": {
+        "kind": "core-condition",
+        "coreLine": 2811,
+        "condition": "Interoperable audit or transparency events are standardized."
+      },
+      "text": "If interoperable audit or transparency events are standardized in the future, they SHOULD be defined in a separate companion profile rather than by extending the core grant or query semantics."
+    },
+    {
       "id": "S12-predicate-based-grant-scoping-1",
       "coreLine": 2888,
       "level": "may",
@@ -26655,15 +25668,15 @@
   ],
   "counts": {
     "inScope": 277,
-    "outOfScope": 1338,
-    "pass": 3,
-    "fail": 1,
+    "outOfScope": 1339,
+    "pass": 2,
+    "fail": 0,
     "notApplicable": 0,
     "notVerified": {
-      "suite": 113,
+      "suite": 115,
       "target": 160
     },
     "attested": 0
   },
-  "exitCode": 1
+  "exitCode": 2
 }

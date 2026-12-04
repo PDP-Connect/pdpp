@@ -164,6 +164,16 @@ export interface AssessmentCounts {
   readonly pass: number;
 }
 
+/** The suite that produced an assessment, apart from the Core text it assessed (`spec`). */
+export interface AssessmentSuite {
+  /** True when suite code differed from `revision` at run time. */
+  readonly dirty: boolean;
+  readonly name: string;
+  /** Full commit of the suite checkout that ran, or null when it did not run from a Git checkout. */
+  readonly revision: string | null;
+  readonly version: string;
+}
+
 export interface AssessmentReport {
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
@@ -181,6 +191,8 @@ export interface AssessmentReport {
   readonly slots?: readonly SlotAttestation[];
   readonly spec: typeof SPEC_SOURCE;
   readonly subject: AssessmentSubject;
+  /** The suite checkout that ran. Present on every assessment the run path builds. */
+  readonly suite?: AssessmentSuite;
 }
 
 const isRequiredLevel = (level: RequirementRecord["level"]) =>
@@ -347,7 +359,9 @@ export function buildAssessmentReport({
   results,
   signedStatements = [],
   inventory,
+  suite,
 }: {
+  readonly suite?: AssessmentSuite;
   readonly subject: AssessmentSubject;
   readonly plan: readonly AssertionPlanItem[];
   readonly results: readonly AssertionResult[];
@@ -406,6 +420,7 @@ export function buildAssessmentReport({
   const records = assessRecords(entries, assessed, omitted, signedStatements);
   return {
     subject,
+    ...(suite && { suite }),
     spec: SPEC_SOURCE,
     required,
     should,

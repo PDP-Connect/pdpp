@@ -14,6 +14,7 @@ import type { SourceArtifactsFamily } from "../harness/families/source-artifacts
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { vanaResources } from "./vana-ps-resources.ts";
 
 export interface VanaFamilyConfig {
   readonly baseUrl: string;
@@ -133,11 +134,29 @@ function sourceArtifactsFamily(declaration: unknown): SourceArtifactsFamily {
   };
 }
 
-/** The families this server can supply from the configuration it was booted with. */
-export function vanaFamilies(config: VanaFamilyConfig, http: Fetch = fetch): Partial<FamilyAdapters> {
+/**
+ * The families this server can supply from the configuration it was booted with, and the one step
+ * that must run before the cases: the resources family seeds its fixture through the server's own routes.
+ */
+export function vanaFamiliesWithSetup(
+  config: VanaFamilyConfig,
+  http: Fetch = fetch
+): { readonly families: Partial<FamilyAdapters>; readonly prepare: () => Promise<void> } {
+  // The resources family has its own declared source; the config's source belongs to the other families.
+  const { sourceId: _own, ...rest } = config;
+  const resources = vanaResources(rest, http);
   return {
-    authorization: authorizationFamily(config, http),
-    tokens: tokenFamily(config, http),
-    ...(config.declaration === undefined ? {} : { sourceArtifacts: sourceArtifactsFamily(config.declaration) }),
+    families: {
+      authorization: authorizationFamily(config, http),
+      resources: resources.family,
+      tokens: tokenFamily(config, http),
+      ...(config.declaration === undefined ? {} : { sourceArtifacts: sourceArtifactsFamily(config.declaration) }),
+    },
+    prepare: resources.prepare,
   };
+}
+
+/** The families this server can supply. The resources family reads Not verified until its `prepare` has run. */
+export function vanaFamilies(config: VanaFamilyConfig, http: Fetch = fetch): Partial<FamilyAdapters> {
+  return vanaFamiliesWithSetup(config, http).families;
 }

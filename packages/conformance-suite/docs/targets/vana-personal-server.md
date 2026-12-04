@@ -56,17 +56,34 @@ Plan for #369's hooks against each family control, before any adapter code.
 
 ### `resources`
 
-Not supplied. The cases name the stand-in's fixed identities: streams `notes`,
-`folders`, `tags`, `moments`, `days`; instance handles `inst-a` and `inst-b`;
-records `n1` to `n6`. This server derives one instance handle per source
-(`<connector>:<owner>`; `singleInstanceInventory` in
-`packages/server/src/pdpp/deployment.ts`), so `inst-a`, `inst-b` and a second
-instance cannot exist, and a grant over those names would read as a product
-Fail that is the fixture's. Every resource case therefore reads Not verified:
-"Family adapter: resources". The server's own routes for it exist
-(`POST /v1/streams/:stream/records/ingest`, `/v1/blobs/ingest`, owner
-`DELETE`), so the input the suite needs is a family that takes the store's
-identities from the adapter's fixture instead of fixing them in the cases.
+Supplied (`src/targets/vana-ps-resources.ts`). The cases read every stream,
+instance, record and expected order from `family.fixture.cast`, so the family
+seeds the stand-in's cast (`notes`, `folders`, `tags`, `moments`, `days`;
+records `n1` to `n7`) through the server's own routes and reads it back through
+ordinary client grants.
+
+| Control | Source | Status |
+| --- | --- | --- |
+| Source declaration | `scripts/vana-target.sh` writes `conformance-notes.json` from `vanaResourcesDeclaration()` beside the Spotify one and holds one scope row per stream; the server's own `parseDeclaration` accepts it | supplied (boot input, not a server hook) |
+| `fixture.cast.instances.first` | the one handle the server's grant review publishes for the source (`<connector>:<owner>`, read from a real review) | supplied |
+| records | `POST /v1/streams/:stream/records/ingest` with the owner bearer | supplied |
+| `fixture.blobs`, the blobbed record's `blob_ref` | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries | supplied |
+| `grant(selections)` | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection") |
+| `controls.write` | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer and re-ingests the merge); `remove` through ingest `op: "delete"` | supplied |
+| `ownerToken` | `POST /pdpp/v1/owner/token` | supplied |
+| `queryBase`, `resource`, `protectedUrl` | the server origin, `/v1`, `/v1/streams` | supplied |
+| `fixture.cast.instances.second` and the records held only there | none: this server derives one instance handle per source (`singleInstanceInventory` in `packages/server/src/pdpp/deployment.ts`) and its owner read covers that one handle | missing |
+
+The family restores the seeded store before every grant (it re-ingests the
+fixture and deletes the record a case added), because the cases run one after
+another against one store and several of them delete or add records.
+
+What the missing second instance does to the cases: a selection that names the
+second instance is refused by the server's own eligibility check, so the cases
+that grant it read Not verified with the grant input named. A case that needs
+the second instance without a grant (the owner self-export, RS-13, expects the
+owner to list a record held only there) cannot be satisfied by a one-instance
+server; see the report notes for how that record reads.
 
 ### `sourceArtifacts`
 

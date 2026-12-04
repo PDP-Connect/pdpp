@@ -14,7 +14,7 @@ import { resolve } from "node:path";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { VanaPsConfig } from "./vana-ps-adapter.ts";
 import { VanaPsAdapter } from "./vana-ps-adapter.ts";
-import { vanaFamilies } from "./vana-ps-families.ts";
+import { vanaFamiliesWithSetup } from "./vana-ps-families.ts";
 
 const VANA_PS_KIND = "vana-ps";
 
@@ -52,7 +52,7 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     throw new Error("The target configuration declares no stream.");
   }
   const adapter = new VanaPsAdapter(config);
-  const families = vanaFamilies({
+  const { families, prepare } = vanaFamiliesWithSetup({
     baseUrl: config.baseUrl,
     clientId: config.clientId,
     redirectUri: config.redirectUri,
@@ -63,7 +63,15 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     ...(config.operatorToken ? { operatorToken: config.operatorToken } : {}),
     ...(path ? { declaration: JSON.parse(readFileSync(path, "utf8")) as unknown } : {}),
   });
-  return Object.assign(adapter, { families });
+  const setup = adapter.setup.bind(adapter);
+  // The resources family seeds its fixture through the server's routes once, before any case runs.
+  return Object.assign(adapter, {
+    families,
+    setup: async () => {
+      await prepare();
+      return await setup();
+    },
+  });
 }
 
 /** The adapter for a parsed target configuration of this server's kind, or `undefined` for any other kind. */
