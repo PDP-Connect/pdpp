@@ -81,6 +81,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly read: (source: string, revision: string) => Promise<unknown>;
     readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
+  /**
+   * What the target claims about the deployment under assessment, and where the claim comes
+   * from. Core Section 10 recommends PAR for production deployments only, so the PAR case needs
+   * it: no claim leaves that recommendation Not verified; a claimed test deployment makes it Not
+   * applicable on that claim.
+   */
+  readonly deployment?: { readonly purpose: "production" | "test"; readonly source: string };
   /** Independent inventory of supported client entry points in this assessed scope. */
   readonly entryPoints?: readonly string[];
   /** Clients hosted on the synthetic HTTPS origin. No preregistration is performed. */

@@ -176,7 +176,10 @@ test("a condition Core states in the governing sentence is accepted", () => {
 
 test("text that starts mid-sentence is refused", () => {
   assert.match(
-    requirementRecordProblems(spec, { ...tokenRecord, text: "MUST NOT transfer its token or let an ungranted party exercise it." }).join(),
+    requirementRecordProblems(spec, {
+      ...tokenRecord,
+      text: "MUST NOT transfer its token or let an ungranted party exercise it.",
+    }).join(),
     /does not start at coreLine/u
   );
 });
@@ -192,7 +195,12 @@ test("a lead-in from an earlier section cannot give a list item its keyword", ()
   const farLead = lineOf("An authorization server that issues a grant with `grantors` MUST:");
   const stray = lineOf("Support is OPTIONAL.");
   assert.ok(stray > 0);
-  const record: RequirementRecord = { ...listItem, coreLine: stray + 4, leadInLine: farLead, text: lines[stray + 3]?.replace(/^\s*(?:\d+\.|[-*])\s+/u, "").trim() ?? "" };
+  const record: RequirementRecord = {
+    ...listItem,
+    coreLine: stray + 4,
+    leadInLine: farLead,
+    text: lines[stray + 3]?.replace(/^\s*(?:\d+\.|[-*])\s+/u, "").trim() ?? "",
+  };
   assert.match(requirementRecordProblems(spec, record).join(), /lead-in does not govern/u);
 });
 
@@ -230,4 +238,49 @@ test("NOT RECOMMENDED is a should-not duty and not a should duty", () => {
 test("a duty with MUST and a recommendation does not let one keyword certify the other level", () => {
   const record: RequirementRecord = { ...tokenRecord, level: "should" };
   assert.match(requirementRecordProblems(spec, record).join(), /no should keyword/u);
+});
+
+test("a clause of a sentence is not a sentence: a duty inside a longer sentence cites the whole sentence", () => {
+  const synthetic = "## Tokens\n\n1. SHOULD give every token a finite expiration and SHOULD issue it from a family.\n";
+  const whole: RequirementRecord = {
+    coreLine: 3,
+    evidenceMethod: "exchange",
+    id: "x.first",
+    level: "should",
+    role: "authorization-server",
+    text: "SHOULD give every token a finite expiration and SHOULD issue it from a family.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.deepEqual(requirementRecordProblems(synthetic, whole), []);
+  assert.match(
+    requirementRecordProblems(synthetic, { ...whole, text: "SHOULD give every token a finite expiration" }).join(),
+    /does not end at a sentence boundary/u
+  );
+  assert.match(
+    requirementRecordProblems(synthetic, { ...whole, text: "SHOULD issue it from a family." }).join(),
+    /does not start at coreLine at a sentence start/u
+  );
+});
+
+test("a condition that Core states in another section is accepted only when the duty names it", () => {
+  const synthetic = [
+    "## A",
+    "",
+    "A server that offers widgets MAY list them.",
+    "",
+    "## B",
+    "",
+    "The duty is stated here and MUST hold.",
+    "",
+  ].join("\n");
+  const duty: RequirementRecord = {
+    coreLine: 7,
+    evidenceMethod: "exchange",
+    id: "x.cross",
+    level: "must",
+    role: "authorization-server",
+    text: "The duty is stated here and MUST hold.",
+    trigger: { kind: "core-condition", coreLine: 3, condition: "The server offers widgets." },
+  };
+  assert.match(requirementRecordProblems(synthetic, duty).join(), /another section/u);
 });

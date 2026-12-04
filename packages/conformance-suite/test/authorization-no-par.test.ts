@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
@@ -64,3 +64,22 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
     }
   });
 }
+
+test("a claimed test deployment is Not applicable for the PAR recommendation, with the Core condition and the claim", async () => {
+  const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+  assert.ok(recommendation);
+  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: "test" });
+  const [result] = await runFamilyAssertions(recommendation, { families: { authorization } });
+  assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+  assert.ok(result?.outcome === "not-applicable" && result.condition.coreLine === 2751);
+  assert.ok(result?.outcome === "not-applicable" && result.evidence.length > 0);
+});
+
+test("with no deployment claim the PAR recommendation is Not verified and names the claim", async () => {
+  const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+  assert.ok(recommendation);
+  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: null });
+  const result = await runFamilyCase(recommendation, { families: { authorization } });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), /production deployment/u);
+});

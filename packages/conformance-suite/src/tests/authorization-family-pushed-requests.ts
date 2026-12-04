@@ -3,6 +3,7 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import {
   accepted,
   defineAuthorizationCase,
@@ -17,9 +18,36 @@ import {
  * Requests (PAR, RFC 9126)." Every other authorization case starts its request the way the
  * server advertises, so this is the one case that judges the recommendation itself: a server
  * that publishes no pushed endpoint fails this SHOULD and nothing else.
+ *
+ * Core binds the recommendation to production deployments, so the target must say what the
+ * deployment is. A claimed test deployment is Not applicable, with the Core condition and that
+ * claim as evidence: only the deployer can state a deployment's purpose, and the SHOULD stays
+ * advisory. With no claim the condition is unsettled and the case is Not verified, naming the
+ * claim. The case never assumes production.
  */
 export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorization">[] = [
   defineAuthorizationCase(["S10-grant-integrity-2"], "pushed-authorization-requests", async (family) => {
+    if (!family.deployment) {
+      throw new MissingFamilyInput(
+        "Target claim that the assessed deployment is a production deployment or a test one"
+      );
+    }
+    if (family.deployment.purpose === "test") {
+      const { trigger } = requirementRecord("S10-grant-integrity-2");
+      if (trigger.kind === "unconditional") {
+        throw new Error("S10-grant-integrity-2 must carry its production-deployment condition.");
+      }
+      return {
+        outcome: "not-applicable",
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence: [
+          {
+            source: family.deployment.source,
+            observation: "The target claims this is a test deployment, not a production one.",
+          },
+        ],
+      };
+    }
     const metadata = await discovery(family);
     if (typeof metadata.pushed_authorization_request_endpoint !== "string") {
       return observed(

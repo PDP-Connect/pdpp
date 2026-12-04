@@ -198,7 +198,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "core-condition", coreLine: 2777, condition: "The owner revokes a grant." },
+    trigger: { kind: "unconditional" },
     text: "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active.",
   },
   {
@@ -396,7 +396,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2534, condition: "The AS and RS are separated" },
+    trigger: { kind: "unconditional" },
     text: "Never returns `pdpp_instance_bindings` to a client.",
   },
   {
@@ -856,7 +856,20 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+    trigger: { kind: "unconditional" },
+    text: "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid.",
+  },
+  {
+    id: "AS-35b",
+    coreLine: 2551,
+    level: "should",
+    role: "authorization-server",
+    evidenceMethod: "exchange",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2551,
+      condition: "The AS issues a client access token for a `continuous` grant.",
+    },
     text: "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid.",
   },
   {
@@ -1739,16 +1752,16 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
-    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata",
+    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
     id: "RS-9b",
-    coreLine: 2588,
+    coreLine: 2587,
     level: "may",
     role: "resource-server",
     evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
-    text: "owner-token current-capability reads MAY retain declared filter behavior.",
+    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
     id: "RS-10",
@@ -3981,7 +3994,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2660,
+      coreLine: 2683,
       condition: "The client has a party acting for it or holds a backup of covered data.",
       capability: "downstream-holders-and-backups",
     },
@@ -3996,7 +4009,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2660,
+      coreLine: 2683,
       condition: "The client has a party acting for it or holds a backup of covered data.",
       capability: "downstream-holders-and-backups",
     },
@@ -4011,7 +4024,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2660,
+      coreLine: 2683,
       condition: "The client has a party acting for it or holds a backup of covered data.",
       capability: "downstream-holders-and-backups",
     },
@@ -4482,7 +4495,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O1-1",
     coreLine: 2698,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4492,7 +4505,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O2-1",
     coreLine: 2699,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4507,7 +4520,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O3-1",
     coreLine: 2700,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4517,7 +4530,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O4-1",
     coreLine: 2701,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4527,7 +4540,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O5-1",
     coreLine: 2702,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4537,7 +4550,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O5-2",
     coreLine: 2702,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4547,7 +4560,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O5-3",
     coreLine: 2702,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4557,7 +4570,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O6-1",
     coreLine: 2703,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
@@ -4567,7 +4580,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O6-2",
     coreLine: 2703,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
@@ -4577,7 +4590,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O7-1",
     coreLine: 2704,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
@@ -4587,7 +4600,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O7-2",
     coreLine: 2704,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
@@ -4597,7 +4610,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O8-1",
     coreLine: 2705,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4607,7 +4620,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O8-2",
     coreLine: 2705,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4617,7 +4630,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O9-1",
     coreLine: 2706,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4627,7 +4640,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O9a-1",
     coreLine: 2707,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "conformance-report-publisher",
     evidenceMethod: "passive",
@@ -4641,7 +4654,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O9a-2",
     coreLine: 2707,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4655,7 +4668,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O10-1",
     coreLine: 2708,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4665,7 +4678,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O10-2",
     coreLine: 2708,
-    leadInLine: 2694,
+    leadInLine: 2656,
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
@@ -4731,26 +4744,6 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "Cross-limit variants MUST verify the earliest applicable deadline, with isolated legal-retention and independent-acquisition controls.",
   },
   {
-    id: "HD-test-4",
-    coreLine: 2662,
-    leadInLine: 2656,
-    level: "normative-statement",
-    role: "conformance-report-publisher",
-    evidenceMethod: "passive",
-    trigger: { kind: "unconditional" },
-    text: "A reported exception is not completed deletion.",
-  },
-  {
-    id: "HD-test-5",
-    coreLine: 2662,
-    leadInLine: 2656,
-    level: "normative-statement",
-    role: "conformance-report-publisher",
-    evidenceMethod: "passive",
-    trigger: { kind: "unconditional" },
-    text: "An anonymization assertion identifies the client's stated non-identifiability test and its observed result; it does not establish universal anonymity.",
-  },
-  {
     id: "IR-report-1",
     coreLine: 2694,
     level: "must",
@@ -4767,16 +4760,6 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "passive",
     trigger: { kind: "unconditional" },
     text: "A report without those observations MUST mark those assertions UNVERIFIED.",
-  },
-  {
-    id: "IR-report-3",
-    coreLine: 2710,
-    leadInLine: 2694,
-    level: "normative-statement",
-    role: "conformance-report-publisher",
-    evidenceMethod: "passive",
-    trigger: { kind: "unconditional" },
-    text: "A conformance report identifies its adapter coverage.",
   },
   {
     id: "S10-declaration-retrieval-hygiene-1",
@@ -5012,7 +4995,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2751,
+      condition: "The deployment is a production deployment.",
+    },
     text: "Production deployments SHOULD use Pushed Authorization Requests (PAR, RFC 9126).",
   },
   {
@@ -5441,6 +5428,15 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     id: "SA-1",
     coreLine: 3223,
     level: "must",
+    role: "authorization-server",
+    evidenceMethod: "passive",
+    trigger: { kind: "unconditional" },
+    text: "Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.",
+  },
+  {
+    id: "SA-1b",
+    coreLine: 3223,
+    level: "must-not",
     role: "authorization-server",
     evidenceMethod: "passive",
     trigger: { kind: "unconditional" },

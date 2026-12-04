@@ -235,6 +235,8 @@ function redirect(params: URLSearchParams, fields: Record<string, string>, heade
 }
 
 export interface AuthorizationStandInOptions {
+  /** What the stand-in claims about its deployment. Defaults to a production claim; `null` makes no claim. */
+  readonly deploymentPurpose?: "production" | "test" | null;
   /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
   readonly pushedRequests?: boolean;
 }
@@ -538,22 +540,24 @@ export function createAuthorizationStandIn(
       };
     },
     metadataUrl: ORIGIN + P.metadata,
+    ...(options.deploymentPurpose !== null && {
+      deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
+    }),
     get entryPoints() {
       return supportedEntryPoints();
     },
     async privacyReport() {
-      return supportedEntryPoints()
-        .map((entryPoint) => {
-          const variants = [...(interactionVariants.get(entryPoint) ?? [])];
-          return {
-            entryPoint,
-            variants,
-            timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
-            observationLimits:
-              "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
-            status: variants.length === privateVariants.length ? "exercised" : "unverified",
-          };
-        });
+      return supportedEntryPoints().map((entryPoint) => {
+        const variants = [...(interactionVariants.get(entryPoint) ?? [])];
+        return {
+          entryPoint,
+          variants,
+          timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
+          observationLimits:
+            "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
+          status: variants.length === privateVariants.length ? "exercised" : "unverified",
+        };
+      });
     },
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
     async review(location, choice = {}) {

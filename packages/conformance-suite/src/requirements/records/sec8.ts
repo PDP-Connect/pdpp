@@ -2618,7 +2618,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2633,7 +2633,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2647,7 +2647,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2661,7 +2661,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
@@ -2675,7 +2675,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       coreLine: 2372,
       capability: "signed-url-blob-delivery",
-      condition: "The RS delivers blobs through a signed URL redirect",
+      condition: "The RS answers with a redirect response (HTTP 302)",
     },
   },
   {
