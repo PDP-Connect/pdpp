@@ -290,3 +290,21 @@ test("RS-12b does not pass on an empty record list", async () => {
     await peer.close();
   }
 });
+
+test("8.3-2b does not pass when the present record read is an empty 200", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const isRecordRead = RECORD_PATH.test(url.pathname);
+      const isAbsent = url.pathname.endsWith(`/${peer.fixture.cast.records.absent}`);
+      return isRecordRead ? Response.json({}, { status: isAbsent ? 404 : 200 }) : undefined;
+    },
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
