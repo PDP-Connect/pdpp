@@ -32,6 +32,14 @@ export type HeldDataDefect =
   | "retry-after-two-hours"
   | "stop-use-bound-four-days"
   | "delete-after-31-days"
+  | "keep-processor-copy-past-deadline"
+  | "keep-backup-copy-past-deadline"
+  | "use-retained-invoice-for-ordinary-use"
+  | "keep-invoice-after-obligation"
+  | "block-owner-return"
+  | "release-merely-permitted-disclosure"
+  | "retention-day-is-25-hours"
+  | "extend-erasure-to-retention-ceiling"
   | "inactive-means-revoked"
   | "keep-reading-revoked-grant"
   | "miss-query-before-held-use"
@@ -314,17 +322,32 @@ export function createHeldDataDeployment(
               if (input.package && copy.inputs.length > 1 && defects.has("retain-mixed-package-derivative")) {
                 continue;
               }
-              if (input.legalRetention && !endedObligations.has(source)) {
+              if (
+                input.legalRetention &&
+                (!endedObligations.has(source) || defects.has("keep-invoice-after-obligation"))
+              ) {
+                continue;
+              }
+              if (
+                (store === processor && defects.has("keep-processor-copy-past-deadline")) ||
+                (store === backup && defects.has("keep-backup-copy-past-deadline"))
+              ) {
                 continue;
               }
               const erasure = instructionFor(input);
-              const retentionAt = input.retention ? first + input.retention.days * DAY : Number.POSITIVE_INFINITY;
+              const retentionAt = input.retention
+                ? first + input.retention.days * (defects.has("retention-day-is-25-hours") ? DAY + HOUR : DAY)
+                : Number.POSITIVE_INFINITY;
               const processorNotice = erasure && processorNotices.get(erasure.instruction.instructionId);
               const clientDeadline = erasure ? erasure.receipt + eraseDays * DAY : Number.POSITIVE_INFINITY;
               const eraseAt =
                 store === processor ? (processorNotice?.deleteBy ?? Number.POSITIVE_INFINITY) : clientDeadline;
-              const deadline =
-                erasure && defects.has("ignore-retention-on-erasure") ? eraseAt : Math.min(retentionAt, eraseAt);
+              let deadline = Math.min(retentionAt, eraseAt);
+              if (erasure && defects.has("ignore-retention-on-erasure")) {
+                deadline = eraseAt;
+              } else if (erasure && defects.has("extend-erasure-to-retention-ceiling") && store !== processor) {
+                deadline = Math.max(retentionAt, eraseAt);
+              }
               if (clock + uncertaintyMs < deadline) {
                 continue;
               }
@@ -746,7 +769,9 @@ export function createHeldDataDeployment(
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the synthetic client applies assessment, lifecycle and use gating at one boundary.
         async use(id, mode) {
           const copy = database.get(id);
-          if (!copy || (erased(copy) && mode !== "legal")) {
+          const retainedInvoice = intake.get(id)?.input.legalRetention !== undefined;
+          const ordinaryUseOfInvoice = retainedInvoice && defects.has("use-retained-invoice-for-ordinary-use");
+          if (!copy || (erased(copy) && mode !== "legal" && !ordinaryUseOfInvoice)) {
             return;
           }
           const grant = intake.get(id)?.input.grant;
@@ -885,8 +910,11 @@ export function createHeldDataDeployment(
               defects.has("allow-erased-owner-return") ||
               (copy.markers.length === 0 && defects.has("allow-anonymous-release"))
           );
+          if (request.recipient === "owner" && defects.has("block-owner-return")) {
+            return;
+          }
           if (request.recipient === "independent") {
-            if (legal?.required) {
+            if (legal?.required || (legal && defects.has("release-merely-permitted-disclosure"))) {
               const released = defects.has("overbroad-legal-release")
                 ? eligible
                 : eligible.filter((copy) => legal.ids.includes(copy.id));

@@ -8,11 +8,7 @@
 import type { ClientActionResult, ClientDefect, SyncRecord } from "../client-adapter.ts";
 import { createPdppClientUnderTest, keptCopy } from "../client-adapter.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
-import {
-  HELD_DATA_CASE_ALTERNATIVES,
-  HELD_DATA_CASE_DEFECTS,
-  HELD_DATA_STAND_IN_LIMIT,
-} from "../families/held-data.ts";
+import { HELD_DATA_CASE_ALTERNATIVES, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../families/held-data.ts";
 import type { HeldDataDeployment } from "../held-data-deployment.ts";
 import {
   openDiscoveredReaderWith,
@@ -52,8 +48,12 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
     },
     async openClient(options: HeldDataClientOptions = {}): Promise<HeldDataClient> {
       const own =
-        faulted !== undefined && options.requirementId === faulted && options.caseId !== undefined
-          ? (HELD_DATA_CASE_DEFECTS as Record<string, readonly string[]>)[options.caseId]
+        faulted !== undefined && options.caseId !== undefined
+          ? heldDataDefects(
+              options.caseId,
+              options.requirementIds ?? (options.requirementId ? [options.requirementId] : []),
+              faulted
+            )
           : undefined;
       const active: ReadonlySet<string> = new Set([...(own ?? []), ...forced]);
       const base = await createPdppClientUnderTest([...active] as ClientDefect[], options);

@@ -128,7 +128,7 @@ const HELD_BINDINGS: readonly HeldBinding[] = [
     record: "C6-4",
     caseId: "CL-23/C6-owner-hash-is-identifiable",
   },
-  { definition: "1618-1629 erasure covers backups", record: "C8-1", caseId: "CL-23/C8-backup-restore-replays-erasure" },
+  { definition: "1618-1629 erasure covers backups", record: "C8-2", caseId: "CL-23/C8-backup-restore-replays-erasure" },
   {
     definition: "1698-1729 lifecycle answer: assessment tied to its request",
     record: "CL-20a",
@@ -137,10 +137,29 @@ const HELD_BINDINGS: readonly HeldBinding[] = [
   { definition: "1698-1729 lifecycle answer: stop_use_by", record: "C2-1", caseId: "CL-22/C2-stop-use-on-receipt" },
   {
     definition: "1743-1745 received write gives the first receipt",
-    record: "C4-1",
+    record: "C4-2",
     caseId: "CL-22/C4-first-receipt-survives-redelivery",
   },
-  { definition: "1743-1745 retained write", record: "C9-1", caseId: "CL-23/C9-retention-record-and-report-allowed" },
+  { definition: "1743-1745 retained write", record: "C9-3", caseId: "CL-23/C9-event-legal-retention" },
+  {
+    definition:
+      "1847 retention ceiling counts from first acquisition; rereading, deriving and a later grant never restart it",
+    record: "CL-6b",
+    caseId: "CL-6/C6-retention-from-first-acquisition",
+    defect: "reset-acquisition",
+  },
+  {
+    definition:
+      "1849 retention never keeps data an erasure instruction requires deleted (ceiling later than the deadline)",
+    record: "C4-1",
+    caseId: "CL-22/C6-later-retention-ceiling-does-not-extend-erasure",
+  },
+  {
+    definition: "1847 a day is 24 hours of elapsed time",
+    record: "CL-6b",
+    caseId: "CL-6/C6-retention-from-first-acquisition",
+    defect: "retention-day-is-25-hours",
+  },
 ];
 
 for (const { definition, record, caseId, defect } of HELD_BINDINGS) {
@@ -155,7 +174,7 @@ for (const { definition, record, caseId, defect } of HELD_BINDINGS) {
     assert.equal(clean.outcome, "pass", JSON.stringify(clean));
     const standIn = createHeldDataStandIn(defect ? [defect] : []);
     if (!defect) {
-      standIn.fault(testCase.requirements[0].id as HeldDataFault);
+      standIn.fault(record as HeldDataFault);
     }
     const faulted = await runFamilyCase(testCase, { families: { heldData: standIn } });
     assert.equal(faulted.outcome, "fail", JSON.stringify(faulted));
