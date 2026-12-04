@@ -347,16 +347,16 @@ function renderReviewEvidence(report: ReportView): string {
   }
   for (const packet of report.reviewEvidence) {
     if ("artifactSha256" in packet) {
-      const hashes = packet.artifactSha256.map((hash) => `\`${hash}\``).join(", ");
+      const hashes = packet.artifactSha256.map((hash) => markdownText(hash)).join(", ");
       lines.push(
-        `| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`
+        `| ${markdownText(packet.clauseId ?? packet.procedureId ?? "")} | ${markdownText(packet.role)} | ${packet.outcome.toUpperCase()} | — | ${hashes} | — | — |`
       );
     } else {
       const files = packet.evidenceFiles.map(
-        (file) => `\`${file.path}\` \`${file.sha256}\` (${markdownText(file.description)})`
+        (file) => `${markdownText(file.path)} ${markdownText(file.sha256)} (${markdownText(file.description)})`
       );
       lines.push(
-        `| \`${packet.clauseId ?? packet.procedureId}\` | ${packet.role} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${packet.reviewedOn} |`
+        `| ${markdownText(packet.clauseId ?? packet.procedureId ?? "")} | ${markdownText(packet.role)} | ${packet.outcome.toUpperCase()} | ${markdownText(packet.claim)} | ${files.join(", ")} | ${markdownText(packet.reviewedBy)} | ${markdownText(packet.reviewedOn)} |`
       );
     }
   }

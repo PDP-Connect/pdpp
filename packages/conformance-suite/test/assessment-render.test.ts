@@ -1,0 +1,139 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  buildReport,
+  buildAssessmentReport,
+  type AssertionPlanItem,
+  type AssertionResult,
+} from "../src/report/result.ts";
+import { renderAssessmentText } from "../src/report/assessment-text.ts";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import { assessmentView } from "../src/report/assessment-view.ts";
+
+const hostile = "bad|`<script>\u001b";
+const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
+  caseId: `${id}/case`,
+  requirement: {
+    id,
+    role: "client",
+    level,
+    coreLine: 123,
+    evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", condition: "when enabled", coreLine: 124 },
+  },
+});
+const plan = [item("one"), item("two"), item("three"), item("four"), item("advice", "should"), item("choice", "may")];
+const results: AssertionResult[] = [
+  { caseId: "one/case", outcome: "pass", evidence: [{ source: hostile, observation: "observed" }] },
+  { caseId: "two/case", outcome: "fail", detail: "wrong", evidence: [{ source: "wire", observation: "refused" }] },
+  {
+    caseId: "three/case",
+    outcome: "not-applicable",
+    condition: { condition: "when enabled", coreLine: 124 },
+    evidence: [{ source: "inventory", observation: "absent" }],
+  },
+  { caseId: "four/case", outcome: "not-verified", missingInput: "fixture" },
+];
+const report = buildAssessmentReport({
+  subject: { id: hostile, version: "1", limits: ["test only"] },
+  plan,
+  results,
+  signedStatements: [
+    { kind: "self-signed", signer: "operator", statement: "claim", signature: "sig", requirementIds: ["one"] },
+    {
+      kind: "reviewed",
+      signer: "operator",
+      reviewer: "reviewer",
+      statement: "reviewed claim",
+      signature: "sig",
+      requirementIds: ["two"],
+    },
+  ],
+});
+
+test("renders all findings, counts and separate attestations", () => {
+  for (const output of [
+    renderAssessmentText(report),
+    renderAssessmentMarkdown(report),
+    JSON.stringify(assessmentView(report)),
+  ]) {
+    for (const value of [
+      "one",
+      "123",
+      "observed",
+      "wrong",
+      "refused",
+      "when enabled",
+      "absent",
+      "fixture",
+      "Attested, not reviewed",
+      "Attested — reviewed",
+      "reviewer",
+    ])
+      assert.ok(output.includes(value), value);
+    assert.ok(!output.includes("<script>"));
+    assert.ok(!output.includes("\u001b"));
+  }
+  assert.equal(assessmentView(report).roles[0]?.counts.pass, 1);
+  assert.equal(assessmentView(report).roles[0]?.counts.attested, 2);
+  assert.match(renderAssessmentMarkdown(report), /bad\\\|\\`&lt;script&gt;/);
+});
+
+test("CLI prints a report and returns its assessment exit code", () => {
+  const dir = mkdtempSync(join(tmpdir(), "assessment-render-"));
+  try {
+    for (const code of [0, 1, 2] as const) {
+      const file = join(dir, `${code}.json`);
+      const selected = code === 1 ? [results[1]!] : code === 0 ? [results[0]!] : [];
+      writeFileSync(
+        file,
+        JSON.stringify(
+          buildAssessmentReport({
+            subject: { id: "subject", version: "1", limits: [] },
+            plan: [plan[code === 1 ? 1 : 0]!],
+            results: selected,
+          })
+        )
+      );
+      const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file, "--markdown"], {
+        encoding: "utf8",
+      });
+      assert.equal(run.status, code, run.stderr);
+      assert.match(run.stdout, /subject/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy review table escapes untrusted values without code spans", () => {
+  const base = buildReport({
+    suite: { name: "test", version: "1" },
+    target: { id: "t", version: "1", baseUrl: "http://localhost:1", roles: ["client"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+  });
+  const packet = {
+    clauseId: hostile,
+    role: hostile,
+    outcome: "pass",
+    claim: hostile,
+    reviewedBy: hostile,
+    reviewedOn: hostile,
+    evidenceFiles: [{ path: hostile, sha256: hostile, description: hostile }],
+  };
+  const output = renderMarkdown({ ...base, reviewEvidence: [packet] } as unknown as Parameters<
+    typeof renderMarkdown
+  >[0]);
+  const row = output.split("\n").find((line) => line.includes("&lt;script&gt;"));
+  assert.ok(row);
+  assert.ok(row.includes("bad\\|\\`&lt;script&gt;"));
+  assert.equal((row.match(/(?<!\\)\|/g) ?? []).length, 8);
+});
