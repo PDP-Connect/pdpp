@@ -704,6 +704,23 @@ it("fails recovery that conferred read authority, a refresh token or a data gran
   assert.equal(states(unrelated, "recovery")["recovery-yields-lifecycle-access-only"], "unobserved");
 });
 
+it("credits the disabled-credential refusal toward recovery only when it is a defect-free invalid_token refusal", () => {
+  const defective = edit((t) => {
+    tweak(t, "disabled-refused", withForm({ contentType: "text/plain" }));
+  });
+  const wrongError = edit((t) => {
+    for (const row of t.decisions) {
+      if (row.transactionId === "disabled-refused") {
+        Object.assign(row, { error: "unauthorized_client" });
+      }
+    }
+  });
+  for (const group of ["client-recovery", "recovery"] as const) {
+    assert.equal(states(defective, group)["recovery-yields-lifecycle-access-only"], "unobserved", group);
+    assert.equal(states(wrongError, group)["recovery-yields-lifecycle-access-only"], "unobserved", group);
+  }
+});
+
 it("matches a recorded recovery refusal regardless of retired credential order", () => {
   for (const refusedFirst of [false, true]) {
     const trace = edit((t) => {

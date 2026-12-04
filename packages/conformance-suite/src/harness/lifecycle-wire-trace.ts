@@ -871,6 +871,8 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
           (tx) =>
             tx.decision.credentialId === control.id &&
             tx.decision.status === 401 &&
+            tx.decision.error === "invalid_token" &&
+            tx.defects.length === 0 &&
             tx.decision.receivedAt >= disabledAt &&
             tx.decision.receivedAt <= approval.issuedAt
         )
