@@ -130,13 +130,18 @@ function validateCallback(uri: string | undefined) {
 /** The fixture's public, registered authorization-code client and its issued grants. */
 export function createFixtureAuthorization(
   registration?: ClientFixtureRegistration,
-  options: ClientFixtureAuthorizationOptions = {}
+  options: ClientFixtureAuthorizationOptions = {},
+  issuerFixture?: {
+    readonly lifecyclePath: string;
+    readonly mintToken: Parameters<typeof createFixtureGrants>[3];
+  }
 ) {
   validateCallback(registration?.redirectUri);
   const clientId = registration?.clientId ?? "fixture-client";
   const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
   const clock = options.clock ?? Date.now;
-  const grants = createFixtureGrants(clock, clientId, options.accessTokenSeconds);
+  const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
+  const grants = createFixtureGrants(clock, clientId, options.accessTokenSeconds, issuerFixture?.mintToken);
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, PendingCode>();
   const issued: { selection: Detail; grant: FixtureGrant; accessToken: string }[] = [];
@@ -341,7 +346,7 @@ export function createFixtureAuthorization(
       token_endpoint: `${origin}${FIXTURE_AS_PATHS.token}`,
       pushed_authorization_request_endpoint: `${origin}${FIXTURE_AS_PATHS.par}`,
       revocation_endpoint: `${origin}${FIXTURE_AS_PATHS.revocation}`,
-      pdpp_grant_lifecycle_endpoint: `${origin}${FIXTURE_AS_PATHS.lifecycle}`,
+      pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
@@ -364,7 +369,7 @@ export function createFixtureAuthorization(
     const endpoint = url.pathname;
     const handlers = new Map([
       [FIXTURE_AS_PATHS.token, redeem],
-      [FIXTURE_AS_PATHS.lifecycle, grants.lifecycle],
+      [lifecyclePath, grants.lifecycle],
       [FIXTURE_AS_PATHS.revocation, grants.revoke],
     ]);
     const handler = handlers.get(endpoint);

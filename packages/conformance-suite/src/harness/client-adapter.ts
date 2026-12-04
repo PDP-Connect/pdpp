@@ -353,7 +353,7 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
   response.end(JSON.stringify(body));
 }
 
-function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
+export function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(request.headers)) {
     if (typeof value === "string") {

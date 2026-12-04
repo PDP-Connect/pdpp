@@ -175,7 +175,12 @@ type LifecycleAnswer = { readonly grant_id: string } & (
 );
 
 /** Co-located AS/RS authority. Synchronous transitions make token and grant changes atomic in the peer. */
-export function createFixtureGrants(clock: () => number, clientId: string, accessSeconds = ACCESS_SECONDS) {
+export function createFixtureGrants(
+  clock: () => number,
+  clientId: string,
+  accessSeconds = ACCESS_SECONDS,
+  mintToken: (kind: "access" | "refresh") => string = () => randomUUID()
+) {
   if (!Number.isSafeInteger(accessSeconds) || accessSeconds <= 0) {
     throw new Error("Access-token lifetime must be a positive integer in seconds.");
   }
@@ -183,6 +188,8 @@ export function createFixtureGrants(clock: () => number, clientId: string, acces
   const credentials = new Map<string, Credential>();
   const disabled = new Set<string>();
   const reports: ClientFixtureReport[] = [];
+  let answeredQueries = 0;
+  let acceptedReports = 0;
 
   function current(credential: Credential, key: string, now: number): boolean {
     if (disabled.has(key)) {
@@ -201,7 +208,7 @@ export function createFixtureGrants(clock: () => number, clientId: string, acces
   }
 
   function putRefresh(family: Family) {
-    const token = randomUUID();
+    const token = mintToken("refresh");
     const key = digest(token);
     credentials.set(key, { kind: "refresh", family, grants: family.grants });
     family.current = key;
@@ -210,7 +217,7 @@ export function createFixtureGrants(clock: () => number, clientId: string, acces
 
   function accessResult(states: readonly GrantState[], family?: Family) {
     const now = clock();
-    const accessToken = randomUUID();
+    const accessToken = mintToken("access");
     // A mixed credential's individual grants still enforce their own window and expiry.
     const expires = Math.min(
       now + accessSeconds * 1000,
@@ -352,7 +359,15 @@ export function createFixtureGrants(clock: () => number, clientId: string, acces
       oauthJson(response, 401, { error: "invalid_token" });
       return;
     }
-    oauthJson(response, 200, { grants: [lifecycleAnswer(form, credential, key, now)] });
+    const answer = lifecycleAnswer(form, credential, key, now);
+    if (!("error" in answer)) {
+      if (form.has("report")) {
+        acceptedReports += 1;
+      } else if (!form.has("pdpp_disposition")) {
+        answeredQueries += 1;
+      }
+    }
+    oauthJson(response, 200, { grants: [answer] });
   }
 
   function revoke(form: URLSearchParams, response: ServerResponse) {
@@ -441,5 +456,7 @@ export function createFixtureGrants(clock: () => number, clientId: string, acces
       disabled.add(key);
     },
     reports: () => structuredClone(reports),
+    answeredQueries: () => answeredQueries,
+    acceptedReports: () => acceptedReports,
   };
 }

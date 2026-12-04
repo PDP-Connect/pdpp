@@ -159,9 +159,19 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
           grant.issuer;
         const response = await fetch(`${issuer}/token`, {
           method: "POST",
-          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: grant.refreshToken }),
+          body: new URLSearchParams({
+            client_id: "fixture-client",
+            grant_type: "refresh_token",
+            refresh_token: grant.refreshToken,
+          }),
         });
-        await response.body?.cancel();
+        if (response.ok) {
+          const result = (await response.json()) as { refresh_token: string; access_token: string };
+          grant.refreshToken = result.refresh_token;
+          grant.accessToken = result.access_token;
+        } else {
+          await response.body?.cancel();
+        }
         return { ok: response.ok, status: response.status };
       },
     });
