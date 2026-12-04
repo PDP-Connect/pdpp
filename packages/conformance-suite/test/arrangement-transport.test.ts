@@ -110,6 +110,41 @@ it("preprovisioned grants match the requested scope and never substitute a plain
   }
 });
 
+it("a preprovisioned window must hold on every requested stream, not only the first", async () => {
+  const timeConstraint = { field: "recorded_at", to: "2026-04-03T12:30:00Z" };
+  const streams = [
+    { name: "books", fields: ["id"] },
+    { name: "notes", fields: ["id"] },
+  ];
+  const window = { field: timeConstraint.field, type: "date-time", until: timeConstraint.to };
+  const grantWith = (second: Record<string, unknown>) => ({
+    grant_id: "g",
+    streams: [{ ...streams[0], time_constraint: window }, { ...streams[1], ...second }],
+  });
+  const secondWindows = [
+    {},
+    { time_constraint: { ...window, until: "2026-04-03T16:00:00Z" } },
+    { time_constraint: { ...window, field: "other_at" } },
+  ];
+  for (const second of secondWindows) {
+    const adapter = new HttpTargetAdapter({
+      ...testConfig,
+      grants: { preprovisioned: [{ streams, rawGrant: grantWith(second), accessToken: "t", grantId: "g" }] },
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: each adapter is a separate fixture.
+    assert.equal(await adapter.issueGrant({ streams, timeConstraint }), null, JSON.stringify(second));
+  }
+  const exact = new HttpTargetAdapter({
+    ...testConfig,
+    grants: {
+      preprovisioned: [
+        { streams, rawGrant: grantWith({ time_constraint: window }), accessToken: "t", grantId: "g" },
+      ],
+    },
+  });
+  assert.equal((await exact.issueGrant({ streams, timeConstraint }))?.grantId, "g");
+});
+
 it("the issue endpoint exposes the actual grant and its resolved fields, while token-only responses still work", async (t) => {
   const rawGrant = { grant_id: "actual", streams: [{ name: "books", fields: ["title", "id"] }] };
   const server = createServer((req, res) => {

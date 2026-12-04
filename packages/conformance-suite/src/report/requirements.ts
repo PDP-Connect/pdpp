@@ -190,17 +190,19 @@ function closeSlots(
   review: string | undefined,
   gapNote: string | undefined
 ): ClauseRollUp {
+  const mixed = evidenceProcedureFor(clause)?.method === "mixed-evidence" && clause.observable !== "review-only";
+  // A failed review is an observed failure. It stands even when the executable slot is open or inapplicable.
+  if (mixed && review === "fail" && rollUp.result !== "fail") {
+    return {
+      result: "fail",
+      reason: "A scoped review found the part of this clause the cases cannot observe unmet.",
+    };
+  }
   if (rollUp.result !== "pass" && rollUp.result !== "advisory") {
     return rollUp;
   }
   const gap = gapNote?.trim() || undefined;
-  if (evidenceProcedureFor(clause)?.method === "mixed-evidence" && clause.observable !== "review-only") {
-    if (review === "fail") {
-      return {
-        result: "fail",
-        reason: "A scoped review found the part of this clause the cases cannot observe unmet.",
-      };
-    }
+  if (mixed) {
     return review === "pass" || review === "not-applicable"
       ? rollUp
       : {

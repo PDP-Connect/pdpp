@@ -416,6 +416,13 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     );
   });
 
+  it("refuses a failed requirement whose cases all passed, instead of reporting no failure", () => {
+    const hidden = {
+      requirements: [{ outcome: "fail", cases: [{ caseId: "CL-1/fixture", outcome: "pass" }], missingCaseIds: [] }],
+    };
+    assert.throws(() => importLegacyAssessment(hidden, UU_SUBJECT), LegacyImportError);
+  });
+
   it("rejects a dropped assertion, a repeated one and an outcome it does not know", () => {
     assert.throws(() => assertNoDrops([...caseIdsOf(legacy), "CL-1/not-imported"], migrated), DROPPED);
     assert.doesNotThrow(() => assertNoDrops(caseIdsOf(legacy), migrated));
