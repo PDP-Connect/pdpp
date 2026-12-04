@@ -15,12 +15,50 @@
 //     body never runs, so it cannot accidentally report success
 //   - a case that cannot arrange its precondition returns `skip` explicitly
 
-import type { CaseObservation, CaseResult, CaseScope, Evidence } from "../report/result.ts";
+import type {
+  AssertionOutcome,
+  AssertionPlanItem,
+  AssertionResult,
+  CaseObservation,
+  CaseResult,
+  CaseScope,
+  Evidence,
+} from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
+
+/** Family cases use the typed assertion path. Legacy ConformanceCase keeps its v2 verdict. */
+export interface FamilyCase<Kind extends keyof FamilyAdapters> extends AssertionPlanItem {
+  readonly family: Kind;
+  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome>;
+}
+
+export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  adapter: Pick<TargetAdapter, "families">
+): Promise<AssertionResult> {
+  const { caseId } = testCase;
+  const family = adapter.families?.[testCase.family];
+  if (!family) {
+    return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
+  }
+  try {
+    return { caseId, ...(await testCase.run(family)) };
+  } catch (error) {
+    return {
+      caseId,
+      outcome: "not-verified",
+      missingInput: error instanceof MissingFamilyInput ? error.message : `Completed observation for ${caseId}`,
+    };
+  }
+}
+
+/** A case can name the input it could not obtain without reporting a target failure. */
+export class MissingFamilyInput extends Error {}
 
 /** Strips one trailing slash so a declared base and a suffix do not double up. */
 const TRAILING_SLASH = /\/$/u;

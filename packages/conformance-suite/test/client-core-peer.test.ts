@@ -820,10 +820,11 @@ test("compound keys and resource references stay within the frozen target grant"
   assert.deepEqual(changes.data[0]?.data.link, redacted);
 });
 
-test("a confidential client can query grants in order and report with its current client credentials", async (t) => {
+test("a confidential client can convey a disposition with a retired refresh credential", async (t) => {
+  let now = NOW;
   const secret = "fixture confidential secret: +";
   const peer = await startClientFixture(undefined, { clientId: CLIENT, clientSecret: secret }, undefined, undefined, {
-    clock: () => NOW,
+    clock: () => now,
   });
   t.after(() => peer.close());
   const as = await json<Metadata>(await fetch(`${peer.url}/.well-known/oauth-authorization-server`));
@@ -874,6 +875,21 @@ test("a confidential client can query grants in order and report with its curren
   await error(await post(life, batch), 400, "invalid_request");
   const refresh = tokens.refresh_token;
   assert.ok(refresh);
+  const rotated = await post(
+    as.token_endpoint,
+    new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh })
+  );
+  assert.equal(rotated.status, 200);
+  const { refresh_token: successor } = await json<Tokens>(rotated);
+  assert.ok(successor);
+  assert.equal((await post(as.revocation_endpoint, new URLSearchParams({ token: successor }))).status, 200);
+  const before = await json<{ grants: readonly LifecycleEntry[] }>(
+    await post(life, new URLSearchParams({ grant_id: first }))
+  );
+  assert.equal(before.grants[0]?.read_state, "revoked");
+  assert.equal(before.grants[0]?.held_data, "permitted");
+
+  now += 60_000;
   const revoked = await post(
     as.revocation_endpoint,
     new URLSearchParams({ token: refresh, pdpp_disposition: "delete" })
@@ -881,6 +897,8 @@ test("a confidential client can query grants in order and report with its curren
   assert.equal(revoked.status, 200);
   const query = await post(life, new URLSearchParams({ grant_id: first }));
   const after = await json<{ grants: readonly LifecycleEntry[] }>(query);
+  assert.equal(after.grants[0]?.read_state, "revoked");
+  assert.equal(after.grants[0]?.ended_at, before.grants[0]?.ended_at);
   const erasure = after.grants[0]?.erasure;
   assert.ok(erasure);
   const report = await post(
@@ -894,4 +912,44 @@ test("a confidential client can query grants in order and report with its curren
   );
   assert.equal(report.status, 200);
   assert.equal(peer.lifecycleReports()[0]?.report, "completed");
+});
+
+test("an interrupted in-memory revocation preserves its instruction through restart and recovery", async (t) => {
+  const { peer, as } = await fixture(t);
+  const first = await issue(as);
+  const firstId = granted(first).grant_id;
+  const refresh = first.refresh_token;
+  assert.ok(refresh);
+  const control = await issue(as);
+  const { controls } = peer.tokenLifecycle;
+  const revoke = () =>
+    form(as.revocation_endpoint, { client_id: CLIENT, token: refresh, pdpp_disposition: "delete", reported_at: AT });
+
+  await controls.crashAfterNextRevocation();
+  await assert.rejects(revoke);
+  await controls.restart();
+
+  const beforeRetry = await lifecycle(as, refresh, firstId);
+  assert.equal(beforeRetry.read_state, "revoked");
+  assert.equal(beforeRetry.held_data, "erase");
+  assert.ok(beforeRetry.erasure);
+  await controls.advanceTo(NOW + 60_000);
+  assert.equal((await revoke()).status, 200);
+  assert.equal((await get(peer, control.access_token, "/v1/streams")).status, 200);
+
+  await controls.crash();
+  await assert.rejects(fetch(peer.tokenLifecycle.metadataUrl));
+  await Promise.all([controls.restart(), controls.restart()]);
+  const recovered = await issue(as, [{ type: RECOVERY, grant_ids: [firstId] }]);
+  assert.equal(recovered.refresh_token, undefined);
+  assert.deepEqual(await peer.tokenLifecycle.introspect(recovered.access_token), { active: false });
+  await error(await get(peer, recovered.access_token, "/v1/streams"), 401, "authentication_error");
+  const complete = { report: "completed", instruction_id: beforeRetry.erasure.instruction_id, reported_at: AT };
+  const afterRetry = await lifecycle(as, recovered.access_token, firstId, complete);
+  assert.equal(afterRetry.ended_at, beforeRetry.ended_at);
+  assert.deepEqual(afterRetry.erasure, beforeRetry.erasure);
+  assert.deepEqual(
+    peer.lifecycleReports().map((report) => report.report),
+    ["received", "completed"]
+  );
 });

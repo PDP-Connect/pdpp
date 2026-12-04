@@ -116,8 +116,9 @@ export type {
   CaseContext,
   CaseVerdict,
   ConformanceCase,
+  FamilyCase,
 } from "./harness/runner.ts";
-export { fail, pass, skip, unsupported } from "./harness/runner.ts";
+export { fail, MissingFamilyInput, pass, runFamilyCase, skip, unsupported } from "./harness/runner.ts";
 export type { SelectionFixture } from "./harness/selection-fixture.ts";
 export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
@@ -177,3 +178,4 @@ export {
   SPEC_SOURCE,
 } from "./requirements/catalog.ts";
 export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
+export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";
