@@ -74,4 +74,614 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     text: "each record's [retention ceiling](#grant-retention).",
     trigger: { kind: "core-condition", coreLine: 1635, condition: "An erasure instruction applies." },
   },
+  {
+    id: "7-1333-1", coreLine: 1333, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "This is a granularity rule, not an identity rule: `grant_id` identifies a grant, and two grants MAY have the same subject, source, and purpose.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1333-2", coreLine: 1333, level: "may", role: "client", evidenceMethod: "isolated-control",
+    text: "An authorization request MAY carry several `authorization_details` entries.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.0-1", coreLine: 1333, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Without such a credential, the AS MUST accept at most one `https://pdpp.dev/data-access` element in an authorization request.",
+    trigger: { kind: "core-condition", coreLine: 1333, condition: "No companion binding defines a credential covering several grants." },
+  },
+  {
+    id: "7.0-2", coreLine: 1333, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST reject a request with more than one with `invalid_authorization_details`.",
+    trigger: { kind: "core-condition", coreLine: 1333, condition: "An authorization request carries more than one data-access element." },
+  },
+  {
+    id: "7.0-3", coreLine: 1333, level: "must", role: "profile-publisher", evidenceMethod: "signed-statement",
+    text: "A companion binding that expands one requested detail into several resolved details MUST define them and MUST correlate every requested detail with its outcome.",
+    trigger: { kind: "core-condition", coreLine: 1333, condition: "A companion binding expands one requested detail into several resolved details." },
+  },
+  {
+    id: "7.0-3b", coreLine: 1333, level: "must", role: "profile-publisher", evidenceMethod: "signed-statement",
+    text: "A companion binding that expands one requested detail into several resolved details MUST define them and MUST correlate every requested detail with its outcome.",
+    trigger: { kind: "core-condition", coreLine: 1333, condition: "A companion binding expands one requested detail into several resolved details." },
+  },
+  {
+    id: "7.2-2", coreLine: 1405, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST include `required_fields` in every StreamGrant, including when its value is an empty array.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-3", coreLine: 1405, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST freeze this set at issuance.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-4", coreLine: 1405, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST NOT change the set when it refreshes a token or returns a later authorization result.",
+    trigger: { kind: "core-condition", coreLine: 1405, condition: "The AS refreshes a token or returns a later authorization result." },
+  },
+  {
+    id: "7.2-5", coreLine: 1407, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST return the same `required_fields` set in the complete grant delivered to the client and to the authenticated RS.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-6", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Before the final approval surface is shown, the AS MUST resolve omitted `instance_ids` to exact eligible instance handles or require an explicit owner choice.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-7", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The final approval artifact MUST include the exact resolved `instance_ids`, stream names, fields, `required_fields`, resources, temporal field, `since` stated as inclusive, `until` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-8", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For purpose, it MUST include the exact `purpose_code` and any `purpose_description`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-9", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The client identity it includes MUST cover the client display metadata actually rendered on the final review surface.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-10", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "If `client_claims` are rendered during final review, the final approval artifact and review revision MUST also bind the normalized exact claims with client attribution.",
+    trigger: { kind: "core-condition", coreLine: 1411, condition: "`client_claims` are rendered during final review." },
+  },
+  {
+    id: "7.2-11", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For each declaration display value that final review renders, the final approval artifact and review revision MUST also bind which value it is and the exact string shown.",
+    trigger: { kind: "core-condition", coreLine: 1411, condition: "Final review renders a declaration display value." },
+  },
+  {
+    id: "7.2-12", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "For a value chosen from a language map, they MUST bind the chosen language tag, not the whole map (see [Display language](#display-language)).",
+    trigger: { kind: "core-condition", coreLine: 1411, condition: "A displayed value is chosen from a language map." },
+  },
+  {
+    id: "7.2-14", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Retained consent evidence MUST preserve these bindings.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-15", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The approval mutation MUST bind to an immutable review revision or digest over the authorization decision fields and the bound display text.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-16", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`client_claims` and bound display text MUST remain outside the resolved grant and RS enforcement.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-17", coreLine: 1411, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "If instance eligibility or the reviewed revision becomes stale before approval, the AS MUST reject approval and require a new review.",
+    trigger: { kind: "core-condition", coreLine: 1411, condition: "Instance eligibility or the reviewed revision becomes stale before approval." },
+  },
+  {
+    id: "7.3-1", coreLine: 1415, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST return one `authorization_details` element per covered grant in every successful OAuth token response that issues a client access token, including refresh responses.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-2", coreLine: 1415, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each element MUST contain `type` equal to `https://pdpp.dev/data-access` and `grant` containing the complete immutable grant defined by this section.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-3", coreLine: 1415, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST NOT substitute the original selection request or a lossy summary.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-4", coreLine: 1417, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The result MUST include source provenance, declaration revision, resolved streams, instance handles, fields, the frozen required-field subsets, resource and time constraints, recipient commitments, access mode, and processing permissions and grant expiry when present.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-5", coreLine: 1417, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Omitted optional streams are not grants and MUST NOT appear as authorized in the result.",
+    trigger: { kind: "core-condition", coreLine: 1417, condition: "An optional stream was omitted from the grant." },
+  },
+  {
+    id: "7.3-6", coreLine: 1419, level: "must", role: "client", evidenceMethod: "isolated-control",
+    text: "The client MUST inspect the result before requesting record disclosure.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-7", coreLine: 1419, level: "must-not", role: "client", evidenceMethod: "isolated-control",
+    text: "It MUST NOT infer authorization from its original request, an MCP tool listing, or a token's syntax.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-8", coreLine: 1419, level: "must-not", role: "client", evidenceMethod: "isolated-control",
+    text: "A client unable to obtain or interpret the result MUST NOT request disclosure.",
+    trigger: { kind: "core-condition", coreLine: 1419, condition: "The client cannot obtain or interpret the result." },
+  },
+  {
+    id: "7-1419-3", coreLine: 1419, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An AS MAY omit only values that the grant definition itself makes optional.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-9", coreLine: 1421, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "For a credential that a companion binding defines to cover several grants, the AS MUST return every covered grant as a separate element.",
+    trigger: { kind: "core-condition", coreLine: 1421, condition: "A companion binding defines a credential covering several grants." },
+  },
+  {
+    id: "7.3-10", coreLine: 1421, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST NOT merge fields, instances, or resources across grants.",
+    trigger: { kind: "core-condition", coreLine: 1421, condition: "A companion binding defines a credential covering several grants." },
+  },
+  {
+    id: "7.3-11", coreLine: 1421, level: "must", role: "profile-publisher", evidenceMethod: "signed-statement",
+    text: "A binding supporting such tokens MUST preserve each grant's source and client association during enforcement.",
+    trigger: { kind: "core-condition", coreLine: 1421, condition: "A companion binding supports tokens covering several grants." },
+  },
+  {
+    id: "7.3-12", coreLine: 1423, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST return the same resolved grant facts to the client and to an authenticated RS, apart from token-specific active-state and expiry fields.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-13", coreLine: 1423, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST protect result delivery as part of the authenticated OAuth exchange.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.3-14", coreLine: 1425, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST NOT include inventory for unapproved sources or instances.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.4-1", coreLine: 1429, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST give different clients different identifiers for the same subject, grantor, or instance.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.4-2", coreLine: 1429, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST give one client the same identifier for that subject, grantor, or instance in every grant and response, and MUST NOT reassign the identifier to another subject, grantor, or instance.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.4-2b", coreLine: 1429, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST give one client the same identifier for that subject, grantor, or instance in every grant and response, and MUST NOT reassign the identifier to another subject, grantor, or instance.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.4-3", coreLine: 1429, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The identifier MUST NOT be reversible by clients: a client cannot derive the internal identifier, or another client's identifier, from it.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1433-0", coreLine: 1433, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A per-client decentralized identifier (DID), such as a pairwise or peer DID, meets this rule and MAY serve as the pairwise identifier.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1433-2", coreLine: 1433, level: "may", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MAY use a globally resolvable identifier, such as a DID, as a client's `subject.id` only when the owner explicitly chooses to disclose it to that client.",
+    trigger: { kind: "core-condition", coreLine: 1433, condition: "The owner explicitly chooses to disclose a global identifier to a client." },
+  },
+  {
+    id: "7-1435-0", coreLine: 1435, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS and RS MAY also keep an internal subject identifier, which passes only between them.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1469-1", coreLine: 1469, level: "must-not", role: "resource-server", evidenceMethod: "exchange",
+    text: "They MUST NOT be conflated:",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.7-2", coreLine: 1473, level: "must", role: "resource-server", evidenceMethod: "exchange",
+    text: "RS MUST reject grants with unsupported major versions, returning 400 `unsupported_version`.",
+    trigger: { kind: "core-condition", coreLine: 1473, condition: "A grant carries an unsupported major version." },
+  },
+  {
+    id: "7-1477-0", coreLine: 1477, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The current persisted-authorization-state reader MUST reject any persisted authorization state whose version or shape it cannot validate against a supported contract before its caller continues introspection or route handling.",
+    trigger: { kind: "core-condition", coreLine: 1477, condition: "Persisted authorization state has an unsupported version or an unvalidatable shape." },
+  },
+  {
+    id: "7-1477-1", coreLine: 1477, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The reader MUST NOT reconstruct missing authorization or binding facts from current configuration.",
+    trigger: { kind: "core-condition", coreLine: 1477, condition: "Persisted authorization state is missing authorization or binding facts." },
+  },
+  {
+    id: "7-1477-2", coreLine: 1477, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "A deployment that cannot support or explicitly migrate such state MUST require fresh consent.",
+    trigger: { kind: "core-condition", coreLine: 1477, condition: "A deployment can neither support nor migrate persisted authorization state." },
+  },
+  {
+    id: "7.8-1", coreLine: 1483, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The first token MUST have a finite expiration, set by AS local policy and, when the grant has `expires_at`, no later than `expires_at`.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "The AS issues the first token of a single_use grant." },
+  },
+  {
+    id: "7.L1483-1", coreLine: 1483, level: "should", role: "authorization-server", evidenceMethod: "exchange",
+    text: "That expiration SHOULD be short.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "The AS issues the first token of a single_use grant." },
+  },
+  {
+    id: "7-1483-6", coreLine: 1483, level: "may", role: "client", evidenceMethod: "exchange",
+    text: "The window does not limit the client to one request: the client MAY use the token for repeated reads, retries, and pagination until the window ends or the grant is revoked.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1483-7", coreLine: 1483, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A later access token in the same refresh-token family MAY carry the grant, but only inside the window.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "A later token in the same refresh-token family is issued inside the window." },
+  },
+  {
+    id: "7.8-2", coreLine: 1483, level: "must", role: "resource-server", evidenceMethod: "exchange",
+    text: "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "A binding lets a later token carry a single_use grant." },
+  },
+  {
+    id: "7.8-3", coreLine: 1483, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "After the window ends, no access token carries the grant, and introspection MUST NOT report the grant active for reads.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "The single_use read window has ended." },
+  },
+  {
+    id: "7.8-4", coreLine: 1483, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "After first issuance, the AS MUST reject further access-token issuance against the consumed grant, except a successor access token from the same refresh-token family issued before the window ends.",
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "A single_use grant has been consumed." },
+  },
+  {
+    id: "7-1484-4", coreLine: 1484, level: "should", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.",
+    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+  },
+  {
+    id: "7-1484-4b", coreLine: 1484, level: "should", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.",
+    trigger: { kind: "core-condition", coreLine: 1484, condition: "The AS issues a token for a continuous grant." },
+  },
+  {
+    id: "7.9-1", coreLine: 1492, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When a grant is revoked, read access ends and the AS MUST issue no further processing authority under it.",
+    trigger: { kind: "core-condition", coreLine: 1492, condition: "A grant is revoked." },
+  },
+  {
+    id: "7.9-2", coreLine: 1493, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST NOT issue processing authority that outlasts it.",
+    trigger: { kind: "core-condition", coreLine: 1493, condition: "The grant has `expires_at`." },
+  },
+  {
+    id: "7.9-3", coreLine: 1495, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An erasure instruction is the exception: from its effective time, the AS MUST issue no further processing authority, under any grant of the same client, that permits use of the data the instruction covers ([Erasure](#erasure)).",
+    trigger: { kind: "core-condition", coreLine: 1495, condition: "An erasure instruction takes effect." },
+  },
+  {
+    id: "7.9-4", coreLine: 1495, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Authority MUST NOT outlast a known future effective time of an advance instruction.",
+    trigger: { kind: "core-condition", coreLine: 1495, condition: "An advance erasure instruction has a known future effective time." },
+  },
+  {
+    id: "7.10-1", coreLine: 1508, level: "must-not", role: "resource-server", evidenceMethod: "exchange",
+    text: "It MUST NOT apply a host, viewer, or owner time zone.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.10-2", coreLine: 1510, level: "must", role: "resource-server", evidenceMethod: "exchange",
+    text: "JSON Schema `format` is an annotation by default, so implementations MUST apply these rules themselves.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.10-3", coreLine: 1512, level: "should", role: "resource-server", evidenceMethod: "isolated-control",
+    text: "The resource server SHOULD report a present but invalid stored value to the operator.",
+    trigger: { kind: "core-condition", coreLine: 1512, condition: "A stored time-field value is present but invalid." },
+  },
+  {
+    id: "7.12-1", coreLine: 1528, level: "should", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Authorization server UIs SHOULD model this flow as revocation followed by a new grant request.",
+    trigger: { kind: "core-condition", coreLine: 1528, condition: "The owner narrows a grant." },
+  },
+  {
+    id: "7.12-2", coreLine: 1530, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "On that surface the AS MUST state that `delete` makes the client delete its copy from the old grant, subject to the exclusions in [Erasure](#erasure).",
+    trigger: { kind: "core-condition", coreLine: 1530, condition: "The owner withdraws a grant in the narrowing flow." },
+  },
+  {
+    id: "7.12-3", coreLine: 1530, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST state that `keep` leaves the client's existing copy usable under the old grant's surviving-use terms, including data that the new grant does not cover.",
+    trigger: { kind: "core-condition", coreLine: 1530, condition: "The owner withdraws a grant in the narrowing flow." },
+  },
+  {
+    id: "7-1375-5", coreLine: 1375, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "This contract requires exactly `0.1.0`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1376-4", coreLine: 1376, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Unique identifier.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1378-4", coreLine: 1378, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Exactly `{ id }`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1378-5", coreLine: 1378, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The `subject.id` is an opaque string, unique within the issuing AS's namespace.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1378-6", coreLine: 1378, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It is the subject's pairwise identifier for the grant's client (see [Pairwise identifiers](#pairwise-identifiers)).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1379-4", coreLine: 1379, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Exactly `{ client_id }` or `{ client_id, client_display }`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1379-5", coreLine: 1379, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`client_display`, when retained, contains requester metadata presented during consent.",
+    trigger: { kind: "core-condition", coreLine: 1379, condition: "`client_display` is retained." },
+  },
+  {
+    id: "7-1379-7", coreLine: 1379, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A displayed `policy_uri` or `tos_uri` is retained as its exact URI target.",
+    trigger: { kind: "core-condition", coreLine: 1379, condition: "A `policy_uri` or `tos_uri` is displayed." },
+  },
+  {
+    id: "7-1380-4", coreLine: 1380, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Exact `{ kind, id }` retained from the accepted SourceDeclaration.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1381-4", coreLine: 1381, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`{ version }` records the opaque revision of the exact declaration snapshot used for consent and issuance.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1381-5", coreLine: 1381, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "It is evidence metadata, not a live lookup authority.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1382-4", coreLine: 1382, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Machine-readable purpose (see Appendix A).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1383-5", coreLine: 1383, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Present whenever `purpose_code` is outside Appendix A.",
+    trigger: { kind: "core-condition", coreLine: 1383, condition: "`purpose_code` is outside Appendix A." },
+  },
+  {
+    id: "7-1384-4", coreLine: 1384, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`single_use` or `continuous`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1385-4", coreLine: 1385, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The exact set of processing permissions the owner approved, as unique absolute URIs.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1385-5", coreLine: 1385, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Present only when non-empty; absent means none.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1386-5", coreLine: 1386, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Always expanded; no wildcards.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1387-5", coreLine: 1387, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "The resolved streams and fields remain authoritative.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1389-5", coreLine: 1389, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Required when `processing_permissions` includes `https://pdpp.dev/processing/ai_training`.",
+    trigger: { kind: "core-condition", coreLine: 1389, condition: "`processing_permissions` includes the AI training permission." },
+  },
+  {
+    id: "7-1390-4", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Present only when representatives approved on the subject's behalf.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1390-5", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When present, this is a non-empty list of distinct approving representatives.",
+    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+  },
+  {
+    id: "7-1390-8", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each entry is exactly `{ id, capacity }`.",
+    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+  },
+  {
+    id: "7-1390-9", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`id` is an opaque identifier of the approving person, unique within the issuing AS's namespace.",
+    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+  },
+  {
+    id: "7-1390-10", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Like `subject.id`, it is pairwise for the grant's client (see [Pairwise identifiers](#pairwise-identifiers)).",
+    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+  },
+  {
+    id: "7-1390-11", coreLine: 1390, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`capacity` is an absolute URI that names the basis on which that person approved, such as a parental or legal-representative capacity defined by a profile or deployment.",
+    trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
+  },
+  {
+    id: "7-1391-5", coreLine: 1391, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "Core preserves or ignores an unknown extension value and does not parse it.",
+    trigger: { kind: "core-condition", coreLine: 1391, condition: "The grant has an unknown extension value." },
+  },
+  {
+    id: "7-1391-6", coreLine: 1391, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An extension cannot widen what the grant authorizes or weaken Core semantics.",
+    trigger: { kind: "core-condition", coreLine: 1391, condition: "The grant carries extensions." },
+  },
+  {
+    id: "7-1391-7", coreLine: 1391, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A processing permission is carried only in `processing_permissions`, never in `extensions`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.2-18", coreLine: 1397, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Unique stream name within the grant.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1397-5", coreLine: 1397, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Always concrete; no wildcards in issued grants.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1398-4", coreLine: 1398, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Unique non-empty opaque instance handles.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1398-5", coreLine: 1398, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A handle is scoped to issuer, subject, and client, is unique across sources, names the same instance in every stream of its source, and is pairwise (see [Pairwise identifiers](#pairwise-identifiers)).",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1398-6", coreLine: 1398, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "Authorization stays per stream: the handles this row lists authorize this stream only.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1398-7", coreLine: 1398, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "Multiple handles authorize fan-in only when explicitly listed.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1399-4", coreLine: 1399, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Unique non-empty resolved field allowlist, authoritative for RS enforcement.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1399-5", coreLine: 1399, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Includes every `required_fields` entry.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1399-6", coreLine: 1399, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Top-level field names only.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1400-4", coreLine: 1400, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Unique top-level field names forming the schema-required consent floor frozen from the retained declaration.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1400-5", coreLine: 1400, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Every entry is also in `fields`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1400-6", coreLine: 1400, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An empty array represents an empty floor.",
+    trigger: { kind: "core-condition", coreLine: 1400, condition: "The stream's schema-required floor is empty." },
+  },
+  {
+    id: "7-1401-4", coreLine: 1401, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The declared `cursor_field` when its schema format is `date` or `date-time` and `fields` includes it; otherwise absent.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1401-5", coreLine: 1401, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "If absent, client list reads sort by `instance_id` and canonical key string.",
+    trigger: { kind: "core-condition", coreLine: 1401, condition: "The stream grant has no `sort_field`." },
+  },
+  {
+    id: "7-1402-4", coreLine: 1402, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Frozen `{ field, type, since?, until? }` resolved from the retained declaration.",
+    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+  },
+  {
+    id: "7-1402-5", coreLine: 1402, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`field` and `type` are required and at least one bound is present.",
+    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+  },
+  {
+    id: "7-1402-6", coreLine: 1402, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "`type` is `date` or `date-time`; the AS sets it at issuance from the field's format in the retained declaration.",
+    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+  },
+  {
+    id: "7-1402-7", coreLine: 1402, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each bound has that type.",
+    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+  },
+  {
+    id: "7-1402-8", coreLine: 1402, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "`since` is inclusive; `until` is exclusive.",
+    trigger: { kind: "core-condition", coreLine: 1402, condition: "The stream grant has a `time_constraint`." },
+  },
+  {
+    id: "7-1403-4", coreLine: 1403, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Authorized record IDs in canonical key string encoding.",
+    trigger: { kind: "core-condition", coreLine: 1403, condition: "The stream grant has `resources`." },
+  },
+  {
+    id: "7-1403-5", coreLine: 1403, leadInLine: 1371, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Present only when `instance_ids` has exactly one handle.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1403-6", coreLine: 1403, leadInLine: 1371, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "Absent means all records.",
+    trigger: { kind: "core-condition", coreLine: 1403, condition: "The stream grant has no `resources`." },
+  },
+  {
+    id: "7-1431-2", coreLine: 1431, leadInLine: 1429, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When a representative listed in `grantors` authenticates, `sub` is that representative's pairwise identifier, the same value as their `grantors[].id`, and not the subject's.",
+    trigger: { kind: "core-condition", coreLine: 1431, condition: "A representative listed in `grantors` authenticates." },
+  },
+  {
+    id: "7-1435-3", coreLine: 1435, leadInLine: 1429, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An introspection result or grant that the AS returns to a client carries only that client's pairwise identifiers.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1451-1", coreLine: 1451, leadInLine: 1443, level: "normative-statement", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS establishes a person's current authority when such an operation is requested.",
+    trigger: { kind: "core-condition", coreLine: 1451, condition: "A later read, owner operation or management of the grant is requested." },
+  },
+  {
+    id: "7-1453-0", coreLine: 1453, leadInLine: 1443, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An AS that does not support representative approval never issues a grant with `grantors`.",
+    trigger: { kind: "core-condition", coreLine: 1453, condition: "The AS does not support representative approval." },
+  },
+  {
+    id: "7-1453-1", coreLine: 1453, leadInLine: 1443, level: "normative-statement", role: "resource-server", evidenceMethod: "exchange",
+    text: "A resource server enforces a grant with `grantors` exactly as any other grant; `grantors` records who approved and does not change what the grant authorizes.",
+    trigger: { kind: "core-condition", coreLine: 1453, condition: "The grant has `grantors`." },
+  },
 ];
