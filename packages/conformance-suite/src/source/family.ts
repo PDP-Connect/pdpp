@@ -1,44 +1,87 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { RequirementLevel, RequirementRecord, RequirementTrigger } from "../requirements/catalog.ts";
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { isObject } from "./declaration.ts";
+import { isObject, SOURCE_ARTIFACT_ORACLES, type Verdict } from "./family-oracles.ts";
 
-function violation(declaration: unknown, id: SourceArtifactFault): boolean | undefined {
-  if (!isObject(declaration) || !Array.isArray(declaration.streams)) return undefined;
-  for (const stream of declaration.streams) {
-    if (!isObject(stream) || !isObject(stream.schema) || !Array.isArray(stream.primary_key)) return undefined;
-    const schema = stream.schema;
-    if (id === "4.6-4") {
-      if (stream.primary_key.some((key: unknown) => !Array.isArray(schema.required) || !schema.required.includes(key))) return true;
-      continue;
-    }
-    if (!isObject(schema.properties)) return undefined;
-    const properties = schema.properties;
-    if (id === "4.6-3" && stream.primary_key.some((key: unknown) => typeof key !== "string" || !isObject(properties[key]) || properties[key].type !== "string")) return true;
-    if (id === "5.3-3" && [...stream.primary_key, ...(stream.cursor_field === undefined ? [] : [stream.cursor_field])].some((key: unknown) => typeof key !== "string" || !Object.hasOwn(properties, key))) return true;
-  }
-  return false;
+interface CheckDefinition {
+  readonly coreLine: number;
+  readonly id: SourceArtifactFault;
+  readonly level: RequirementLevel;
+  readonly slug: string;
+  readonly text: string;
+  readonly trigger?: Extract<RequirementTrigger, { kind: "core-condition" }>;
 }
 
-const definitions: readonly [SourceArtifactFault, string, number, string][] = [
-  ["4.6-3", "primary-key-string-types", 402, 'Each primary-key field\'s schema type MUST be exactly `string`: not a type array such as `["string","null"]`, and not any other type.'],
-  ["4.6-4", "primary-key-required-fields", 402, "The stream schema MUST list the field in `required`."],
-  ["5.3-3", "declared-key-and-cursor-fields", 787, "`primary_key` and `cursor_field` MUST reference fields declared here."],
+const when = (coreLine: number, condition: string): NonNullable<CheckDefinition["trigger"]> => ({
+  kind: "core-condition",
+  coreLine,
+  condition,
+});
+
+/** Calibrated checks of a published declaration. Ids are the requirement ids of the clause inventory. */
+export const SOURCE_ARTIFACT_CHECKS: readonly CheckDefinition[] = [
+  { id: "4.6-3", slug: "primary-key-string-types", coreLine: 402, level: "must",
+    text: 'Each primary-key field\'s schema type MUST be exactly `string`: not a type array such as `["string","null"]`, and not any other type.' },
+  { id: "4.6-4", slug: "primary-key-required-fields", coreLine: 402, level: "must",
+    text: "The stream schema MUST list the field in `required`." },
+  { id: "5.3-3", slug: "declared-key-and-cursor-fields", coreLine: 787, level: "must",
+    text: "`primary_key` and `cursor_field` MUST reference fields declared here." },
+  { id: "5.3-8", slug: "schema-dialect-is-2020-12", coreLine: 798, level: "must",
+    text: "If `$schema` is present, it MUST equal `https://json-schema.org/draft/2020-12/schema`.",
+    trigger: when(798, "a stream schema carries `$schema`") },
+  { id: "5.L798-1", slug: "references-are-local-fragments", coreLine: 798, level: "must",
+    text: "Embedded `$ref` and `$dynamicRef` values MUST be local fragment references.",
+    trigger: when(798, "a stream schema embeds `$ref` or `$dynamicRef`") },
+  { id: "5.L798-2", slug: "no-mutable-remote-schema", coreLine: 798, level: "must-not",
+    text: "A declaration MUST NOT make consent interpretation depend on a mutable remote schema." },
 ];
 
-export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = definitions.map(([id, slug, coreLine, text]) => ({
-  caseId: `${id}/${slug}`,
-  family: "sourceArtifacts",
-  requirement: { id, coreLine, text, role: "source-declaration", level: "must", trigger: { kind: "unconditional" }, evidenceMethod: "passive" },
-  async run(family) {
-    const result = violation(family.declaration, id);
-    const evidence = [{ source: "Parsed source declaration", observation: result ? `${id} violation found.` : `No ${id} violation found.` }] as const;
-    if (result) return { outcome: "fail", detail: `Declaration violates ${id}.`, evidence };
-    if (result === undefined) {
-      return { outcome: "not-verified", missingInput: `Declaration valid enough to evaluate ${id}` };
-    }
-    return { outcome: "pass", evidence };
-  },
-}));
+function evidenceFor(id: string, verdict: Verdict) {
+  const observation =
+    verdict === "violation"
+      ? `${id} violation found.`
+      : verdict === "inapplicable"
+        ? `No declaration member that ${id} governs is present.`
+        : `No ${id} violation found.`;
+  return [{ source: "Parsed source declaration", observation }] as const;
+}
+
+function recordOf(definition: CheckDefinition): RequirementRecord {
+  const { id, coreLine, text, level, trigger } = definition;
+  return {
+    id, coreLine, text, level, role: "source-declaration",
+    trigger: trigger ?? { kind: "unconditional" },
+    evidenceMethod: "passive",
+  };
+}
+
+export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = SOURCE_ARTIFACT_CHECKS.map((definition) => {
+  const requirement = recordOf(definition);
+  const oracle = SOURCE_ARTIFACT_ORACLES[definition.id];
+  return {
+    caseId: `${definition.id}/${definition.slug}`,
+    family: "sourceArtifacts",
+    requirement,
+    async run({ declaration }) {
+      const verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
+      const evidence = evidenceFor(definition.id, verdict);
+      switch (verdict) {
+        case "violation":
+          return { outcome: "fail", detail: `Declaration violates ${definition.id}.`, evidence };
+        case "unreadable":
+          return { outcome: "not-verified", missingInput: `Declaration valid enough to evaluate ${definition.id}` };
+        case "inapplicable":
+          if (requirement.trigger.kind !== "unconditional") {
+            const { condition, coreLine } = requirement.trigger;
+            return { outcome: "not-applicable", condition: { condition, coreLine }, evidence };
+          }
+          return { outcome: "pass", evidence };
+        default:
+          return { outcome: "pass", evidence };
+      }
+    },
+  };
+});
