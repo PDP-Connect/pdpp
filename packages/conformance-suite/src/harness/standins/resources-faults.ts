@@ -29,6 +29,8 @@ export interface FaultContext {
   readonly exchange: Exchange;
   readonly forward: (change: Partial<Exchange>) => Promise<Reply>;
   readonly frontUrl: string;
+  /** Every page cursor and synchronization token this stand-in has issued. */
+  readonly issuedTokens: ReadonlySet<string>;
   /** Whether the presented grant froze a time range on any stream. */
   readonly hasTimeRange: (token: string) => boolean;
   readonly peerUrl: string;
@@ -129,7 +131,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // Unrecognized parameters are ignored instead of rejected.
   "RS-10": async ({ exchange, forward, reply }) => {
     const unknown = (name: string) => name === "bogus" || name === "view" || name.startsWith("expand");
-    if (reply.status !== 400 || ![...exchange.query.keys()].some(unknown)) {
+    if (reply.status !== 400 || exchange.query.has("changes_since") || ![...exchange.query.keys()].some(unknown)) {
       return undefined;
     }
     return forward({ query: without(exchange.query, unknown) });
@@ -248,4 +250,92 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const data = [...body.data].sort((a, b) => compareRecordSortValues(created(a), created(b), direction));
     return withJson(reply, { ...body, data });
   },
+
+  // Unchanged records are returned again, as if hidden fields had changed.
+  "RS-7": async ({ exchange, forward, reply }) => {
+    const since = exchange.query.get("changes_since");
+    const body = parsed(reply);
+    if (!(isRecordsList(exchange.path) && since && since !== "beginning" && reply.status === 200 && Array.isArray(body.data))) {
+      return undefined;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("changes_since", "beginning");
+    query.delete("cursor");
+    const everything = parsed(await forward({ query }));
+    const key = (entry: unknown) => `${object(entry).instance_id}\u0000${object(entry).id}`;
+    const present = new Set(body.data.map(key));
+    const extra = (Array.isArray(everything.data) ? everything.data : []).filter((entry) => !present.has(key(entry)));
+    const data = [...body.data, ...extra].sort((a, b) => (key(a) < key(b) ? 1 : -1));
+    return withJson(reply, { ...body, data });
+  },
+
+  // A non-terminal page carries a synchronization token.
+  "RS-8": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    return isRecordsList(exchange.path) && reply.status === 200 && body.has_more === true
+      ? withJson(reply, { ...body, next_changes_since: "not-for-resuming" })
+      : undefined;
+  },
+
+  // A client tombstone gains an owner-only member; an owner tombstone loses its reason.
+  "RS-20": ({ exchange, reply, token }) => {
+    const body = parsed(reply);
+    if (!(isRecordsList(exchange.path) && reply.status === 200 && Array.isArray(body.data))) {
+      return undefined;
+    }
+    const data = body.data.map((entry) => {
+      const row = object(entry);
+      if (row.deleted !== true) {
+        return entry;
+      }
+      if ("removal" in row) {
+        const { removal: _removal, ...rest } = row;
+        return rest;
+      }
+      return { ...row, removal: "deleted", deleted_at: "2026-01-01T00:00:00Z", emitted_at: "2026-01-01T00:00:00Z" };
+    });
+    void token;
+    return withJson(reply, { ...body, data });
+  },
+
+  // A cursor is honored under another context, a sync accepts expansion, and cursors name a position.
+  "RS-21": async ({ exchange, forward, issuedTokens, reply }) => {
+    const body = parsed(reply);
+    const asked = exchange.query.get("cursor") ?? exchange.query.get("changes_since");
+    const readable = asked ? /^after-.+-(?<token>[0-9a-f-]{36})$/u.exec(asked)?.groups?.token : undefined;
+    if (readable) {
+      const query = new URLSearchParams(exchange.query);
+      for (const name of ["cursor", "changes_since"]) {
+        if (query.get(name) === asked) {
+          query.set(name, readable);
+        }
+      }
+      const answered = await forward({ query });
+      return parsed(answered).error && object(parsed(answered).error).code === "invalid_cursor"
+        ? jsonReply(200, { object: "list", url: exchange.path, has_more: false, data: [] }, answered.headers)
+        : decorate(answered);
+    }
+    if (reply.status === 400 && object(body.error).code === "invalid_cursor" && asked && issuedTokens.has(asked)) {
+      return jsonReply(200, { object: "list", url: exchange.path, has_more: false, data: [] }, reply.headers);
+    }
+    if (reply.status === 400 && exchange.query.has("changes_since") && [...exchange.query.keys()].some((name) => name.startsWith("expand"))) {
+      const query = without(exchange.query, (name) => name.startsWith("expand"));
+      return decorate(await forward({ query }));
+    }
+    return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
+  },
 };
+
+function decorate(reply: Reply): Reply {
+  const body = parsed(reply);
+  if (reply.status !== 200 || !Array.isArray(body.data)) {
+    return reply;
+  }
+  const last = object(body.data.at(-1)).id;
+  const name = (value: unknown) => (typeof value === "string" ? `after-${String(last ?? "start")}-${value}` : value);
+  return withJson(reply, {
+    ...body,
+    ...(body.next_cursor === undefined ? {} : { next_cursor: name(body.next_cursor) }),
+    ...(body.next_changes_since === undefined ? {} : { next_changes_since: name(body.next_changes_since) }),
+  });
+}

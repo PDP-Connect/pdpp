@@ -27,6 +27,14 @@ const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
+function parseJson(body: Buffer | undefined): unknown {
+  try {
+    return JSON.parse(body?.toString("utf8") ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
 async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
@@ -46,6 +54,7 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
   const ownerToken = randomBytes(24).toString("base64url");
   const issued = new Map<string, readonly ResourceStreamSelection[]>();
   const widened = new Map<string, Promise<string>>();
+  const issuedTokens = new Set<string>();
   let active: ResourceFault | undefined;
   let frontUrl = "";
 
@@ -171,6 +180,19 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     return reply;
   }
 
+  /** An owner's tombstone also says why the record left, and when it was deleted. */
+  function ownerTombstones(reply: Reply): Reply {
+    const body = object(parseJson(reply.body));
+    if (reply.status !== 200 || !Array.isArray(body.data)) {
+      return reply;
+    }
+    const now = new Date().toISOString();
+    const data = body.data.map((entry) =>
+      object(entry).deleted === true ? { ...object(entry), removal: "deleted", deleted_at: now, emitted_at: now } : entry
+    );
+    return jsonReply(200, { ...body, data }, reply.headers);
+  }
+
   function applyOwnerDelete(exchange: Exchange): Reply {
     const match = RECORD_PATH.exec(exchange.path);
     const stream = decodeURIComponent(match?.groups?.stream ?? "");
@@ -212,13 +234,27 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     } else if (exchange.method === "DELETE" && RECORD_PATH.test(exchange.path) && presented !== undefined) {
       reply = jsonReply(403, { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } }, { "PDPP-Version": "0.1" });
     } else {
-      const upstream = await forward(owner ? { ...exchange, token: await widen("", "scope") } : exchange);
+      const ownerGrant = owner ? await widen("", "scope") : undefined;
+      const call = async (change: Partial<Exchange>): Promise<Reply> => {
+        const next = { ...exchange, ...change };
+        const answered = await forward(ownerGrant ? { ...next, token: ownerGrant } : next);
+        const served = ownerGrant ? ownerTombstones(answered) : answered;
+        const body = object(parseJson(served.body));
+        for (const member of ["next_cursor", "next_changes_since"]) {
+          if (typeof body[member] === "string") {
+            issuedTokens.add(body[member]);
+          }
+        }
+        return served;
+      };
+      const upstream = await call({});
       const context: FaultContext = {
         exchange,
         reply: upstream,
         frontUrl,
         peerUrl: peer.url,
-        forward: (change) => forward({ ...exchange, ...change }),
+        issuedTokens,
+        forward: call,
         widen,
         token: presented,
         records: () => records,
@@ -243,10 +279,23 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     const same = (row: ClientFixtureRecord) =>
       row.stream === change.stream && row.instance_id === change.instanceId && row.id === change.id;
     const rest = records.filter((row) => !same(row));
+    const previous = records.find(same);
+    if (change.kind === "patch" && !previous) {
+      throw new Error("The record to patch does not exist.");
+    }
     records =
       change.kind === "remove"
         ? rest
-        : [...rest, { sourceId: SOURCE_ID, stream: change.stream, instance_id: change.instanceId, id: change.id, data: { ...change.data } }];
+        : [
+            ...rest,
+            {
+              sourceId: SOURCE_ID,
+              stream: change.stream,
+              instance_id: change.instanceId,
+              id: change.id,
+              data: { ...(change.kind === "patch" ? previous?.data : {}), ...change.data },
+            },
+          ];
     peer.replaceRecords(records);
   }
 

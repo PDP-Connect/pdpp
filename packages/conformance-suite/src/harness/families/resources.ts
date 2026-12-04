@@ -34,6 +34,7 @@ export interface ResourceStreamFixture {
 /** A write the adapter performs on its own store, as its operator would. */
 export type ResourceWrite =
   | { readonly kind: "upsert"; readonly stream: string; readonly instanceId: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> }
+  | { readonly kind: "patch"; readonly stream: string; readonly instanceId: string; readonly id: string; readonly data: Readonly<Record<string, unknown>> }
   | { readonly kind: "remove"; readonly stream: string; readonly instanceId: string; readonly id: string };
 
 export interface ResourceControls extends FamilyControls {
@@ -76,7 +77,11 @@ export type ResourceFault =
   | "RS-30"
   | "RS-31"
   | "RS-32"
-  | "RS-33";
+  | "RS-33"
+  | "RS-7"
+  | "RS-8"
+  | "RS-20"
+  | "RS-21";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
 };
@@ -97,4 +102,8 @@ export const RESOURCE_FAULTS = [
   "RS-31",
   "RS-32",
   "RS-33",
+  "RS-7",
+  "RS-8",
+  "RS-20",
+  "RS-21",
 ] as const satisfies readonly ResourceFault[];
