@@ -1,0 +1,143 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The case families, supplied by the Vana Personal Server's own HTTP surface.
+//
+// A family control is supplied only when the server has a real route that does
+// the thing. A control the server lacks is left off, and the case that needs
+// it reads Not verified naming it; nothing here invents a stand-in behaviour.
+// docs/targets/vana-personal-server.md lists, per family, what is and is not
+// supplied and why.
+
+import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import type { SourceArtifactsFamily } from "../harness/families/source-artifacts.ts";
+import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
+import type { FamilyAdapters } from "../harness/family.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+
+export interface VanaFamilyConfig {
+  readonly baseUrl: string;
+  /** Pre-registered client and its exactly matching redirect URI. */
+  readonly clientId: string;
+  /** The deployment's parsed declaration, read from the file the operator gave the server. */
+  readonly declaration?: unknown;
+  /** Operator credential for POST /pdpp/declarations. */
+  readonly operatorToken?: string;
+  readonly ownerBootstrapToken: string;
+  readonly purposeCode: string;
+  readonly redirectUri: string;
+  readonly sourceId: string;
+  /** A stream a client grant can read, with fields that stream declares. */
+  readonly stream: { readonly name: string; readonly fields: readonly string[] };
+}
+
+export const VANA_SERVER_LIMITS: readonly string[] = [
+  "One owner, one instance per source, single process. Introspection is the owner-authenticated co-located route.",
+  "The authorization journey is a session (authorize, review, approve, PKCE exchange); the server publishes no RFC 9126 pushed-authorization endpoint.",
+  "No clock, crash or restart control is offered by the server; none is supplied.",
+];
+
+type Fetch = typeof fetch;
+
+const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
+const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
+
+/** The owner bearer the server mints from its boot credential. */
+async function ownerBearer(config: VanaFamilyConfig, http: Fetch): Promise<string> {
+  const response = await http(`${config.baseUrl}/pdpp/v1/owner/token`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${config.ownerBootstrapToken}` },
+  });
+  const body = (await response.json().catch(() => undefined)) as { access_token?: unknown } | undefined;
+  if (!(response.ok && typeof body?.access_token === "string")) {
+    throw new MissingFamilyInput("An owner credential the server accepts at /pdpp/v1/owner/token");
+  }
+  return body.access_token;
+}
+
+/** RFC 7662 observation through the server's co-located introspection route. */
+function introspector(config: VanaFamilyConfig, http: Fetch) {
+  return async (token: string): Promise<unknown> => {
+    const owner = await ownerBearer(config, http);
+    const response = await http(`${config.baseUrl}/pdpp/v1/introspect`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+    });
+    return await response.json();
+  };
+}
+
+function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamily {
+  return {
+    kind: "tokens",
+    limits: VANA_SERVER_LIMITS,
+    client: { id: config.clientId, redirectUri: config.redirectUri, authentication: "public" },
+    introspect: introspector(config, http),
+    metadataUrl: `${config.baseUrl}${METADATA_PATH}`,
+    ordinaryDetail: {
+      type: DATA_ACCESS_TYPE,
+      source: { id: config.sourceId },
+      purpose_code: config.purposeCode,
+      access_mode: "continuous",
+      streams: [{ name: config.stream.name, fields: [...config.stream.fields] }],
+    },
+    read: (token) =>
+      http(`${config.baseUrl}/v1/streams/${encodeURIComponent(config.stream.name)}/records?limit=1`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+  };
+}
+
+function authorizationFamily(config: VanaFamilyConfig, http: Fetch): AuthorizationFamily {
+  const notRead = async (): Promise<never> => {
+    await Promise.resolve();
+    throw new MissingFamilyInput(
+      "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
+    );
+  };
+  return {
+    kind: "authorization",
+    limits: VANA_SERVER_LIMITS,
+    client: { id: config.clientId, redirectUri: config.redirectUri },
+    introspect: introspector(config, http),
+    metadataUrl: `${config.baseUrl}${METADATA_PATH}`,
+    request: (request) => http(request),
+    ...(config.operatorToken
+      ? {
+          declarations: {
+            admit: async (document, protectedResource) => {
+              if (protectedResource !== undefined) {
+                throw new MissingFamilyInput("A protected-resource binding input on declaration admission");
+              }
+              const response = await http(`${config.baseUrl}/pdpp/declarations`, {
+                method: "POST",
+                headers: { authorization: `Bearer ${config.operatorToken}`, "content-type": "application/json" },
+                body: JSON.stringify(document),
+              });
+              return response.ok ? "accepted" : "rejected";
+            },
+            read: notRead,
+            fetch: notRead,
+          },
+        }
+      : {}),
+  };
+}
+
+function sourceArtifactsFamily(declaration: unknown): SourceArtifactsFamily {
+  return {
+    kind: "sourceArtifacts",
+    limits: ["Declaration read from the file the operator configured the server with, not from a server route."],
+    declaration,
+  };
+}
+
+/** The families this server can supply from the configuration it was booted with. */
+export function vanaFamilies(config: VanaFamilyConfig, http: Fetch = fetch): Partial<FamilyAdapters> {
+  return {
+    authorization: authorizationFamily(config, http),
+    tokens: tokenFamily(config, http),
+    ...(config.declaration === undefined ? {} : { sourceArtifacts: sourceArtifactsFamily(config.declaration) }),
+  };
+}

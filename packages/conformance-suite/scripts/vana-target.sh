@@ -418,7 +418,16 @@ const MAIN_GRANT_LIFETIME_SECONDS = $MAIN_GRANT_LIFETIME_SECONDS;
 // including their positive controls, which turns nine cases into skips. No
 // records are ingested under it and no stream of it is declared: the seeded
 // streams the RS oracles read are exactly the two above.
+//
+// The family declaration-admission cases offer a candidate for the source
+// `urn:conformance:source:admission`. This server serves only connectors it
+// holds a scope for, so a missing row refuses every candidate -- the positive
+// control included -- and the case would measure the operator's trust list
+// rather than the AS's validation. A urn's connector name is its whole path
+// ("conformance:source:admission"); the row below is the operator choosing to
+// serve it, the same standing the third connector above has.
 const SCOPES = [
+  "conformance:source:admission.declarations",
   "spotify.$GRANTED_STREAM",
   "spotify.$UNGRANTED_STREAM",
   "spotify.$NO_TIME_STREAM",
@@ -756,10 +765,11 @@ cmd_up() {
     # reason as the owner token: a target config carries the NAME of the
     # variable, never the value.
     printf 'export PDPP_VANA_OPERATOR_TOKEN=%s\n' "$OPERATOR_TOKEN"
+    printf 'export PDPP_VANA_DECLARATION_PATH=%s\n' "$STATE_DIR/declarations/spotify.json"
   } > "$ENV_FILE"
 
   cmd_seed
-  log "run:  eval \"\$($0 env)\" && npx tsx src/cli.ts --target targets/vana-personal-server.json"
+  log "run:  eval \"\$($0 env)\" && node --import tsx scripts/vana-assess.ts <out-prefix>"
 }
 
 cmd_env() {
