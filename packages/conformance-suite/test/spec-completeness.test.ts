@@ -184,21 +184,9 @@ ${sentence}`,
   });
 });
 
-// Table rows under "They MUST NOT be conflated:" (clause 5300 quotes the lead-in only). The scan
-// found them once it began to bind tables; no clause records them yet. Each entry must still be
-// a gap: when a clause quotes a row, the entry goes stale and this test fails until it is removed.
-const KNOWN_TABLE_LEAD_IN_GAPS = [
-  'L1473: "Grant schema version | `grant.version` |',
-  'L1474: "Source declaration revision | `grant.source_declaration.version` |',
-  'L1475: "HTTP API contract version | `PDPP-Version` request and response header |',
-] as const;
-
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {
-  const all = leadInGaps(SPEC, CLAUSE_TEXTS);
-  const gaps = all.filter((gap) => !KNOWN_TABLE_LEAD_IN_GAPS.some((known) => gap.startsWith(known)));
+  const gaps = leadInGaps(SPEC, CLAUSE_TEXTS);
   assert.deepEqual(gaps, [], `List items governed by a MUST lead-in but missing from the matrix:\n${gaps.join("\n")}`);
-  const stale = KNOWN_TABLE_LEAD_IN_GAPS.filter((known) => !all.some((gap) => gap.startsWith(known)));
-  assert.deepEqual(stale, [], "A known lead-in gap is now quoted: remove it from KNOWN_TABLE_LEAD_IN_GAPS.");
 });
 
 test("a clause that keeps the MUST lead-in but elides a list item fails the lead-in check", () => {
