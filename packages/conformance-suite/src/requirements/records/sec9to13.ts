@@ -5187,7 +5187,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "The revocation request MAY carry `pdpp_disposition`, with the value `keep` or `delete`, to convey the owner's choice for every grant the revoked refresh-token family or package covers, including grants already ended or consumed ([Disconnect in the client](#client-disconnect)).",
   },
   {
-    id: "S10-revocation-12",
+    id: "S10-revocation-12a",
     coreLine: 2781,
     level: "must-not",
     role: "authorization-server",
@@ -5195,7 +5195,22 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "The AS supports RFC 7009 revocation",
+      condition:
+        "The request carries current client authentication and the grant had already expired or been revoked",
+      capability: "RFC 7009 token revocation",
+    },
+    text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
+  },
+  {
+    id: "S10-revocation-12b",
+    coreLine: 2781,
+    level: "must-not",
+    role: "authorization-server",
+    evidenceMethod: "exchange",
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2781,
+      condition: "The request carries current client authentication",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",

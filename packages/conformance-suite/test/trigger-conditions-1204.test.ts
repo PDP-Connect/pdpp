@@ -112,3 +112,23 @@ test("S10-revocation-6 applies when a client revokes an access token that no ref
   });
   sound("S10-revocation-6");
 });
+
+test("recording a revocation disposition keeps one record per duty, each under its own condition", () => {
+  const rfc7009 = { kind: "optional-capability", coreLine: 2781, capability: "RFC 7009 token revocation" } as const;
+  assert.equal(CORE_RECORDS.some((entry) => entry.id === "S10-revocation-12"), false);
+  assert.deepEqual(trigger("S10-revocation-12a"), {
+    ...rfc7009,
+    condition:
+      "The request carries current client authentication and the grant had already expired or been revoked",
+  });
+  assert.deepEqual(trigger("S10-revocation-12b"), {
+    ...rfc7009,
+    condition: "The request carries current client authentication",
+  });
+  assert.equal(record("S10-revocation-12a").text, record("S10-revocation-12b").text);
+  for (const id of ["S10-revocation-12a", "S10-revocation-12b"]) {
+    assert.equal(record(id).level, "must-not", id);
+    assert.equal(record(id).role, "authorization-server", id);
+    sound(id);
+  }
+});
