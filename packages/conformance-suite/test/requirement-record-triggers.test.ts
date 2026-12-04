@@ -22,6 +22,7 @@ const NOT_CAPABILITY_GATED: readonly (readonly [string, "unconditional" | "core-
   ["6.12-2", "core-condition"],
   ["7.5-1b", "core-condition"],
   ["8.L2193a", "core-condition"],
+  ["8.2-8", "core-condition"],
   ["8.3-2b", "unconditional"],
 ];
 
@@ -29,6 +30,15 @@ test("prohibitions that bind whenever their situation occurs are not gated by an
   for (const [id, kind] of NOT_CAPABILITY_GATED) {
     assert.equal(record(id).trigger.kind, kind, id);
   }
+});
+
+test("a receipt's presence, not a capability declaration, triggers its disclosure limits", () => {
+  const optionalReceipt = record("8.L1983a").trigger;
+  assert.equal(optionalReceipt.kind, "optional-capability");
+  const disclosure = record("8.2-8").trigger;
+  assert.deepEqual(disclosure, {
+    kind: "core-condition", coreLine: 1983, condition: "return a minimal action receipt",
+  });
 });
 
 test("a split sentence keeps one record per duty", () => {

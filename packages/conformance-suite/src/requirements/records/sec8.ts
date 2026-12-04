@@ -324,10 +324,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "exchange",
     text: "The receipt MUST NOT reveal pre-existing field values, unrelated record existence, or private associations, or confer permission to retrieve source data.",
     trigger: {
-      kind: "optional-capability",
+      kind: "core-condition",
       coreLine: 1983,
-      capability: "action-receipt",
-      condition: "The server returns a minimal action receipt under the action permission alone",
+      condition: "return a minimal action receipt",
     },
   },
   {
