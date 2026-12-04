@@ -13,6 +13,14 @@ import { renderMarkdown } from "../src/report/markdown.ts";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport, buildReport } from "../src/report/result.ts";
 
+const present = <T>(value: T | undefined): T => {
+  if (value === undefined) {
+    throw new Error("Expected a fixture entry that is not there.");
+  }
+  return value;
+};
+const BAD_ESCAPED = /bad\\\|\\`&lt;script&gt;/u;
+const SUBJECT = /subject/u;
 const hostile = "bad|`<script>\u001b";
 const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
   caseId: `${id}/case`,
@@ -82,7 +90,7 @@ test("renders all findings and counts, and shows unscreened statements without c
   assert.equal(assessmentView(report).roles[0]?.counts.pass, 1);
   // These statements were never screened, so none counts as attested.
   assert.equal(assessmentView(report).roles[0]?.counts.attested, 0);
-  assert.match(renderAssessmentMarkdown(report), /bad\\\|\\`&lt;script&gt;/u);
+  assert.match(renderAssessmentMarkdown(report), BAD_ESCAPED);
 });
 
 test("CLI prints a report and returns its assessment exit code", () => {
@@ -90,13 +98,13 @@ test("CLI prints a report and returns its assessment exit code", () => {
   try {
     for (const code of [0, 1, 2] as const) {
       const file = join(dir, `${code}.json`);
-      const selected = code === 1 ? [results[1]!] : code === 0 ? [results[0]!] : [];
+      const selected = code === 2 ? [] : [present(results[code === 1 ? 1 : 0])];
       writeFileSync(
         file,
         JSON.stringify(
           buildAssessmentReport({
             subject: { id: "subject", version: "1", limits: [] },
-            plan: [plan[code === 1 ? 1 : 0]!],
+            plan: [present(plan[code === 1 ? 1 : 0])],
             results: selected,
           })
         )
@@ -105,7 +113,7 @@ test("CLI prints a report and returns its assessment exit code", () => {
         encoding: "utf8",
       });
       assert.equal(run.status, code, run.stderr);
-      assert.match(run.stdout, /subject/u);
+      assert.match(run.stdout, SUBJECT);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

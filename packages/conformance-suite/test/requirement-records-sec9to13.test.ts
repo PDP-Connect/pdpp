@@ -23,7 +23,9 @@ const RANGE_END = 3254;
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const lines = spec.split("\n");
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z`"'([])/u;
-const NUMBERED = /^\s*(\d+)\.\s+/u;
+const NUMBERED = /^\s*(?<number>\d+)\.\s+/u;
+const MAY_OR_OPTIONAL = /\b(?:MAY|OPTIONAL)\b/u;
+const PROPERTY_ROW = /^\|\s*[PCDO]\d+[a-z]?(?:\.|\s*\|)/u;
 const inRange = (line: number) => line >= RANGE_START && line <= RANGE_END;
 
 /** Paragraphs Core labels non-normative: their keywords restate or predict, and bind no one. */
@@ -80,13 +82,13 @@ test("every MAY and OPTIONAL sentence in the range has a record", () => {
     }
   }
   const missing: string[] = [];
-  for (let line = RANGE_START; line <= Math.min(RANGE_END, lines.length); line++) {
+  for (let line = RANGE_START; line <= Math.min(RANGE_END, lines.length); line += 1) {
     const raw = lines[line - 1] ?? "";
-    if (fenced.has(line) || !/\b(?:MAY|OPTIONAL)\b/u.test(raw)) {
+    if (fenced.has(line) || !MAY_OR_OPTIONAL.test(raw)) {
       continue;
     }
     const covered = SEC9TO13_RECORDS.some(
-      (r) => r.coreLine <= line && line <= r.coreLine + 3 && /\b(?:MAY|OPTIONAL)\b/u.test(r.text)
+      (r) => r.coreLine <= line && line <= r.coreLine + 3 && MAY_OR_OPTIONAL.test(r.text)
     );
     if (!covered) {
       missing.push(`L${line}: ${raw.trim().slice(0, 100)}`);
@@ -105,7 +107,7 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
     [2620, 2652],
   ];
   for (const [first, last] of lists) {
-    for (let line = first; line <= last; line++) {
+    for (let line = first; line <= last; line += 1) {
       if (!NUMBERED.test(lines[line - 1] ?? "")) {
         continue;
       }
@@ -113,7 +115,7 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
       for (
         let next = line + 1;
         next <= last + 1 && (lines[next - 1] ?? "").trim() && !NUMBERED.test(lines[next - 1] ?? "");
-        next++
+        next += 1
       ) {
         unit.push({ line: next, text: lines[next - 1] ?? "" });
       }
@@ -135,8 +137,8 @@ function numberedDuties(): { lines: number[]; sentences: { line: number; text: s
       }
     }
   }
-  for (let line = 2666; line <= 2708; line++) {
-    if (/^\|\s*[PCDO]\d+[a-z]?(?:\.|\s*\|)/u.test(lines[line - 1] ?? "")) {
+  for (let line = 2666; line <= 2708; line += 1) {
+    if (PROPERTY_ROW.test(lines[line - 1] ?? "")) {
       found.push(line);
     }
   }
@@ -214,7 +216,7 @@ test("ids are unique, and no id names a different sentence than its existing cas
   const clash: string[] = [];
   for (const file of readdirSync(testsDir).filter((name) => name.endsWith(".ts"))) {
     const source = readFileSync(new URL(file, testsDir), "utf8");
-    for (const match of source.matchAll(/clauseId:\s*"([^"]+)"/gu)) {
+    for (const match of source.matchAll(/clauseId:\s*"(?<id>[^"]+)"/gu)) {
       const id = match[1] ?? "";
       const record = SEC9TO13_RECORDS.find((r) => r.id === id);
       if (owned.has(id) && !TOKEN_LIFECYCLE_CASES.some((c) => c.requirements.some((r) => r.id === id))) {

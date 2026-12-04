@@ -10,6 +10,7 @@ import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { SEC5TO6_RECORDS } from "../src/requirements/records/sec5to6.ts";
 import { keywordSpans, normalizeSpecText, scanNormativeBlocks } from "../src/requirements/spec-scan.ts";
 
+const MAY_WORD = /\bMAY\b/u;
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const RANGE_START = 605;
 const RANGE_END = 1324;
@@ -36,11 +37,11 @@ test("every keyword sentence in the range has a record", () => {
       }
       const hasKeyword =
         keywordSpans(sentence.text, "must").length + keywordSpans(sentence.text, "should").length > 0 ||
-        /\bMAY\b/u.test(sentence.text);
+        MAY_WORD.test(sentence.text);
       if (!hasKeyword) {
         continue;
       }
-      seen++;
+      seen += 1;
       const covered = SEC5TO6_RECORDS.some(
         (record) =>
           (record.coreLine === sentence.line && normalizeSpecText(record.text).includes(sentence.text)) ||
