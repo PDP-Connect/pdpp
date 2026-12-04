@@ -140,3 +140,11 @@ test("signed-statement duties cite verbatim Core, are never checks and say why",
     assert.deepEqual(requirementRecordProblems(spec, requirement), []);
   }
 });
+
+test("signed-statement duties cover every external actor", () => {
+  const roles = new Set(SOURCE_SIGNED_STATEMENT_DUTIES.map(({ requirement }) => requirement.role));
+  for (const actor of ["source-declaration", "profile-publisher", "registry-maintainer", "conformance-report-publisher", "collection-runtime", "specification-publisher"]) {
+    assert.ok(roles.has(actor as never), actor);
+  }
+  assert.ok(SOURCE_SIGNED_STATEMENT_DUTIES.every(({ requirement }) => !["authorization-server", "resource-server", "client"].includes(requirement.role)));
+});
