@@ -31,6 +31,7 @@ function reply(body: unknown, status = 200): Response {
 }
 
 function fakeProduct(options: { refuse?: string } = {}) {
+  const control = { refuse: options.refuse };
   const calls: Call[] = [];
   let drafts = 0;
   let clients = 0;
@@ -40,7 +41,7 @@ function fakeProduct(options: { refuse?: string } = {}) {
     const body = request.method === "GET" ? "" : await request.text();
     calls.push({ body, method: request.method, url });
     const path = new URL(url).pathname;
-    if (options.refuse && path === options.refuse) {
+    if (control.refuse && path === control.refuse) {
       return reply({ error: "no" }, 403);
     }
     if (path === "/oauth/register") {
@@ -83,7 +84,7 @@ function fakeProduct(options: { refuse?: string } = {}) {
     }
     return reply({ error: "unexpected route" }, 404);
   };
-  return { calls, send };
+  return { calls, control, send };
 }
 
 const config = (send: typeof fetch) => ({
@@ -156,6 +157,29 @@ test("a request through the relay builds the case's source first", async () => {
     const family = families.resources;
     await fetch(`${family?.queryBase}/streams/notes/records`);
     assert.equal(product.calls.filter((call) => call.url === `${AS}/connectors`).length, 1);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a case whose arrangement fails never has its reads forwarded under the previous case's routing", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const first = families.resources;
+    await first?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
+    // The next case begins, and its registration is refused before it publishes its own routing.
+    product.control.refuse = "/connectors";
+    const second = families.resources;
+    const reads = () => product.calls.filter((call) => call.url.startsWith(`${RS}/v1/streams/`));
+    const before = reads().length;
+    const response = await fetch(`${second?.queryBase}/streams/notes/records?instance=inst-a`, {
+      headers: { authorization: "Bearer owner-bearer" },
+    });
+    assert.equal(reads().length - before, 0, "no read may reach the product under the earlier case's aliases");
+    assert.equal(response.ok, false);
+    assert.match(supply.lastArrangementError ?? "", /403/u);
   } finally {
     await supply.stop();
   }
@@ -246,6 +270,43 @@ test("the relay maps aliases to real handles going in, and real handles and orig
     await fetch(`${relay.origin}/v1/streams/notes/records`, { headers: { authorization: "Bearer client-t" } });
     assert.match(seen.at(-2) ?? "", /connector_id=c1/u);
     assert.doesNotMatch(seen.at(-1) ?? "", /connector_id/u);
+  } finally {
+    await relay.stop();
+  }
+});
+
+test("the relay keeps blob bytes and ordinary record values intact, and rewrites only typed URL and handle fields", async () => {
+  const BLOB = `see ${RS}/v1/streams/notes/records?instance=${REAL_A} for ${REAL_A}\n`;
+  const NOTE = `copied from ${RS}/docs about ${REAL_A}`;
+  const send: typeof fetch = async (input) => {
+    const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+    if (path.startsWith("/v1/blobs/")) {
+      return new Response(BLOB, { headers: { "content-type": "text/plain" } });
+    }
+    return reply({
+      data: [
+        {
+          id: "r1",
+          instance_id: REAL_A,
+          data: { note: NOTE, blob_ref: { fetch_url: `${RS}/v1/blobs/b1?instance_id=${REAL_A}` } },
+        },
+      ],
+      next: `${RS}/v1/streams/notes/records?instance_id=${REAL_A}`,
+    });
+  };
+  const relay = await startAliasRelay(RS, send);
+  try {
+    relay.setAliases({ "inst-a": REAL_A });
+    const blob = await fetch(`${relay.origin}/v1/blobs/b1?instance_id=inst-a`);
+    assert.equal(await blob.text(), BLOB, "blob bytes must pass through untouched");
+    const record = (await (await fetch(`${relay.origin}/v1/streams/notes/records/r1`)).json()) as {
+      data: { instance_id: string; data: { note: string; blob_ref: { fetch_url: string } } }[];
+      next: string;
+    };
+    assert.equal(record.data[0]?.data.note, NOTE, "an ordinary record value must pass through untouched");
+    assert.equal(record.data[0]?.instance_id, "inst-a");
+    assert.equal(record.data[0]?.data.blob_ref.fetch_url, `${relay.origin}/v1/blobs/b1?instance_id=inst-a`);
+    assert.equal(record.next, `${relay.origin}/v1/streams/notes/records?instance_id=inst-a`);
   } finally {
     await relay.stop();
   }
