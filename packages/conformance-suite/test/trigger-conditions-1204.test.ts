@@ -87,3 +87,18 @@ test("coarsening and early release bind a client-token response; the 3600-second
     condition: "The RS attaches freshness metadata",
   });
 });
+
+test("each signed-URL expiry bound applies under its own Core condition", () => {
+  const bound = (condition: string) => ({
+    kind: "optional-capability",
+    coreLine: 2376,
+    capability: "signed-url-blob-delivery",
+    condition,
+  });
+  assert.deepEqual(trigger("8.15-7"), bound("A positive status result was cached"));
+  assert.deepEqual(trigger("8.15-8"), bound("If no result was cached"));
+  assert.deepEqual(trigger("8.15-9"), bound("the access token or grant expiration when present"));
+  for (const id of ["8.15-7", "8.15-8", "8.15-9"]) {
+    sound(id);
+  }
+});
