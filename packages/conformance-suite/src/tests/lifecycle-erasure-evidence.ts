@@ -251,9 +251,24 @@ const terminalPayload = lifecycleCase(
     }
     await fixture.compactLifecycleHistory();
     const terminal = await evidence.readTerminalRecord(grant.grantId);
-    return terminal && !JSON.stringify(terminal).includes(sentinel)
-      ? pass()
-      : fail("The terminal record was missing or contained the deleted source value.");
+    if (!terminal) {
+      return fail("The terminal record was missing after the erasure completed and history was compacted.");
+    }
+    // The sentinel's absence only counts when the record read is this grant's complete terminal state.
+    // An empty object, or another grant's record, lacks the sentinel without showing the payload was dropped.
+    const completed = (await evidence.instruction(grant.grantId))?.completedAt !== undefined;
+    const bound =
+      typeof terminal === "object" &&
+      !Array.isArray(terminal) &&
+      (terminal as { grantId?: unknown }).grantId === grant.grantId;
+    if (!(completed && bound)) {
+      return unverified(
+        "The terminal record read was not this grant's complete terminal state (it must name the grant and follow a completed instruction), so the deleted source value's absence proves nothing."
+      );
+    }
+    return JSON.stringify(terminal).includes(sentinel)
+      ? fail("The terminal record contained the deleted source value.")
+      : pass();
   }
 );
 
