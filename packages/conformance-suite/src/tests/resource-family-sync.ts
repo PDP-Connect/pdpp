@@ -1,0 +1,172 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
+
+import type { FamilyCase } from "../harness/runner.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation, rsRecord } from "./resource-family-kit.ts";
+
+const NOTES = { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] } as const;
+const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
+
+const delta = defineCase("session-returns-only-changes-in-the-projection", rsRecord(7, 1), async (family) => {
+  const seen = new Observation("Incremental sync after owner and store changes");
+  const write = input(family.controls?.write, "A control that changes the store's records");
+  const { token } = await grantOf(family, [NOTES]);
+  const first = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: "beginning", limit: "100" } });
+  const resume = next(first);
+  if (typeof resume !== "string") {
+    seen.expect(false, "", "The first sync page carried no next_changes_since to resume from.");
+    return seen.outcome();
+  }
+  await write({ kind: "remove", stream: "notes", instanceId: "inst-a", id: "n3" });
+  await write({ kind: "patch", stream: "notes", instanceId: "inst-a", id: "n1", data: { title: "Alpha again" } });
+  await write({ kind: "patch", stream: "notes", instanceId: "inst-a", id: "n2", data: { body: "hidden text changed" } });
+  await write({ kind: "upsert", stream: "notes", instanceId: "inst-a", id: "n7", data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" } });
+  const second = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: resume, limit: "100" } });
+  const ids = idsOf(second);
+  seen.expect(second.status === 200, "The resumed session returned 200.", `The resumed session returned ${second.status}.`);
+  seen.expect(ids.includes("inst-a/n1"), "A record whose projection changed was returned.", "A record whose projection changed was not returned.");
+  seen.expect(ids.includes("inst-a/n7"), "A newly visible record was returned.", "A newly visible record was not returned.");
+  seen.expect(ids.includes("inst-a/n3"), "The deleted record appeared as a tombstone.", "The deleted record did not appear.");
+  seen.expect(
+    !ids.includes("inst-a/n2"),
+    "A record visible at both horizons with an unchanged projection was omitted.",
+    "A record visible at both horizons whose projection did not change was returned again."
+  );
+  return seen.outcome();
+});
+
+const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", rsRecord(8, 0), async (family) => {
+  const seen = new Observation("Pages of a changes_since session");
+  const { token } = await grantOf(family, [NOTES]);
+  let cursor: string | undefined;
+  let pages = 0;
+  for (; pages < 10; pages++) {
+    const page = await seen.get(family, "/streams/notes/records", {
+      token,
+      query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
+    });
+    const more = object(page.json).has_more === true;
+    seen.expect(
+      more ? next(page) === undefined : typeof next(page) === "string",
+      `Page ${pages + 1} ${more ? "carried no next_changes_since" : "was terminal and carried next_changes_since"}.`,
+      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : "was terminal but carried no next_changes_since"}.`
+    );
+    const nextCursor = object(page.json).next_cursor;
+    if (!more || typeof nextCursor !== "string") {
+      break;
+    }
+    cursor = nextCursor;
+  }
+  seen.expect(pages >= 1, "The session took more than one page.", "The session fit on one page, so no non-terminal page was observed.");
+  return seen.outcome();
+});
+
+const tombstones = defineCase("tombstones-for-removed-records-only", rsRecord(20, 2), async (family) => {
+  const seen = new Observation("Tombstones in a changes_since session");
+  const write = input(family.controls?.write, "A control that changes the store's records");
+  const owner = input(family.ownerToken, "Owner token for the store");
+  const { token } = await grantOf(family, [NOTES]);
+  const first = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: "beginning", limit: "100" } });
+  const resume = next(first);
+  if (typeof resume !== "string") {
+    seen.expect(false, "", "The first sync page carried no next_changes_since.");
+    return seen.outcome();
+  }
+  await write({ kind: "remove", stream: "notes", instanceId: "inst-a", id: "n3" });
+  const second = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: resume, limit: "100" } });
+  const gone = dataOf(second).filter((row) => row.deleted === true);
+  seen.expect(gone.length === 1 && gone[0]?.id === "n3", "Exactly the deleted record produced a tombstone.", `The session carried ${gone.length} tombstones.`);
+  const shape = Object.keys(gone[0] ?? {}).sort().join(",");
+  seen.expect(
+    shape === "deleted,id,instance_id,object,stream",
+    "The client tombstone carried only object, id, instance_id, stream and deleted.",
+    `The client tombstone carried ${shape}.`
+  );
+  const ownerSession = await seen.get(family, "/streams/notes/records", { token: owner, query: { changes_since: "beginning", limit: "100" } });
+  const ownerResume = next(ownerSession);
+  seen.expect(typeof ownerResume === "string", "The owner session returned a token.", "The owner session carried no next_changes_since.");
+  return seen.outcome();
+});
+
+const ownerTombstones = defineCase("owner-tombstones-say-why", rsRecord(20, 3), async (family) => {
+  const seen = new Observation("Owner tombstones");
+  const write = input(family.controls?.write, "A control that changes the store's records");
+  const owner = input(family.ownerToken, "Owner token for the store");
+  const first = await seen.get(family, "/streams/notes/records", { token: owner, query: { changes_since: "beginning", limit: "100" } });
+  const resume = next(first);
+  if (typeof resume !== "string") {
+    seen.expect(false, "", "The owner's first sync page carried no next_changes_since.");
+    return seen.outcome();
+  }
+  await write({ kind: "remove", stream: "notes", instanceId: "inst-a", id: "n3" });
+  const second = await seen.get(family, "/streams/notes/records", { token: owner, query: { changes_since: resume, limit: "100" } });
+  const gone = dataOf(second).find((row) => row.deleted === true);
+  seen.expect(gone?.removal === "deleted", "The owner tombstone named the removal as deleted.", `The owner tombstone's removal was ${String(gone?.removal)}.`);
+  seen.expect(
+    typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
+    "A deletion carried deleted_at and emitted_at.",
+    "A deletion did not carry deleted_at and emitted_at."
+  );
+  return seen.outcome();
+});
+
+const binding = defineCase("tokens-bind-to-their-query-context", rsRecord(21, 0), async (family) => {
+  const seen = new Observation("Reusing continuation tokens");
+  const { token } = await grantOf(family, [{ ...NOTES, fields: ["id", "title", "created_at"] }]);
+  const firstPage = await seen.get(family, "/streams/notes/records", { token, query: { limit: "2" } });
+  const cursor = object(firstPage.json).next_cursor;
+  if (typeof cursor !== "string") {
+    seen.expect(false, "", "The first page carried no next_cursor.");
+    return seen.outcome();
+  }
+  const changed = await seen.get(family, "/streams/notes/records", { token, query: { limit: "2", cursor, order: "asc" } });
+  seen.expect(
+    changed.status === 400 && errorOf(changed).code === "invalid_cursor",
+    "A page cursor reused under another order was refused as invalid_cursor.",
+    `A page cursor reused under another order returned ${changed.status}.`
+  );
+  const other = await grantOf(family, [{ ...NOTES, fields: ["id", "title", "created_at"] }]);
+  const crossed = await seen.get(family, "/streams/notes/records", { token: other.token, query: { limit: "2", cursor } });
+  seen.expect(
+    crossed.status === 400 && errorOf(crossed).code === "invalid_cursor",
+    "A page cursor presented under another grant was refused as invalid_cursor.",
+    `A page cursor presented under another grant returned ${crossed.status}.`
+  );
+  const session = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: "beginning", limit: "100" } });
+  const resume = next(session);
+  if (typeof resume === "string") {
+    const reused = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
+    seen.expect(
+      reused.status === 400 && errorOf(reused).code === "invalid_cursor",
+      "A changes_since token reused with other fields was refused as invalid_cursor.",
+      `A changes_since token reused with other fields returned ${reused.status}.`
+    );
+  }
+  return seen.outcome();
+});
+
+const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", rsRecord(21, 1), async (family) => {
+  const seen = new Observation("A changes_since session");
+  const { token } = await grantOf(family, [{ ...NOTES, fields: ["id", "title", "created_at"] }]);
+  const session = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: "beginning", limit: "100" } });
+  const order = idsOf(session).join(" ");
+  const expected = idsOf(session).slice().sort().reverse().join(" ");
+  seen.expect(order === expected, "The session followed key order, descending.", `The session order was ${order}.`);
+  const expanded = await seen.get(family, "/streams/notes/records", {
+    token,
+    query: { changes_since: "beginning", "expand[]": "folder" },
+  });
+  seen.expect(expanded.status === 400, "expand[] on changes_since was refused.", `expand[] on changes_since returned ${expanded.status}.`);
+  const resume = String(next(session));
+  const plain = await seen.get(family, "/streams/notes/records", { token, query: { limit: "2" } });
+  const cursor = String(object(plain.json).next_cursor);
+  for (const [name, value] of [["next_changes_since", resume], ["next_cursor", cursor]] as const) {
+    const leaks = ["n1", "n2", "n3", "Alpha", "2026", "inst-a"].filter((word) => value.includes(word));
+    seen.expect(leaks.length === 0, `${name} carried no readable position or value.`, `${name} revealed ${leaks.join(", ")}.`);
+  }
+  return seen.outcome();
+});
+
+export const SYNC_CASES: readonly FamilyCase<"resources">[] = [delta, terminalOnly, tombstones, ownerTombstones, binding, sessionShape];
