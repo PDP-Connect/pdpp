@@ -83,14 +83,16 @@ export function page(data: unknown[], cursor?: string) {
 
 interface SourceFixtureOptions {
   declaration?: unknown;
+  /** Serve these exact bytes instead of serializing `declaration`, to pin text a parsed value cannot carry. */
+  declarationText?: string;
   recordVersion?: (url: URL) => string | string[] | null;
   serve?: (request: IncomingMessage, response: ServerResponse, url: URL) => boolean;
 }
 
 export async function sourceFixture(t: TestContext, options: SourceFixtureOptions = {}) {
-  const declarationBody = JSON.stringify(
-    Object.hasOwn(options, "declaration") ? options.declaration : sourceDeclaration()
-  );
+  const declarationBody =
+    options.declarationText ??
+    JSON.stringify(Object.hasOwn(options, "declaration") ? options.declaration : sourceDeclaration());
   const requests: Array<{ method: string | undefined; url: URL; authorization: string | undefined; version: unknown }> =
     [];
   const server = createServer((request, response) => {

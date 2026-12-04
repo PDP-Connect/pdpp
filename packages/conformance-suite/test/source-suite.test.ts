@@ -13,6 +13,7 @@ import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { checkDeclaration } from "../src/source/declaration.ts";
 import { declarationEvidence } from "../src/source/declaration-evidence.ts";
+import { repeatedLanguageKeyPointers } from "../src/source/raw-language-keys.ts";
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
 import { runSourceCli } from "../src/source-cli.ts";
@@ -262,6 +263,30 @@ test("Source receipts distinguish each invalid static declaration constraint", a
       );
     });
   }
+});
+
+// Core 856: keys are unique without regard to case, so a literal repeat is a repeat too. JSON.parse keeps the
+// last of two identical keys, so only the served text can show it.
+test("Core 856: a pinned declaration whose raw text repeats a language key fails 5.5-2", async (t) => {
+  const marker = "__NAME__";
+  const text = JSON.stringify({ ...sourceDeclaration(), display: { name: marker, default_language: "en" } }).replace(
+    JSON.stringify(marker),
+    '{"en":"Library","en":"Bibliotheque","es":"Biblioteca"}'
+  );
+  const fixture = await sourceFixture(t, { declarationText: text });
+  const result = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  assert.equal(result.status, "fail");
+  const row = result.declaration_evidence.find(({ clause_id }) => clause_id === "5.5-2");
+  assert.equal(row?.result, "fail");
+  assert.deepEqual(row?.issue_codes, ["duplicate-display-language"]);
+});
+
+test("the raw key scan names only language maps that repeat a key, and honours escapes", () => {
+  const text = `{"display":{"name":{"en":"A","\\u0065n":"B"}},"streams":[{"description":{"es":"x","es-MX":"y"},
+    "display":{"fields":{"a/b":{"label":{"fr":"1","fr":"2"},"meaning":"s,}\\"{"}}},
+    "schema":{"properties":{"p":1,"p":2}}}]}`;
+  assert.deepEqual(repeatedLanguageKeyPointers(text), ["/display/name", "/streams/0/display/fields/a~1b/label"]);
+  assert.deepEqual(repeatedLanguageKeyPointers(JSON.stringify(sourceDeclaration())), []);
 });
 
 test("source consent-time declaration requires evidence that the field is string or nullable string", () => {

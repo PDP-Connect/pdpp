@@ -11,6 +11,7 @@ import { checkDeclaration, isObject } from "./declaration.ts";
 import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
 import { declarationEvidence } from "./declaration-evidence.ts";
 import type { SourceTarget } from "./target.ts";
+import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
 import { parseJson, readTarget, sha256 } from "./target.ts";
 
 type Status = "pass" | "fail" | "not-tested";
@@ -239,6 +240,19 @@ async function checkServedDeclaration(target: SourceTarget): Promise<{
     return { check: { status: "not-tested", code: "unsupported-protocol-version" }, streams: [] };
   }
   const result = checkDeclaration(value);
+  const repeated: Issue[] = isObject(value)
+    ? repeatedLanguageKeyPointers(new TextDecoder().decode(read.body)).map((path) => ({
+        path,
+        code: "duplicate-display-language",
+        clauses: ["5.5-2"],
+      }))
+    : [];
+  if (repeated.length > 0) {
+    return {
+      check: { status: "fail", issues: [...repeated, ...(result.status === "pass" ? [] : result.issues)] },
+      streams: [],
+    };
+  }
   if (result.status !== "pass") {
     return { check: { status: result.status, issues: result.issues }, streams: [] };
   }
