@@ -108,3 +108,23 @@ test("without PAR, an arbitrary redirect for the valid hosted identity is not an
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   assert.match(JSON.stringify(result), OWNER_REVIEW);
 });
+
+test("without PAR, the accepted valid-identity redirect is the one the owner review is read from", async () => {
+  const stand = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  let seen = 0;
+  const authorization = {
+    ...stand,
+    request: (request: Request) => {
+      const url = new URL(request.url);
+      const hosted = url.searchParams.get("client_id") === stand.hostedClients?.valid.id;
+      if (hosted && url.pathname !== "/.well-known/oauth-authorization-server" && request.method === "GET") {
+        seen += 1;
+        // The first valid request gets a generic redirect that is not an owner handoff; only a later one is genuine.
+        return seen === 1 ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/page", 302)) : stand.request(request);
+      }
+      return stand.request(request);
+    },
+  };
+  const result = await runFamilyCase(hostedCase(), { families: { authorization } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});

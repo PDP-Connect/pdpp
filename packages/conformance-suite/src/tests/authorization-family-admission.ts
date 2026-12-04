@@ -288,10 +288,11 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const mismatch = await oauth(family, identities.invalid);
     const denied = await oauth(family, identities.policyDenied);
     // Without PAR, a 302 alone proves nothing: any redirect, even to an unrelated error page, has that
-    // shape. Admission is shown only by the target's genuine owner-interaction handoff.
+    // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
+    const staged = await valid.stage([selection()]);
     const control =
-      (await accepted(await valid.submit([selection()]))) &&
-      (valid.pushedRequests || !!(await reviewFrom(family, await valid.direct([selection()]))));
+      (await accepted(staged.response)) &&
+      (valid.pushedRequests || !!(await reviewFrom(family, await staged.open())));
     const invalid = await mismatch.submit([selection()]);
     const policy = await denied.direct([selection()]);
     return observed(
