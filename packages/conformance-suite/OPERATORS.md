@@ -60,6 +60,8 @@ own disposable reference target and records machine reports in its output direct
 
 ## Resource server
 
+Use a disposable target that confirms Core HTTP 0.1 at its advertised query base. The pinned DataConnect example is useful for the AS exercise. Its RS uses an older HTTP contract, so the baseline fails RS-11 and leaves ordinary checks such as RS-1 and RS-2 unobserved.
+
 Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, or provide a module adapter if the fixture requires other setup. Remove sample streams and capabilities you did not provision. Configure the deployed base URL, target ID, version and query base. Use `${VARIABLE}` placeholders for credentials supplied through the environment.
 
 For the first projection case, seed one stream with an independently known record and at least one field outside its primary key and first declared field. Describe its full field list in `streams`. Request the primary-key fields plus the first field from your normal grant authority. Verify that the actual issued grant leaves a field out. Supply the grant and its raw issued artifact in `grants.preprovisioned`, or use the adapter to arrange it. See [the one-stream configuration shape](examples/projection-target.json). Its token and data belong to the exercise. Replace them with your own disposable grant.
