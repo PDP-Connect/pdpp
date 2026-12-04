@@ -119,11 +119,12 @@ test("recording a revocation disposition keeps one record per duty, each under i
   assert.deepEqual(trigger("S10-revocation-12a"), {
     ...rfc7009,
     condition:
-      "The request carries current client authentication and the grant had already expired or been revoked",
+      "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
   });
   assert.deepEqual(trigger("S10-revocation-12b"), {
     ...rfc7009,
-    condition: "The request carries current client authentication",
+    condition:
+      "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
   });
   assert.equal(record("S10-revocation-12a").text, record("S10-revocation-12b").text);
   for (const id of ["S10-revocation-12a", "S10-revocation-12b"]) {
