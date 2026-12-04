@@ -1,12 +1,13 @@
-# Assessment: pdpp-reference-implementation vdata-connect@59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113 reference-implementation
-Limits: The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password)., Resource reads go through a local relay that maps the suite's fixed instance handles (inst-a, inst-b) to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles., Owner reads through the relay carry the product's owner scope parameter (connector\_id), which the cases do not know., Each resource case runs on a fresh source with two connections, so no case sees another's writes., The product has no controllable clock and no crash or restart hook; cases that need them read Not verified.  
+# Assessment: sha256:19d89ecb15cf72c4a469895283d4ace573251726c1aa7363bd76dd9065412274 vsha256:58e114c8916e07efe522de07928853b22c3f085f0a9134cf5b43d861ed29b7ff
+Limits: The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password)., Resource reads go through a local relay that maps the cast's instance handles to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles., Owner reads through the relay carry the product's owner scope parameter (connector\_id), which the cases do not know., Each resource case runs on a fresh source with two connections, so no case sees another's writes., The product has no controllable clock and no crash or restart hook; cases that need them read Not verified., Owner approval is not part of the tokens family's interface; see docs/targets/data-connect.md.  
+Suite: pdpp-conformance-suite 0.2.0, revision 5d94196744c77cc7536da6febc0e118bade63c90  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
 Verdict: at least one required assertion failed  
-Scope: 1239 in scope, 376 belong to unclaimed roles and are listed apart  
+Scope: 1237 in scope, 375 belong to unclaimed roles and are listed apart  
 
 Required assertions  
 
-resource-server: pass 7, fail 17, not applicable 0, not verified 401, attested 0  
+resource-server: pass 7, fail 17, not applicable 0, not verified 400, attested 0  
 FAIL · RS-1 · Core line 2579 · RS-1/query-endpoints-and-owner-delete  
   Core: Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).  
   Detail: List records returned 200. The owner's DELETE returned 400, not 204. The deleted record still read as 200.  
@@ -30,7 +31,7 @@ PASS · RS-6 · Core line 2584 · RS-6/structured-errors
   Core: Returns structured errors as defined in Section 8 (unified error table).  
   Evidence: The missing token error carried type, code, message and request\_id. The stream outside the grant error carried type, code, message and request\_id. The unknown record error carried type, code, message and request\_id. The malformed limit error carried type, code, message and request\_id. The unknown cursor error carried type, code, message and request\_id. (source: Errors from client reads)  
 PASS · RS-9a · Core line 2587 · RS-9a/filter-rejected-before-declaration  
-  Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata  
+  Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.  
   Evidence: filter\[no\_such\_field\] was rejected as invalid\_request. filter\[no\_such\_field\]\[gte\] was rejected as invalid\_request. (source: Client record list with filter parameters)  
 PASS · RS-10 · Core line 2589 · RS-10/unknown-parameters-and-shapes-rejected  
   Core: Rejects unknown query parameters and unsupported query shapes with 400 instead of silently ignoring them.  
@@ -83,8 +84,8 @@ FAIL · RS-31a · Core line 2610 · RS-31a/mixed-fields-request-refused-whole
   Evidence: The mixed request returned 403 field\_not\_granted; it must be 403 field\_not\_granted with no records. (source: Client list with granted and ungranted fields)  
 FAIL · RS-32a · Core line 2611 · RS-32a/existing-and-invented-names-refused-alike  
   Core: Given the same request and grant, returns the same status, headers, and body, apart from \`request\_id\`, \`Request-Id\`, and \`Date\`, when the same well-formed outside-grant name exists in the current schema and when it is invented.  
-  Detail: The refusals differed: {"status":403,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_bebcc5c74436c3dd","pdpp-version":"2026-04-06"},"error":{"code":"field\_not\_granted","message":"Fields not in grant: &lt;name&gt;","type":"permission\_error"}} against {"status":400,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_bebcc5c74436c3dd","pdpp-version":"2026-04-06"},"error":{"code":"unknown\_field","message":"Unknown field: &lt;name&gt;","type":"invalid\_request\_error"}}.  
-  Evidence: The refusals differed: {"status":403,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_bebcc5c74436c3dd","pdpp-version":"2026-04-06"},"error":{"code":"field\_not\_granted","message":"Fields not in grant: &lt;name&gt;","type":"permission\_error"}} against {"status":400,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_bebcc5c74436c3dd","pdpp-version":"2026-04-06"},"error":{"code":"unknown\_field","message":"Unknown field: &lt;name&gt;","type":"invalid\_request\_error"}}. (source: Two refusals that differ only in the ungranted name)  
+  Detail: The refusals differed: {"status":403,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_fb81e350d6cd6c80","pdpp-version":"2026-04-06"},"error":{"code":"field\_not\_granted","message":"Fields not in grant: &lt;name&gt;","type":"permission\_error"}} against {"status":400,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_fb81e350d6cd6c80","pdpp-version":"2026-04-06"},"error":{"code":"unknown\_field","message":"Unknown field: &lt;name&gt;","type":"invalid\_request\_error"}}.  
+  Evidence: The refusals differed: {"status":403,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_fb81e350d6cd6c80","pdpp-version":"2026-04-06"},"error":{"code":"field\_not\_granted","message":"Fields not in grant: &lt;name&gt;","type":"permission\_error"}} against {"status":400,"headers":{"connection":"keep-alive","content-type":"application/json; charset=utf-8","keep-alive":"timeout=5","pdpp-reference-revision":"pdpp-reference@0.1.0+59a3fb480e7f","pdpp-reference-trace-id":"trc\_fb81e350d6cd6c80","pdpp-version":"2026-04-06"},"error":{"code":"unknown\_field","message":"Unknown field: &lt;name&gt;","type":"invalid\_request\_error"}}. (source: Two refusals that differ only in the ungranted name)  
 FAIL · RS-33a · Core line 2612 · RS-33a/list-order-follows-the-frozen-sort-field  
   Core: For a client list read whose grant omits the declared date \`cursor\_field\`, uses descending \`(instance\_id, canonical key)\` order by default, even when date order differs.  
   Detail: Without the cursor field the order was undefined/n4 undefined/n5 undefined/n3 undefined/n2 undefined/n1 undefined/n6 undefined/n1, not inst-b/n6 inst-b/n1 inst-a/n5 inst-a/n4 inst-a/n3 inst-a/n2 inst-a/n1. order=asc returned undefined/n1 undefined/n2 undefined/n3 undefined/n5 undefined/n4 undefined/n1 undefined/n6. With the cursor field granted the order was undefined/n4 undefined/n5 undefined/n3 undefined/n2 undefined/n1 undefined/n6 undefined/n1, not inst-a/n3 inst-b/n6 inst-a/n2 inst-b/n1 inst-a/n1 inst-a/n5 inst-a/n4.  
@@ -349,9 +350,6 @@ NOT VERIFIED · 7-1469-1 · Core line 1469 · no-case
 NOT VERIFIED · 7.7-2 · Core line 1473 · no-case  
   Core: RS MUST reject grants with unsupported major versions, returning 400 \`unsupported\_version\`.  
   Missing input (the suite must supply): Suite case for 7.7-2 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7.8-2 · Core line 1483 · no-case  
-  Core: A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.  
-  Missing input (the suite must supply): Suite case for 7.8-2 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.10-1 · Core line 1508 · no-case  
   Core: It MUST NOT apply a host, viewer, or owner time zone.  
   Missing input (the suite must supply): Suite case for 7.10-1 (exchange); no case asserts this record yet  
@@ -382,9 +380,6 @@ NOT VERIFIED · 7-1402-8 · Core line 1402 · no-case
 NOT VERIFIED · 7-1403-6 · Core line 1403 · no-case  
   Core: Absent means all records.  
   Missing input (the suite must supply): Suite case for 7-1403-6 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1453-1 · Core line 1453 · no-case  
-  Core: A resource server enforces a grant with \`grantors\` exactly as any other grant; \`grantors\` records who approved and does not change what the grant authorizes.  
-  Missing input (the suite must supply): Suite case for 7-1453-1 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.22-9b · Core line 1808 · no-case  
   Core: Its lifecycle validity is separate from introspection \`active\`: introspection MUST report \`active: false\`, and the RS MUST reject it.  
   Missing input (the suite must supply): Suite case for 7.22-9b (exchange); no case asserts this record yet  
@@ -493,6 +488,9 @@ NOT VERIFIED · 8.2-11 · Core line 1985 · no-case
 NOT VERIFIED · 8.3-1 · Core line 1991 · no-case  
   Core: For separated AS/RS deployments, the RS MUST authenticate to the AS introspection endpoint as required by RFC 7662.  
   Missing input (the suite must supply): Suite case for 8.3-1 (exchange); no case asserts this record yet  
+NOT VERIFIED · 8.3-2b · Core line 1997 · no-case  
+  Core: It MAY be an internal identifier that differs from the grant's pairwise \`subject.id\`, and the RS MUST NOT disclose it to a client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
+  Missing input (the suite must supply): Suite case for 8.3-2b (exchange); no case asserts this record yet  
 NOT VERIFIED · 8.L1997b · Core line 1997 · no-case  
   Core: It MAY be an internal identifier that differs from the grant's pairwise \`subject.id\`, and the RS MUST NOT disclose it to a client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
   Missing input (the suite must supply): Suite case for 8.L1997b (exchange); no case asserts this record yet  
@@ -1322,7 +1320,7 @@ NOT VERIFIED · S12-extensions-2 · Core line 2896 · no-case
   Core: Optional capabilities MUST be discoverable via declared metadata rather than assumed to be present.  
   Missing input (the suite must supply): Suite case for S12-extensions-2 (exchange); no case asserts this record yet  
 
-authorization-server: pass 0, fail 45, not applicable 0, not verified 665, attested 0  
+authorization-server: pass 0, fail 45, not applicable 0, not verified 663, attested 0  
 FAIL · AS-1 · Core line 2514 · AS-1/authorization-family-rar-envelope  
   Core: Accepts selection requests using the RFC 9396 \`authorization\_details\` envelope with \`type: "https://pdpp.dev/data-access"\`.  
   Detail: Unexpected PAR decisions. Valid accepted: false. Invalid classified: false.  
@@ -1461,9 +1459,6 @@ NOT-VERIFIED · 6.12-29 · Core line 1236 · 6.12-29/authorization-family-equiva
 NOT-VERIFIED · 6.12-31 · Core line 1236 · 6.12-29/authorization-family-equivalent-refusal-transcripts@6.12-31  
   Core: The AS MUST apply the same requirement to client-visible eligibility denials after authenticated review.  
   Missing input: Isolated owner eligibility control  
-NOT-VERIFIED · 6.12-22 · Core line 1232 · 6.12-22/authorization-family-privacy-observation-inventory  
-  Core: The AS MUST apply this boundary at every supported authorization entry point, including pushed authorization requests and noninteractive requests.  
-  Missing input: Published privacy observation inventory  
 FAIL · AS-56a · Core line 2572 · AS-56a/authorization-family-independent-recipient-disclosure@AS-56a  
   Core: States during final owner review that ordinary access confers no independent-recipient disclosure authority.  
   Detail: The review omits the independent-recipient restriction, conflates processors, or claims technical prevention.  
@@ -1527,10 +1522,10 @@ NOT-VERIFIED · AS-15c · Core line 2530 · AS-15a/authorization-family-exact-re
   Missing input: Owner interaction location  
 NOT-VERIFIED · AS-16a · Core line 2532 · AS-16a/authorization-family-retained-declaration-through-issuance@AS-16a  
   Core: Retains one exact SourceDeclaration snapshot through request validation, consent display, narrowing, issuance, and consent evidence.  
-  Missing input: Pushed request URI for declaration replacement  
+  Missing input: Install the next synthetic declaration  
 NOT-VERIFIED · AS-16b · Core line 2532 · AS-16a/authorization-family-retained-declaration-through-issuance@AS-16b  
   Core: A later current declaration never substitutes for it.  
-  Missing input: Pushed request URI for declaration replacement  
+  Missing input: Install the next synthetic declaration  
 FAIL · AS-24a · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24a  
   Core: For Core \`data-access\` details, lets the owner approve or decline each detail of a request on its own.  
   Detail: The AS treated subject/source/purpose as a key or accepted a mixed unsupported request.  
@@ -1661,7 +1656,7 @@ NOT-VERIFIED · AS-23c · Core line 2539 · AS-23a/authorization-family-same-rev
   Missing input: Authorized and unauthorized representative sessions  
 NOT-VERIFIED · AS-36d · Core line 2552 · AS-36d/authorization-family-no-implicit-processing-authority  
   Core: Issues the grant with its exact permission set or not at all, and never adds a permission to a detail that did not request it.  
-  Missing input: consent review answered 400: {"error":{"code":"invalid\_request","message":"Explicit affirmative consent required for ai\_training purpose","type":"invalid\_request\_error","param":"ai\_training\_consented","request\_id":"req\_331355de01  
+  Missing input: consent review answered 400: {"error":{"code":"invalid\_request","message":"Explicit affirmative consent required for ai\_training purpose","type":"invalid\_request\_error","param":"ai\_training\_consented","request\_id":"req\_be96caf7cb  
 NOT-VERIFIED · AS-48a · Core line 2564 · AS-48a/authorization-family-retrieval-policy-audit@AS-48a  
   Core: Retrieves declarations over HTTPS without ambient credentials.  
   Missing input: Declaration retrieval and address-policy audit  
@@ -1944,9 +1939,12 @@ NOT VERIFIED · 6.8-22-mn · Core line 1154 · no-case
 NOT VERIFIED · 6.8-23 · Core line 1154 · no-case  
   Core: The AS MUST render each permission as a distinct, labeled term, not as part of the purpose.  
   Missing input (the suite must supply): Suite case for 6.8-23 (exchange); no case asserts this record yet  
-NOT VERIFIED · 6.8-24 · Core line 1156 · no-case  
+NOT VERIFIED · 6.8-24a · Core line 1156 · no-case  
   Core: The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.  
-  Missing input (the suite must supply): Suite case for 6.8-24 (exchange); no case asserts this record yet  
+  Missing input (the suite must supply): Suite case for 6.8-24a (exchange); no case asserts this record yet  
+NOT VERIFIED · 6.8-24b · Core line 1156 · no-case  
+  Core: The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.  
+  Missing input (the suite must supply): Suite case for 6.8-24b (exchange); no case asserts this record yet  
 NOT VERIFIED · 6.8-25 · Core line 1156 · no-case  
   Core: The final approval artifact, review revision, retained consent evidence, issued grant, token result, and introspection result MUST carry the exact permission set.  
   Missing input (the suite must supply): Suite case for 6.8-25 (exchange); no case asserts this record yet  
@@ -2112,6 +2110,9 @@ NOT VERIFIED · 6.12-20 · Core line 1230 · no-case
 NOT VERIFIED · 6.12-21 · Core line 1230 · no-case  
   Core: When a private validation failure requires owner interaction, the AS MUST NOT release an owner-dependent terminal result to the client before that interaction concludes.  
   Missing input (the suite must supply): Suite case for 6.12-21 (exchange); no case asserts this record yet  
+NOT VERIFIED · 6.12-22 · Core line 1232 · no-case  
+  Core: The AS MUST apply this boundary at every supported authorization entry point, including pushed authorization requests and noninteractive requests.  
+  Missing input (the suite must supply): Suite case for 6.12-22 (exchange); no case asserts this record yet  
 NOT VERIFIED · 6.12-23 · Core line 1232 · no-case  
   Core: Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication.  
   Missing input (the suite must supply): Suite case for 6.12-23 (exchange); no case asserts this record yet  
@@ -2601,18 +2602,6 @@ NOT VERIFIED · 7-1403-4 · Core line 1403 · no-case
 NOT VERIFIED · 7-1403-5 · Core line 1403 · no-case  
   Core: Present only when \`instance\_ids\` has exactly one handle.  
   Missing input (the suite must supply): Suite case for 7-1403-5 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1431-2 · Core line 1431 · no-case  
-  Core: When a representative listed in \`grantors\` authenticates, \`sub\` is that representative's pairwise identifier, the same value as their \`grantors\[\].id\`, and not the subject's.  
-  Missing input (the suite must supply): Suite case for 7-1431-2 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1435-3 · Core line 1435 · no-case  
-  Core: An introspection result or grant that the AS returns to a client carries only that client's pairwise identifiers.  
-  Missing input (the suite must supply): Suite case for 7-1435-3 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1451-1 · Core line 1451 · no-case  
-  Core: The AS establishes a person's current authority when such an operation is requested.  
-  Missing input (the suite must supply): Suite case for 7-1451-1 (isolated-control); no case asserts this record yet  
-NOT VERIFIED · 7-1453-0 · Core line 1453 · no-case  
-  Core: An AS that does not support representative approval never issues a grant with \`grantors\`.  
-  Missing input (the suite must supply): Suite case for 7-1453-0 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.14-1 · Core line 1558 · no-case  
   Core: ASs and clients MUST enforce these limits using conservative time bounds that include clock uncertainty.  
   Missing input (the suite must supply): Suite case for 7.14-1 (isolated-control); no case asserts this record yet  
@@ -3498,8 +3487,15 @@ NOT VERIFIED · S10-revocation-20 · Core line 2785 · no-case
 NOT VERIFIED · SA-1 · Core line 3223 · no-case  
   Core: Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
   Missing input (the suite must supply): Suite case for SA-1 (passive); no case asserts this record yet  
+NOT VERIFIED · SA-1b · Core line 3223 · no-case  
+  Core: Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
+  Missing input (the suite must supply): Suite case for SA-1b (passive); no case asserts this record yet  
 
 SHOULD  
+authorization-server:  
+NOT-VERIFIED · S10-grant-integrity-2 · Core line 2751 · S10-grant-integrity-2/authorization-family-pushed-authorization-requests  
+  Core: Production deployments SHOULD use Pushed Authorization Requests (PAR, RFC 9126).  
+  Missing input: Target claim that the assessed deployment is a production deployment or a test one  
 resource-server:  
 FAIL · RS-13 · Core line 2592 · RS-13/owner-reads-records-without-a-grant  
   Core: SHOULD support owner-authenticated access to the \`/v1/streams/{stream}/records\` query endpoints without a client grant, allowing the data subject to export their own data directly (self-export).  
