@@ -17,7 +17,7 @@ import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 /** First Core line of the range, and the last line this inventory covers. */
 const RANGE_START = 2504;
-const RANGE_END = 2615;
+const RANGE_END = 2653;
 
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const lines = spec.split("\n");
