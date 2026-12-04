@@ -14,7 +14,9 @@ Take the route that can exercise your deployment's normal approval and token end
 For a first case with your own adapter, seed one declared stream for the synthetic owner. Return its fields in `setup`. Use `stageApproval` to open the normal owner review for the requested stream. Capture the actual issued result through `approve`. Preserve the original OAuth redemption inputs within the adapter and implement `replayLastCode` to observe the target's second token-endpoint response in that same disposable transaction. The case expects the first approval and redemption to work and the second redemption to be refused. Return observed responses without filling in missing fields. Implement `teardown` so it is safe to call before setup and cleans up any resources the factory allocated.
 
 ```sh
+# Check the configuration. Expect casesRun: 0. This does not stage or approve a request.
 node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts --check-target authorization-server
+# Run the first case, then the full role.
 node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts \
   --case AS-19/authorization-code-redemption-is-not-replayable --json as-case.json
 node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts --json as-report.json
@@ -63,7 +65,9 @@ Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, o
 For the first projection case, seed one stream with an independently known record and at least one field outside its primary key and first declared field. Describe its full field list in `streams`. Request the primary-key fields plus the first field from your normal grant authority. Verify that the actual issued grant leaves a field out. Supply the grant and its raw issued artifact in `grants.preprovisioned`, or use the adapter to arrange it. See [the one-stream configuration shape](examples/projection-target.json). Its token and data belong to the exercise. Replace them with your own disposable grant.
 
 ```sh
+# Check the configuration. Expect casesRun: 0. This does not check the seeded record or grant.
 node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --check-target resource-server
+# Run the first case, then the full role.
 node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json \
   --case RS-2/field-projection-not-exceeded --json rs-case.json
 node --import tsx packages/conformance-suite/src/cli.ts --target ./rs-target.json --json rs-report.json
@@ -73,7 +77,7 @@ A configuration without issuance or revocation arrangements can still run checks
 
 ## Read and reproduce a result
 
-- `--check-target` validates the declared role, target identity and local setup shape. For JSON it resolves credential placeholders without printing values or probing the deployment. A module's factory and teardown may start and stop resources. Hook presence says what is wired, while a run checks what the deployment does.
+- `--check-target` validates the declared role, identity fields and adapter shape. JSON configuration resolves credential placeholders and makes no request to the deployment. A module's factory and teardown may start and stop resources. Conformance cases exercise the fixture and record the deployment's behavior.
 - `--case` runs one case. A passing case can exit 2 because it leaves the role incomplete. A skipped case means the required observation was unavailable. A configuration or execution error can exit 1 without a report.
 - After repairing a failure, keep the original report and write the case rerun and full run to separate files. The full run exercises every role declared by that target.
 - To reproduce a saved Core report on the same build, add `--match-report ./original.json` to either command. The runner checks the suite, Core revision, role set, target and reported deployment and fixture pins before cases run. Setup may start the disposable fixture first. The runner states the matched fields on stderr. Reports without deployment and fixture pins can only establish a match on the recorded target identity and run scope. A client-only rerun does not verify the peer endpoint. For a repaired build, use the same case ID with the new target and save a new report.
