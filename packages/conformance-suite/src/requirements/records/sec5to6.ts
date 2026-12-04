@@ -1142,10 +1142,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     text: "A detail that carries the AI training permission MUST include it ([AI training consent](#ai-training-consent)).",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "The detail carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "A detail that carries the AI training permission",
+      coreLine: 1091,
+      kind: "core-condition",
     },
   },
   {
@@ -1431,10 +1430,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     text: "Consent and evidence. A client MUST request a processing permission in its own detail, separate from any detail for ordinary access, even for the same source and purpose.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A client requests a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "A client requests a processing permission in its own detail",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1445,10 +1443,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The owner MUST select that detail by a distinct affirmative action, even when it is the only detail.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A detail carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "a processing permission in its own detail",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1459,10 +1456,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST NOT present it as selected by default.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A detail carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "a processing permission in its own detail",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1473,10 +1469,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A detail carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "a processing permission in its own detail",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1487,10 +1482,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A detail carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "a processing permission in its own detail",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1501,10 +1495,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST render each permission as a distinct, labeled term, not as part of the purpose.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A grant carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "each permission as a distinct, labeled term",
+      coreLine: 1154,
+      kind: "core-condition",
     },
   },
   {
@@ -1537,10 +1530,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The final approval artifact, review revision, retained consent evidence, issued grant, token result, and introspection result MUST carry the exact permission set.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "A grant carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "the exact permission set",
+      coreLine: 1156,
+      kind: "core-condition",
     },
   },
   {
@@ -1573,10 +1565,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "For data obtained through PDPP, a grant carrying `https://pdpp.dev/processing/ai_training` MUST cover the originating subject, source, stream, instance, fields, resources, and time constraint.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A grant carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "a grant carrying `https://pdpp.dev/processing/ai_training`",
+      coreLine: 1164,
+      kind: "core-condition",
     },
   },
   {
@@ -1663,10 +1654,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     text: "A detail that carries the AI training permission MUST include a non-empty `purpose_description` that identifies the type of model, its functions, and the service or recipient it serves.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A detail carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "A detail that carries the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1677,10 +1667,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST reject such a detail without one, with `invalid_authorization_details` in the OAuth/RAR binding.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A detail carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "A detail that carries the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1691,10 +1680,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST label the detail as AI training on the approval surface.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A detail carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "A detail that carries the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1705,10 +1693,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "An AS MUST include `expires_at` in every grant carrying the AI training permission.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A grant carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "every grant carrying the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1719,10 +1706,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The expiry MUST be later than `issued_at`.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A grant carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "every grant carrying the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1733,10 +1719,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST include that expiry in final owner review and bind it into the approval artifact and retained consent evidence.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "A grant carries the AI training permission.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "every grant carrying the AI training permission",
+      coreLine: 1172,
+      kind: "core-condition",
     },
   },
   {
@@ -1747,10 +1732,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The approval surface for an AI training detail MUST state that learned parameters produced under valid processing authority may be kept and used for the reviewed purpose after the grant ends or the owner requests erasure.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "An approval surface shows an AI training detail.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "The approval surface for an AI training detail",
+      coreLine: 1174,
+      kind: "core-condition",
     },
   },
   {
@@ -1761,10 +1745,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It MUST also state that stored examples remain subject to erasure and retention duties.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "An approval surface shows an AI training detail.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "The approval surface for an AI training detail",
+      coreLine: 1174,
+      kind: "core-condition",
     },
   },
   {
@@ -1775,10 +1758,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It MUST NOT claim that keeping learned parameters is exempt from applicable law or from an order to restrict, retrain, or destroy the model.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "An approval surface shows an AI training detail.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "The approval surface for an AI training detail",
+      coreLine: 1174,
+      kind: "core-condition",
     },
   },
   {
@@ -1789,10 +1771,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It MUST NOT claim that the model is anonymous, that withdrawal or erasure removes the owner's data from learned parameters, or that erasing the training data removes all personal information from the model.",
     trigger: {
-      capability: "ai-training-permission",
-      condition: "An approval surface shows an AI training detail.",
-      coreLine: 1124,
-      kind: "optional-capability",
+      condition: "The approval surface for an AI training detail",
+      coreLine: 1174,
+      kind: "core-condition",
     },
   },
   {
@@ -2256,10 +2237,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication.",
     trigger: {
-      capability: "pushed authorization requests",
-      condition: "The AS supports pushed authorization requests.",
+      condition: "every supported authorization entry point, including pushed authorization requests",
       coreLine: 1232,
-      kind: "optional-capability",
+      kind: "core-condition",
     },
   },
   {
@@ -2270,10 +2250,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "Acceptance of a pushed request MUST NOT assert that an owner can approve it.",
     trigger: {
-      capability: "pushed authorization requests",
-      condition: "The AS supports pushed authorization requests.",
+      condition: "every supported authorization entry point, including pushed authorization requests",
       coreLine: 1232,
-      kind: "optional-capability",
+      kind: "core-condition",
     },
   },
   {
@@ -2284,10 +2263,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST use the pushed-request binding's validation and response rules without returning an owner-interaction error at that endpoint.",
     trigger: {
-      capability: "pushed authorization requests",
-      condition: "The AS supports pushed authorization requests.",
+      condition: "every supported authorization entry point, including pushed authorization requests",
       coreLine: 1232,
-      kind: "optional-capability",
+      kind: "core-condition",
     },
   },
   {
@@ -2841,10 +2819,9 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST include any processing permissions in final owner review and in the grant, as [Processing permissions](#processing-permissions) defines.",
     trigger: {
-      capability: "processing-permissions",
-      condition: "The grant carries a processing permission.",
-      coreLine: 1144,
-      kind: "optional-capability",
+      condition: "any processing permissions",
+      coreLine: 1282,
+      kind: "core-condition",
     },
   },
   {
