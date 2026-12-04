@@ -22,6 +22,7 @@ import {
   assertNoDrops,
   importLegacyAssessment,
   LegacyImportError,
+  legacySourceLabels,
   renderMigratedMarkdown,
   renderMigratedText,
 } from "../src/report/legacy-import.ts";
@@ -270,6 +271,7 @@ function legacyUu() {
       },
     ],
     ...(index < 4 ? { observation: { kind: "protocol-visible" } } : {}),
+    ...(index >= 4 && index < 7 ? { observation: { kind: "adapter-observed" } } : {}),
   }));
   return {
     disclosure: "shareable",
@@ -293,7 +295,7 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
 
   it("keeps every case, its legacy outcome and the legacy tallies", () => {
     assert.deepEqual(
-      migrated.rows.map(({ caseId }) => caseId),
+      migrated.rows.map(({ caseId }) => legacySourceLabels(migrated).get(caseId)),
       caseIdsOf(legacy)
     );
     assert.deepEqual(migrated.legacyTallies, {
@@ -323,11 +325,32 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     assert.ok(migrated.rows.every(({ outcome }) => outcome !== ("not-applicable" as string)));
   });
 
-  it("labels the method and the subject of every row and of the whole assessment", () => {
+  it("gives each row the method of its own source observation, so swapped methods are caught", () => {
+    const sources = legacySourceLabels(migrated);
+    const sourceCases = new Map(legacy.requirements[0]?.cases.map((entry) => [entry.caseId, entry]));
+    const methodOfSource = (caseId: string) => {
+      const observation = (sourceCases.get(sources.get(caseId) ?? "") as { observation?: { kind?: string } })
+        .observation;
+      return observation?.kind ?? "not recorded";
+    };
+    const mismatches = (rows: typeof migrated.rows) =>
+      rows.filter((row) => row.method !== methodOfSource(row.caseId)).length;
+    assert.equal(mismatches(migrated.rows), 0);
     assert.deepEqual([...new Set(migrated.rows.map(({ method }) => method))].sort(), [
+      "adapter-observed",
       "not recorded",
       "protocol-visible",
     ]);
+    const [first, second] = [migrated.rows[3], migrated.rows[4]];
+    assert.ok(first && second && first.method !== second.method);
+    const swapped = migrated.rows.map((row) =>
+      row === first ? { ...row, method: second.method } : row === second ? { ...row, method: first.method } : row
+    );
+    assert.equal(mismatches(swapped), 2, "a swap leaves the same set of methods and must still fail");
+  });
+
+  it("labels the subject of every row and of the whole assessment", () => {
+    assert.ok(migrated.rows.every(({ subject }) => subject === "UU API"));
     assert.equal(migrated.subject.id, "UU API");
     assert.equal(migrated.subject.version, "c421ab74");
     assert.equal(migrated.deploymentScope, "test-deployment");
@@ -365,8 +388,8 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   });
 
   it("rejects a dropped assertion, a repeated one and an outcome it does not know", () => {
-    assert.throws(() => assertNoDrops(caseIdsOf(legacy), migrated.rows.slice(1)), /dropped/u);
-    assert.doesNotThrow(() => assertNoDrops(caseIdsOf(legacy), migrated.rows));
+    assert.throws(() => assertNoDrops([...caseIdsOf(legacy), "CL-1/not-imported"], migrated), /dropped/u);
+    assert.doesNotThrow(() => assertNoDrops(caseIdsOf(legacy), migrated));
     const [first] = legacy.requirements[0]?.cases ?? [];
     assert.ok(first);
     const repeated = { ...legacy, clauseCases: [{ ...first, outcome: "fail" }] };
@@ -374,6 +397,39 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     assert.throws(() => importLegacyAssessment({ cases: { "CL-1/a": "green" } }, UU_SUBJECT), LegacyImportError);
     assert.throws(() => importLegacyAssessment({ nothing: true }, UU_SUBJECT), LegacyImportError);
     assert.throws(() => importLegacyAssessment({ cases: {} }, UU_SUBJECT), /no cases/u);
+  });
+
+  it("publishes a case label only when this suite registers it, and keeps the source label private", () => {
+    const opaque = "tok-9f3a7c21b8d04e56a1c2";
+    const known = ALL_CASES[0]?.caseId ?? "";
+    const result = importLegacyAssessment({ cases: { [`CL-1/${opaque}`]: "pass", [known]: "fail" } }, UU_SUBJECT);
+    for (const output of [JSON.stringify(result), renderMigratedText(result), renderMigratedMarkdown(result)]) {
+      assert.ok(!output.includes(opaque));
+    }
+    assert.deepEqual(
+      result.rows.map(({ caseId, scope, inSuite }) => ({ caseId, scope, inSuite })),
+      [
+        { caseId: "unregistered-case-0001", scope: "unregistered", inSuite: false },
+        { caseId: known, scope: known.split("/", 1)[0], inSuite: true },
+      ]
+    );
+    assert.equal(legacySourceLabels(result).get("unregistered-case-0001"), `CL-1/${opaque}`);
+    assert.doesNotThrow(() => assertNoDrops([`CL-1/${opaque}`, known], result));
+  });
+
+  it("refuses subject metadata that is not a plain public label", () => {
+    const cases = { cases: { "CL-1/a": "pass" } };
+    const bad = [
+      { ...UU_SUBJECT, id: `sha256:${hex("uu")}` },
+      { ...UU_SUBJECT, id: "https://target.invalid/uu" },
+      { ...UU_SUBJECT, version: hex("build") },
+      { ...UU_SUBJECT, limits: ["x".repeat(200)] },
+      { ...UU_SUBJECT, limits: [`tok ${hex("limit")}`] },
+      { ...UU_SUBJECT, limits: "synthetic data" },
+    ];
+    for (const subject of bad) {
+      assert.throws(() => importLegacyAssessment(cases, subject as never), LegacyImportError);
+    }
   });
 
   it("lists a registered case that did not run, and a case the suite no longer has", () => {
@@ -396,6 +452,8 @@ describe("the AS and RS baseline migrates the same way", () => {
   it("keeps all 418 cases with their tallies and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, 418);
     assert.deepEqual(migrated.rows.map(({ caseId }) => caseId).sort(), Object.keys(baseline.cases).sort());
+    assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
+    assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
     assert.deepEqual(migrated.legacyTallies, {
       pass: 16,
       fail: 10,
@@ -406,6 +464,22 @@ describe("the AS and RS baseline migrates the same way", () => {
     });
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);
+  });
+
+  it("keeps explicit AS and RS cases one-to-one, none dropped", () => {
+    const as = Object.keys(baseline.cases).find((id) => id.startsWith("AS"));
+    const rs = Object.keys(baseline.cases).find((id) => id.startsWith("RS"));
+    assert.ok(as && rs);
+    const result = importLegacyAssessment({ cases: { [as]: "pass", [rs]: "skip" } }, UU_SUBJECT);
+    assert.deepEqual(
+      result.rows.map(({ caseId, outcome }) => [caseId, outcome]),
+      [
+        [as, "pass"],
+        [rs, "not-verified"],
+      ]
+    );
+    assert.doesNotThrow(() => assertNoDrops([as, rs], result));
+    assert.throws(() => assertNoDrops([as, rs, "RS-9/x"], result), /dropped/u);
   });
 
   it("takes each suite case's own assertion text and leaves other text out", () => {

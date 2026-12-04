@@ -66,7 +66,12 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
               const { condition, coreLine } = requirement.trigger;
               return { outcome: "not-applicable", condition: { condition, coreLine }, evidence };
             }
-            return { outcome: "pass", evidence };
+            // An unconditional duty is never Not applicable, and no oracle sees its non-occurrence:
+            // an "inapplicable" verdict here means nothing was there to read.
+            return {
+              outcome: "not-verified",
+              missingInput: `A declaration with members that ${definition.id} governs`,
+            };
           default:
             return { outcome: "pass", evidence };
         }
