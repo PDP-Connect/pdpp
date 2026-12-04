@@ -254,6 +254,7 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
         frontUrl,
         peerUrl: peer.url,
         issuedTokens,
+        owner,
         forward: call,
         widen,
         token: presented,

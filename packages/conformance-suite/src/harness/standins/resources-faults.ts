@@ -33,6 +33,8 @@ export interface FaultContext {
   readonly issuedTokens: ReadonlySet<string>;
   /** Whether the presented grant froze a time range on any stream. */
   readonly hasTimeRange: (token: string) => boolean;
+  /** Whether the presented bearer is the owner token. */
+  readonly owner: boolean;
   readonly peerUrl: string;
   /** What the store holds now. */
   readonly records: () => readonly ClientFixtureRecord[];
@@ -324,6 +326,23 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     }
     return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
   },
+  // The owner subject is disclosed to a client.
+  "RS-12": ({ exchange, owner, reply }) => {
+    const body = parsed(reply);
+    return !owner && reply.status === 200 && (exchange.path === "/v1/streams" || isRecordsList(exchange.path))
+      ? withJson(reply, { ...body, subject_id: "subject-of-the-owner" })
+      : undefined;
+  },
+
+  // An owner cannot self-export without a client grant.
+  "RS-13": ({ exchange, owner }) =>
+    owner && isRecordsList(exchange.path) && !exchange.query.has("changes_since")
+      ? jsonReply(403, { error: { type: "permission_error", code: "grant_required", message: "A grant is required." } }, { "PDPP-Version": "0.1" })
+      : undefined,
+
+  // A blob is served to a token whose readable records do not reference it.
+  "RS-18": async ({ exchange, forward, reply, widen }) =>
+    /^\/v1\/blobs\//u.test(exchange.path) && reply.status === 404 ? forward({ token: await widen("", "scope") }) : undefined,
 };
 
 function decorate(reply: Reply): Reply {

@@ -4,6 +4,7 @@
 import type { FamilyCase } from "../harness/runner.ts";
 import { ACCESS_CASES } from "./resource-family-access.ts";
 import { READ_CASES } from "./resource-family-reads.ts";
+import { BLOB_CASES } from "./resource-family-blobs.ts";
 import { SYNC_CASES } from "./resource-family-sync.ts";
 
-export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [...ACCESS_CASES, ...READ_CASES, ...SYNC_CASES];
+export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [...ACCESS_CASES, ...READ_CASES, ...SYNC_CASES, ...BLOB_CASES];
