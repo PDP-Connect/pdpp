@@ -17,6 +17,7 @@ function assertionView(assertion: AssessedAssertion) {
     requirementId: assessmentText(assertion.requirement.id),
     role: assessmentText(assertion.requirement.role),
     coreLine: assertion.requirement.coreLine,
+    coreText: assessmentText(assertion.requirement.text),
     outcome: assertion.outcome,
   };
   switch (assertion.outcome) {

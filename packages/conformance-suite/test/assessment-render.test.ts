@@ -25,6 +25,7 @@ const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "mu
     role: "client",
     level,
     coreLine: 123,
+    text: `Core sentence for ${id} ${hostile}`,
     evidenceMethod: "exchange",
     trigger: { kind: "core-condition", condition: "when enabled", coreLine: 124 },
   },
@@ -67,6 +68,7 @@ test("renders all findings, counts and separate attestations", () => {
     for (const value of [
       "one",
       "123",
+      "Core sentence for one",
       "observed",
       "wrong",
       "refused",

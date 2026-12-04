@@ -7,6 +7,7 @@ type View = ReturnType<typeof assessmentView>;
 type Finding = View["roles"][number]["assertions"][number];
 export function findingLines(item: Finding): string[] {
   const lines = [`${item.outcome.toUpperCase()} · ${item.requirementId} · Core line ${item.coreLine} · ${item.caseId}`];
+  lines.push(`  Core: ${item.coreText}`);
   if ("detail" in item) lines.push(`  Detail: ${item.detail}`);
   if ("condition" in item)
     lines.push(`  Core condition (line ${item.condition.coreLine}): ${item.condition.condition}`);
