@@ -46,6 +46,20 @@ export const SOURCES: readonly ClientFixtureSource[] = [
       },
       { name: "folders", fields: ["id", "name"], requiredFields: ["id"], instanceIds: [...INSTANCES] },
       { name: "tags", fields: ["id", "label"], requiredFields: ["id"], instanceIds: ["inst-a"] },
+      {
+        name: "moments",
+        fields: ["id", "at"],
+        requiredFields: ["id"],
+        instanceIds: ["inst-a"],
+        consentTime: { field: "at", type: "date-time" },
+      },
+      {
+        name: "days",
+        fields: ["id", "day"],
+        requiredFields: ["id"],
+        instanceIds: ["inst-a"],
+        consentTime: { field: "day", type: "date" },
+      },
     ],
   },
 ];
@@ -61,6 +75,20 @@ export const STREAM_FIXTURES: readonly ResourceStreamFixture[] = [
   },
   { name: "folders", fields: ["id", "name"], requiredFields: ["id"], instanceIds: [...INSTANCES] },
   { name: "tags", fields: ["id", "label"], requiredFields: ["id"], instanceIds: ["inst-a"] },
+  {
+    name: "moments",
+    fields: ["id", "at"],
+    requiredFields: ["id"],
+    instanceIds: ["inst-a"],
+    consentTime: { field: "at", type: "date-time" },
+  },
+  {
+    name: "days",
+    fields: ["id", "day"],
+    requiredFields: ["id"],
+    instanceIds: ["inst-a"],
+    consentTime: { field: "day", type: "date" },
+  },
 ];
 
 const note = (
@@ -76,7 +104,7 @@ const note = (
   id,
   data: { id, title, body: `body of ${title}`, created_at: createdAt, ...extra },
 });
-const simple = (stream: string, instance: string, id: string, label: string, field: string): ClientFixtureRecord => ({
+const simple = (stream: string, instance: string, id: string, label: string | null, field: string): ClientFixtureRecord => ({
   sourceId: SOURCE_ID,
   stream,
   instance_id: instance,
@@ -97,5 +125,14 @@ export function initialRecords(): ClientFixtureRecord[] {
     simple("folders", "inst-a", "f2", "Work", "name"),
     simple("folders", "inst-b", "f1", "Inbox in b", "name"),
     simple("tags", "inst-a", "t1", "urgent", "label"),
+    simple("moments", "inst-a", "m1", "2016-12-31T23:59:60Z", "at"),
+    simple("moments", "inst-a", "m2", "2016-12-30T23:59:60Z", "at"),
+    simple("moments", "inst-a", "m3", "2026-05-05T10:00:00+02:00", "at"),
+    simple("moments", "inst-a", "m4", "2026-05-05T07:30:00Z", "at"),
+    simple("days", "inst-a", "d1", "2026-03-01", "day"),
+    simple("days", "inst-a", "d2", "2026-03-02", "day"),
+    simple("days", "inst-a", "d3", "2026-03-03", "day"),
+    simple("days", "inst-a", "d4", "2026-03-01T00:00:00Z", "day"),
+    simple("days", "inst-a", "d5", null, "day"),
   ];
 }

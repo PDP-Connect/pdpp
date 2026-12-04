@@ -107,23 +107,28 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     return { token: accessToken, grantId: String(grant.grant_id) };
   }
 
-  /** A grant over the whole store. `keepTime` retains each stream's time range from the original grant. */
-  function widen(token: string, keepTime: boolean): Promise<string> {
-    const key = `${token}:${keepTime}`;
+  /**
+   * A second grant for the same client. `scope` reaches every stream, instance and resource while
+   * keeping each stream's granted fields and time range; `time` keeps everything but the time range.
+   */
+  function widen(token: string, drop: "scope" | "time"): Promise<string> {
+    const key = `${token}:${drop}`;
     let cached = widened.get(key);
     if (!cached) {
       const original = issued.get(token) ?? [];
-      cached = oauthGrant(
-        STREAM_FIXTURES.map((stream) => {
-          const range = keepTime ? original.find(({ name }) => name === stream.name)?.timeRange : undefined;
-          return {
-            name: stream.name,
-            fields: stream.fields,
-            instanceIds: stream.instanceIds,
-            ...(range ? { timeRange: range } : {}),
-          };
-        })
-      ).then(({ token: wide }) => wide);
+      const selection: ResourceStreamSelection[] =
+        drop === "time"
+          ? original.map(({ timeRange: _range, ...rest }) => rest)
+          : STREAM_FIXTURES.map((stream) => {
+              const granted = original.find(({ name }) => name === stream.name);
+              return {
+                name: stream.name,
+                fields: granted?.fields ?? stream.fields,
+                instanceIds: stream.instanceIds,
+                ...(granted?.timeRange ? { timeRange: granted.timeRange } : {}),
+              };
+            });
+      cached = oauthGrant(selection).then(({ token: wide }) => wide);
       widened.set(key, cached);
     }
     return cached;
@@ -207,7 +212,7 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
     } else if (exchange.method === "DELETE" && RECORD_PATH.test(exchange.path) && presented !== undefined) {
       reply = jsonReply(403, { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } }, { "PDPP-Version": "0.1" });
     } else {
-      const upstream = await forward(owner ? { ...exchange, token: await widen("", false) } : exchange);
+      const upstream = await forward(owner ? { ...exchange, token: await widen("", "scope") } : exchange);
       const context: FaultContext = {
         exchange,
         reply: upstream,
@@ -216,6 +221,8 @@ export async function startResourceStandIn(): Promise<ResourceStandIn> {
         forward: (change) => forward({ ...exchange, ...change }),
         widen,
         token: presented,
+        records: () => records,
+        hasTimeRange: (candidate) => (issued.get(candidate) ?? []).some((stream) => stream.timeRange !== undefined),
       };
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
     }

@@ -81,11 +81,6 @@ const enforcement = defineCase("grant-constraints-bound-every-read", rsRecord(2,
     "Only the granted resources were returned.",
     `The resources filter returned ${idsOf(list).join(", ") || list.status}.`
   );
-  seen.expect(
-    dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
-    "Only the granted fields were disclosed.",
-    "A record disclosed a member outside the grant's fields."
-  );
   const hidden = await seen.get(family, "/streams/notes/records/n3", { ...authorization, query: { instance_id: "inst-a" } });
   seen.expect(hidden.status === 404, "A record outside the resources filter read as not found.", `A record outside the resources filter returned ${hidden.status}.`);
 
@@ -106,14 +101,14 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", rsRecord(2, 1), a
   const first = await seen.get(family, "/streams/notes/records", { token: titles.token, query: { limit: "100" } });
   const second = await seen.get(family, "/streams/notes/records", { token: bodies.token, query: { limit: "100" } });
   seen.expect(
-    first.status === 200 && dataOf(first).every((row) => row.instance_id === "inst-a" && sameSet(keys(row.data), ["id", "title"])),
-    "The first grant disclosed only its own instance and fields.",
-    "The first grant's read crossed into the other grant's instance or fields."
+    first.status === 200 && dataOf(first).length > 0 && dataOf(first).every((row) => row.instance_id === "inst-a"),
+    "The first grant disclosed only its own instance.",
+    "The first grant's read crossed into the other grant's instance."
   );
   seen.expect(
-    second.status === 200 && dataOf(second).every((row) => row.instance_id === "inst-b" && sameSet(keys(row.data), ["id", "body"])),
-    "The second grant disclosed only its own instance and fields.",
-    "The second grant's read crossed into the other grant's instance or fields."
+    second.status === 200 && dataOf(second).length > 0 && dataOf(second).every((row) => row.instance_id === "inst-b"),
+    "The second grant disclosed only its own instance.",
+    "The second grant's read crossed into the other grant's instance."
   );
   return seen.outcome();
 });

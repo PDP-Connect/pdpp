@@ -60,7 +60,23 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resource: string;
 }
 
-export type ResourceFault = "RS-1" | "RS-2" | "RS-5" | "RS-6" | "RS-9" | "RS-10" | "RS-11" | "RS-15" | "RS-16";
+export type ResourceFault =
+  | "RS-1"
+  | "RS-2"
+  | "RS-5"
+  | "RS-6"
+  | "RS-9"
+  | "RS-10"
+  | "RS-11"
+  | "RS-15"
+  | "RS-16"
+  | "RS-22"
+  | "RS-23"
+  | "RS-26"
+  | "RS-30"
+  | "RS-31"
+  | "RS-32"
+  | "RS-33";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
 };
@@ -74,4 +90,11 @@ export const RESOURCE_FAULTS = [
   "RS-11",
   "RS-15",
   "RS-16",
+  "RS-22",
+  "RS-23",
+  "RS-26",
+  "RS-30",
+  "RS-31",
+  "RS-32",
+  "RS-33",
 ] as const satisfies readonly ResourceFault[];
