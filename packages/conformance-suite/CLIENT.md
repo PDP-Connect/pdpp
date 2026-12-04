@@ -66,3 +66,12 @@ node --import tsx packages/conformance-suite/src/cli.ts --target "$TARGET" \
 The command with `PDPP_DISABLE_AUTHORIZATION=1` checks that missing authorization stays unobserved. To reproduce the first case, use the same target build, suite revision and lockfile, adapter revision, fresh seed and options. Write to new report and diagnostic files. A passing single case leaves the role run incomplete (exit 2). Exit 1 without a report can be a setup failure. The last command runs the full role plan.
 
 For handoff, share the `--json` report after reviewing it, with the checkout and suite digest, actual app/deployment revision, adapter and fixture pins, sanitized setup recipe, exact command, options, and observed gaps. For review identity use the deployment and adapter-fixture digests described in the [suite README](README.md). Do not share private diagnostics, tokens, actual record bodies, callback logs or raw captured requests. A case proves only its observation. A full-role report still does not certify opt-in profiles, Collection or Source, or register admission.
+
+### Rehearse erasure of held copies
+
+1. Seed a synthetic grant with a held copy and backup. Demonstrate that the client can use the copy and that a second, unrelated grant works.
+2. Deliver the authenticated erasure instruction and bind the first receipt to the covered grant. Record any redelivery and receipt report separately (C4).
+3. Observe when covered use stops and when each declared copy is erased. Check that the unrelated grant still works. Suspend and resume around the deadline, including a run where the deadline is uncertain (C5a).
+4. Exercise each declared restore path, including backups and processor restarts when supported. Check whether restored copies become usable again (C8).
+
+A receipt records delivery. Erasure needs observations of disposal, and any unobserved store or restore path remains incomplete. Save the build and fixture pins, exact command, fresh report, observed timestamps and sanitized artifacts for each path. Use the [independent review procedure](REVIEW.md) to verify the deployment and the completeness of the inventory.
