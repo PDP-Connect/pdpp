@@ -271,3 +271,35 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
     await peer.close();
   }
 });
+
+test("an introspection expiry that is not later than issuance does not show a finite expiry", async () => {
+  const caseId = "AS-35/token-family-continuous-token-finite-expiration";
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const response = await realFetch(input, init);
+    const body = response.headers.get("content-type")?.includes("json")
+      ? ((await response.clone().json()) as Record<string, unknown>)
+      : undefined;
+    if (!(body && "expires_in" in body)) {
+      return response;
+    }
+    // biome-ignore lint/performance/noDelete: The response must lack the member, not carry an undefined one.
+    delete body.expires_in;
+    return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+  };
+  try {
+    const { introspect } = peer.tokenLifecycle;
+    const past = {
+      ...peer.tokenLifecycle,
+      introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
+    };
+    const result = await runFamilyCase(testCase, { families: { tokens: past } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    globalThis.fetch = realFetch;
+    await peer.close();
+  }
+});

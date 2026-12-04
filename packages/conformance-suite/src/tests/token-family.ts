@@ -294,9 +294,13 @@ const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-fini
   const first = await issue(family, await oauth(family));
   const status = object(await family.introspect(first.token));
   input(status.active === true, "Active continuous access token introspection");
+  const issuedAt = epoch(first.grant.issued_at);
+  input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
+  // `expires_in` is relative to issuance. An `exp` must lie after it: a past or equal instant is no expiry to rely on.
+  const expiresLater = typeof status.exp === "number" && finitePositive(status.exp) && status.exp * 1000 > issuedAt;
   return observed(
     "Continuous token response and active introspection",
-    finitePositive(status.exp) || finitePositive(first.body.expires_in),
+    expiresLater || finitePositive(first.body.expires_in),
     "The continuous access token showed a finite expiry.",
     "The continuous access token showed no finite expiry."
   );

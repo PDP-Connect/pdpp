@@ -17,12 +17,15 @@ import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, pass } from "../harness/runner.ts";
-import { unverified } from "./held-data.ts";
+import { T0, unverified } from "./held-data.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 
 const continuous = { accessMode: "continuous", refresh: true } as const;
 
 const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/** An introspection `exp` (seconds) names a future expiry only if it lies after the fixture's issuance time. */
+const expiresAfterIssuance = (exp: unknown) => finitePositive(exp) && (exp as number) * 1000 > T0;
 
 /** Report what one access token shows about its expiration, or null when nothing was observed. */
 async function expirationObserved(
@@ -32,7 +35,7 @@ async function expirationObserved(
 ): Promise<boolean | null> {
   const bodyShown = body === undefined ? undefined : finitePositive(object(body).expires_in);
   const status = fixture.introspect ? object(await fixture.introspect(accessToken)) : undefined;
-  const introspectionShown = status && status.active === true ? finitePositive(status.exp) : undefined;
+  const introspectionShown = status && status.active === true ? expiresAfterIssuance(status.exp) : undefined;
   if (bodyShown === undefined && introspectionShown === undefined) {
     return null;
   }
