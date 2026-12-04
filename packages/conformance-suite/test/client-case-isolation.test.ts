@@ -112,7 +112,12 @@ it("an empty detail and a mismatched fixture selection cannot earn a pass", asyn
           authorization_details: JSON.stringify([invalid]),
         });
         const rejected = await fetch(`${client.fixture.url}/authorize?${parameters}`, { redirect: "manual" });
-        assert.equal(rejected.status, 400);
+        assert.equal(rejected.status, 302);
+        const location = rejected.headers.get("location");
+        assert.ok(location);
+        const callback = new URL(location);
+        assert.equal(callback.searchParams.get("error"), "invalid_authorization_details");
+        assert.equal(callback.searchParams.has("code"), false);
         return { ok: true, status: 200 };
       },
     }));

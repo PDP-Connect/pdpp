@@ -9,19 +9,29 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { ClientFixtureRegistration } from "./client-credentials.ts";
+import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
+import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
 import { createFixtureAuthorization, FIXTURE_SELECTION } from "./client-oauth.ts";
 import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
+import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
+import {
+  createFixtureResources,
+  RESOURCE_METADATA_PATH,
+  rejectBearer,
+  resourceError,
+  resourcePath,
+  selectResourceVersion,
+} from "./client-resources.ts";
+import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
+import { DEFAULT_SOURCES } from "./client-selection.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
-
-function recordsPath(queryBase: string): RegExp {
-  const escaped = queryBase.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp(`^${escaped}/streams/(?<stream>[^/]+)/records(?:/(?<id>[^/]+))?$`, "u");
-}
+const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 
 /** Controlled RFC 9728 discovery for the resource this fixture serves. */
 export interface ClientFixtureDiscovery {
@@ -103,6 +113,7 @@ export interface ClientFixture {
   readonly configureAuthorizationServer?: (metadata: ClientFixtureAuthorizationMetadata) => void;
   readonly issuedAuthorizations?: () => readonly {
     readonly selection: ClientSelection;
+    readonly grant?: FixtureGrant;
     readonly accessToken: string;
   }[];
   /** Whether the fixture served the configured successful refresh response. */
@@ -110,6 +121,42 @@ export interface ClientFixture {
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
 }
+
+export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+  readonly blobs?: readonly ClientFixtureBlob[];
+  readonly records?: readonly ClientFixtureRecord[];
+}
+
+export interface ClientFixtureFault {
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly status: number;
+}
+
+export interface CoreClientFixture extends ClientFixture {
+  /** Return an override for a recorded exchange, or leave it to the peer. */
+  readonly configureFault: (fault?: (request: ClientRequest) => ClientFixtureFault | undefined) => void;
+  readonly configureOwner: (approval: ClientFixtureApproval) => void;
+  readonly disableLifecycleToken: (token: string) => void;
+  readonly endGrant: (grantId: string, disposition: Disposition) => void;
+  readonly issuedAuthorizations: () => readonly {
+    readonly selection: ClientSelection;
+    readonly grant: FixtureGrant;
+    readonly accessToken: string;
+  }[];
+  readonly lifecycleReports: () => readonly ClientFixtureReport[];
+  readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
+}
+
+export type { ClientFixtureRegistration } from "./client-credentials.ts";
+export type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
+export type {
+  ClientFixtureApproval,
+  ClientFixtureOwnerChoice,
+  ClientFixtureSource,
+  ClientFixtureStream,
+  FixtureGrant,
+} from "./client-selection.ts";
 
 /**
  * The smallest client surface the conformance cases need.
@@ -294,6 +341,10 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
     return undefined;
   }
   const text = Buffer.concat(chunks).toString("utf8");
+  const mediaType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
+    return text;
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -307,7 +358,7 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
   response.end(JSON.stringify(body));
 }
 
-function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
+export function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(request.headers)) {
     if (typeof value === "string") {
@@ -332,26 +383,36 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
  */
 export async function startClientFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
-  registration?: { clientId: string; redirectUri?: string },
+  registration?: ClientFixtureRegistration,
   discovery?: ClientFixtureDiscovery,
-  refreshResponse?: Readonly<Record<string, unknown>>
-): Promise<ClientFixture> {
-  return await startFixture(tokenResponse, registration, discovery, refreshResponse);
+  refreshResponse?: Readonly<Record<string, unknown>>,
+  options?: ClientFixtureOptions
+): Promise<CoreClientFixture> {
+  return await startFixture(tokenResponse, registration, discovery, refreshResponse, options);
 }
 
 async function startFixture(
   tokenResponse?: Readonly<Record<string, unknown>>,
-  registration?: { clientId: string; redirectUri?: string },
+  registration?: ClientFixtureRegistration,
   discovery?: ClientFixtureDiscovery,
-  refreshResponse?: Readonly<Record<string, unknown>>
-): Promise<ClientFixture & { readonly accessToken: string }> {
-  const recordPattern = recordsPath(discovery?.queryBase ?? DEFAULT_QUERY_BASE);
+  refreshResponse?: Readonly<Record<string, unknown>>,
+  options: ClientFixtureOptions = {}
+): Promise<CoreClientFixture & { readonly accessToken: string }> {
+  const queryBase = discovery?.queryBase ?? DEFAULT_QUERY_BASE;
   const accessToken = randomBytes(24).toString("base64url");
-  const authorize = createFixtureAuthorization(registration);
+  const authorize = createFixtureAuthorization(registration, options);
+  const resources = createFixtureResources(
+    queryBase,
+    options.sources ?? DEFAULT_SOURCES,
+    options.records,
+    options.blobs
+  );
   const requests: ClientRequest[] = [];
   let respondedWithExpiry = false;
   let tokenIssued = false;
   let refreshIssued = false;
+  let fault: Parameters<CoreClientFixture["configureFault"]>[0];
+  let scriptedReads = false;
   let configuredResponse: ClientFixtureResponse = {
     kind: "page",
     nextChangesSince: "changes-since-fixture-token",
@@ -381,10 +442,6 @@ async function startFixture(
   const server: Server = createServer(async (request, response) => {
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
-    if (url.origin !== origin) {
-      writeJson(response, 400, { error: "invalid_request" });
-      return;
-    }
     const body = await readBody(request);
     const captured = {
       ...(body === undefined ? {} : { body }),
@@ -395,6 +452,22 @@ async function startFixture(
       queryString: url.search,
     };
     const captureIndex = requests.push(captured) - 1;
+    if (url.origin !== origin) {
+      writeJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    const override = fault?.(structuredClone(captured));
+    if (override) {
+      for (const [name, value] of Object.entries(override.headers ?? {})) {
+        response.setHeader(name, value);
+      }
+      if (override.body === undefined) {
+        response.writeHead(override.status).end();
+      } else {
+        writeJson(response, override.status, override.body);
+      }
+      return;
+    }
 
     if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
       response.setHeader("Cache-Control", "no-store");
@@ -424,15 +497,14 @@ async function startFixture(
       return;
     }
 
-    if (
-      request.method === "POST" &&
-      ["/authorize", "/par", "/token"].includes(url.pathname) &&
-      request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded"
-    ) {
-      writeJson(response, 400, { error: "invalid_request" });
-      return;
-    }
-    const handled = authorize.handle(captured.method, url, body, response);
+    const handled = authorize.handle(
+      captured.method,
+      url,
+      body,
+      request.headers["content-type"],
+      response,
+      request.headers.authorization
+    );
     if (handled) {
       if (handled.pushedRequestUri) {
         requests[captureIndex] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
@@ -440,45 +512,66 @@ async function startFixture(
       return;
     }
 
-    if (discovery && request.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource") {
-      if (discovery.metadataVersion) {
+    if (request.method === "GET" && url.pathname === RESOURCE_METADATA_PATH) {
+      if (discovery?.metadataVersion) {
         response.setHeader("PDPP-Version", discovery.metadataVersion);
       }
       const document: Record<string, unknown> = {
         resource: origin,
         authorization_servers: [origin],
-        pdpp_core_query_base: `${origin}${discovery.queryBase ?? DEFAULT_QUERY_BASE}`,
+        pdpp_core_query_base: `${origin}${queryBase}`,
         pdpp_token_kinds_supported: ["client"],
         pdpp_self_export_supported: false,
         pdpp_provider_connect_version: "0.1",
-        ...discovery.metadata,
+        ...discovery?.metadata,
       };
       writeJson(response, 200, Object.fromEntries(Object.entries(document).filter(([, v]) => v !== undefined)));
       return;
     }
 
-    const recordPath = recordPattern.exec(url.pathname);
-    if (request.method !== "GET" || !recordPath) {
-      writeJson(response, 404, { error: { code: "not_found", type: "not_found_error" } });
+    response.setHeader("Request-Id", `fixture-read-${requests.length}`);
+    let path: ReturnType<typeof resourcePath>;
+    try {
+      path = resourcePath(queryBase, url.pathname);
+    } catch {
+      resourceError(response, 400, "invalid_request");
+      return;
+    }
+    if (!(path && (request.method === "GET" || (path.kind === "blob" && request.method === "HEAD")))) {
+      resourceError(response, 404, "not_found");
       return;
     }
 
-    response.setHeader("Request-Id", `fixture-read-${requests.length}`);
     const bearer = request.headers.authorization;
-    const active =
-      bearer === `Bearer ${accessToken}` ||
-      (tokenIssued &&
-        typeof tokenResponse?.access_token === "string" &&
-        bearer === `Bearer ${tokenResponse.access_token}`) ||
+    const presented = BEARER.exec(bearer ?? "")?.groups?.token;
+    const legacyToken =
+      presented === accessToken ||
+      (tokenIssued && typeof tokenResponse?.access_token === "string" && presented === tokenResponse.access_token) ||
       (refreshIssued &&
         typeof refreshResponse?.access_token === "string" &&
-        bearer === `Bearer ${refreshResponse.access_token}`) ||
-      authorize.issuedAuthorizations().some((grant) => bearer === `Bearer ${grant.accessToken}`);
-    if (!active) {
-      response.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
-      writeJson(response, 401, { error: { code: "invalid_token", type: "authentication_error" } });
+        presented === refreshResponse.access_token);
+    const active = presented ? authorize.grants.readAccess(presented) : {};
+    if (!(legacyToken || active.grant)) {
+      const version = request.headers["pdpp-version"];
+      if (version === undefined || version === "0.1") {
+        response.setHeader("PDPP-Version", "0.1");
+      }
+      rejectBearer(bearer, origin, response, active.error);
       return;
     }
+
+    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response))) {
+      return;
+    }
+    if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
+      if (active.grant) {
+        resources.serve(url, path, active.grant, response);
+      } else {
+        resourceError(response, 403, "grant_stream_not_allowed");
+      }
+      return;
+    }
+
     if (configuredResponse.kind === "error") {
       response.setHeader("PDPP-Version", "0.1");
       if (configuredResponse.challenge !== undefined) {
@@ -511,15 +604,15 @@ async function startFixture(
         typeof page.version === "string" ? page.version : [...(page.version ?? ["0.1"])]
       );
     }
-    const detailId = recordPath.groups?.id;
+    const detailId = path.kind === "record" ? path.id : undefined;
     if (detailId) {
       const row = page.records?.find(
         (r) =>
-          encodeURIComponent(r.id) === detailId &&
+          r.id === detailId &&
           (!url.searchParams.has("instance_id") || r.instance_id === url.searchParams.get("instance_id"))
       );
       if (row) {
-        writeJson(response, 200, { object: "record", stream: recordPath.groups?.stream, ...row });
+        writeJson(response, 200, { object: "record", stream: path.name, ...row });
       } else {
         writeJson(response, 404, {
           error: {
@@ -535,7 +628,7 @@ async function startFixture(
     writeJson(response, 200, {
       url: url.pathname,
       ...page.extraMembers,
-      data: (page.records ?? []).map((record) => ({ object: "record", stream: url.pathname.split("/")[3], ...record })),
+      data: (page.records ?? []).map((record) => ({ object: "record", stream: path.name, ...record })),
       has_more: page.hasMore ?? false,
       next_changes_since: page.nextChangesSince,
       next_cursor: page.nextCursor,
@@ -556,9 +649,18 @@ async function startFixture(
     close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
     configure: (response) => {
       configuredResponse = response;
+      scriptedReads = true;
       respondedWithExpiry = false;
     },
     configureAuthorizationServer: authorize.configureMetadata,
+    configureOwner: authorize.configureOwner,
+    configureFault: (next) => {
+      fault = next;
+    },
+    endGrant: authorize.grants.endGrant,
+    disableLifecycleToken: authorize.grants.disableLifecycleToken,
+    lifecycleReports: authorize.grants.reports,
+    replaceRecords: resources.replaceRecords,
     accessToken,
     issuedAuthorizations: authorize.issuedAuthorizations,
     ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
@@ -707,6 +809,9 @@ export async function createPdppClientUnderTest(
         "authorization_endpoint",
         "token_endpoint",
         "pushed_authorization_request_endpoint",
+        "revocation_endpoint",
+        "revocation_endpoint_auth_methods_supported",
+        "pdpp_grant_lifecycle_endpoint",
         "authorization_details_types_supported",
         "pdpp_processing_permissions_supported",
         "response_types_supported",
