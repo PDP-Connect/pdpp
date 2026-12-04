@@ -370,6 +370,31 @@ test("a bare format with no declared string type does not satisfy the consent ti
   assert.equal((await runOne("5.R875-1", dateOnly)).outcome, "pass");
 });
 
+test("a consent time field whose only allowed values lack an RFC 3339 offset fails the field type rule", async () => {
+  const offsetless = [
+    { const: "2026-01-01T12:00:00" },
+    { enum: ["2026-01-01T12:00:00Z", "2026-01-01T12:00:00"] },
+    { examples: ["2026-01-01T12:00:00"] },
+  ];
+  for (const extra of offsetless) {
+    const declaration = cleanSourceDeclaration();
+    declaration.streams[0].schema.properties.updated_at = { type: "string", format: "date-time", ...extra };
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration, and assertions must report in fault order.
+    assert.equal((await runOne("5.R875-1", declaration)).outcome, "fail", JSON.stringify(extra));
+  }
+  const valid = cleanSourceDeclaration();
+  valid.streams[0].schema.properties.updated_at = {
+    type: ["string", "null"],
+    format: "date-time",
+    enum: ["2026-01-01T12:00:00Z", "2026-01-01T12:00:00+02:00", null],
+    examples: ["2026-01-01T12:00:00.5-07:00"],
+  };
+  assert.equal((await runOne("5.R875-1", valid)).outcome, "pass");
+  const dateConst = cleanSourceDeclaration();
+  dateConst.streams[0].schema.properties.updated_at = { type: "string", format: "date", const: "2026-01-01" };
+  assert.equal((await runOne("5.R875-1", dateConst)).outcome, "pass");
+});
+
 test("a default language that is present passes the presence duty without being shown valid", async () => {
   const declaration = cleanSourceDeclaration();
   declaration.display.default_language = "not a tag!";
