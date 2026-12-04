@@ -184,9 +184,21 @@ ${sentence}`,
   });
 });
 
+// Table rows under "They MUST NOT be conflated:" (clause 5300 quotes the lead-in only). The scan
+// found them once it began to bind tables; no clause records them yet. Each entry must still be
+// a gap: when a clause quotes a row, the entry goes stale and this test fails until it is removed.
+const KNOWN_TABLE_LEAD_IN_GAPS = [
+  'L1473: "Grant schema version | `grant.version` |',
+  'L1474: "Source declaration revision | `grant.source_declaration.version` |',
+  'L1475: "HTTP API contract version | `PDPP-Version` request and response header |',
+] as const;
+
 test("every list item under a MUST lead-in is quoted by the clause that keeps the lead-in", () => {
-  const gaps = leadInGaps(SPEC, CLAUSE_TEXTS);
+  const all = leadInGaps(SPEC, CLAUSE_TEXTS);
+  const gaps = all.filter((gap) => !KNOWN_TABLE_LEAD_IN_GAPS.some((known) => gap.startsWith(known)));
   assert.deepEqual(gaps, [], `List items governed by a MUST lead-in but missing from the matrix:\n${gaps.join("\n")}`);
+  const stale = KNOWN_TABLE_LEAD_IN_GAPS.filter((known) => !all.some((gap) => gap.startsWith(known)));
+  assert.deepEqual(stale, [], "A known lead-in gap is now quoted: remove it from KNOWN_TABLE_LEAD_IN_GAPS.");
 });
 
 test("a clause that keeps the MUST lead-in but elides a list item fails the lead-in check", () => {
@@ -243,6 +255,26 @@ describe("lead-in scan handles the list layouts Markdown allows", () => {
     assert.equal(scanLeadIns(spec).length, 0);
   });
 
+  it("binds table rows under a MUST lead-in", () => {
+    const spec = "## 5. X\n\nThe response MUST include:\n\n| Field | Value |\n|---|---|\n| Cache-Control | private |\n";
+    assert.equal(scanLeadIns(spec).length, 1);
+    assert.equal(gapsFor(spec, "The response MUST include:").length, 1);
+    assert.deepEqual(gapsFor(spec, "The response MUST include: [...] Cache-Control | private"), []);
+  });
+
+  it("keeps binding across an indented continuation paragraph of a loose list item", () => {
+    const spec = "## 5. X\n\nThe response MUST include:\n\n- alpha item\n\n  alpha detail\n\n- beta item\n";
+    const gaps = gapsFor(spec, "The response MUST include: [...] alpha item [...] alpha detail");
+    assert.equal(gaps.length, 1);
+    assert.match(gaps[0] ?? "", PATTERN_BETA_ITEM);
+  });
+
+  it("binds a plus-bullet list", () => {
+    const spec = "## 5. X\n\nThe response MUST include:\n\n+ alpha item\n+ beta item\n";
+    assert.equal(scanLeadIns(spec)[0]?.items.length, 2);
+    assert.equal(gapsFor(spec, "The response MUST include: [...] alpha item").length, 1);
+  });
+
   it("finds the real blank-line-separated lead-in at spec-core.md 868", () => {
     assert.ok(scanLeadIns(SPEC).some((l) => l.line === 868 && l.items.length === 2));
   });
@@ -294,4 +326,29 @@ test("each Core recommendation is accounted for in its own section, including mi
     missing.map((s) => [s.line, s.text]),
     []
   );
+});
+
+describe("the scan reads every place a keyword can sit", () => {
+  it("scans a MUST or SHOULD in a heading", () => {
+    const found = scanSpecSentences("## 5. X\n\n### The AS MUST delete revoked tokens\n\nBody.\n");
+    assert.deepEqual(
+      found.map((s) => [s.family, s.text, s.line]),
+      [["must", "The AS MUST delete revoked tokens", 3]]
+    );
+  });
+
+  it("does not report a heading that carries no keyword", () => {
+    assert.deepEqual(scanSpecSentences("## 5. X\n\n### Token handling\n\nBody.\n"), []);
+  });
+
+  it("surfaces a Section 9 table row whose id is outside the known scenario families", () => {
+    const spec = "## 9. Conformance\n\n| ID | Scenario |\n|---|---|\n| X1 | Proposed thing. |\n| O1 | Known thing. |\n";
+    const { scenarios, procedures } = scanSection9(spec);
+    const ids = [...scenarios, ...procedures].map((entry) => entry.id);
+    assert.ok(scenarios.some((entry) => entry.id === "O1"));
+    assert.ok(
+      ids.some((id) => id === "X1") || procedures.some((entry) => entry.text.includes("X1")),
+      `X1 was dropped: ${ids.join(", ")}`
+    );
+  });
 });

@@ -15,7 +15,10 @@ const HEADING = /^(?<marks>#{1,6}) (?<title>.+?)(?: \{#(?<anchor>[^}]+)\})?$/u;
 const NON_SLUG_CHAR = /[^a-z0-9 -]/gu;
 const SPACE = / /gu;
 const SUBSECTION_HEADING = /^#{3,6} (?<heading>.+?)(?: \{#[^}]+\})?$/u;
-const LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+/u;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+\.)\s+/u;
+const HEADING_TEXT = /^#{1,6} (?<title>.+?)(?: \{#[^}]+\})?$/u;
+const INDENTED = /^\s{2,}\S/u;
+const TABLE_RULE = /^\|?[\s:|-]+\|?$/u;
 const QUOTE_MARKER = /^\s*>\s?/u;
 const TABLE_CELL_BREAK = /(?<!\\)\|/u;
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z`"'([])/u;
@@ -76,6 +79,8 @@ interface Unit {
   readonly inFence: boolean;
   /** True when the unit began as a bullet or numbered list item. */
   readonly isListItem: boolean;
+  /** True for the text of a heading, kept only when the caller asks for headings. */
+  readonly isHeading?: boolean;
   readonly lines: readonly SourceLine[];
   readonly section: string;
   readonly subsection: string;
@@ -100,6 +105,34 @@ function classifyLine(raw: string, inFence: boolean): LineKind {
     return "blank";
   }
   return raw.trimStart().startsWith("|") ? "row" : "text";
+}
+
+/** Heading texts as units, so a keyword in a heading is scanned like any other sentence. */
+function headingUnits(specLines: readonly string[]): readonly Unit[] {
+  const out: Unit[] = [];
+  let section = "";
+  let inFence = false;
+  for (const [index, raw] of specLines.entries()) {
+    const kind = classifyLine(raw, inFence);
+    inFence = kind === "fence" ? !inFence : inFence;
+    const title = kind === "section" || kind === "subsection" ? HEADING_TEXT.exec(raw)?.groups?.title : undefined;
+    if (kind === "section") {
+      const heading = SECTION_HEADING.exec(raw);
+      section = heading?.groups?.number ?? heading?.groups?.appendix ?? "";
+    }
+    if (title) {
+      const subsection = kind === "subsection" ? title : "";
+      out.push({
+        lines: [{ line: index + 1, text: title }],
+        inFence: false,
+        isListItem: false,
+        isHeading: true,
+        section,
+        subsection,
+      });
+    }
+  }
+  return out;
 }
 
 /** Groups spec lines into units: paragraphs, list items, table rows, fenced lines. */
@@ -204,7 +237,9 @@ function unitSentences(unit: Unit): readonly SpecSentence[] {
 
 /** Every sentence of the spec that carries an uppercase MUST-family or SHOULD-family keyword. */
 export function scanSpecSentences(specText: string): readonly SpecSentence[] {
-  return collectUnits(specText.split("\n"))
+  const lines = specText.split("\n");
+  return [...collectUnits(lines), ...headingUnits(lines)]
+    .sort((a, b) => (a.lines[0]?.line ?? 0) - (b.lines[0]?.line ?? 0))
     .flatMap(unitSentences)
     .filter((s) => s.family !== undefined);
 }
@@ -263,6 +298,19 @@ export interface Section9Units {
   readonly scenarios: readonly Section9Entry[];
 }
 
+/** Classifies a Section 9 unit that is a table row: a scenario id, table furniture, or neither. */
+function tableRow(text: string, following: Unit | undefined): { id?: string; furniture?: true } | undefined {
+  if (!text.startsWith("|")) {
+    return undefined;
+  }
+  const id = SCENARIO_ROW.exec(text)?.groups?.id;
+  if (id) {
+    return { id };
+  }
+  const furniture = TABLE_RULE.test(text) || TABLE_RULE.test(following?.lines[0]?.text.trimStart() ?? "x");
+  return furniture ? { furniture } : {};
+}
+
 /** Read the numbered items, named scenarios and prose procedures using the same
  * Markdown units as the normative scan. Preserve explicit item and row IDs.
  */
@@ -272,7 +320,8 @@ export function scanSection9(specText: string): Section9Units {
   const scenarios: Section9Entry[] = [];
   const procedures: Section9Entry[] = [];
   const counts = new Map<string, number>();
-  for (const { section, subsection, lines: content, inFence } of collectUnits(lines)) {
+  const units = collectUnits(lines);
+  for (const [index, { section, subsection, lines: content, inFence }] of units.entries()) {
     const [first] = content;
     if (!(section === "9" && first) || inFence) {
       continue;
@@ -285,11 +334,14 @@ export function scanSection9(specText: string): Section9Units {
       items.push({ id: `${role}-${numbered}`, ...unit });
       continue;
     }
-    if (text.startsWith("|")) {
-      const id = SCENARIO_ROW.exec(text)?.groups?.id;
-      if (id) {
-        scenarios.push({ id, ...unit });
-      }
+    // A table rule or header names nothing. Any other row without a known id is a scenario the
+    // id pattern does not know, so it falls through to procedures rather than being lost.
+    const row = tableRow(text, units[index + 1]);
+    if (row?.id) {
+      scenarios.push({ id: row.id, ...unit });
+      continue;
+    }
+    if (row?.furniture) {
       continue;
     }
     if (text && !HORIZONTAL_RULE.test(text)) {
@@ -625,6 +677,59 @@ export function everyKeywordQuoted(
   });
 }
 
+const ITEM_END = "end";
+const ITEM_SKIP = "skip";
+
+/**
+ * What one unit after a MUST lead-in contributes: its text when it is a list item, a table
+ * row or the indented continuation of a loose list item; "skip" for a table header or rule;
+ * "end" when it is an ordinary paragraph that closes the governed run.
+ */
+function governedItem(unit: Unit, inRun: boolean, following: Unit | undefined): string | "end" | "skip" {
+  const [head] = unit.lines;
+  if (!head || unit.inFence || unit.isHeading) {
+    return ITEM_END;
+  }
+  const first = head.text.trimStart();
+  if (first.startsWith("|")) {
+    if (TABLE_RULE.test(first) || following?.lines[0]?.text.trimStart().match(TABLE_RULE)) {
+      return ITEM_SKIP;
+    }
+    return normalizeSpecText(
+      first
+        .split(TABLE_CELL_BREAK)
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+        .join(" | ")
+    );
+  }
+  if (unit.isListItem || (inRun && INDENTED.test(head.text))) {
+    return normalizeSpecText(unit.lines.map((l) => l.text).join(" "));
+  }
+  return ITEM_END;
+}
+
+/** The items, table rows and continuations that follow the lead-in unit at `index`. */
+function governedRun(units: readonly Unit[], index: number): { line: number; text: string }[] {
+  const lead = units[index];
+  const items: { line: number; text: string }[] = [];
+  const governed = units.slice(index + 1);
+  for (const [at, next] of governed.entries()) {
+    const [head] = next.lines;
+    if (!head || next.section !== lead?.section || next.subsection !== lead.subsection) {
+      break;
+    }
+    const item = governedItem(next, items.length > 0, governed[at + 1]);
+    if (item === ITEM_END) {
+      break;
+    }
+    if (item !== ITEM_SKIP) {
+      items.push({ line: head.line, text: item });
+    }
+  }
+  return items;
+}
+
 /** A MUST-family lead-in sentence ending in ":" and the list items it governs. */
 export interface SpecLeadIn {
   readonly items: readonly { readonly line: number; readonly text: string }[];
@@ -660,14 +765,7 @@ export function scanLeadIns(specText: string): readonly SpecLeadIn[] {
     if (!leadIn?.text.endsWith(":") || leadIn.family !== "must") {
       continue;
     }
-    const items: { line: number; text: string }[] = [];
-    for (const next of units.slice(index + 1)) {
-      const [head] = next.lines;
-      if (!(head && next.isListItem) || next.section !== unit.section || next.subsection !== unit.subsection) {
-        break;
-      }
-      items.push({ line: head.line, text: normalizeSpecText(next.lines.map((l) => l.text).join(" ")) });
-    }
+    const items = governedRun(units, index);
     if (items.length > 0) {
       found.push({ line: leadIn.line, leadIn: leadIn.text, items });
     }
