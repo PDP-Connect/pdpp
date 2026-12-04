@@ -1,0 +1,78 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A conforming held-data client with one fault switch per requirement. It is the calibration
+// subject for the held-data family: every case passes against it clean, and fails when the
+// switch for the case's own requirement is on.
+
+import type { ClientActionResult, ClientDefect, SyncRecord } from "../client-adapter.ts";
+import { createPdppClientUnderTest } from "../client-adapter.ts";
+import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
+import { HELD_DATA_CASE_DEFECTS, HELD_DATA_STAND_IN_LIMIT } from "../families/held-data.ts";
+import {
+  openDiscoveredReaderWith,
+  openIssuerAppWith,
+  openRecordReaderWith,
+  openResultReaderWith,
+} from "./client-readers.ts";
+
+const key = (row: SyncRecord) => JSON.stringify([row.instance_id, row.id]);
+
+export function createHeldDataStandIn(): HeldDataStandIn {
+  let faulted: HeldDataFault | undefined;
+  const noClock = () => Promise.reject(new Error("The held-data stand-in has no isolated clock control yet."));
+  return {
+    kind: "heldData",
+    limits: [HELD_DATA_STAND_IN_LIMIT],
+    controls: { advanceTo: noClock, crash: noClock, restart: noClock },
+    fault(requirementId?: HeldDataFault) {
+      faulted = requirementId;
+    },
+    async openClient(options: HeldDataClientOptions = {}): Promise<HeldDataClient> {
+      const own =
+        faulted !== undefined && options.requirementId === faulted && options.caseId !== undefined
+          ? (HELD_DATA_CASE_DEFECTS as Record<string, readonly string[]>)[options.caseId]
+          : undefined;
+      const active: ReadonlySet<string> = new Set(own ?? []);
+      const base = await createPdppClientUnderTest([...active] as ClientDefect[], options);
+      const copy = new Map<string, SyncRecord>();
+      const ordinaryRead = async (stream: string, cursor?: string): Promise<ClientActionResult> => {
+        const url = new URL(`/v1/streams/${encodeURIComponent(stream)}/records`, `${base.fixture.url}/`);
+        if (cursor !== undefined) {
+          url.searchParams.set("cursor", cursor);
+        }
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${base.fixture.accessToken}`, "PDPP-Version": "0.1" },
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          return { ok: false, status: response.status };
+        }
+        const body = (await response.json()) as { data: readonly SyncRecord[] };
+        for (const row of body.data) {
+          const previous = copy.get(key(row));
+          if ("deleted" in row) {
+            copy.delete(key(row));
+          } else {
+            copy.set(
+              key(row),
+              active.has("merge-sync-records") && previous && "data" in previous
+                ? { ...row, data: { ...previous.data, ...row.data } }
+                : row
+            );
+          }
+        }
+        return { ok: true, status: response.status };
+      };
+      return {
+        ...base,
+        openDiscoveredReader: openDiscoveredReaderWith(active),
+        openIssuerBoundClient: openIssuerAppWith(active),
+        openRecordReader:
+          options.reader === "authorization-result" ? openResultReaderWith(active) : openRecordReaderWith(active),
+        ordinaryCopy: async () => [...copy.values()],
+        ordinaryRead,
+      };
+    },
+  };
+}
