@@ -202,7 +202,16 @@ function readRows(input: unknown): ReadRows {
     recognized = true;
     for (const requirement of input.requirements) {
       const group = isRecord(requirement) ? requirement : {};
-      for (const entry of Array.isArray(group.cases) ? group.cases : []) {
+      const entries = Array.isArray(group.cases) ? group.cases : [];
+      // A requirement-level fail is a fact the case rows cannot carry. Importing only the cases
+      // would drop it and could report no failure, so the file is refused, never rewritten as a case.
+      const caseFailed = entries.some((entry) => isRecord(entry) && entry.outcome === "fail");
+      if (group.outcome === "fail" && !caseFailed) {
+        throw new LegacyImportError(
+          "A legacy requirement failed without a failed case. This import cannot carry that result, so it refuses the file."
+        );
+      }
+      for (const entry of entries) {
         fromCase(entry);
       }
     }
