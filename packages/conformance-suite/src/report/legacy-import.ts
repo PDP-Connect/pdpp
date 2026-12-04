@@ -5,7 +5,10 @@
 // verified. A legacy file said "skip", "unsupported" or "not-tested". Each row keeps its case
 // and its place; none becomes a pass, and none becomes Not applicable, because a legacy file
 // holds no Core condition and no evidence for one. Only suite-owned text and bounded labels
-// leave this module, so nothing the target said can reach a published copy.
+// leave this module, so nothing the target said can reach a published copy. A case label is
+// published only when this suite registers that exact case; any other label (it may carry a
+// value the target chose) becomes a neutral row label, and the source label stays in a private
+// mapping that the published report never holds.
 // Design: docs/design/conformance-report-model.md, section 7.
 
 import { ALL_CASES } from "../suite.ts";
@@ -31,9 +34,13 @@ type LegacyOutcome = (typeof LEGACY_OUTCOMES)[number];
 export type MigratedOutcome = "pass" | "fail" | "advisory" | "not-verified";
 export type MigratedMethod = "protocol-visible" | "adapter-observed" | "not recorded";
 
+/** Scope label of every row whose source case this suite does not register. */
+export const UNREGISTERED_SCOPE = "unregistered";
+
 export interface MigratedRow {
   /** Suite-owned text for a case this suite still has. Absent for any other case. */
   readonly assertion?: string;
+  /** A case id this suite registers, or `unregistered-case-NNNN` (NNNN: the row's place in the legacy file). */
   readonly caseId: string;
   readonly httpStatuses?: readonly number[];
   /** Whether this suite version still registers the case. */
@@ -43,8 +50,10 @@ export interface MigratedRow {
   readonly outcome: MigratedOutcome;
   /** For Not verified: the input a new run must supply. Always present and never empty. */
   readonly reason?: string;
-  /** The numbered item or clause the case is filed under. */
+  /** The numbered item or clause the case is filed under, or `unregistered`. */
   readonly scope: string;
+  /** The assessed subject this row belongs to: the same public label as the assessment's subject. */
+  readonly subject: string;
 }
 
 export interface MigratedAssessment {
@@ -90,9 +99,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function outcomeOf(value: unknown, caseId: string): LegacyOutcome {
+function outcomeOf(value: unknown): LegacyOutcome {
   if (typeof value !== "string" || !(LEGACY_OUTCOMES as readonly string[]).includes(value)) {
-    throw new LegacyImportError(`Case ${caseId} has an outcome this import does not recognize.`);
+    throw new LegacyImportError("A case has an outcome this import does not recognize.");
   }
   return value as LegacyOutcome;
 }
@@ -117,7 +126,20 @@ function methodOf(observation: unknown): MigratedMethod {
   return kind === "protocol-visible" || kind === "adapter-observed" ? kind : "not recorded";
 }
 
-function migrate(caseId: string, legacyOutcome: LegacyOutcome, source: Record<string, unknown> = {}): MigratedRow {
+/** What a source row becomes: the published label for it, with the source label kept apart. */
+function publicLabel(sourceId: string, ordinal: number): { caseId: string; registered: boolean } {
+  return suiteCases().has(sourceId)
+    ? { caseId: sourceId, registered: true }
+    : { caseId: `unregistered-case-${String(ordinal).padStart(4, "0")}`, registered: false };
+}
+
+function migrate(
+  sourceId: string,
+  ordinal: number,
+  legacyOutcome: LegacyOutcome,
+  source: Record<string, unknown> = {}
+): MigratedRow {
+  const { caseId, registered } = publicLabel(sourceId, ordinal);
   const assertion = suiteCases().get(caseId);
   const statuses = statusesOf(source.httpStatuses);
   const outcome: MigratedOutcome =
@@ -126,7 +148,8 @@ function migrate(caseId: string, legacyOutcome: LegacyOutcome, source: Record<st
       : "not-verified";
   return {
     caseId,
-    scope: caseId.split("/", 1)[0] ?? caseId,
+    scope: registered ? (caseId.split("/", 1)[0] ?? caseId) : UNREGISTERED_SCOPE,
+    subject: "",
     inSuite: assertion !== undefined,
     ...(assertion !== undefined && { assertion }),
     legacyOutcome,
@@ -139,29 +162,40 @@ function migrate(caseId: string, legacyOutcome: LegacyOutcome, source: Record<st
   };
 }
 
-function readRows(input: unknown): MigratedRow[] {
+interface ReadRows {
+  readonly rows: MigratedRow[];
+  /** Published label to the label the legacy file used. Never published. */
+  readonly sources: Map<string, string>;
+}
+
+function readRows(input: unknown): ReadRows {
   if (!isRecord(input)) {
     throw new LegacyImportError("A legacy assessment must be a JSON object.");
   }
   const rows: MigratedRow[] = [];
-  const add = (row: MigratedRow) => {
-    if (rows.some(({ caseId }) => caseId === row.caseId)) {
-      throw new LegacyImportError(`Case ${row.caseId} appears more than once in the legacy assessment.`);
+  const sources = new Map<string, string>();
+  const add = (sourceId: string, build: (ordinal: number) => MigratedRow) => {
+    if ([...sources.values()].includes(sourceId)) {
+      throw new LegacyImportError("A case appears more than once in the legacy assessment.");
     }
+    const row = build(rows.length + 1);
     rows.push(row);
+    sources.set(row.caseId, sourceId);
   };
   let recognized = false;
   if (isRecord(input.cases)) {
     recognized = true;
     for (const [id, outcome] of Object.entries(input.cases)) {
       const caseId = validId(id);
-      add(migrate(caseId, outcomeOf(outcome, caseId)));
+      const legacyOutcome = outcomeOf(outcome);
+      add(caseId, (ordinal) => migrate(caseId, ordinal, legacyOutcome));
     }
   }
   const fromCase = (entry: unknown) => {
     const source = isRecord(entry) ? entry : {};
     const caseId = validId(source.caseId);
-    add(migrate(caseId, outcomeOf(source.outcome, caseId), source));
+    const legacyOutcome = outcomeOf(source.outcome);
+    add(caseId, (ordinal) => migrate(caseId, ordinal, legacyOutcome, source));
   };
   if (Array.isArray(input.requirements)) {
     recognized = true;
@@ -183,10 +217,11 @@ function readRows(input: unknown): MigratedRow[] {
       const missing =
         isRecord(requirement) && Array.isArray(requirement.missingCaseIds) ? requirement.missingCaseIds : [];
       for (const id of missing) {
-        add({
-          ...migrate(validId(id), "not-tested"),
+        const caseId = validId(id);
+        add(caseId, (ordinal) => ({
+          ...migrate(caseId, ordinal, "not-tested"),
           reason: "The registered case did not run in the legacy assessment.",
-        });
+        }));
       }
     }
   }
@@ -196,23 +231,60 @@ function readRows(input: unknown): MigratedRow[] {
   if (rows.length === 0) {
     throw new LegacyImportError("The legacy assessment contains no cases.");
   }
-  return rows;
+  return { rows, sources };
 }
 
-/** Every case the legacy assessment listed is still present. A dropped assertion is refused. */
-export function assertNoDrops(legacyCaseIds: readonly string[], rows: readonly { readonly caseId: string }[]): void {
-  const kept = new Set(rows.map(({ caseId }) => caseId));
+/** Published row label to legacy label, per migrated assessment. Held here so no published copy carries it. */
+const privateSources = new WeakMap<MigratedAssessment, ReadonlyMap<string, string>>();
+
+/** The legacy label behind each published row label. For the operator's own use; never publish it. */
+export function legacySourceLabels(migrated: MigratedAssessment): ReadonlyMap<string, string> {
+  return privateSources.get(migrated) ?? new Map();
+}
+
+/** Every case the legacy assessment listed is still present, once. A dropped assertion is refused. */
+export function assertNoDrops(legacyCaseIds: readonly string[], migrated: MigratedAssessment): void {
+  const kept = new Set(legacySourceLabels(migrated).values());
   const dropped = legacyCaseIds.filter((id) => !kept.has(id));
   if (dropped.length > 0) {
-    throw new LegacyImportError(`The import dropped ${dropped.length} assertion(s), first ${dropped[0]}.`);
+    throw new LegacyImportError(
+      `The import dropped ${dropped.length} assertion(s), first at place ${legacyCaseIds.indexOf(dropped[0] ?? "") + 1}.`
+    );
   }
+}
+
+/** A subject label that may be published: short plain words, no URL, no long hex or hash value. */
+const PUBLIC_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$/u;
+const OPAQUE_VALUE = /[0-9a-f]{24,}|sha256|:\/\//iu;
+
+function publicLabelOf(value: unknown, what: string): string {
+  if (typeof value !== "string" || !PUBLIC_LABEL.test(value) || OPAQUE_VALUE.test(value)) {
+    throw new LegacyImportError(`The ${what} is not a plain public label.`);
+  }
+  return assessmentText(value);
+}
+
+/** The subject may come from a file the caller wrote, so its shape is checked, not trusted. */
+function publicSubject(input: unknown): AssessmentSubject {
+  const subject = isRecord(input) ? input : {};
+  const limits = subject.limits;
+  if (!Array.isArray(limits)) {
+    throw new LegacyImportError("The subject limits must be a list of plain public labels.");
+  }
+  return {
+    id: publicLabelOf(subject.id, "subject id"),
+    version: publicLabelOf(subject.version, "subject version"),
+    limits: limits.map((limit) => publicLabelOf(limit, "subject limit")),
+  };
 }
 
 const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
 
 /** Migrate a legacy assessment. The result is never complete and never Not applicable. */
 export function importLegacyAssessment(input: unknown, subject: AssessmentSubject): MigratedAssessment {
-  const rows = readRows(input);
+  const publicOf = publicSubject(subject);
+  const { rows: read, sources } = readRows(input);
+  const rows = read.map((row) => ({ ...row, subject: publicOf.id }));
   const tallies: Record<string, number> = Object.fromEntries(TALLY_KEYS.map((key) => [key, 0]));
   for (const { legacyOutcome } of rows) {
     tallies[legacyOutcome] = (tallies[legacyOutcome] ?? 0) + 1;
@@ -226,15 +298,11 @@ export function importLegacyAssessment(input: unknown, subject: AssessmentSubjec
     notVerified: count("not-verified"),
   };
   const exitCode = counts.fail > 0 ? 1 : 2;
-  const named = `${assessmentText(subject.id)} ${assessmentText(subject.version)}`;
+  const named = `${publicOf.id} ${publicOf.version}`;
   const lead = exitCode === 1 ? "Assessment found failures." : "Assessment incomplete.";
-  return {
+  const migrated: MigratedAssessment = {
     kind: "migrated-legacy-assessment",
-    subject: {
-      id: assessmentText(subject.id),
-      version: assessmentText(subject.version),
-      limits: subject.limits.map(assessmentText),
-    },
+    subject: publicOf,
     deploymentScope: "test-deployment",
     header: `${lead} ${named} migrated from a legacy report: ${counts.pass} of ${rows.length} checks passed, ${counts.fail} failed, ${counts.notVerified} Not verified. This result does not establish complete conformance.`,
     verdict:
@@ -246,6 +314,8 @@ export function importLegacyAssessment(input: unknown, subject: AssessmentSubjec
     legacyTallies: tallies,
     rows,
   };
+  privateSources.set(migrated, sources);
+  return migrated;
 }
 
 export function renderMigratedText(migrated: MigratedAssessment): string {
@@ -262,7 +332,9 @@ export function renderMigratedText(migrated: MigratedAssessment): string {
     "Cases",
   ];
   for (const row of migrated.rows) {
-    lines.push(`${row.outcome.toUpperCase()} · ${row.caseId} · was ${row.legacyOutcome} · method ${row.method}`);
+    lines.push(
+      `${row.outcome.toUpperCase()} · ${row.caseId} · was ${row.legacyOutcome} · method ${row.method} · subject ${row.subject}`
+    );
     if (row.assertion) {
       lines.push(`  Asserts: ${assessmentText(row.assertion)}`);
     }
