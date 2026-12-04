@@ -304,3 +304,13 @@ test("a Source-runner link names the check the Source runner reports for that cl
     assert.notEqual(clause.partial, true, clause.clauseId);
   }
 });
+
+test("every case a clause lists runs in a role that the clause binds", () => {
+  const stray = CLAUSE_MATRIX.flatMap((clause) =>
+    clause.caseIds.flatMap((caseId) => {
+      const role = caseRole(caseId);
+      return role !== undefined && !clause.role.includes(role) ? [`${clause.clauseId} lists ${caseId} (${role})`] : [];
+    })
+  );
+  assert.deepEqual(stray, []);
+});

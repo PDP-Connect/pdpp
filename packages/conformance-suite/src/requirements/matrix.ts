@@ -8221,7 +8221,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     clauseId: "8.3-3",
     requirementIds: [],
     level: "must",
-    role: ["resource-server"],
+    role: ["authorization-server", "resource-server"],
     text: "Every entry for one `(source_id, instance_id)` MUST name the same `rs_instance`; the RS MUST reject conflicting entries as `grant_invalid` before serving data.",
     specAnchor: "#token-introspection",
     applicability: "always",

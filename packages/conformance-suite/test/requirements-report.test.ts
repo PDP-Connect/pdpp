@@ -782,3 +782,43 @@ test("a failed clause omitted by Section 9 is visible in the headline and exits 
   assert.ok(report.summary.failedMustClauses.includes("5.4-5"));
   assert.equal(exitCodeFor(report), 1);
 });
+
+test("a duplicated case input cannot hide a failure, whichever copy comes last", () => {
+  const base = reportWith(() => "pass");
+  const source = base.requirements.flatMap((r) => r.cases)[0] ?? base.clauseCases[0];
+  assert.ok(source);
+  const failed = { ...source, outcome: "fail" as const, detail: "synthetic failure" };
+  const passed = { ...source, outcome: "pass" as const };
+  const clauseIdsOf = (copies: readonly CaseResult[]) =>
+    buildRequirementsReport({ ...base, requirements: [], clauseCases: copies }, SPEC)
+      .must.filter((entry) => entry.cases.some((c) => c.caseId === source.caseId))
+      .map((entry) => entry.cases.find((c) => c.caseId === source.caseId)?.outcome);
+  for (const copies of [
+    [failed, passed],
+    [passed, failed],
+  ]) {
+    const outcomes = clauseIdsOf(copies);
+    assert.ok(outcomes.length > 0);
+    assert.ok(
+      outcomes.every((outcome) => outcome === "fail"),
+      outcomes.join()
+    );
+  }
+});
+
+test("two review packets for one clause and role cannot hide a failed review", () => {
+  const clause = clauseWith((c) => c.clauseId === "6.10-1");
+  const role = clause.role.find((r) => r === "authorization-server" || r === "resource-server" || r === "client");
+  assert.ok(role);
+  const base = reportWith(() => "pass");
+  // Only the fields the roll-up reads; the receipt's other fields are irrelevant here.
+  const packet = (outcome: "pass" | "fail") =>
+    ({ clauseId: clause.clauseId, role, outcome }) as unknown as (typeof base.reviewEvidence)[number];
+  for (const packets of [
+    [packet("fail"), packet("pass")],
+    [packet("pass"), packet("fail")],
+  ]) {
+    const out = buildRequirementsReport({ ...base, reviewEvidence: packets }, SPEC);
+    assert.equal(out.must.find((e) => e.clauseId === clause.clauseId)?.result, "fail");
+  }
+});
