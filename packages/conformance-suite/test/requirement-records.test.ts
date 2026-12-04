@@ -29,7 +29,6 @@ test("every case of every registered family uses its inventory record unchanged"
   const cases = registeredFamilyCases();
   assert.ok(cases.length >= TOKEN_LIFECYCLE_CASES.length);
   for (const { caseId, requirement } of cases) {
-    assert.ok(caseId.startsWith(`${requirement.id}/`), caseId);
     assert.equal(requirement, requirementRecord(requirement.id), caseId);
   }
 });

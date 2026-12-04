@@ -296,7 +296,7 @@ export interface HeldDataDeployment extends DeploymentObservation {
   readonly capabilities?: Readonly<
     Partial<
       Record<
-        DisclosureSurface | "processor" | "backup" | "packages" | "learned-parameters",
+        DisclosureSurface | "processor" | "backup" | "packages" | "learned-parameters" | "client-disconnect",
         {
           readonly supported: boolean;
           readonly source: string;

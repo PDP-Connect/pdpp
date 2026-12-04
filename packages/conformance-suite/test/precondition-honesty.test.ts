@@ -29,7 +29,7 @@ import {
   runCases,
   runFamilyCase,
 } from "../src/harness/runner.ts";
-import { requirementRecord } from "../src/requirements/records/index.ts";
+import { requirementRecords } from "../src/requirements/records/index.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -394,7 +394,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     const familyCase = (run: FamilyCase<"tokens">["run"]): FamilyCase<"tokens"> => ({
       caseId: "AS-9/family-throws",
       family: "tokens",
-      requirement: requirementRecord("AS-9"),
+      requirements: requirementRecords(["AS-9"]),
       run,
     });
     const families = { tokens: {} as never };

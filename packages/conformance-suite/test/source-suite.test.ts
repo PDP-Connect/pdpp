@@ -863,10 +863,10 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
       }
 
       adapter.submitDeclarationDocument = async () => Promise.resolve({ accepted: false, status: 503 });
-      assert.equal((await runCase(admissionCase, context)).outcome, "skip");
+      assert.equal((await runCase(admissionCase, context)).outcome, "not-verified");
       const { adapter: _, ...otherContext } = context;
       const withoutDocumentHook = Object.create(adapter, { submitDeclarationDocument: { value: undefined } });
-      assert.equal((await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome, "skip");
+      assert.equal((await runCase(admissionCase, { ...otherContext, adapter: withoutDocumentHook })).outcome, "not-verified");
     });
   }
 });
@@ -888,7 +888,7 @@ test("AS embedded-schema admission distinguishes local fragments from references
     [localDynamicRef, nonlocal, "fail"],
     [remoteDynamicRef, local, "fail"],
     [relativeRef, local, "fail"],
-    [relativeRef, null, "skip"],
+    [relativeRef, null, "not-verified"],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Keep each decision and its expected verdict together.
     await t.test(`${reference ?? "clean decisions"} yields ${expected}`, async () => {

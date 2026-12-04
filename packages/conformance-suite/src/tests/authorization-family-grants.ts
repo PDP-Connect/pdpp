@@ -75,7 +75,7 @@ export async function issue(
 }
 
 export const AUTHORIZATION_GRANT_CASES = [
-  defineAuthorizationCase("AS-3", "complete-grant-and-protected-delivery", 2516, async (family) => {
+  defineAuthorizationCase(["AS-3a", "AS-3b"], "complete-grant-and-protected-delivery", async (family) => {
     const description = "A distinctive client-authored commitment.";
     const detail = selection({
       client_claims: { commitments: [description] },
@@ -110,7 +110,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-4", "expanded-wildcard-and-preset", 2517, async (family) => {
+  defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
     const preset = await issue(family, selection({ streams: undefined, selection_preset: "basic" }));
     const expectedNames = [
@@ -145,7 +145,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-11", "canonical-resource-keys", 2524, async (family) => {
+  defineAuthorizationCase(["AS-11a", "AS-11b", "AS-11c"], "canonical-resource-keys", async (family) => {
     const client = await oauth(family);
     const { stream: name, key: fields, components } = SEEDS.compound;
     const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
@@ -167,7 +167,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-13", "resolved-views-and-frozen-sort", 2526, async (family) => {
+  defineAuthorizationCase(["AS-13a", "AS-13b"], "resolved-views-and-frozen-sort", async (family) => {
     const results = await Promise.all(
       [SEEDS.dates, SEEDS.instants].map(async (seed) => {
         const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
@@ -191,10 +191,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "AS-15",
+  defineAuthorizationCase(["AS-15a", "AS-15b", "AS-15c"],
     "exact-review-and-stale-approval",
-    2528,
     async (family) => {
       const detail = selection({
         ...continuous,
@@ -236,14 +234,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The exact reviewed grant bound to approval, and stale revisions and lost eligibility both refused issuance.",
         "The exact review did not survive approval or the AS accepted a stale approval."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-16",
+  defineAuthorizationCase(["AS-16a", "AS-16b"],
     "retained-declaration-through-issuance",
-    2532,
     async (family) => {
       const client = await oauth(family);
       const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
@@ -278,11 +272,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         "A later declaration did not substitute for the request snapshot or widen the old grant.",
         "A later declaration changed the pending review, issued grant, or refreshed result."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-24", "independent-grant-identities", 2540, async (family) => {
+  defineAuthorizationCase(["AS-24a", "AS-24b", "AS-24c"], "independent-grant-identities", async (family) => {
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
@@ -305,10 +297,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "AS-28",
+  defineAuthorizationCase(["AS-28a", "AS-28b", "AS-28c", "AS-28d"],
     "reviewed-time-meaning-and-bounds",
-    2544,
     async (family) => {
       const requested = selection({
         ...continuous,
@@ -335,11 +325,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The reviewed continuous grant preserves exact bounds, their meaning and possible out-of-window content.",
         "The review or resulting grant lost a bound, field meaning or continuous-window disclosure."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-29", "pairwise-identifiers", 2545, async (family) => {
+  defineAuthorizationCase(["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e"], "pairwise-identifiers", async (family) => {
     const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
     const introspect = input(family.introspect, "Authenticated RS grant observation");
     const first = await issue(family, selection());
@@ -364,7 +352,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-30", "field-and-time-minima", 2546, async (family) => {
+  defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c", "AS-30d"], "field-and-time-minima", async (family) => {
     const constraint = {
       ...required,
       fields: [FIXTURE.minimum, FIXTURE.removable],
@@ -410,7 +398,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-31", "request-commitments-and-retention-shape", 2547, async (family) => {
+  defineAuthorizationCase(["AS-31a", "AS-31b", "AS-31c"], "request-commitments-and-retention-shape", async (family) => {
     const client = await oauth(family);
     const control = await issue(family, selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION }));
     const invalid = await client.push([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
@@ -430,10 +418,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "AS-46",
+  defineAuthorizationCase(["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
     "narrowing-by-revoke-and-reissue",
-    2562,
     async (family) => {
       const start = input(family.narrowing, "Owner narrowing and disposition surface");
       const introspect = input(family.introspect, "Authenticated RS grant observation");
@@ -459,14 +445,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         "The owner chose a disposition on the old grant, then a distinct grant carried the narrower authority.",
         "The narrowing flow changed a grant in place or omitted a required disposition consequence."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-51",
+  defineAuthorizationCase(["AS-51a", "AS-51b", "AS-51c", "AS-51d"],
     "required-fields-in-review-and-results",
-    2567,
     async (family) => {
       const introspect = input(family.introspect, "Authenticated RS grant observation");
       const issued = await issue(
@@ -496,14 +478,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         "Every surface carries the same schema-required floor, independent of the requested minimum.",
         "A review, consent or enforcement result omitted or modified the frozen schema-required floor."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-53",
+  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c"],
     "omission-and-required-ineligibility",
-    2569,
     async (family) => {
       const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
       const client = await oauth(family);
@@ -539,14 +517,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
         "The AS confused selection validity, optional eligibility or the required-stream refusal."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "7.2-13",
+  defineAuthorizationCase(["7.2-13"],
     "earlier-consent-text-retained",
-    1411,
     async (family) => {
       const issued = await issue(family, selection(), {
         streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
@@ -566,7 +540,5 @@ export const AUTHORIZATION_GRANT_CASES = [
         "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
         "An earlier choice used declaration wording absent from both binding and consent evidence."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 ];

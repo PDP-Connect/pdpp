@@ -13,6 +13,7 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
+import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -488,9 +489,9 @@ const processor = heldDataCase(
   "C8-downstream-absolute-deadlines",
   "C8. A party acting for the client receives its absolute deadlines and no covered processor copy remains at the deadline.",
   async (fixture, deployment) => {
-    const support = deployment.capabilities?.processor;
-    if (support?.supported === false && support.source) {
-      return { outcome: "not-verified", detail: `Processor arrangement absent (${support.source}).` };
+    const absent = absentCapability(deployment, "processor", ["backup"], DOWNSTREAM_HOLDERS);
+    if (absent) {
+      return absent;
     }
     if (!fixture.disclose) {
       return unverified("No processor egress and relay probe.");
@@ -528,9 +529,9 @@ const backup = heldDataCase(
   "C8-backup-restore-replays-erasure",
   "C8. Backup restore cannot make erased data usable before or after deletion replay.",
   async (fixture, deployment) => {
-    const support = deployment.capabilities?.backup;
-    if (support?.supported === false && support.source) {
-      return { outcome: "not-verified", detail: `Backups absent (${support.source}).` };
+    const absent = absentCapability(deployment, "backup", ["processor"], DOWNSTREAM_HOLDERS);
+    if (absent) {
+      return absent;
     }
     if (!(fixture.saveBackup && fixture.restoreBackup)) {
       return unverified("No backup capture and restore-before-replay probes.");
@@ -672,7 +673,11 @@ const clientOfflineDelete = heldDataCase(
   "CL-25",
   "P4-client-deletion-starts-while-as-unreachable",
   "P4. The client's owner-authenticated delete starts its clocks while the AS is unreachable.",
-  async (fixture) => {
+  async (fixture, deployment) => {
+    const absent = absentCapability(deployment, "client-disconnect", [], OWN_DISCONNECT);
+    if (absent) {
+      return absent;
+    }
     if (!fixture.clientDelete) {
       return unverified("No client-authenticated owner disconnect operation.");
     }

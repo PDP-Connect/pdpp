@@ -41,7 +41,38 @@ export type {
   DetailExpansionTranscript,
   RecordedDetailExpansionExchange,
 } from "./harness/detail-expansion-transcript.ts";
-export type { AuthorizationFamily } from "./harness/families/authorization.ts";
+export type {
+  AuthorizationControls,
+  AuthorizationFamily,
+  AuthorizationFault,
+  AuthorizationStandIn,
+} from "./harness/families/authorization.ts";
+export { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "./harness/families/authorization.ts";
+export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
+export type {
+  ResourceControls,
+  ResourceFault,
+  ResourceGrant,
+  ResourceStreamSelection,
+  ResourceWrite,
+} from "./harness/families/resources.ts";
+export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
+export type { SourceArtifactFault, SourceArtifactStandIn } from "./harness/families/source-artifacts.ts";
+export { SOURCE_ARTIFACT_ALSO_FAILS, SOURCE_ARTIFACT_FAULTS } from "./harness/families/source-artifacts.ts";
+export { createAuthorizationStandIn } from "./harness/standins/authorization.ts";
+export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
+export { startResourceStandIn } from "./harness/standins/resources.ts";
+export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
+export { SOURCE_ARTIFACT_CASES, SOURCE_ARTIFACT_CHECKS } from "./source/family.ts";
+export {
+  EXTERNAL_ACTOR_STATEMENT_DUTIES,
+  SOURCE_DECLARATION_STATEMENT_DUTIES,
+  SOURCE_SIGNED_STATEMENT_DUTIES,
+} from "./source/family-statements.ts";
+export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
+export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
+export { HELD_DATA_SIGNED_STATEMENT_SLOTS } from "./tests/held-data-family-records.ts";
+export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export type { HeldDataFamily } from "./harness/families/held-data.ts";
 export type { ResourcesFamily } from "./harness/families/resources.ts";
 export type { SourceArtifactsFamily } from "./harness/families/source-artifacts.ts";

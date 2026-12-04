@@ -168,11 +168,13 @@ test("ids are unique, and no id names a different sentence than its existing cas
     ids.filter((id, index) => ids.indexOf(id) !== index),
     [],
   );
-  for (const item of TOKEN_LIFECYCLE_CASES) {
-    const record = SEC9TO13_RECORDS.find((r) => r.id === item.requirement.id);
-    assert.equal(record?.text, item.requirement.text, item.requirement.id);
-    assert.equal(record?.leadInLine, item.requirement.leadInLine, item.requirement.id);
-    assert.equal(record?.coreLine, item.requirement.coreLine, item.requirement.id);
+  for (const { requirements } of TOKEN_LIFECYCLE_CASES) {
+    for (const cited of requirements) {
+      const record = SEC9TO13_RECORDS.find((r) => r.id === cited.id);
+      assert.equal(record?.text, cited.text, cited.id);
+      assert.equal(record?.leadInLine, cited.leadInLine, cited.id);
+      assert.equal(record?.coreLine, cited.coreLine, cited.id);
+    }
   }
   const owned = new Set(ids);
   const testsDir = new URL("../src/tests/", import.meta.url);
@@ -182,7 +184,7 @@ test("ids are unique, and no id names a different sentence than its existing cas
     for (const match of source.matchAll(/clauseId:\s*"([^"]+)"/gu)) {
       const id = match[1] ?? "";
       const record = SEC9TO13_RECORDS.find((r) => r.id === id);
-      if (owned.has(id) && !TOKEN_LIFECYCLE_CASES.some((c) => c.requirement.id === id)) clash.push(`${file}: ${id}`);
+      if (owned.has(id) && !TOKEN_LIFECYCLE_CASES.some((c) => c.requirements.some((r) => r.id === id))) clash.push(`${file}: ${id}`);
       void record;
     }
   }

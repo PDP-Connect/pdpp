@@ -4,14 +4,14 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation, rsRecord } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation } from "./resource-family-kit.ts";
 
 const blobUrl = (record: unknown): string | undefined => {
   const url = object(object(object(record).data).blob_ref).fetch_url;
   return typeof url === "string" ? url : undefined;
 };
 
-const blobReadable = defineCase("blob-served-only-through-a-readable-reference", rsRecord(18, 0), async (family) => {
+const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], async (family) => {
   const seen = new Observation("Blob fetches under different grants");
   const write = input(family.controls?.write, "A control that changes the store's records");
   const full = await grantOf(family, [{ name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"] }]);
@@ -47,7 +47,7 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
   return seen.outcome();
 });
 
-const selfExport = defineCase("owner-reads-records-without-a-grant", rsRecord(13, 0), async (family) => {
+const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
   const seen = new Observation("Owner self-export");
   const owner = input(family.ownerToken, "Owner token for the store");
   const list = await seen.get(family, "/streams/notes/records", { token: owner, query: { limit: "100" } });
@@ -60,7 +60,7 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", rsRecord(13
   return seen.outcome();
 });
 
-const subjectPrivate = defineCase("subject-id-never-reaches-a-client", rsRecord(12, 1), async (family) => {
+const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], async (family) => {
   const seen = new Observation("Client reads");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   for (const path of ["/streams"]) {

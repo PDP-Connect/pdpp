@@ -6,12 +6,12 @@ import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts"
 import type { FamilyCase } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssessedAssertion } from "../report/result.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   accepted,
-  authorizationRequirement,
   defineAuthorizationCase,
   discovery,
   oauth,
@@ -35,17 +35,13 @@ const resource = { ...plain, resources: ["synthetic-record"] };
 const processing = "https://pdpp.dev/processing/ai_training";
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
-  shapeCase(
-    "AS-1",
+  shapeCase(["AS-1"],
     "rar-envelope",
-    2514,
     [ordinary],
     [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]]
   ),
-  shapeCase(
-    "AS-2",
+  shapeCase(["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
     "public-capabilities",
-    2515,
     [ordinary, preset],
     [
       [selection({ streams: [{ ...plain, name: "undeclared" }] })],
@@ -53,10 +49,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: undefined, selection_preset: "undeclared" })],
     ]
   ),
-  shapeCase(
-    "AS-5",
+  shapeCase(["AS-5a", "AS-5b", "AS-5c"],
     "one-selection-form",
-    2518,
     [ordinary, preset],
     [
       [selection({ selection_preset: "basic" })],
@@ -65,7 +59,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, fields: [] }] })],
     ]
   ),
-  defineAuthorizationCase("AS-6", "extension-purpose", 2519, async (family) => {
+  defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
     const client = await oauth(family);
     const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
     const allowed = await accepted(await client.push(complete));
@@ -86,7 +80,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
     );
   }),
-  defineAuthorizationCase("AS-14", "closed-processing-permissions", 2527, async (family) => {
+  defineAuthorizationCase(["AS-14a", "AS-14b", "AS-14c"], "closed-processing-permissions", async (family) => {
     const metadata = await discovery(family);
     const supported = metadata.pdpp_processing_permissions_supported;
     const client = await oauth(family);
@@ -109,10 +103,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
     );
   }),
-  shapeCase(
-    "AS-27",
+  shapeCase(["AS-27a", "AS-27b", "AS-27c", "AS-27d", "AS-27e", "AS-27f"],
     "typed-time-bounds",
-    2543,
     [timed(DATE_RANGE), timed(INSTANT_RANGE, instant), timed(LEAP_SECOND_RANGE, instant)],
     [
       timed({}),
@@ -124,7 +116,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since }, instant),
     ]
   ),
-  defineAuthorizationCase("AS-33", "detail-metadata", 2549, async (family) => {
+  defineAuthorizationCase(["AS-33"], "detail-metadata", async (family) => {
     const { authorization_details_types_supported: types } = await discovery(family);
     const client = await oauth(family);
     const recovery = await accepted(await client.push([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }]));
@@ -146,21 +138,17 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "The advertised Core types or the corresponding request validation did not match."
     );
   }),
-  shapeCase("6.6-6", "closed-detail-members", 1099, [ordinary], [[selection({ fixture_unknown: true })]]),
-  shapeCase(
-    "6.11-4",
+  shapeCase(["6.6-6"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),
+  shapeCase(["6.11-4"],
     "sole-field-wildcard",
-    1188,
     [[selection({ streams: [{ ...plain, fields: ["*"] }] })]],
     [
       [selection({ streams: [{ ...plain, fields: ["*", FIXTURE.minimum] }] })],
       [selection({ streams: [{ ...plain, fields: ["*", "*"] }] })],
     ]
   ),
-  shapeCase(
-    "6.11-5",
+  shapeCase(["6.11-5"],
     "resource-single-instance",
-    1190,
     [[selection({ streams: [resource] })]],
     [[selection({ streams: [{ ...resource, instance_ids: ["handle-a", "handle-b"] }] })]]
   ),
@@ -170,82 +158,61 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
 ];
 
 /** Evidence slots outside an in-process calibration scope. Include these in a broader assessment. */
-export const AUTHORIZATION_EVIDENCE_GAPS = [
+export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
   {
-    id: "AS-36",
-    coreLine: 1154,
     suffix: "registered-permission-approval",
-    condition: "The AS supports a processing permission.",
+    ids: ["AS-36a", "AS-36b", "AS-36c", "AS-36e", "AS-36f", "AS-36g"],
     missingInput: "A published, registered defining profile and an AS that implements its complete contract.",
   },
   {
-    id: "AS-37",
-    coreLine: 1486,
     suffix: "processing-authority-separate-from-read",
-    condition: "The AS supports a processing permission.",
+    ids: ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"],
     missingInput:
       "A registered profile with a processing authority exchange and independent read-window, expiry and revocation observations.",
   },
   {
-    id: "AS-38",
-    coreLine: 1164,
     suffix: "operator-training-use",
-    condition: null,
+    ids: ["AS-38"],
     missingInput: "A reviewed operator data-use inventory and authorization evidence for any training on owner data.",
   },
   {
-    id: "AS-48",
-    coreLine: 944,
     suffix: "deployment-retrieval-evidence",
-    condition: "The AS retrieves declarations over the network.",
+    ids: ["AS-48b", "AS-48c"],
     missingInput: "A deployment capture binding TLS, DNS policy and each independently observed socket connection.",
   },
   {
-    id: "AS-52",
-    coreLine: 1234,
     suffix: "authenticated-noninteractive-authorization",
-    condition: "The AS supports noninteractive authorization.",
+    ids: ["6.12-26", "6.12-27"],
     missingInput: "A supported noninteractive flow with a valid owner session and a matched eligible control.",
   },
   {
-    id: "AS-54",
-    coreLine: 1236,
     suffix: "deployment-timing-equivalence",
-    condition: null,
+    ids: ["6.12-30"],
     missingInput:
       "Repeated, interleaved timing measurements on the deployment across every supported entry point and protected-state variant.",
   },
   {
-    id: "AS-24",
-    coreLine: 1421,
     suffix: "companion-grants-remain-separate",
-    condition: "A supported companion binding covers several grants with a single credential.",
+    ids: ["7.3-9", "7.3-10"],
     missingInput: "A deployment with a supported companion binding and captured multi-grant issuance and enforcement.",
   },
   {
-    id: "AS-13",
-    coreLine: 2526,
     suffix: "client-view-query-refusal",
-    condition: null,
+    ids: ["AS-13c"],
     missingInput: "A Resource Server read exercising a client-token query-time view against a valid frozen grant.",
   },
   {
-    id: "5.10-3",
-    coreLine: 938,
     suffix: "independent-publisher-trust",
-    condition: null,
+    ids: ["5.10-3"],
     missingInput: "A reviewed record of the AS's accepted publisher bindings and authority decisions.",
   },
-].map(
-  ({ id, coreLine, suffix, condition, missingInput }): AssessedAssertion => ({
-    caseId: `${id}/authorization-family-${suffix}`,
-    requirement: authorizationRequirement(
-      id,
-      coreLine,
-      id === "AS-38" || id === "5.10-3" ? "signed-statement" : "passive",
-      condition === null ? { kind: "unconditional" } : { kind: "core-condition", coreLine, condition }
-    ),
-    outcome: "not-verified",
-    missingInput,
-  })
+].flatMap(({ suffix, ids, missingInput }) =>
+  requirementRecords(ids as [string, ...string[]]).map(
+    (requirement): AssessedAssertion => ({
+      caseId: `${requirement.id}/authorization-family-${suffix}`,
+      requirement,
+      outcome: "not-verified",
+      missingInput,
+    })
+  )
 );

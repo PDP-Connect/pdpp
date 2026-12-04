@@ -9,8 +9,8 @@ import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
-import type { HeldDataRecordId } from "./held-data-family-records.ts";
-import { HELD_DATA_RECORDS } from "./held-data-family-records.ts";
+import type { HeldDataLabel } from "./held-data-family-records.ts";
+import { heldDataRecords } from "./held-data-family-records.ts";
 
 const STREAM = "fixture_stream";
 const legacy = (caseId: string): ConformanceCase => {
@@ -22,7 +22,7 @@ const legacy = (caseId: string): ConformanceCase => {
 };
 
 /** Legacy client oracle → the Section 9 client item it observes. */
-const BINDINGS: readonly (readonly [HeldDataRecordId, string, { reader?: "authorization-result" }?])[] = [
+const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
   ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
   ["CL-1", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
   ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
@@ -71,6 +71,12 @@ const BINDINGS: readonly (readonly [HeldDataRecordId, string, { reader?: "author
   ["CL-32a", "CL-32/refuses-data-from-unconfirmed-http-version"],
   ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
   ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
+  ["5.4-5", "5.4-5/client-does-not-override-display-descriptions"],
+  ["6.15-15", "6.15-15/job-sufficiency-depends-on-returned-records"],
+  ["4.11-3", "4.11-3/accepts-redacted-reference-in-place"],
+  ["8.5-6", "8.5-6/metadata-is-obtained-without-version-negotiation"],
+  ["S12-extensions-3", "12.4-3/resource-metadata-unknown-capability-is-ignored"],
+  ["S12-extensions-3", "12.4-3/authorization-server-metadata-unknown-capability-is-ignored"],
 ];
 
 const copyData = (rows: readonly SyncRecord[], id: string) => {
@@ -82,7 +88,7 @@ const copyData = (rows: readonly SyncRecord[], id: string) => {
 const ordinaryReadReplaces: FamilyCase<"heldData"> = {
   caseId: "CL-5/ordinary-read-record-replaces-fields-and-preserves-null",
   family: "heldData",
-  requirement: HELD_DATA_RECORDS["CL-5c"],
+  requirements: heldDataRecords("CL-5c"),
   async run(family: HeldDataFamily) {
     const client = await family.openClient({ caseId: ordinaryReadReplaces.caseId, requirementId: "CL-5c" });
     try {
@@ -121,7 +127,7 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
 
 export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
-    legacyFamilyCase({ client, legacy: legacy(caseId), requirement: HELD_DATA_RECORDS[id] })
+    legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
   ordinaryReadReplaces,
 ];

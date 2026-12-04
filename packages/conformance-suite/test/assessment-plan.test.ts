@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const SUITE_CASE = /suite case/iu;
@@ -37,13 +38,17 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
   assert.equal(new Set(plan.entries.map(({ record }) => record.id)).size, inScope.length);
   assert.equal(plan.outOfScope.length, CORE_RECORDS.length - inScope.length);
 
-  const results: AssertionResult[] = await Promise.all(
-    plan.cases.map((item) => {
-      const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === item.caseId);
-      assert.ok(testCase, item.caseId);
-      return runFamilyCase(testCase, adapter);
-    })
-  );
+  const planned = new Set(plan.cases.map(({ caseId }) => caseId));
+  const results: AssertionResult[] = (
+    await Promise.all(
+      registeredFamilyCaseList().map(async (testCase) => {
+        const [first] = testCase.requirements;
+        if (!first || !planned.has(assertionId(testCase, first))) return [];
+        return runFamilyAssertions(testCase, adapter);
+      })
+    )
+  ).flat();
+  assert.equal(results.length, planned.size);
   const report = assessPlan({ subject, plan, results });
   assert.equal(report.records.length, inScope.length);
   const { counts } = report;
@@ -58,7 +63,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
 
 test("a record with no case is Not verified for a suite gap, and a signed-statement record gets a slot", () => {
   const plan = buildAssessmentPlan({ roles: inScopeRoles });
-  const tokenIds = new Set(TOKEN_LIFECYCLE_CASES.map(({ requirement }) => requirement.id));
+  const tokenIds = new Set(TOKEN_LIFECYCLE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
   const gap = plan.entries.find(({ kind }) => kind === "gap");
   assert.ok(gap && gap.kind === "gap");
   assert.equal(gap.cause, "suite");
@@ -77,9 +82,11 @@ test("a record with no case is Not verified for a suite gap, and a signed-statem
 test("a record with several cases takes the worst outcome of its cases", () => {
   const [first] = TOKEN_LIFECYCLE_CASES;
   assert.ok(first);
-  const second = { ...first, caseId: `${first.requirement.id}/second-case` };
-  const plan = buildAssessmentPlan({ roles: ["authorization-server"], cases: [first, second] });
-  const entry = plan.entries.find(({ record }) => record.id === first.requirement.id);
+  const [firstRecord] = first.requirements;
+  assert.ok(firstRecord);
+  const second = { ...first, caseId: `${firstRecord.id}/second-case` };
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"], cases: [...familyPlanItems(first), ...familyPlanItems(second)] });
+  const entry = plan.entries.find(({ record }) => record.id === firstRecord.id);
   assert.ok(entry && entry.kind === "cases");
   assert.equal(entry.cases.length, 2);
   const evidence = [{ source: "s", observation: "o" }] as const;
@@ -91,7 +98,7 @@ test("a record with several cases takes the worst outcome of its cases", () => {
       { caseId: second.caseId, outcome: "fail", detail: "d", evidence },
     ],
   });
-  assert.equal(report.records.find(({ record }) => record.id === first.requirement.id)?.outcome, "fail");
+  assert.equal(report.records.find(({ record }) => record.id === firstRecord.id)?.outcome, "fail");
   assert.equal(report.exitCode, 1);
 });
 
@@ -109,7 +116,8 @@ test("roles the subject does not claim are out of scope, and external actors nee
   const supplied = buildAssessmentPlan({ roles: ["source-declaration"], artifacts: ["source-declaration"] });
   assert.ok(
     supplied.entries.every(
-      (entry) => (entry.kind === "gap" && entry.cause === "suite") || entry.kind === "statement-slot"
+      (entry) =>
+        (entry.kind === "gap" && entry.cause === "suite") || entry.kind === "statement-slot" || entry.kind === "cases"
     )
   );
 });

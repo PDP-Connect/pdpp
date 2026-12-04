@@ -4,13 +4,13 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation, rows, rsRecord } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation, rows } from "./resource-family-kit.ts";
 
 const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
 
-const endpoints = defineCase("query-endpoints-and-owner-delete", rsRecord(1, 0), async (family) => {
+const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const seen = new Observation("Core query endpoints and owner delete");
   const { token } = await grantOf(family, [
     { name: "notes", fields: ["id", "title", "blob_ref"], instanceIds: ["inst-a"] },
@@ -63,7 +63,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", rsRecord(1, 0),
   return seen.outcome();
 });
 
-const enforcement = defineCase("grant-constraints-bound-every-read", rsRecord(2, 0), async (family) => {
+const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], async (family) => {
   const seen = new Observation("Grant enforcement on client reads");
   const narrow = await grantOf(family, [
     { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"], resources: ["n1", "n2"] },
@@ -94,7 +94,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", rsRecord(2,
   return seen.outcome();
 });
 
-const oneGrant = defineCase("each-disclosure-under-one-grant", rsRecord(2, 1), async (family) => {
+const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
   const seen = new Observation("Two grants for one client over one stream");
   const titles = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const bodies = await grantOf(family, [{ name: "notes", fields: ["id", "body"], instanceIds: ["inst-b"] }]);
@@ -113,7 +113,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", rsRecord(2, 1), a
   return seen.outcome();
 });
 
-const predicate = defineCase("client-request-predicates-rejected", rsRecord(5, 1), async (family) => {
+const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
   const seen = new Observation("Client record list with request-time predicates");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] }]);
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
@@ -127,7 +127,7 @@ const predicate = defineCase("client-request-predicates-rejected", rsRecord(5, 1
   return seen.outcome();
 });
 
-const errors = defineCase("structured-errors", rsRecord(6, 0), async (family) => {
+const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   const seen = new Observation("Errors from client reads");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const probes = [
@@ -153,7 +153,7 @@ const errors = defineCase("structured-errors", rsRecord(6, 0), async (family) =>
   return seen.outcome();
 });
 
-const noFilters = defineCase("filter-rejected-before-declaration", rsRecord(9, 0), async (family) => {
+const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], async (family) => {
   const seen = new Observation("Client record list with filter parameters");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]"]) {
@@ -167,7 +167,7 @@ const noFilters = defineCase("filter-rejected-before-declaration", rsRecord(9, 0
   return seen.outcome();
 });
 
-const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", rsRecord(10, 0), async (family) => {
+const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", ["RS-10"], async (family) => {
   const seen = new Observation("Client record list with unsupported parameters");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   for (const query of [{ bogus: "1" }, { view: "basic" }, { "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
@@ -182,7 +182,7 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", r
   return seen.outcome();
 });
 
-const versioning = defineCase("version-selection-and-rejection", rsRecord(11, 0), async (family) => {
+const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
   const seen = new Observation("PDPP-Version on client reads");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const read = (headers: Record<string, string>) =>
@@ -220,7 +220,7 @@ const versioning = defineCase("version-selection-and-rejection", rsRecord(11, 0)
   return seen.outcome();
 });
 
-const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", rsRecord(15, 0), async (family) => {
+const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
   const seen = new Observation("Stream metadata read with a client token");
   const sorted = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a"] }]);
   const unsorted = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
@@ -247,7 +247,7 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
   return seen.outcome();
 });
 
-const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", rsRecord(16, 0), async (family) => {
+const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
   const seen = new Observation("RFC 9728 metadata and unauthenticated request");
   const resource = new URL(family.resource);
   const metadataUrl = new URL(`/.well-known/oauth-protected-resource${resource.pathname.replace(/\/$/u, "")}`, resource.origin);
@@ -269,7 +269,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
   return seen.outcome();
 });
 
-const metadataMembers = defineCase("metadata-names-issuer-and-query-base", rsRecord(16, 0), async (family) => {
+const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-16a"], async (family) => {
   const seen = new Observation("RFC 9728 metadata document");
   const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href, {
     headers: { "PDPP-Version": "9.9" },

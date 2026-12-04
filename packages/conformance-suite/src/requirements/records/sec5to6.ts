@@ -60,7 +60,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "MUST reference a top-level field declared in the schema with format `date` or `date-time` (see [consent_time_field](#consent-time-field)).",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "The stream declares `consent_time_field`.", coreLine: 790, kind: "core-condition" },
   },
   {
     coreLine: 791,
@@ -87,7 +87,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "If `$schema` is present, it MUST equal `https://json-schema.org/draft/2020-12/schema`.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "A stream schema carries `$schema`.", coreLine: 798, kind: "core-condition" },
   },
   {
     coreLine: 798,
@@ -105,7 +105,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Embedded `$ref` and `$dynamicRef` values MUST be local fragment references.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "A stream schema embeds `$ref` or `$dynamicRef`.", coreLine: 798, kind: "core-condition" },
   },
   {
     coreLine: 798,
@@ -141,7 +141,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "Streams MAY include a `display` object with human-readable metadata for the consent UI.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "A stream includes `display`.", coreLine: 811, kind: "core-condition" },
   },
   {
     coreLine: 815,
@@ -177,11 +177,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each key MUST name a top-level field declared in `streams[].schema`, and the AS MUST reject a declaration with any other key.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "A stream declares `display.fields`.", coreLine: 817, kind: "core-condition" },
   },
   {
     coreLine: 819,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     id: "5.4-5",
     level: "must-not",
     role: "client",
@@ -195,7 +195,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each key of a language map MUST be a well-formed BCP 47 language tag.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "Any display value in the declaration is a language map.", coreLine: 856, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -204,7 +204,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Keys MUST be unique when compared without regard to case.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "Any display value in the declaration is a language map.", coreLine: 856, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -213,7 +213,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each value MUST be a non-empty string, and a map MUST have at least one entry.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "Any display value in the declaration is a language map.", coreLine: 856, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -226,12 +226,12 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 856,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "5.L856-1",
     level: "should",
     role: "source-declaration",
     text: "A publisher SHOULD include a key with only a primary language subtag, such as `es`, so that a regional preference such as `es-MX` finds it.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "Any display value in the declaration is a language map.", coreLine: 856, kind: "core-condition" },
   },
   {
     coreLine: 858,
@@ -285,7 +285,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Field type: A `consent_time_field` MUST be a top-level field whose schema declares format `date` (RFC 3339 `full-date`) or `date-time` (RFC 3339 `date-time`, which always has an offset).",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "The stream declares `consent_time_field`.", coreLine: 790, kind: "core-condition" },
   },
   {
     coreLine: 875,
@@ -294,7 +294,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "The schema MAY allow null.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "The consent time field's schema allows null.", coreLine: 875, kind: "core-condition" },
   },
   {
     coreLine: 875,
@@ -420,7 +420,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "Declaration publishers MAY suggest views.",
-    trigger: { kind: "unconditional" },
+    trigger: { condition: "A stream suggests views.", coreLine: 916, kind: "core-condition" },
   },
   {
     coreLine: 916,
@@ -2380,7 +2380,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1268,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     id: "6.15-15",
     level: "must",
     role: "client",

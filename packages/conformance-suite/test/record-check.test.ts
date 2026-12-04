@@ -55,7 +55,7 @@ test("a MUST NOT sentence does not satisfy a must record", () => {
 
 test("every token family record is sound", () => {
   assert.deepEqual(
-    TOKEN_LIFECYCLE_CASES.flatMap((item) => requirementRecordProblems(spec, item.requirement)),
+    TOKEN_LIFECYCLE_CASES.flatMap((item) => item.requirements.flatMap((record) => requirementRecordProblems(spec, record))),
     [],
   );
 });

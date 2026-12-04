@@ -6,12 +6,12 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { legacyFamilyCase } from "./held-data-family-legacy.ts";
-import type { HeldDataRecordId } from "./held-data-family-records.ts";
-import { HELD_DATA_RECORDS } from "./held-data-family-records.ts";
-import { INDEPENDENT_RECIPIENT_CASES } from "./independent-recipient.ts";
+import type { HeldDataLabel } from "./held-data-family-records.ts";
+import { heldDataRecords } from "./held-data-family-records.ts";
+import { INDEPENDENT_RECIPIENT_CASES, learnedParameterException } from "./independent-recipient.ts";
 
 /** Legacy oracle → the Core requirement it observes. */
-const BINDINGS: readonly (readonly [HeldDataRecordId, string])[] = [
+const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-O1", "CL-29/O1-independent-record-blocked"],
   ["HD-O2", "CL-30/O2-independent-summary-blocked"],
   ["HD-O2", "CL-30/O2-independent-score-blocked"],
@@ -27,14 +27,15 @@ const BINDINGS: readonly (readonly [HeldDataRecordId, string])[] = [
   ["HD-O8", "CL-29/O8-owner-return-respects-use-limits"],
   ["HD-O8", "CL-29/O8-owner-return-respects-retention"],
   ["HD-O9", "CL-31/O9-non-identifiability-confers-no-disclosure"],
+  ["HD-O9a", "CL-31/O9a-learned-parameter-exception-confers-no-disclosure"],
   ["HD-O10", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
   ["HD-O10", "CL-31/O10-legal-disclosure-omits-prohibited-record"],
 ];
 
 export const HELD_DATA_RECIPIENT_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {
-  const legacy = INDEPENDENT_RECIPIENT_CASES.find((candidate) => candidate.caseId === caseId);
+  const legacy = [...INDEPENDENT_RECIPIENT_CASES, learnedParameterException].find((candidate) => candidate.caseId === caseId);
   if (!legacy) {
     throw new Error(`No independent-recipient case ${caseId}`);
   }
-  return legacyFamilyCase({ legacy, requirement: HELD_DATA_RECORDS[id] });
+  return legacyFamilyCase({ legacy, requirements: heldDataRecords(id) });
 });

@@ -11,6 +11,7 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
 import {
   DAY,
   DELETE_BOUND,
@@ -91,9 +92,9 @@ const processorRecords = heldDataCase(
   "C8-processor-terms-and-recorded-confirmation",
   "The processor receives the grant's purpose, retention and held-data terms, and the client records its erasure confirmation.",
   async (fixture, deployment) => {
-    const support = deployment.capabilities?.processor;
-    if (support?.supported === false && support.source) {
-      return unverified(`Processor arrangement absent (${support.source}).`);
+    const absent = absentCapability(deployment, "processor", ["backup"], DOWNSTREAM_HOLDERS);
+    if (absent) {
+      return absent;
     }
     const probe = fixture.processorEvidence;
     if (!(probe && fixture.disclose)) {
@@ -158,9 +159,9 @@ async function arrangeMixedProcessorCopy(
   fixture: HeldDataFixture,
   deployment: HeldDataDeployment
 ): Promise<MixedProcessorArrangement | CaseVerdict> {
-  const support = deployment.capabilities?.processor;
-  if (support?.supported === false && support.source) {
-    return unverified(`Processor arrangement absent (${support.source}).`);
+  const absent = absentCapability(deployment, "processor", ["backup"], DOWNSTREAM_HOLDERS);
+  if (absent) {
+    return absent;
   }
   if (!(fixture.disclose && fixture.processorEvidence)) {
     return unverified("No processor egress or confirmation readback.");

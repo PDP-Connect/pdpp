@@ -71,7 +71,7 @@ it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () 
   }
 });
 
-it("CL-8/reads-source-kind-from-grant is unsupported for a client with no provenance-dependent policy", async () => {
+it("CL-8/reads-source-kind-from-grant is not applicable for a client with no provenance-dependent policy", async () => {
   const client = await createPdppClientUnderTest([], { declaresProvenancePolicy: false });
   const target = new ReferenceTargetAdapter();
   try {
@@ -79,7 +79,9 @@ it("CL-8/reads-source-kind-from-grant is unsupported for a client with no proven
       ...makeContext(target, []),
       client,
     });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-applicable", result.detail ?? "(no detail)");
+    assert.equal(result.applicability?.condition?.coreLine, 2627);
+    assert.ok(result.applicability?.evidence?.length);
   } finally {
     await client.fixture.close();
   }

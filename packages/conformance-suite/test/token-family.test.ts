@@ -7,7 +7,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import { TOKEN_LIFECYCLE_FAULTS, TOKEN_LIFECYCLE_MEMORY_LIMIT } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyCase } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
@@ -16,11 +16,11 @@ const UNKNOWN_OUTCOME = /Unknown assertion outcome/u;
 const WRONG_CONDITION = /planned Core condition/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
-const plan = TOKEN_LIFECYCLE_CASES.map(({ caseId, requirement }) => ({ caseId, requirement }));
+const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
   const registration =
-    testCase.requirement.id === "AS-25"
+    testCase.requirements[0].id === "AS-25"
       ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
       : undefined;
   const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });

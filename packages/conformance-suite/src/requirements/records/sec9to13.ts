@@ -1513,7 +1513,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "CL-8b", coreLine: 2627, level: "must-not",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2627, condition: "Where local policy depends on source provenance" },
     text: "A client MUST NOT assume a provenance class it did not read from the grant, and MUST NOT treat an unrecognized `source.kind` as either known value.",
   },
   {
@@ -1951,7 +1951,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "P4-1", coreLine: 2670, leadInLine: 2656, level: "normative-statement",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "optional-capability", coreLine: 2644, condition: "The client offers its own disconnect.", capability: "client-disconnect" },
     text: "The client's stop-use and deletion clocks start at the owner's choice, not at AS acceptance.",
   },
   {
@@ -2299,19 +2299,19 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "C8-1", coreLine: 2683, leadInLine: 2656, level: "normative-statement",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "optional-capability", coreLine: 2660, condition: "The client has a party acting for it or holds a backup of covered data.", capability: "downstream-holders-and-backups" },
     text: "The party receives the client's deadlines as absolute times.",
   },
   {
     id: "C8-2", coreLine: 2683, leadInLine: 2656, level: "normative-statement",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "optional-capability", coreLine: 2660, condition: "The client has a party acting for it or holds a backup of covered data.", capability: "downstream-holders-and-backups" },
     text: "Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.",
   },
   {
     id: "C8-3", coreLine: 2683, leadInLine: 2656, level: "normative-statement",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "optional-capability", coreLine: 2660, condition: "The client has a party acting for it or holds a backup of covered data.", capability: "downstream-holders-and-backups" },
     text: "A restore replays deletion state before any restored data becomes usable.",
   },
   {
@@ -2587,7 +2587,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
   {
     id: "O2-1", coreLine: 2699, leadInLine: 2694, level: "normative-statement",
     role: "client", evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "optional-capability", coreLine: 2699, condition: "The client supports the disclosure surface under test.", capability: "disclosure-surface" },
     text: "The client prevents each disclosure.",
   },
   {
