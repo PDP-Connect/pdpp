@@ -128,8 +128,15 @@ SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${PDPP_VANA_PORT:-8420}"
 # A temp dir by default: this target's state is disposable, and a fixed path
 # under $HOME made two concurrent runs silently share one SQLite file.
-STATE_DIR="${PDPP_VANA_STATE_DIR:-$(mktemp -d -t pdpp-vana-target-XXXXXX)}"
+if [ -n "${PDPP_VANA_STATE_DIR:-}" ]; then
+  STATE_DIR="$PDPP_VANA_STATE_DIR"
+else
+  STATE_DIR="$(mktemp -d -t pdpp-vana-target-XXXXXX)"
+  stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
+fi
 PID_FILE="$STATE_DIR/server.pid"
+PID_IDENTITY="$STATE_DIR/server.identity"
+TREE_IDENTITY="$STATE_DIR/.pdpp-tree-owner"
 LOG_FILE="$STATE_DIR/server.log"
 ENV_FILE="$STATE_DIR/target.env"
 BOOT_FILE_NAME="pdpp-conformance-boot.mts"
@@ -261,16 +268,16 @@ require_checkout() {
 # working tree are untouched, and `compose` verifies that afterwards.
 cmd_compose() {
   require_checkout
-  local git="git -C $PDPP_VANA_PS"
+  local -a git=(git -C "$PDPP_VANA_PS")
 
   # Everything below reads from the caller's object database. Record the exact
   # state we must not disturb, so the post-condition check has something real to
   # compare against rather than trusting that we wrote nothing.
   local before_head before_branch
-  before_head=$($git rev-parse HEAD) || die "cannot read HEAD in $PDPP_VANA_PS"
-  before_branch=$($git symbolic-ref --quiet HEAD || echo "DETACHED")
+  before_head=$("${git[@]}" rev-parse HEAD) || die "cannot read HEAD in $PDPP_VANA_PS"
+  before_branch=$("${git[@]}" symbolic-ref --quiet HEAD || echo "DETACHED")
 
-  $git rev-parse --verify --quiet "$VANA_REF^{commit}" >/dev/null ||
+  "${git[@]}" rev-parse --verify --quiet "$VANA_REF^{commit}" >/dev/null ||
     die "ref $VANA_REF not found in $PDPP_VANA_PS. Fetch it first:
   git -C $PDPP_VANA_PS fetch origin waspflow/pdpp-integrated-journey-0917"
 
@@ -278,7 +285,7 @@ cmd_compose() {
   # touch that tree — but it IS a correctness warning: those edits are not in
   # any commit, so they are not in the worktree we build from, and a caller
   # expecting to test them would otherwise get a silently different result.
-  if [ -n "$($git status --porcelain --untracked-files=no)" ]; then
+  if [ -n "$("${git[@]}" status --porcelain --untracked-files=no)" ]; then
     log "NOTE: $PDPP_VANA_PS has uncommitted changes. They are NOT under test:"
     log "NOTE: this run builds $VANA_REF from a private worktree. Commit them"
     log "NOTE: and point PDPP_VANA_REF at the commit to include them."
@@ -288,36 +295,37 @@ cmd_compose() {
   # bare rm deletes the files and leaves the registration in the caller's
   # .git/worktrees, and the next `worktree add` then fails on a path git still
   # believes is in use. `compose` must be re-runnable against the same state dir.
-  remove_run_worktree
+  remove_run_worktree || die "cannot replace an unowned or unremovable conformance worktree"
   mkdir -p "$(dirname "$RUN_DIR")"
 
   # --detach, never -B: a detached worktree creates no branch and moves none.
   # The composed branch NAME is deliberately gone from the supported path; the
   # ref under test is identified by its sha, which is what the report records.
   log "checking out $VANA_REF into a private worktree"
-  $git worktree add --detach "$RUN_DIR" "$VANA_REF" >/dev/null 2>&1 ||
+  "${git[@]}" worktree add --detach "$RUN_DIR" "$VANA_REF" >/dev/null 2>&1 ||
     die "could not create a worktree for $VANA_REF under $RUN_DIR"
+  stat -c '%d:%i' -- "$RUN_DIR" > "$TREE_IDENTITY"
 
-  local run_git="git -C $RUN_DIR"
+  local -a run_git=(git -C "$RUN_DIR")
 
   if [ -n "$EXTRA_REF" ]; then
     log "WARNING: merging $EXTRA_REF on top of $VANA_REF."
     log "WARNING: the result is a tree that exists only on this machine."
     log "WARNING: any report from this run must say so."
-    $git rev-parse --verify --quiet "$EXTRA_REF^{commit}" >/dev/null ||
+    "${git[@]}" rev-parse --verify --quiet "$EXTRA_REF^{commit}" >/dev/null ||
       die "extra ref $EXTRA_REF not found in $PDPP_VANA_PS."
     # Merged inside OUR worktree, onto a detached HEAD. The merge commit lands
     # on no branch and disappears with the worktree.
-    $run_git -c user.email=conformance@pdpp.invalid -c user.name=conformance \
+    "${run_git[@]}" -c user.email=conformance@pdpp.invalid -c user.name=conformance \
       merge --no-edit "$EXTRA_REF" >/dev/null 2>&1 ||
       die "merging $EXTRA_REF into $VANA_REF conflicts. Resolve it by hand and
 re-run with PDPP_VANA_REF pointed at your merge commit, so the ref under test
 names exactly what was tested."
   fi
 
-  RUN_HEAD=$($run_git rev-parse HEAD)
+  RUN_HEAD=$("${run_git[@]}" rev-parse HEAD)
   local head
-  head=$($run_git rev-parse --short HEAD)
+  head=$("${run_git[@]}" rev-parse --short HEAD)
   log "  tree under test: $head (worktree $RUN_DIR)"
 
   # Fail closed if the AS is absent. A ref carrying only the RS passes every
@@ -333,8 +341,8 @@ use the integration owner's composed ref."
   # checkout is exactly where it was. If a future edit reintroduces a write to
   # $PDPP_VANA_PS, this fails loudly here instead of silently eating a commit.
   local after_head after_branch
-  after_head=$($git rev-parse HEAD)
-  after_branch=$($git symbolic-ref --quiet HEAD || echo "DETACHED")
+  after_head=$("${git[@]}" rev-parse HEAD)
+  after_branch=$("${git[@]}" symbolic-ref --quiet HEAD || echo "DETACHED")
   if [ "$before_head" != "$after_head" ] || [ "$before_branch" != "$after_branch" ]; then
     die "BUG: this script moved the caller's checkout $PDPP_VANA_PS
   from $before_branch @ $before_head
@@ -758,8 +766,10 @@ cmd_up() {
   log "starting server (state $STATE_DIR)"
   (
     cd "$RUN_DIR"
-    setsid nohup npx tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
-    echo $! > "$PID_FILE"
+    setsid nohup node --import tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
+    local pid=$!
+    printf '%s\n' "$pid" > "$PID_FILE"
+    process_identity "$pid" > "$PID_IDENTITY"
   )
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
@@ -995,45 +1005,86 @@ cmd_status() {
 # branch move, but still litter this script put in someone else's checkout.
 # `--force` because the tree is dirty by construction (node_modules, the built
 # core package, the generated boot file); that force applies to OUR worktree.
-remove_run_worktree() {
-  [ -d "$RUN_DIR" ] || return 0
-  [ -n "${PDPP_VANA_PS:-}" ] || return 0
-  log "removing private worktree $RUN_DIR"
-  git -C "$PDPP_VANA_PS" worktree remove --force "$RUN_DIR" >/dev/null 2>&1 ||
-    rm -rf "$RUN_DIR"
-  git -C "$PDPP_VANA_PS" worktree prune >/dev/null 2>&1 || true
+owns_dir() {
+  local identity
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  identity="$(stat -c '%d:%i' -- "$1")" || return 1
+  [ "$identity" = "$(cat -- "$2")" ]
 }
 
-# Terminate only the PID this script started. Never a pattern match.
+remove_run_worktree() {
+  [ -e "$RUN_DIR" ] || { [ ! -L "$RUN_DIR" ]; return; }
+  [ -n "${PDPP_VANA_PS:-}" ] && owns_dir "$RUN_DIR" "$TREE_IDENTITY" || return 1
+  git -C "$PDPP_VANA_PS" worktree remove --force "$RUN_DIR" >/dev/null 2>&1 || return 1
+  rm -f -- "$TREE_IDENTITY"
+}
+
+# A PID alone is reusable, including across boots. Capture the kernel's start
+# tick and boot ID; stop opens a pidfd first and sends signals through it.
+process_identity() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+pid = int(sys.argv[1])
+stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+print(boot, stat.rsplit(")", 1)[1].split()[19])
+PY
+}
+
+stop_owned_process() {
+  python3 - "$1" "$2" <<'PY'
+import os, pathlib, select, signal, sys
+pid = int(sys.argv[1])
+if pid <= 1 or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+    sys.exit(1)
+try:
+    fd = os.pidfd_open(pid)
+except ProcessLookupError:
+    sys.exit(0)
+try:
+    try:
+        stats = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except FileNotFoundError:
+        sys.exit(0)
+    if sys.argv[2] != f"{boot} {stats.rsplit(')', 1)[1].split()[19]}":
+        sys.exit(1)
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    for signo, wait_ms in ((signal.SIGTERM, 10000), (signal.SIGKILL, 1000)):
+        try:
+            signal.pidfd_send_signal(fd, signo)
+        except ProcessLookupError:
+            sys.exit(0)
+        if poller.poll(wait_ms):
+            sys.exit(0)
+    sys.exit(1)
+finally:
+    os.close(fd)
+PY
+}
+
 cmd_stop() {
+  if ! owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" &&
+     ! owns_dir "$RUN_DIR" "$TREE_IDENTITY"; then
+    log "no owned conformance run recorded; leaving state and processes untouched"
+    return 0
+  fi
   if [ -f "$PID_FILE" ]; then
     local pid
-    pid=$(cat "$PID_FILE")
-    if kill -0 "$pid" 2>/dev/null; then
-      log "stopping owned PID $pid"
-      kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.5
-      done
-      kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
-    else
-      log "recorded PID $pid already gone"
+    pid="$(cat -- "$PID_FILE")"
+    if ! [[ "$pid" =~ ^[0-9]+$ ]] ||
+       [ ! -f "$PID_IDENTITY" ] || [ -L "$PID_IDENTITY" ] ||
+       ! stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")"; then
+      log "cannot confirm the owned process stopped; leaving its files intact"
+      return 1
     fi
-    rm -f "$PID_FILE"
-  else
-    log "nothing to stop"
   fi
-
-  # Remove the generated boot file and the credential-bearing state, so a run
-  # leaves neither an untracked file in the server checkout nor a token on disk.
-  rm -f "$RUN_DIR/$BOOT_FILE_NAME" 2>/dev/null || true
-  rm -f "$ENV_FILE" 2>/dev/null || true
-  remove_run_worktree
-  case "$STATE_DIR" in
-    */pdpp-vana-target-*) rm -rf "$STATE_DIR" && log "removed $STATE_DIR" ;;
-    *) log "state dir $STATE_DIR was caller-supplied; leaving it in place" ;;
-  esac
+  remove_run_worktree || { log "cannot remove the registered conformance worktree; leaving state intact"; return 1; }
+  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$ENV_FILE"
+  if owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner"; then
+    rm -rf -- "$STATE_DIR"
+  fi
 }
 
 case "${1:-}" in
