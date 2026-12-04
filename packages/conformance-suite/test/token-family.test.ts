@@ -75,7 +75,7 @@ test("an omitted family adapter yields a named unverified assertion", async () =
 
 test("the report keeps evidenced inapplicability, empty slots and statements visible", async () => {
   const first = plan.find(({ requirement }) => requirement.id === "AS-8");
-  const second = plan.find(({ requirement }) => requirement.id === "AS-10");
+  const second = plan.find(({ requirement }) => requirement.id === "AS-25");
   assert.ok(first && second);
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === first.caseId);
   assert.ok(testCase);
@@ -89,15 +89,15 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
     outcome: "not-applicable",
     condition: trigger,
     evidence: [
-      { source: "Synthetic issuance inventory", observation: "No grant in this assessed scope uses single_use." },
+      { source: "Synthetic AS metadata", observation: "The metadata advertises no revocation_endpoint." },
     ],
   };
   const signedStatements: SignedStatement[] = [
     {
       kind: "self-signed",
       signer: "Operator",
-      requirementIds: ["AS-10"],
-      statement: "All windows respected.",
+      requirementIds: ["AS-25"],
+      statement: "Revocation is not offered.",
       signature: "test-signature",
     },
     {
@@ -144,4 +144,9 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
     evidence: [{ source: "Synthetic issuance inventory", observation: "No single-use grants were issued." }],
   };
   assert.throws(() => buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] }), WRONG_CONDITION);
+});
+
+test("every authorization server is assessed on single-use grants", () => {
+  const singleUse = plan.find(({ requirement }) => requirement.id === "AS-10");
+  assert.equal(singleUse?.requirement.trigger.kind, "unconditional");
 });

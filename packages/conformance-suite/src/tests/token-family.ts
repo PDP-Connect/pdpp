@@ -198,7 +198,7 @@ const singleUseWindow = defineCase(
     leadInLine: 2512,
     text: "For `single_use` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has `expires_at`, no later than `expires_at`; that expiry ends the grant's one read window. Lets a later token in the same refresh-token family carry the grant only inside the window, reports the grant inactive for reads after it, and otherwise rejects access-token issuance against the consumed grant.",
     level: "normative-statement",
-    trigger: { kind: "core-condition", coreLine: 1483, condition: "The AS issues a single_use grant." },
+    trigger: { kind: "unconditional" },
     evidenceMethod: "isolated-control",
   },
   async (family) => {
