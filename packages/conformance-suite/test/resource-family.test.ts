@@ -259,3 +259,34 @@ test("RS-13 finds the owner's records by key, because an owner's instance handle
     await peer.close();
   }
 });
+
+// ---- A refusal or an empty body is not an observation of the surface a privacy case judges.
+
+const LIST_PATH = /\/streams\/[^/]+\/records$/u;
+const unavailable = () => Response.json({ error: "unavailable" }, { status: 503 });
+
+test("RS-12b does not pass when the record list was never served", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => (LIST_PATH.test(url.pathname) ? unavailable() : undefined) });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-12b does not pass on an empty record list", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => (LIST_PATH.test(url.pathname) ? Response.json({ object: "list", data: [] }) : undefined),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});

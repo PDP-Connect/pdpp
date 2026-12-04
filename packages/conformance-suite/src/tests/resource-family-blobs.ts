@@ -4,6 +4,7 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import {
   dataOf,
   defineCase,
@@ -92,7 +93,7 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
 });
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
+  const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads");
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -107,6 +108,12 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     );
   }
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
+  // Privacy is judged only on a list the store served: a refusal or an empty list shows nothing to disclose.
+  if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
+    throw new MissingFamilyInput(
+      `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
+    );
+  }
   seen.expect(
     !JSON.stringify(list.json).includes("subject_id"),
     "The record list named no subject_id.",
