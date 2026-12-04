@@ -5,6 +5,7 @@
 // the durable record of an erasure instruction (Core item 26) and the grant-delivery retention
 // duration the client acts on (Core item 6).
 
+import { POSITIVE_DAYS } from "../grant-schema.ts";
 import type { HeldDataDeployment } from "../held-data-deployment.ts";
 import type { InstructionRecord } from "../instruction-record.ts";
 
@@ -20,6 +21,10 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
       }
       // The conforming client reports every raw grant it was shown, accepted or refused.
       const received: { grant: string }[] = [];
+      // What the instruction records need to attribute events: which grant each instruction covers,
+      // and which record each derived copy came from. Learned when the fixture is told, not guessed later.
+      const grantOf = new Map<string, string>();
+      const derivedFrom = new Map<string, readonly string[]>();
       return {
         ...fixture,
         async observe() {
@@ -27,12 +32,38 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
         },
         async acquireWithRetentionDuration(input, duration) {
           received.push({ grant: input.grant });
-          // The conforming client treats any duration that is not a whole number of days as already due:
-          // it keeps nothing and so never holds the record. The seeded defect defaults a month to a week.
-          if (duration === "P7D" || (defects.has("client-defaults-invalid-retention") && duration === "P1M")) {
-            await fixture.acquire({ ...input, retention: { days: 7, onExpiry: "delete" } });
+          // Core's positive whole-day form (PnD) is the only duration a client can hold by. The conforming
+          // client treats any other duration as already due: it keeps nothing and so never holds the
+          // record. The seeded defect defaults a month to a week.
+          let days: number | undefined;
+          if (typeof duration === "string" && POSITIVE_DAYS.test(duration)) {
+            days = Number(duration.slice(1, -1));
+          } else if (defects.has("client-defaults-invalid-retention") && duration === "P1M") {
+            days = 7;
+          }
+          if (days !== undefined) {
+            await fixture.acquire({ ...input, retention: { days, onExpiry: "delete" } });
           }
         },
+        derive(id, inputs, form) {
+          derivedFrom.set(id, [...inputs]);
+          return fixture.derive(id, inputs, form);
+        },
+        setLifecycle(state) {
+          if (typeof state === "object" && "instructionId" in state) {
+            grantOf.set(state.instructionId, state.grant);
+          }
+          return fixture.setLifecycle(state);
+        },
+        ...(fixture.clientDelete && {
+          clientDelete: async (grant: string) => {
+            const local = (await fixture.clientDelete?.(grant)) ?? undefined;
+            if (local) {
+              grantOf.set(local.instructionId, local.grant);
+            }
+            return local;
+          },
+        }),
         processorEvidence: {
           confirmations: async (instructionId) =>
             fixture.processorEvidence?.confirmations(instructionId) ?? { received: [], recorded: [] },
@@ -59,8 +90,22 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
             if (first === undefined) {
               return null;
             }
-            const cessations = state.uses.flatMap((use) => [use.cancelledAt ?? use.completedAt ?? first]);
-            const completions = state.disposals.filter(({ at }) => at >= first).map(({ at }) => at);
+            // Only the data this instruction's grant covers: its records and what was derived from them.
+            const grant = grantOf.get(instructionId);
+            const covered = (id: string, seen = new Set<string>()): boolean => {
+              if (grant === undefined || seen.has(id)) {
+                return false;
+              }
+              seen.add(id);
+              return (
+                (state.acquisitions ?? []).some((row) => row.id === id && row.grant === grant) ||
+                (derivedFrom.get(id) ?? []).some((source) => covered(source, seen))
+              );
+            };
+            const cessations = state.uses
+              .filter((use) => covered(use.id))
+              .map((use) => use.cancelledAt ?? use.completedAt ?? first);
+            const completions = state.disposals.filter(({ id, at }) => at >= first && covered(id)).map(({ at }) => at);
             const holders = new Set(
               state.relays.filter((relay) => relay.instructionId === instructionId).map(({ holder }) => holder)
             );

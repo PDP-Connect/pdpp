@@ -766,6 +766,12 @@ export function createAuthorizationStandIn(
         codes.clear();
         interactions.clear();
         pushed.clear();
+        // A clean load is a fresh server: nothing the earlier session granted, elected or changed remains.
+        grantedClients.clear();
+        elections.clear();
+        currentDeclaration = source;
+        secondInstance = false;
+        eligibility = "eligible";
         stateReadable = true;
         return true;
       },

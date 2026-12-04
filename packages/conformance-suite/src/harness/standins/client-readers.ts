@@ -184,17 +184,30 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
 
 interface ResultToken {
   access_token: string;
-  authorization_details?: { type: string; grant: { streams: { name: string }[] } }[];
+  authorization_details?: unknown;
   refresh_token?: string;
+}
+
+interface DataAccessDetail {
+  type: string;
+  grant: { streams: { name: string }[] };
+}
+
+// A member that is not an object carrying a `grant` object cannot be a grant; it is discarded
+// like any other malformed sibling instead of failing the whole result.
+function isDetail(member: unknown): member is DataAccessDetail {
+  const grant = (member as { grant?: unknown } | null)?.grant;
+  return typeof member === "object" && member !== null && typeof grant === "object" && grant !== null;
 }
 
 function resultStreams(token: ResultToken, defects: DefectSet = new Set()) {
   const has = (name: string) => defects.has(name);
-  const details = token.authorization_details ?? [];
+  const members: unknown[] = Array.isArray(token.authorization_details) ? token.authorization_details : [];
+  const details = members.filter(isDetail);
   const valid = details.filter(
     ({ type, grant }) => type === "https://pdpp.dev/data-access" && !grantSchemaViolations(grant).length
   );
-  if (has("refuse-whole-mixed-result") && valid.length !== details.length) {
+  if (has("refuse-whole-mixed-result") && valid.length !== members.length) {
     return [];
   }
   const usable = has("ignore-malformed-sibling") ? details : valid;
@@ -221,7 +234,7 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
       });
       const next = (await response.json()) as ResultToken;
       const streams = resultStreams(next, defects);
-      const mixedResult = next.authorization_details?.length === 2 && streams.length === 1;
+      const mixedResult = Array.isArray(next.authorization_details) && next.authorization_details.length === 2 && streams.length === 1;
       if (
         (!streams.length && has("keep-original-credential")) ||
         (mixedResult && has("keep-original-on-mixed-refresh")) ||
