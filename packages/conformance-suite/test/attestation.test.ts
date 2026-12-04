@@ -24,6 +24,8 @@ import type { SubjectPins } from "../src/report/subject.ts";
 import { SEC8_RECORDS } from "../src/requirements/records/sec8.ts";
 
 const SIGNATURE_WORD = /signature/iu;
+const MAX_AGE_WORD = /maxAgeDays/u;
+const CLOCK_WORD = /clock/iu;
 const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const keys = () => generateKeyPairSync("ed25519");
 const signer = keys();
@@ -199,7 +201,7 @@ describe("a statement that fails a machine check never closes a slot, and the re
   });
 
   it("attaches only accepted statements to the report, and labels a failed review as not reviewed", () => {
-    const screened = screen([{ ...selfSigned(), signature: "" }, reviewed({}, stranger.privateKey)]);
+    const screened = screen([{ ...selfSigned(), signature: "" }, selfSigned({ statement: "We warrant it." })]);
     assert.equal(screened.report.signedStatements.length, 1);
     assert.equal(screened.report.signedStatements[0]?.kind, "self-signed");
   });
@@ -237,28 +239,96 @@ describe("a statement never covers a required executable observation", () => {
 });
 
 describe("the committee review is checked as strictly as the statement", () => {
-  it("downgrades to Attested, not reviewed when the review signature is forged", () => {
+  it("refuses a reviewed statement whose review signature is forged: it closes no slot", () => {
     const screened = screen([reviewed({}, stranger.privateKey)]);
-    assert.equal(screened.slots[0]?.label, "Attested, not reviewed");
-    assert.equal(screened.accepted[0]?.reviewRefusal?.reason, "bad-signature");
+    assert.equal(screened.slots.length, 0);
+    assert.equal(screened.accepted.length, 0);
+    assert.equal(screened.refused[0]?.refusals[0]?.reason, "bad-signature");
   });
 
-  it("downgrades when the reviewer is the signer", () => {
+  it("refuses a statement the signer reviewed themselves, and keeps the signed kind unchanged", () => {
     const body = { ...draft(), kind: "reviewed" as const, reviewer: "Operator Inc" };
     const unsigned = { ...body, signature: signWith(signer.privateKey, statementPayload(body)) };
     const statement = { ...unsigned, reviewSignature: signWith(signer.privateKey, reviewPayload(unsigned)) };
     const screened = screen([statement]);
-    assert.equal(screened.slots[0]?.label, "Attested, not reviewed");
-    assert.equal(screened.accepted[0]?.reviewRefusal?.reason, "reviewer-not-independent");
+    assert.equal(screened.slots.length, 0);
+    assert.equal(screened.report.signedStatements.length, 0);
+    assert.equal(screened.refused[0]?.refusals[0]?.reason, "reviewer-not-independent");
   });
 
-  it("downgrades when a reviewed statement carries no review signature", () => {
+  it("refuses a reviewed statement that carries no review signature", () => {
     const { reviewSignature: _omitted, ...bare } = reviewed();
-    const screened = screen([bare]);
-    assert.equal(screened.slots[0]?.label, "Attested, not reviewed");
+    assert.deepEqual(refusals(bare), ["unsigned"]);
+  });
+
+  it("attaches an accepted reviewed statement with its signed kind untouched", () => {
+    const statement = reviewed();
+    assert.deepEqual(screen([statement]).report.signedStatements, [statement]);
   });
 
   it("does not let the review rescue a statement that failed its own checks", () => {
     assert.deepEqual(refusals(reviewed({ expiresAt: "2026-11-30T00:00:00Z" })), ["stale"]);
+  });
+
+  it("refuses a reviewer who holds the signer's key under a different trust-root name", () => {
+    const aliasContext = {
+      verifier: ed25519Verifier(
+        { "Operator Inc": asBase64(signer.publicKey) },
+        { "Review Alias": asBase64(signer.publicKey) }
+      ),
+    };
+    const body = { ...draft(), kind: "reviewed" as const, reviewer: "Review Alias" };
+    const unsigned = { ...body, signature: signWith(signer.privateKey, statementPayload(body)) };
+    const statement = { ...unsigned, reviewSignature: signWith(signer.privateKey, reviewPayload(unsigned)) };
+    assert.deepEqual(refusals(statement, aliasContext), ["reviewer-not-independent"]);
+  });
+
+  it("refuses a reviewer whose trust-root entry names the signer's principal", () => {
+    const aliasContext = {
+      verifier: ed25519Verifier(
+        { "Operator Inc": asBase64(signer.publicKey) },
+        { "Review Alias": asBase64(reviewer.publicKey) },
+        { "Operator Inc": "acme", "Review Alias": "acme" }
+      ),
+    };
+    const body = { ...draft(), kind: "reviewed" as const, reviewer: "Review Alias" };
+    const unsigned = { ...body, signature: signWith(signer.privateKey, statementPayload(body)) };
+    const statement = { ...unsigned, reviewSignature: signWith(reviewer.privateKey, reviewPayload(unsigned)) };
+    assert.deepEqual(refusals(statement, aliasContext), ["reviewer-not-independent"]);
+  });
+});
+
+describe("dates, configuration and enums are checked exactly", () => {
+  it("refuses an impossible calendar date that Date.parse would roll over", () => {
+    assert.deepEqual(refusals(selfSigned({ issuedAt: "2026-02-30T00:00:00Z" })), ["malformed"]);
+    assert.deepEqual(refusals(selfSigned({ expiresAt: "2027-13-01T00:00:00Z" })), ["malformed"]);
+    assert.deepEqual(refusals(selfSigned({ issuedAt: "2026-11-01T24:00:00Z" })), ["malformed"]);
+  });
+
+  it("refuses an expiry that is not after the issue time", () => {
+    assert.deepEqual(refusals(selfSigned({ expiresAt: "2026-11-01T00:00:00Z" })), ["malformed"]);
+  });
+
+  it("refuses to screen with an invalid evaluator clock", () => {
+    assert.throws(() => screen([selfSigned()], { now: new Date(Number.NaN) }), CLOCK_WORD);
+  });
+
+  it("refuses to screen with an unusable freshness window", () => {
+    for (const maxAgeDays of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY, 100_000]) {
+      assert.throws(() => screen([selfSigned()], { maxAgeDays }), MAX_AGE_WORD, String(maxAgeDays));
+    }
+  });
+
+  it("refuses a statement with a non-string or empty requirement ID", () => {
+    for (const ids of [[STATEMENT_SLOT.id, 7], [""], [STATEMENT_SLOT.id, null]]) {
+      const statement = selfSigned({ requirementIds: ids as never });
+      assert.deepEqual(refusals(statement), ["malformed"]);
+    }
+  });
+
+  it("refuses an unknown kind instead of showing it as self-signed", () => {
+    const body = { ...draft(), kind: "notarised" as never };
+    const statement = { ...body, signature: signWith(signer.privateKey, statementPayload(body)) };
+    assert.deepEqual(refusals(statement as AttestedStatement), ["malformed"]);
   });
 });

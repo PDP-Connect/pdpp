@@ -63,6 +63,14 @@ export type AttestedStatement = SignedStatement & {
 
 /** Verifies one signature against the trust root. The caller supplies the trust root and its policy. */
 export interface SignatureVerifier {
+  /**
+   * Who stands behind a trust-root entry: a stable principal and the fingerprint of its key.
+   * Two entries with the same principal or the same key are one party, whatever their names.
+   */
+  readonly identify: (input: {
+    readonly party: string;
+    readonly role: "signer" | "reviewer";
+  }) => { readonly keyFingerprint: string; readonly principal: string } | undefined;
   readonly verify: (input: {
     readonly party: string;
     readonly payload: string;
@@ -83,11 +91,10 @@ export interface AttestationContext {
 
 export interface AcceptedStatement {
   readonly closes: readonly string[];
+  /** Derived from the checked review. The signed `kind` on the statement is never rewritten. */
   readonly label: AttestationLabel;
   /** Named slots this statement could not close, with the reason for each. */
   readonly refusedSlots: readonly Refusal[];
-  /** Why a reviewed statement was labelled "not reviewed". */
-  readonly reviewRefusal?: Refusal;
   readonly statement: AttestedStatement;
 }
 
@@ -106,13 +113,15 @@ export interface AttestationScreening {
   readonly accepted: readonly AcceptedStatement[];
   readonly refused: readonly RefusedStatement[];
   /**
-   * The report with only accepted statements attached. Their label follows the
-   * checked review, so a failed review shows as "not reviewed". Outcomes and the exit
-   * code are untouched.
+   * The report with only accepted statements attached, exactly as signed. A statement
+   * whose review fails is refused and attached nowhere. Outcomes and the exit code are
+   * untouched.
    */
   readonly report: AssessmentReport;
   readonly slots: readonly SlotAttestation[];
 }
+
+const KINDS: readonly string[] = ["self-signed", "reviewed"];
 
 export function attestationLabel(kind: StatementFields["kind"]): AttestationLabel {
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
@@ -157,6 +166,17 @@ export function reviewPayload(fields: StatementFields): string {
   return canonical({ reviewer: fields.reviewer ?? "", statementSha256: statementSha256(fields) });
 }
 
+/** SHA-256 of the key's SPKI bytes, or undefined when the PEM is not a public key. */
+function fingerprint(pem: string): string | undefined {
+  try {
+    return createHash("sha256")
+      .update(createPublicKey(pem).export({ type: "spki", format: "der" }))
+      .digest("hex");
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A verifier over Ed25519 public keys the caller trusts, keyed by party name.
  * Signatures are base64. The same table serves signers and reviewers unless the caller
@@ -164,9 +184,19 @@ export function reviewPayload(fields: StatementFields): string {
  */
 export function ed25519Verifier(
   signers: Readonly<Record<string, string>>,
-  reviewers: Readonly<Record<string, string>> = signers
+  reviewers: Readonly<Record<string, string>> = signers,
+  /** Optional party name -> stable principal. A party with no entry is its own principal. */
+  principals: Readonly<Record<string, string>> = {}
 ): SignatureVerifier {
   return {
+    identify({ party, role }) {
+      const table = role === "signer" ? signers : reviewers;
+      const pem = Object.hasOwn(table, party) ? table[party] : undefined;
+      const keyFingerprint = pem === undefined ? undefined : fingerprint(pem);
+      return keyFingerprint === undefined
+        ? undefined
+        : { keyFingerprint, principal: Object.hasOwn(principals, party) ? (principals[party] as string) : party };
+    },
     verify({ party, payload, role, signature }) {
       const table = role === "signer" ? signers : reviewers;
       const pem = Object.hasOwn(table, party) ? table[party] : undefined;
@@ -183,12 +213,35 @@ export function ed25519Verifier(
   };
 }
 
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
+/** Canonical UTC at millisecond precision at most: `YYYY-MM-DDTHH:MM:SS[.s[s[s]]]Z`. */
+const ISO_TIME = /^(?<whole>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?<fraction>\d{1,3}))?Z$/u;
+const MAX_AGE_DAYS_LIMIT = 3650;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const DAY_MS = 86_400_000;
 
-function instant(value: string): number {
-  return ISO_TIME.test(value) ? Date.parse(value) : Number.NaN;
+/** Milliseconds since the epoch, or NaN unless the text is a real calendar instant in canonical UTC. */
+export function instant(value: unknown): number {
+  const match = typeof value === "string" ? ISO_TIME.exec(value) : null;
+  if (!match) {
+    return Number.NaN;
+  }
+  const canonicalText = `${match.groups?.whole}.${(match.groups?.fraction ?? "").padEnd(3, "0")}Z`;
+  const ms = Date.parse(canonicalText);
+  // A rolled-over date (02-30, hour 24) parses but does not print back as itself.
+  return Number.isNaN(ms) || new Date(ms).toISOString() !== canonicalText ? Number.NaN : ms;
+}
+
+/** Refuse a configuration that would silently skip a freshness check. */
+function assertContext({ now, maxAgeDays }: AttestationContext): void {
+  if (!(now instanceof Date && Number.isFinite(now.getTime()))) {
+    throw new RangeError("The evaluator clock (now) must be a valid date.");
+  }
+  if (
+    maxAgeDays !== undefined &&
+    !(Number.isFinite(maxAgeDays) && maxAgeDays > 0 && maxAgeDays <= MAX_AGE_DAYS_LIMIT)
+  ) {
+    throw new RangeError(`maxAgeDays must be a finite number from above 0 to ${MAX_AGE_DAYS_LIMIT}.`);
+  }
 }
 
 function malformed(s: AttestedStatement): Refusal | null {
@@ -196,14 +249,23 @@ function malformed(s: AttestedStatement): Refusal | null {
   if (fields.some((v) => typeof v !== "string" || v.trim() === "")) {
     return { reason: "malformed", detail: "The statement needs a signer and a statement text." };
   }
+  if (!KINDS.includes(s.kind)) {
+    return { reason: "malformed", detail: "The statement kind must be self-signed or reviewed." };
+  }
   if (!(Array.isArray(s.requirementIds) && s.requirementIds.length > 0)) {
     return { reason: "malformed", detail: "The statement names no requirement." };
   }
-  if (!SHA256.test(s.subjectSha256)) {
+  if (s.requirementIds.some((id) => typeof id !== "string" || id.trim() === "")) {
+    return { reason: "malformed", detail: "Every requirement ID must be a non-empty string." };
+  }
+  if (typeof s.subjectSha256 !== "string" || !SHA256.test(s.subjectSha256)) {
     return { reason: "malformed", detail: "The subject digest must be a lowercase SHA-256." };
   }
   if (Number.isNaN(instant(s.issuedAt)) || Number.isNaN(instant(s.expiresAt))) {
-    return { reason: "malformed", detail: "Issue and expiry need UTC ISO date-times." };
+    return { reason: "malformed", detail: "Issue and expiry need real UTC date-times (YYYY-MM-DDTHH:MM:SSZ)." };
+  }
+  if (instant(s.expiresAt) <= instant(s.issuedAt)) {
+    return { reason: "malformed", detail: "The statement must expire after it was issued." };
   }
   return null;
 }
@@ -270,8 +332,20 @@ function reviewRefusal(s: AttestedStatement, context: AttestationContext): Refus
   if (typeof s.reviewer !== "string" || s.reviewer.trim() === "" || !s.reviewSignature) {
     return { reason: "unsigned", detail: "The statement claims a review but carries no signed review." };
   }
-  if (s.reviewer === s.signer) {
-    return { reason: "reviewer-not-independent", detail: "The signer cannot review their own statement." };
+  const author = context.verifier.identify({ party: s.signer, role: "signer" });
+  const authorAsReviewer = context.verifier.identify({ party: s.signer, role: "reviewer" });
+  const examiner = context.verifier.identify({ party: s.reviewer, role: "reviewer" });
+  const examinerAsSigner = context.verifier.identify({ party: s.reviewer, role: "signer" });
+  const authors = [author, authorAsReviewer].filter((id) => id !== undefined);
+  const examiners = [examiner, examinerAsSigner].filter((id) => id !== undefined);
+  const sameParty =
+    s.reviewer === s.signer ||
+    authors.some((a) => examiners.some((e) => a.principal === e.principal || a.keyFingerprint === e.keyFingerprint));
+  if (sameParty) {
+    return {
+      reason: "reviewer-not-independent",
+      detail: "The signer cannot review their own statement: the reviewer shares the signer's name, principal or key.",
+    };
   }
   const verdict = context.verifier.verify({
     party: s.reviewer,
@@ -343,15 +417,13 @@ function screenOne(
   if (closes.length === 0) {
     return { statement, refusals: refusedSlots };
   }
+  // A reviewed statement claims a review. If that review fails, the claim is false and
+  // the whole statement is refused: it closes no slot under any label.
   const review = reviewRefusal(statement, context);
-  const reviewed = statement.kind === "reviewed" && !review;
-  return {
-    statement,
-    closes,
-    label: attestationLabel(reviewed ? "reviewed" : "self-signed"),
-    refusedSlots,
-    ...(review && { reviewRefusal: review }),
-  };
+  if (review) {
+    return { statement, refusals: [review] };
+  }
+  return { statement, closes, label: attestationLabel(statement.kind), refusedSlots };
 }
 
 /** Each open slot a statement closes, with the best label any accepted statement gives it. */
@@ -393,6 +465,7 @@ export function screenAttestations(
   statements: readonly AttestedStatement[],
   context: AttestationContext
 ): AttestationScreening {
+  assertContext(context);
   const accepted: AcceptedStatement[] = [];
   const refused: RefusedStatement[] = [];
   for (const statement of statements) {
@@ -403,8 +476,6 @@ export function screenAttestations(
       refused.push(screened);
     }
   }
-  const attached = accepted.map(({ statement, label }) =>
-    label === "Attested — reviewed" ? statement : ({ ...statement, kind: "self-signed" } as SignedStatement)
-  );
+  const attached: SignedStatement[] = accepted.map(({ statement }) => statement);
   return { accepted, refused, report: { ...report, signedStatements: attached }, slots: closedSlots(report, accepted) };
 }
