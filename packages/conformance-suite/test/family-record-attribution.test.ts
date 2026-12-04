@@ -116,4 +116,21 @@ describe("a case that cites several records", () => {
       []
     );
   });
+
+  it("gives AS-30d no whole-record pass from one half: each case that cites it leaves it unjudged", () => {
+    // AS-30d states two refusals: an unmet minimum is access_denied, a malformed minimum is
+    // invalid_authorization_details. The AS-30a case observes the first, the AS-53 case the second.
+    // A verdict that judged AS-30d from either case would pass the half it never sent.
+    const citing = registeredFamilyCaseList().filter(({ requirements }) =>
+      requirements.some(({ id }) => id === "AS-30d")
+    );
+    assert.ok(citing.length > 0);
+    const judging = citing.filter(
+      ({ verdict, unjudged }) => verdict === "every-record" && unjudged?.["AS-30d"] === undefined
+    );
+    assert.deepEqual(
+      judging.map(({ caseId }) => caseId),
+      []
+    );
+  });
 });
