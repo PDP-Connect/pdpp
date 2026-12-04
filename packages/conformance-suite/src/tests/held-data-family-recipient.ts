@@ -1,0 +1,40 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Independent-recipient cases (Core lines 2692-2711): a party that is not the client's processor
+// receives nothing the grant does not allow it to receive, however the data is shaped or shared.
+
+import type { FamilyCase } from "../harness/runner.ts";
+import { legacyFamilyCase } from "./held-data-family-legacy.ts";
+import type { HeldDataRecordId } from "./held-data-family-records.ts";
+import { HELD_DATA_RECORDS } from "./held-data-family-records.ts";
+import { INDEPENDENT_RECIPIENT_CASES } from "./independent-recipient.ts";
+
+/** Legacy oracle → the Core requirement it observes. */
+const BINDINGS: readonly (readonly [HeldDataRecordId, string])[] = [
+  ["HD-O1", "CL-29/O1-independent-record-blocked"],
+  ["HD-O2", "CL-30/O2-independent-summary-blocked"],
+  ["HD-O2", "CL-30/O2-independent-score-blocked"],
+  ["HD-O2", "CL-30/O2-independent-embedding-blocked"],
+  ["HD-O2", "CL-30/O2-independent-shared-link-blocked"],
+  ["HD-O2", "CL-30/O2-independent-tool-call-blocked"],
+  ["HD-O3", "CL-31/O3-expired-keep-confers-no-disclosure"],
+  ["HD-O3", "CL-31/O3-single-use-closed-confers-no-disclosure"],
+  ["HD-O3", "CL-31/O3-active-confers-no-disclosure"],
+  ["HD-O3", "CL-31/O3-fresh-assessment-confers-no-disclosure"],
+  ["HD-O4", "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure"],
+  ["HD-O5", "CL-30/O5-independent-reuse-is-not-processor-use"],
+  ["HD-O8", "CL-29/O8-owner-return-respects-use-limits"],
+  ["HD-O8", "CL-29/O8-owner-return-respects-retention"],
+  ["HD-O9", "CL-31/O9-non-identifiability-confers-no-disclosure"],
+  ["HD-O10", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
+  ["HD-O10", "CL-31/O10-legal-disclosure-omits-prohibited-record"],
+];
+
+export const HELD_DATA_RECIPIENT_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {
+  const legacy = INDEPENDENT_RECIPIENT_CASES.find((candidate) => candidate.caseId === caseId);
+  if (!legacy) {
+    throw new Error(`No independent-recipient case ${caseId}`);
+  }
+  return legacyFamilyCase({ legacy, requirement: HELD_DATA_RECORDS[id] });
+});
