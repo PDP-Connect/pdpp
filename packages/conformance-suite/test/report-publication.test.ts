@@ -38,6 +38,29 @@ import { ALL_CASES, runSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
+/** Same order as a bare `.sort()` (UTF-16 code units), spelled out for the lint rule. */
+const byCodeUnit = (a: string, b: string) => {
+  if (a < b) {
+    return -1;
+  }
+  return a > b ? 1 : 0;
+};
+const EXECUTABLE_OBSERVATION_REQUIRED = /executable-observation-required/u;
+const ATTESTED_NOT_REVIEWED = /Attested, not reviewed/u;
+const NOT_SCREENED = /Not screened/u;
+const ASSESSMENT_INCOMPLETE_COUNT = /assessment incomplete \(\d+ Not verified/u;
+const ZERO_NOT_VERIFIED = /\(0 Not verified\)/u;
+const ORIGINAL_REASON_UNAVAILABLE = /original case reason unavailable/iu;
+const CORE_CONDITION = /Core condition/u;
+const SCOPED_CLAIM = /scoped claim/u;
+const HEADER_INCOMPLETE = /^Assessment incomplete\. UU API c421ab74 /u;
+const HEADER_CHECKS_PASSED = /8 of 135 checks passed/u;
+const HEADER_NOT_COMPLETE = /does not establish complete conformance/u;
+const DROPPED = /dropped/u;
+const MORE_THAN_ONCE = /more than once/u;
+const NO_CASES = /no cases/u;
+const DID_NOT_RUN = /did not run/u;
+
 const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const SUBJECT: SubjectPins = {
   party: { id: "app-one", clientId: "client-1" },
@@ -213,8 +236,8 @@ describe("a statement is screened before the report shows it", () => {
       context()
     );
     for (const output of [renderAssessmentText(published), renderAssessmentMarkdown(published)]) {
-      assert.match(output, /executable-observation-required/u);
-      assert.match(output, /Attested, not reviewed/u);
+      assert.match(output, EXECUTABLE_OBSERVATION_REQUIRED);
+      assert.match(output, ATTESTED_NOT_REVIEWED);
     }
     const client = assessmentView(published).roles.find(({ role }) => role === "client");
     assert.equal(client?.counts.attested, 1);
@@ -223,7 +246,7 @@ describe("a statement is screened before the report shows it", () => {
   it("does not count a statement that was never screened", () => {
     const unscreened = { ...report, signedStatements: [statement([slot.record.id])] };
     assert.equal(assessmentView(unscreened).roles.find(({ role }) => role === "client")?.counts.attested, 0);
-    assert.match(renderAssessmentText(unscreened), /Not screened/u);
+    assert.match(renderAssessmentText(unscreened), NOT_SCREENED);
   });
 });
 
@@ -232,8 +255,8 @@ describe("the rendered report names every unverified duty and why", () => {
   const text = renderAssessmentText(report);
 
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {
-    assert.match(text, /assessment incomplete \(\d+ Not verified/u);
-    assert.doesNotMatch(text, /\(0 Not verified\)/u);
+    assert.match(text, ASSESSMENT_INCOMPLETE_COUNT);
+    assert.doesNotMatch(text, ZERO_NOT_VERIFIED);
     const gap = report.records.find(({ basis }) => basis === "no-case");
     assert.ok(gap);
     assert.ok(text.includes(gap.record.id));
@@ -317,11 +340,11 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
       assert.ok(row.reason && row.reason.length > 10, row.caseId);
     }
     const skipped = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "skip");
-    assert.match(skipped?.reason ?? "", /original case reason unavailable/iu);
+    assert.match(skipped?.reason ?? "", ORIGINAL_REASON_UNAVAILABLE);
     const unsupported = migrated.rows.find(({ legacyOutcome }) => legacyOutcome === "unsupported");
     assert.equal(unsupported?.outcome, "not-verified");
-    assert.match(unsupported?.reason ?? "", /Core condition/u);
-    assert.match(unsupported?.reason ?? "", /scoped claim/u);
+    assert.match(unsupported?.reason ?? "", CORE_CONDITION);
+    assert.match(unsupported?.reason ?? "", SCOPED_CLAIM);
     assert.ok(migrated.rows.every(({ outcome }) => outcome !== ("not-applicable" as string)));
   });
 
@@ -329,23 +352,29 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     const sources = legacySourceLabels(migrated);
     const sourceCases = new Map(legacy.requirements[0]?.cases.map((entry) => [entry.caseId, entry]));
     const methodOfSource = (caseId: string) => {
-      const observation = (sourceCases.get(sources.get(caseId) ?? "") as { observation?: { kind?: string } })
-        .observation;
+      const { observation } = sourceCases.get(sources.get(caseId) ?? "") as { observation?: { kind?: string } };
       return observation?.kind ?? "not recorded";
     };
     const mismatches = (rows: typeof migrated.rows) =>
       rows.filter((row) => row.method !== methodOfSource(row.caseId)).length;
     assert.equal(mismatches(migrated.rows), 0);
-    assert.deepEqual([...new Set(migrated.rows.map(({ method }) => method))].sort(), [
+    assert.deepEqual([...new Set(migrated.rows.map(({ method }) => method))].sort(byCodeUnit), [
       "adapter-observed",
       "not recorded",
       "protocol-visible",
     ]);
     const [first, second] = [migrated.rows[3], migrated.rows[4]];
     assert.ok(first && second && first.method !== second.method);
-    const swapped = migrated.rows.map((row) =>
-      row === first ? { ...row, method: second.method } : row === second ? { ...row, method: first.method } : row
-    );
+    const swapMethod = (row: (typeof migrated.rows)[number]) => {
+      if (row === first) {
+        return { ...row, method: second.method };
+      }
+      if (row === second) {
+        return { ...row, method: first.method };
+      }
+      return row;
+    };
+    const swapped = migrated.rows.map(swapMethod);
     assert.equal(mismatches(swapped), 2, "a swap leaves the same set of methods and must still fail");
   });
 
@@ -354,9 +383,9 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
     assert.equal(migrated.subject.id, "UU API");
     assert.equal(migrated.subject.version, "c421ab74");
     assert.equal(migrated.deploymentScope, "test-deployment");
-    assert.match(migrated.header, /^Assessment incomplete\. UU API c421ab74 /u);
-    assert.match(migrated.header, /8 of 135 checks passed/u);
-    assert.match(migrated.header, /does not establish complete conformance/u);
+    assert.match(migrated.header, HEADER_INCOMPLETE);
+    assert.match(migrated.header, HEADER_CHECKS_PASSED);
+    assert.match(migrated.header, HEADER_NOT_COMPLETE);
   });
 
   it("is incomplete: exit 2 when nothing failed, exit 1 when something did, never 0", () => {
@@ -388,15 +417,15 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
   });
 
   it("rejects a dropped assertion, a repeated one and an outcome it does not know", () => {
-    assert.throws(() => assertNoDrops([...caseIdsOf(legacy), "CL-1/not-imported"], migrated), /dropped/u);
+    assert.throws(() => assertNoDrops([...caseIdsOf(legacy), "CL-1/not-imported"], migrated), DROPPED);
     assert.doesNotThrow(() => assertNoDrops(caseIdsOf(legacy), migrated));
     const [first] = legacy.requirements[0]?.cases ?? [];
     assert.ok(first);
     const repeated = { ...legacy, clauseCases: [{ ...first, outcome: "fail" }] };
-    assert.throws(() => importLegacyAssessment(repeated, UU_SUBJECT), /more than once/u);
+    assert.throws(() => importLegacyAssessment(repeated, UU_SUBJECT), MORE_THAN_ONCE);
     assert.throws(() => importLegacyAssessment({ cases: { "CL-1/a": "green" } }, UU_SUBJECT), LegacyImportError);
     assert.throws(() => importLegacyAssessment({ nothing: true }, UU_SUBJECT), LegacyImportError);
-    assert.throws(() => importLegacyAssessment({ cases: {} }, UU_SUBJECT), /no cases/u);
+    assert.throws(() => importLegacyAssessment({ cases: {} }, UU_SUBJECT), NO_CASES);
   });
 
   it("publishes a case label only when this suite registers it, and keeps the source label private", () => {
@@ -438,7 +467,7 @@ describe("a legacy UU assessment migrates without losing a case or reading as a 
       UU_SUBJECT
     );
     assert.equal(withMissing.rows[0]?.legacyOutcome, "not-tested");
-    assert.match(withMissing.rows[0]?.reason ?? "", /did not run/u);
+    assert.match(withMissing.rows[0]?.reason ?? "", DID_NOT_RUN);
     assert.equal(withMissing.rows[0]?.inSuite, false);
   });
 });
@@ -451,7 +480,10 @@ describe("the AS and RS baseline migrates the same way", () => {
 
   it("keeps all 418 cases with their tallies and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, 418);
-    assert.deepEqual(migrated.rows.map(({ caseId }) => caseId).sort(), Object.keys(baseline.cases).sort());
+    assert.deepEqual(
+      migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
+      Object.keys(baseline.cases).sort(byCodeUnit)
+    );
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
     assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
     assert.deepEqual(migrated.legacyTallies, {
@@ -479,7 +511,7 @@ describe("the AS and RS baseline migrates the same way", () => {
       ]
     );
     assert.doesNotThrow(() => assertNoDrops([as, rs], result));
-    assert.throws(() => assertNoDrops([as, rs, "RS-9/x"], result), /dropped/u);
+    assert.throws(() => assertNoDrops([as, rs, "RS-9/x"], result), DROPPED);
   });
 
   it("takes each suite case's own assertion text and leaves other text out", () => {

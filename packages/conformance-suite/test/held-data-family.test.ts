@@ -17,7 +17,6 @@ import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.t
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
 const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_STAND_IN_LIMIT] };
-const plan = HELD_DATA_FAMILY_CASES.flatMap(familyPlanItems);
 /** Cases that stay Not applicable or Not verified until a registered profile exists: no clean pass, no seeded defect. */
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
@@ -157,6 +156,7 @@ test("a client that does not declare the capability absent is never scored not a
   for (const testCase of HELD_DATA_FAMILY_CASES.filter(({ requirements }) =>
     ["P4-1", "O9a-2", "C8-1", "O2-1"].includes(requirements[0].id)
   )) {
+    // biome-ignore lint/performance/noAwaitInLoops: cases run one at a time, in order, as before
     const result = await runFamilyCase(testCase, { families: { heldData: createHeldDataStandIn() } });
     assert.notEqual(result.outcome, "not-applicable", testCase.caseId);
   }
