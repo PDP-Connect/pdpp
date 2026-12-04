@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseReport } from "./report.ts";
+import { CoreReportVersionMismatch, parseReport } from "./report.ts";
 
 const PRIVATE = /shareable/u;
 const VERSION = /different suite/u;
+const INVALID_REVISION = /missing a valid suite or Core digest/u;
 const ROLE = /unknown Core role/u;
 const CASE = /selected case/u;
 const DUPLICATE_ROLE = /duplicate Core role/u;
@@ -80,28 +81,25 @@ test("rejects a clean-looking role report with no case results", () => {
   );
 });
 
-test("keeps skipped and unsupported cases separate from cases absent from a run", () => {
-  const parsed = parseReport(
-    {
-      ...input,
-      run: {},
-      requirements: [{ cases: [{ caseId: "RS-2/example", outcome: "skip" }] }],
+test("keeps each explicit inconclusive outcome distinct from missing cases", () => {
+  const outcomes = ["pass", "fail", "skip", "unsupported", "unsupported", "not-tested", "not-tested", "not-tested"];
+  const cases = outcomes.map((outcome, index) => ({ caseId: `RS-2/outcome-${index}`, outcome }));
+  const plans = {
+    "resource-server": {
+      ...roles["resource-server"],
+      cases: Object.fromEntries([...cases.map(({ caseId }) => [caseId, caseId]), ["RS-2/omitted", "Unreported"]]),
     },
-    digest,
-    digest,
-    roles
-  );
-  assert.deepEqual(parsed.caseCounts, { passed: 0, failed: 0, advisory: 0, skipped: 1, unsupported: 0, notTested: 0 });
+  };
+  const parsed = parseReport({ ...input, run: {}, requirements: [{ cases }] }, digest, digest, plans);
+  assert.deepEqual(parsed.caseCounts, {
+    passed: 1,
+    failed: 1,
+    advisory: 0,
+    skipped: 1,
+    unsupported: 2,
+    notTested: 3,
+  });
   assert.equal(parsed.missing, 1);
-  const unsupported = parseReport(
-    { ...input, run: {}, requirements: [{ cases: [{ caseId: "RS-2/example", outcome: "unsupported" }] }] },
-    digest,
-    digest,
-    roles
-  );
-  assert.equal(unsupported.caseCounts.unsupported, 1);
-  assert.equal(unsupported.caseCounts.skipped, 0);
-  assert.equal(unsupported.missing, 1);
 });
 
 test("pending and failed obligations use canonical clauses and retain separate role evidence", () => {
@@ -211,4 +209,29 @@ test("shareable reports keep the reported version and both review identity pins 
       ),
     REVIEW_IDENTITY
   );
+});
+
+test("reports why an older Core report cannot be opened while a matching report remains readable", () => {
+  const otherDigest = "b".repeat(64);
+  const mismatches = [
+    [{ ...input, suite: { sha256: otherDigest } }, "This report uses a different suite revision."],
+    [{ ...input, spec: { sha256: otherDigest } }, "This report uses a different Core revision."],
+    [
+      { ...input, suite: { sha256: otherDigest }, spec: { sha256: otherDigest } },
+      "This report uses different suite and Core revisions.",
+    ],
+    [{ ...input, reportVersion: "1" }, "This report uses report format 1. This page opens format 2."],
+  ] as const;
+  for (const [report, message] of mismatches) {
+    assert.throws(
+      () => parseReport(report, digest, digest, roles),
+      (error) => {
+        assert.ok(error instanceof CoreReportVersionMismatch);
+        assert.equal(error.message, message);
+        return true;
+      }
+    );
+  }
+  assert.throws(() => parseReport({ ...input, suite: { sha256: "invalid" } }, digest, digest, roles), INVALID_REVISION);
+  assert.equal(parseReport(input, digest, digest, roles).selected, "RS-2/example");
 });

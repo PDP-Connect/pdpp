@@ -4,11 +4,14 @@
 import type { ClauseGuide } from "./data.ts";
 
 const HASH = /^[a-f0-9]{64}$/u;
+const REPORT_VERSION = /^\d{1,3}$/u;
 const OUTCOMES = ["pass", "fail", "skip", "unsupported", "advisory", "not-tested"] as const;
 type Outcome = (typeof OUTCOMES)[number];
 const PENDING = ["partial", "skip", "not-tested", "untestable"] as const;
 type Pending = (typeof PENDING)[number];
 type ReportPlans = Record<string, { cases: Record<string, string>; clauses: Record<string, ClauseGuide> }>;
+
+export class CoreReportVersionMismatch extends Error {}
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -97,15 +100,42 @@ function validateClauseCounts(
   }
 }
 
-export function parseReport(value: unknown, suiteSha: string, specSha: string, plans: ReportPlans) {
-  const report = object(value);
-  if (report.disclosure !== "shareable" || report.reportVersion !== "2") {
+function checkReportVersion(report: Record<string, unknown>, suiteSha: string, specSha: string) {
+  if (report.disclosure !== "shareable") {
     throw new Error("Choose the shareable report written by --json. Private diagnostics stay in your terminal.");
   }
-  if (object(report.suite).sha256 !== suiteSha || object(report.spec).sha256 !== specSha) {
-    throw new Error("This report uses a different suite or Core revision. Use the preview that generated it.");
+  if (report.reportVersion !== "2") {
+    if (typeof report.reportVersion === "string" && REPORT_VERSION.test(report.reportVersion)) {
+      throw new CoreReportVersionMismatch(
+        `This report uses report format ${report.reportVersion}. This page opens format 2.`
+      );
+    }
+    throw new Error("This report is missing a valid format version.");
   }
+  const reportSuite = object(report.suite).sha256;
+  const reportSpec = object(report.spec).sha256;
+  if (
+    typeof reportSuite !== "string" ||
+    !HASH.test(reportSuite) ||
+    typeof reportSpec !== "string" ||
+    !HASH.test(reportSpec)
+  ) {
+    throw new Error("This report is missing a valid suite or Core digest.");
+  }
+  if (reportSuite !== suiteSha && reportSpec !== specSha) {
+    throw new CoreReportVersionMismatch("This report uses different suite and Core revisions.");
+  }
+  if (reportSuite !== suiteSha) {
+    throw new CoreReportVersionMismatch("This report uses a different suite revision.");
+  }
+  if (reportSpec !== specSha) {
+    throw new CoreReportVersionMismatch("This report uses a different Core revision.");
+  }
+}
 
+export function parseReport(value: unknown, suiteSha: string, specSha: string, plans: ReportPlans) {
+  const report = object(value);
+  checkReportVersion(report, suiteSha, specSha);
   const target = object(report.target);
   const run = object(report.run);
   if (typeof target.id !== "string" || !target.id.startsWith("sha256:") || !HASH.test(target.id.slice(7))) {

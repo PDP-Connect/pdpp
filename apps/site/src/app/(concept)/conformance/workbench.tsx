@@ -10,7 +10,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import { PdppTerminal } from "@/components/elements/terminal.tsx";
 import { Text } from "@/components/typography/text.tsx";
 import type { ConformancePageData as Data } from "./data.ts";
-import { parseReport } from "./report.ts";
+import { CoreReportVersionMismatch, parseReport } from "./report.ts";
 import { parseSourceReport } from "./source-report.ts";
 
 type Report = ReturnType<typeof parseReport>;
@@ -500,7 +500,7 @@ function CoreReportCard({
       <details className="border-border mt-4 rounded border p-3">
         <summary>Reproduce this report</summary>
         <p className="my-2 text-sm">
-          Use the <a href="#install-runner">pinned runner</a> and the same disposable target configuration.
+          Use the <a href="#test">pinned runner</a> and the same disposable target configuration.
           {report.reviewIdentity
             ? " The runner checks the reported deployment and fixture pins before running cases."
             : " This report has no deployment or fixture pins. Confirm those separately before comparing results."}
@@ -682,7 +682,7 @@ function SourceReportCard({
 
 function ReportViewer({ data }: { data: Data }) {
   const [reports, setReports] = useState<OpenReport[]>([]);
-  const [errors, setErrors] = useState<string[]>([]);
+  const [errors, setErrors] = useState<{ message: string; versionMismatch?: boolean }[]>([]);
   const latestSelection = useRef(0);
   async function openReports(event: ChangeEvent<HTMLInputElement>) {
     latestSelection.current += 1;
@@ -692,7 +692,7 @@ function ReportViewer({ data }: { data: Data }) {
     setErrors([]);
     setReports([]);
     if (files.length > 3) {
-      setErrors(["Choose up to three reports at a time."]);
+      setErrors([{ message: "Choose up to three reports at a time." }]);
       return;
     }
     const results = await Promise.all(
@@ -718,7 +718,10 @@ function ReportViewer({ data }: { data: Data }) {
           };
         } catch (error) {
           return {
-            error: `${name} · ${error instanceof SyntaxError ? "Choose a valid JSON report." : (error as Error).message}`,
+            error: {
+              message: `${name} · ${error instanceof SyntaxError ? "Choose a valid JSON report." : (error as Error).message}`,
+              versionMismatch: error instanceof CoreReportVersionMismatch,
+            },
           };
         }
       })
@@ -751,8 +754,15 @@ function ReportViewer({ data }: { data: Data }) {
       />
       <div aria-live="polite" className="mt-3">
         {errors.map((error) => (
-          <p className="text-sm" key={error}>
-            {error}
+          <p className="text-sm" key={error.message}>
+            {error.message}
+            {error.versionMismatch && (
+              <>
+                {" "}
+                Open it with the suite version that produced it. To check the current build,{" "}
+                <a href="#test">start a fresh run</a>.
+              </>
+            )}
           </p>
         ))}
       </div>
