@@ -142,6 +142,39 @@ function propertiesOf(stream: Record<string, unknown>): Record<string, unknown> 
 }
 
 const TIME_FORMATS = new Set(["date", "date-time"]);
+const FULL_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u;
+const DATE_TIME =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})[Tt](?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+
+/** Whether a value is a string in the RFC 3339 `full-date` or `date-time` form (`date-time` always has an offset). */
+function isRfc3339(format: string, value: unknown): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const parts = (format === "date" ? FULL_DATE : DATE_TIME).exec(value)?.groups;
+  if (parts === undefined) {
+    return false;
+  }
+  const month = Number(parts.month);
+  // Day 0 of the next month is the last day of this one.
+  return (
+    month >= 1 &&
+    month <= 12 &&
+    Number(parts.day) >= 1 &&
+    Number(parts.day) <= new Date(Date.UTC(Number(parts.year), month, 0)).getUTCDate()
+  );
+}
+
+/** The non-null values a schema itself names: `const`, each `enum` member, `default` and each `examples` member. */
+function namedValues(schema: Record<string, unknown>): unknown[] {
+  const list = (key: string) => (Array.isArray(schema[key]) ? (schema[key] as unknown[]) : []);
+  return [
+    ...(Object.hasOwn(schema, "const") ? [schema.const] : []),
+    ...list("enum"),
+    ...(Object.hasOwn(schema, "default") ? [schema.default] : []),
+    ...list("examples"),
+  ].filter((value) => value !== null);
+}
 
 /** The declared top-level property schema a stream's `consent_time_field` names, or why it has none. */
 function consentTimeSchema(stream: Record<string, unknown>): Verdict | Record<string, unknown> {
@@ -374,9 +407,12 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       // so a schema with no declared type admits other values and does not declare the field a string.
       const nonNull = typesOf(schema)?.filter((type) => type !== "null");
       const declaresString = nonNull?.length === 1 && nonNull[0] === "string";
-      return typeof schema.format === "string" && TIME_FORMATS.has(schema.format) && declaresString
-        ? "ok"
-        : "violation";
+      if (!(typeof schema.format === "string" && TIME_FORMATS.has(schema.format) && declaresString)) {
+        return "violation";
+      }
+      // The format label says nothing about the values the schema itself names.
+      const { format } = schema;
+      return namedValues(schema).every((value) => isRfc3339(format, value)) ? "ok" : "violation";
     }),
   "5.R875-2": (declaration) =>
     eachStream(declaration, (stream) => {

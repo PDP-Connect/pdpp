@@ -40,7 +40,7 @@ function signature(context: string, record: SyncRecord, { type, attester, covers
     .digest("hex");
 }
 
-function openReader(defect?: string): OpenRecordReader {
+function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
   return async ({ fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }) => {
     const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
     const token = (await response.json()) as {
@@ -70,7 +70,7 @@ function openReader(defect?: string): OpenRecordReader {
           known: proofItem(record, TYPE, ROLE),
           unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
           unknownRole: proofItem(record, TYPE, "fixture-role"),
-          unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE),
+          ...(omitUnbound ? {} : { unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE) }),
         }),
       async readRecord(stream, id, instanceId) {
         const rs = await fetch(
@@ -155,7 +155,9 @@ function openReader(defect?: string): OpenRecordReader {
           }
         }
         const verified = (row.evidence ?? []).filter((item: ClientEvidenceItem) =>
-          (item as { verified?: unknown }).verified === true && defect === "trust-verified-member"
+          (item as { verified?: unknown }).verified === true &&
+          (defect === "trust-verified-member" ||
+            (defect === "trust-verified-member-for-recognized-type" && item.type === TYPE && item.attester.role === ROLE))
             ? true
             : (item.type === TYPE || defect === "trust-unknown-type") &&
               (item.attester.role === ROLE || defect === "trust-unknown-role") &&
@@ -205,6 +207,28 @@ for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
     }
   });
 }
+
+it("4.7-10 needs a recognized-type invalid proof before it certifies a reader that ignores unknown types", async () => {
+  const c = CASES.find((candidate) => candidate.caseId === "4.7-10/delivered-evidence-is-not-verification");
+  assert.ok(c);
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const run = (defect: string | undefined, omitUnbound: boolean) =>
+      runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
+    // The reader trusts a self-asserted member only on a recognized type and role.
+    const withoutVector = await run("trust-verified-member-for-recognized-type", true);
+    assert.equal(withoutVector.outcome, "not-verified", withoutVector.detail ?? "");
+    assert.ok((withoutVector.detail ?? "").includes("recognized-type"), withoutVector.detail ?? "");
+    const withVector = await run("trust-verified-member-for-recognized-type", false);
+    assert.equal(withVector.outcome, "fail", withVector.detail ?? "");
+    // A correct reader with a recognized-type vector still passes; without one it is not certified.
+    assert.equal((await run(undefined, false)).outcome, "pass");
+    assert.equal((await run(undefined, true)).outcome, "not-verified");
+  } finally {
+    await client.fixture.close();
+  }
+});
 
 interface ResultToken {
   access_token: string;
