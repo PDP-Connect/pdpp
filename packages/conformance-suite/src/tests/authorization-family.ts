@@ -1,135 +1,23 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash, randomBytes } from "node:crypto";
 import type { Detail } from "../harness/client-selection.ts";
-import { DATA_ACCESS, LIFECYCLE_RECOVERY, object } from "../harness/client-selection.ts";
-import type { AuthorizationFamily, AuthorizationFault } from "../harness/families/authorization.ts";
+import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
-import type { AssertionOutcome } from "../report/result.ts";
-import type { RequirementRecord } from "../requirements/catalog.ts";
-import { DATE_RANGE, INSTANT_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
-
-export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
-
-export function selection(changes: Detail = {}): Detail {
-  return {
-    type: DATA_ACCESS,
-    source: { id: FIXTURE.source },
-    purpose_code: PURPOSE_CODE,
-    access_mode: "single_use",
-    streams: [plain],
-    ...changes,
-  };
-}
-
-export function defineAuthorizationCase(
-  id: AuthorizationFault,
-  slug: string,
-  coreLine: number,
-  run: FamilyCase<"authorization">["run"],
-  options?: {
-    readonly evidenceMethod?: RequirementRecord["evidenceMethod"];
-    readonly trigger?: RequirementRecord["trigger"];
-  }
-): FamilyCase<"authorization"> {
-  return {
-    caseId: `${id}/authorization-family-${slug}`,
-    family: "authorization",
-    requirement: {
-      id,
-      role: "authorization-server",
-      coreLine,
-      level: id.startsWith("AS-") ? "section9-item" : "must",
-      evidenceMethod: options?.evidenceMethod ?? "exchange",
-      trigger: options?.trigger ?? { kind: "unconditional" },
-    },
-    run,
-  };
-}
-
-export function observed(source: string, matches: boolean, success: string, failure: string): AssertionOutcome {
-  return matches
-    ? { outcome: "pass", evidence: [{ source, observation: success }] }
-    : { outcome: "fail", detail: failure, evidence: [{ source, observation: failure }] };
-}
-
-export const record = (value: unknown): Detail => object(value) ?? {};
-
-export async function discovery(family: AuthorizationFamily) {
-  const response = await family.request(new Request(family.metadataUrl));
-  if (response.status !== 200) {
-    throw new MissingFamilyInput("Authorization Server metadata response");
-  }
-  return record(await response.json());
-}
-
-export async function oauth(family: AuthorizationFamily, client = family.client) {
-  const metadata = await discovery(family);
-  function endpoint(name: string) {
-    const address = metadata[name];
-    if (typeof address !== "string") {
-      throw new MissingFamilyInput(`RFC 8414 ${name}`);
-    }
-    return new URL(address);
-  }
-  return {
-    push(details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) {
-      const verifier = randomBytes(32).toString("base64url");
-      const params = new URLSearchParams({
-        client_id: client.id,
-        redirect_uri: client.redirectUri,
-        response_type: "code",
-        code_challenge_method: "S256",
-        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-        state: "synthetic-authorization-state",
-        authorization_details: JSON.stringify(details),
-        ...changes,
-      });
-      return family.request(
-        new Request(endpoint("pushed_authorization_request_endpoint"), {
-          method: "POST",
-          body: params,
-          redirect: "manual",
-        })
-      );
-    },
-  };
-}
-
-export async function accepted(response: Response): Promise<boolean> {
-  if (response.status !== 201) {
-    return false;
-  }
-  const { request_uri: handle, expires_in: lifetime } = record(await response.json());
-  return typeof handle === "string" && handle.length > 0 && typeof lifetime === "number" && lifetime > 0;
-}
-
-export async function publicRefusal(response: Response): Promise<boolean> {
-  return response.status === 400 && record(await response.json()).error === "invalid_authorization_details";
-}
-
-function shapeCase(
-  id: AuthorizationFault,
-  slug: string,
-  coreLine: number,
-  controls: readonly (readonly unknown[])[],
-  invalid: readonly (readonly unknown[])[]
-) {
-  return defineAuthorizationCase(id, slug, coreLine, async (family) => {
-    const client = await oauth(family);
-    const positive = await Promise.all(controls.map(async (value) => accepted(await client.push(value))));
-    const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.push(value))));
-    return observed(
-      "OAuth pushed authorization requests",
-      positive.every(Boolean) && negative.every(Boolean),
-      `Accepted ${positive.length} valid selections and classified ${negative.length} invalid selections.`,
-      `Unexpected PAR decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
-    );
-  });
-}
+import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
+import {
+  accepted,
+  defineAuthorizationCase,
+  discovery,
+  oauth,
+  observed,
+  plain,
+  publicRefusal,
+  selection,
+  shapeCase,
+} from "./authorization-family-support.ts";
+import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 const ordinary = [selection()];
 const preset = [selection({ streams: undefined, selection_preset: "basic" })];
@@ -252,4 +140,5 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     [[selection({ streams: [resource] })]],
     [[selection({ streams: [{ ...resource, instance_ids: ["handle-a", "handle-b"] }] })]]
   ),
+  ...AUTHORIZATION_REVIEW_CASES,
 ];

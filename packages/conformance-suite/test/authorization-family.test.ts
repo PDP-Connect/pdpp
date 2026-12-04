@@ -11,7 +11,27 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
-const planned = ["AS-1", "AS-2", "AS-5", "AS-6", "AS-14", "AS-27", "AS-33", "6.6-6", "6.11-4", "6.11-5"];
+const planned = [
+  "AS-1",
+  "AS-2",
+  "AS-5",
+  "AS-6",
+  "AS-14",
+  "AS-27",
+  "AS-33",
+  "6.6-6",
+  "6.11-4",
+  "6.11-5",
+  "AS-7",
+  "AS-34",
+  "AS-45",
+  "AS-49",
+  "AS-52",
+  "AS-54",
+  "AS-55",
+  "AS-56",
+  "AS-57",
+];
 const subject = { id: "In-process Authorization Server", version: "0.1", limits: [AUTHORIZATION_MEMORY_LIMIT] };
 const plan = AUTHORIZATION_CASES.map(({ caseId, requirement }) => ({ caseId, requirement }));
 
