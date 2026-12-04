@@ -114,15 +114,18 @@ function matchesPreprovisionedWindow(
   if (!window) {
     return !hasFrozenWindow(grant.rawGrant, grant.grantId);
   }
-  const [stream] = wanted.streams;
-  if (!stream) {
+  if (wanted.streams.length === 0) {
     return false;
   }
-  const declared = seeded.find(
-    ({ name, consentTimeField }) => name === stream.name && consentTimeField === window.field
-  );
-  const format = declared?.consentTimeFieldFormat ?? ((window.from ?? window.to)?.length === 10 ? "date" : "date-time");
-  return frozenWindowMatches(grant.rawGrant, grant.grantId, stream.name, format, window);
+  // The window applies to every requested stream, so each must carry exactly this window.
+  return wanted.streams.every((stream) => {
+    const declared = seeded.find(
+      ({ name, consentTimeField }) => name === stream.name && consentTimeField === window.field
+    );
+    const format =
+      declared?.consentTimeFieldFormat ?? ((window.from ?? window.to)?.length === 10 ? "date" : "date-time");
+    return frozenWindowMatches(grant.rawGrant, grant.grantId, stream.name, format, window);
+  });
 }
 
 /**
