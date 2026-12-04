@@ -167,6 +167,15 @@ it("rejects a token that is still served or still reported active after an ackno
   assert.deepEqual(only(evaluateRsSignedTokenStatus(lateServed), "violated"), ["refused-after-revocation"]);
 });
 
+it("rejects a revoked token served after the deadline even when no control read sits near that read", () => {
+  // The standard refused read and its control stay; a later served read of the same path has no control within the window.
+  const lateUncontrolled = edit((draft) => {
+    const { rs } = mustAsRs(draft);
+    rs.reads.push({ requestId: "rs-r-9", tokenSha256: REVOKED, at: POST + 200_000, path: PATH, status: 200, rows: 2 });
+  });
+  assert.deepEqual(only(evaluateRsSignedTokenStatus(lateUncontrolled), "violated"), ["refused-after-revocation"]);
+});
+
 it("does not credit a refusal that the controls do not explain", () => {
   const cases: readonly [string, (draft: Signed) => void, "as" | "rs", string][] = [
     [
