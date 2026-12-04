@@ -13,6 +13,7 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const UNKNOWN_OUTCOME = /Unknown assertion outcome/u;
+const UNEXPECTED_503 = /HTTP 503/u;
 const WRONG_CONDITION = /planned Core condition/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
@@ -185,4 +186,50 @@ test("a target that supplies no owner approval control reads Not verified where 
   } finally {
     await peer.close();
   }
+});
+
+/** Runs one case against the clean peer while `answer` may replace the reply to a token-endpoint request. */
+async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchParams) => Response | undefined) {
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const body = typeof init?.body === "string" ? new URLSearchParams(init.body) : undefined;
+    const replaced = body && answer(body);
+    return replaced ? Promise.resolve(replaced) : realFetch(input, init);
+  };
+  try {
+    return await runFamilyCase(testCase, {
+      families: { tokens: peer.tokenLifecycle },
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    await peer.close();
+  }
+}
+
+const refreshRefusal = (status: number, body: unknown) => (form: URLSearchParams) =>
+  form.get("grant_type") === "refresh_token"
+    ? new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+    : undefined;
+
+test("a server error on the refresh path of an ended grant is not a refusal", async () => {
+  for (const caseId of [
+    "AS-44c/token-family-owner-ending-yields-no-token",
+    "AS-44c/token-family-expiry-yields-no-token",
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each run swaps the shared fetch and must finish first.
+    const result = await runWithTokenEndpoint(caseId, refreshRefusal(503, { error: "temporarily_unavailable" }));
+    assert.equal(result.outcome, "not-verified", `${caseId}: ${JSON.stringify(result)}`);
+    assert.match(result.outcome === "not-verified" ? result.missingInput : "", UNEXPECTED_503, caseId);
+  }
+});
+
+test("a 400 invalid_grant on the refresh path of an ended grant is the refusal Core specifies", async () => {
+  const result = await runWithTokenEndpoint(
+    "AS-44c/token-family-owner-ending-yields-no-token",
+    refreshRefusal(400, { error: "invalid_grant" })
+  );
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
 });

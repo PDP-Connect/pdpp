@@ -366,9 +366,23 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
 const DAY = 24 * 60 * 60 * 1000;
 const FRACTION = /\.\d+Z$/u;
 
+/**
+ * True when the refresh exchange of an ended grant issued nothing and was refused as RFC 6749 Section
+ * 5.2 refuses a dead grant: HTTP 400 `invalid_grant`. A token issued is false. Any other reply, such as
+ * a 5xx, shows no refusal, so the case reads Not verified and names the reply.
+ */
 const refusedRefresh = async (as: OAuth, refresh: string) => {
   const response = await as.refresh(refresh);
-  return response.status !== 200 && !("access_token" in object(response.json));
+  const body = object(response.json);
+  if (response.status === 200 || "access_token" in body) {
+    return false;
+  }
+  const error = text(body.error);
+  input(
+    response.status === 400 && error === "invalid_grant",
+    `Refresh refusal of an ended grant: HTTP 400 invalid_grant, not the observed HTTP ${response.status}${error ? ` ${error}` : ""}`
+  );
+  return true;
 };
 
 const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {
