@@ -103,6 +103,8 @@ export type AssertionOutcome =
   | {
       readonly outcome: "not-verified";
       readonly missingInput: string;
+      /** The assertion whose failure or absence prevents this one from being judged. */
+      readonly blockedBy?: string;
       /**
        * Who must act. `target`: the subject did not supply an input. `suite`: this suite
        * lacks a case, or its harness failed. Absent means `target`.
@@ -139,6 +141,8 @@ export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified";
 export interface RecordAssessment {
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
   readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact";
+  /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
+  readonly blockedBy?: readonly string[];
   readonly caseIds: readonly string[];
   /** For Not verified: whose action is missing. */
   readonly cause?: NotVerifiedCause;
@@ -239,9 +243,11 @@ function caseRecord(
   if (outcome !== "not-verified") {
     return { ...base, missingInputs: [] };
   }
+  const blockers = [...new Set(unresolved.flatMap(({ blockedBy }) => blockedBy ?? []))];
   return {
     ...base,
     missingInputs: unresolved.map(({ missingInput }) => missingInput),
+    ...(blockers.length > 0 && { blockedBy: blockers }),
     cause: unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
   };
 }
@@ -438,6 +444,10 @@ export interface CaseApplicability {
 export type CaseResult = CaseScope & {
   /** Present when the case's applicability was decided from a Core condition. */
   readonly applicability?: CaseApplicability;
+  /** For a result that could not be judged: the assertion that blocks it, such as a wrong HTTP version. */
+  readonly blockedBy?: string;
+  /** For a result that could not be judged: whether the suite or the target must supply what is missing. */
+  readonly cause?: NotVerifiedCause;
   /** Stable case identifier, e.g. "RS-2/stream-not-in-grant". */
   readonly caseId: string;
   readonly outcome: Outcome;

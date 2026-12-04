@@ -15,6 +15,11 @@ import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
+/**
+ * The assertion that an RS selects Core 0.1 on a read. A read that finds another version cannot judge
+ * its own behavior, so it is Not verified and cites this assertion, which carries the failure.
+ */
+export const VERSION_ASSERTION_CASE_ID = "RS-11/http-contract-confirmation-on-read";
 export const PDPP_VERSION_HEADER = "PDPP-Version";
 
 /** A refusal or interruption before record validation cannot establish how expansion was handled. */
@@ -195,12 +200,13 @@ export async function requestBytes(
 
 /** A different or unconfirmed contract cannot supply evidence for another Core behavior. */
 export class CoreContractUnavailable extends PreconditionFailed {
+  readonly blockedBy = VERSION_ASSERTION_CASE_ID;
   readonly evidence: Evidence;
 
   constructor(response: Pick<PdppResponse, "status" | "headers" | "evidence">) {
     const selected = response.headers.get(PDPP_VERSION_HEADER);
     super(
-      `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version-negotiation cases assess the contract separately.`
+      `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.`
     );
     this.name = "CoreContractUnavailable";
     this.evidence = response.evidence;

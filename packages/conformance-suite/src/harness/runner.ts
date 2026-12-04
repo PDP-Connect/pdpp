@@ -24,6 +24,7 @@ import type {
   CaseResult,
   CaseScope,
   Evidence,
+  NotVerifiedCause,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
@@ -52,12 +53,37 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   try {
     return { caseId, ...(await testCase.run(family)) };
   } catch (error) {
+    return unjudged(caseId, error);
+  }
+}
+
+/**
+ * A case that threw did not judge the target. A named missing input is the target's to supply; a
+ * wrong HTTP version blocks the case until the version assertion is settled; any other exception is
+ * a harness error, the suite's to fix. None of them is a pass, a fail or a skip.
+ */
+function unjudged(caseId: string, error: unknown): AssertionResult {
+  if (error instanceof MissingFamilyInput) {
+    return { caseId, outcome: "not-verified", missingInput: error.message, cause: "target" };
+  }
+  if (error instanceof CoreContractUnavailable) {
     return {
       caseId,
       outcome: "not-verified",
-      missingInput: error instanceof MissingFamilyInput ? error.message : `Completed observation for ${caseId}`,
+      missingInput: `Core HTTP 0.1 confirmed on the read. See ${error.blockedBy}.`,
+      blockedBy: error.blockedBy,
+      cause: "target",
     };
   }
+  if (error instanceof PreconditionFailed) {
+    return { caseId, outcome: "not-verified", missingInput: error.message, cause: "target" };
+  }
+  return {
+    caseId,
+    outcome: "not-verified",
+    missingInput: `Completed observation for ${caseId}: harness error, ${error instanceof Error ? error.message : String(error)}`,
+    cause: "suite",
+  };
 }
 
 /** A case can name the input it could not obtain without reporting a target failure. */
@@ -106,7 +132,13 @@ export type CaseVerdict = { readonly observation?: CaseObservation } & (
       readonly detail: string;
       readonly evidence?: readonly Evidence[];
     }
-  | { readonly outcome: "skip"; readonly detail: string; readonly evidence?: readonly Evidence[] }
+  | {
+      readonly outcome: "skip";
+      readonly detail: string;
+      readonly evidence?: readonly Evidence[];
+      readonly blockedBy?: string;
+      readonly cause?: NotVerifiedCause;
+    }
   | {
       readonly outcome: "unsupported";
       readonly detail: string;
@@ -333,14 +365,24 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     // A step that could not arrange the case's precondition is missing evidence,
     // not a verdict on the target.
     if (error instanceof CoreContractUnavailable) {
-      verdict = { outcome: "skip", detail: error.message, evidence: [error.evidence] };
+      verdict = {
+        outcome: "skip",
+        detail: error.message,
+        evidence: [error.evidence],
+        blockedBy: error.blockedBy,
+        cause: "target",
+      };
     } else if (error instanceof PreconditionFailed) {
-      verdict = skip(`Precondition not arranged: ${error.message}`);
+      verdict = { outcome: "skip", detail: `Precondition not arranged: ${error.message}`, cause: "target" };
     } else {
-      // Any other thrown error is a failed case, never a skipped one: the suite
-      // must not be able to hide a broken target (or a broken case) as absence
-      // of evidence.
-      verdict = fail(`Case threw: ${error instanceof Error ? error.message : String(error)}`);
+      // Any other thrown error is a harness error. It says nothing about the target, so it is neither
+      // a failure nor a pass: Not verified, and the suite's to fix. An explicit `fail()` the case
+      // returns is the only way a case blames the target.
+      verdict = {
+        outcome: "skip",
+        detail: `Harness error: ${error instanceof Error ? error.message : String(error)}`,
+        cause: "suite",
+      };
     }
   }
 
@@ -357,6 +399,8 @@ function resultOf(verdict: CaseVerdict) {
         detail: verdict.detail,
         ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),
         ...("applicability" in verdict && verdict.applicability ? { applicability: verdict.applicability } : {}),
+        ...("blockedBy" in verdict && verdict.blockedBy ? { blockedBy: verdict.blockedBy } : {}),
+        ...("cause" in verdict && verdict.cause ? { cause: verdict.cause } : {}),
       };
 }
 

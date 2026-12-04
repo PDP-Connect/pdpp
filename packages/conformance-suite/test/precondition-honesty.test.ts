@@ -17,12 +17,25 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 
 import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
-import { makeContext, pass, runCase, runCases } from "../src/harness/runner.ts";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { CoreContractUnavailable } from "../src/harness/http.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import {
+  fail,
+  MissingFamilyInput,
+  makeContext,
+  pass,
+  runCase,
+  runCases,
+  runFamilyCase,
+} from "../src/harness/runner.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
+import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
 const REVOKE_STEP = /revoke/iu;
 const STATUS_401 = /401/u;
@@ -289,4 +302,138 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
   );
   const unsupported = await runCase({ ...broken, appliesWhen: () => false }, context);
   assert.equal(unsupported.outcome, "unsupported");
+});
+
+const PDPP_VERSION = /PDPP-Version/u;
+const VERSION_CASE = "RS-11/http-contract-confirmation-on-read";
+const HARNESS_ERROR = /^Harness error: boom/u;
+
+/** Forward every request to the reference RS, answering reads with another HTTP contract version. */
+async function startWrongVersionProxy(upstream: string): Promise<{ server: Server; url: string }> {
+  const server = createServer(async (incoming, outgoing) => {
+    const target = new URL(incoming.url ?? "/", upstream);
+    const headers = Object.fromEntries(
+      Object.entries(incoming.headers).flatMap(([key, value]) =>
+        typeof value === "string" && key !== "host" ? [[key, value]] : []
+      )
+    );
+    const answer = await fetch(target, { headers, method: incoming.method ?? "GET", redirect: "manual" });
+    const body = Buffer.from(await answer.arrayBuffer());
+    const copied = Object.fromEntries(
+      [...answer.headers.entries()].filter(
+        ([key]) => !["content-encoding", "content-length", "transfer-encoding"].includes(key)
+      )
+    );
+    if (target.pathname.startsWith("/v1/")) {
+      copied["pdpp-version"] = "0.2";
+    }
+    outgoing.writeHead(answer.status, copied).end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+describe("a wrong HTTP version fails the version assertion and blocks what depends on it", () => {
+  it("fails RS-11's version assertion and links the dependent read as unverified", async () => {
+    const inner = new ReferenceTargetAdapter();
+    const { streams } = await inner.setup();
+    const proxy = await startWrongVersionProxy(inner.baseUrl);
+    try {
+      const adapter = Object.create(inner, { baseUrl: { value: proxy.url } }) as typeof inner;
+      const version = RESOURCE_SERVER_CASES.find((c) => c.caseId === VERSION_CASE);
+      const dependent = QUERY_SURFACE_CASES.find((c) => c.caseId === "RS-2/time-constraint-enforced");
+      assert.ok(version && dependent);
+      const [probe, read] = await runCases([version, dependent], makeContext(adapter, streams));
+      assert.equal(probe?.outcome, "fail", probe?.detail ?? "");
+      assert.equal(read?.outcome, "skip", read?.detail ?? "");
+      assert.equal(read?.blockedBy, VERSION_CASE);
+      assert.equal(read?.cause, "target");
+      assert.match(read?.detail ?? "", PDPP_VERSION);
+    } finally {
+      proxy.server.close();
+      await inner.teardown();
+    }
+  });
+});
+
+describe("a harness exception is Not verified for the suite, never a verdict on the target", () => {
+  const throwing = (error: unknown) => ({
+    caseId: "AS-8/harness-throws",
+    requirementId: "AS-8",
+    assertion: "A case that throws judged nothing.",
+    run: () => Promise.reject(error),
+  });
+
+  it("a thrown error reads as skip with the suite as cause", async () => {
+    const result = await runCase(
+      throwing(new Error("boom")),
+      makeContext(stubAdapter("http://example.test"), [STREAM])
+    );
+    assert.equal(result.outcome, "skip");
+    assert.equal(result.cause, "suite");
+    assert.match(result.detail ?? "", HARNESS_ERROR);
+  });
+
+  it("an unarranged precondition names the target as the one to act", async () => {
+    const result = await runCase(
+      throwing(new PreconditionFailed("fixture missing")),
+      makeContext(stubAdapter("http://example.test"), [STREAM])
+    );
+    assert.equal(result.outcome, "skip");
+    assert.equal(result.cause, "target");
+  });
+
+  it("an explicit failure the case returns is kept as a failure", async () => {
+    const failing = { ...throwing(new Error("unused")), run: () => Promise.resolve(fail("The target refused.")) };
+    const result = await runCase(failing, makeContext(stubAdapter("http://example.test"), [STREAM]));
+    assert.equal(result.outcome, "fail");
+    assert.equal(result.cause, undefined);
+  });
+
+  it("a family case that throws, lacks its adapter or reads the wrong version stays Not verified", async () => {
+    const familyCase = (run: FamilyCase<"tokens">["run"]): FamilyCase<"tokens"> => ({
+      caseId: "AS-9/family-throws",
+      family: "tokens",
+      requirement: requirementRecord("AS-9"),
+      run,
+    });
+    const families = { tokens: {} as never };
+    const wrongVersion = new CoreContractUnavailable({
+      status: 200,
+      headers: new Headers({ "PDPP-Version": "0.2" }),
+      evidence: {
+        request: { method: "GET", url: "http://x.test/", headers: {} },
+        response: { status: 200, headers: {}, body: "" },
+      },
+    });
+    const outcomes = await Promise.all([
+      runFamilyCase(
+        familyCase(() => Promise.reject(new TypeError("boom"))),
+        { families }
+      ),
+      runFamilyCase(
+        familyCase(() => Promise.reject(new MissingFamilyInput("Seeded stream"))),
+        { families }
+      ),
+      runFamilyCase(
+        familyCase(() => Promise.reject(wrongVersion)),
+        { families }
+      ),
+      runFamilyCase(
+        familyCase(() => Promise.reject(new TypeError("unused"))),
+        {}
+      ),
+    ]);
+    assert.deepEqual(
+      outcomes.map((o) => [o.outcome, o.outcome === "not-verified" ? (o.cause ?? "target") : undefined]),
+      [
+        ["not-verified", "suite"],
+        ["not-verified", "target"],
+        ["not-verified", "target"],
+        ["not-verified", "target"],
+      ]
+    );
+    const [, , blocked] = outcomes;
+    assert.ok(blocked?.outcome === "not-verified" && blocked.blockedBy === VERSION_CASE);
+  });
 });
