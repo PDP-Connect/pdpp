@@ -318,6 +318,22 @@ export function countRecords(
   };
 }
 
+/** Evidence that a Core condition does not hold: at least one nonblank observation with a named source. */
+const showsConditionAbsent = (evidence: readonly AssertionEvidence[] | undefined) =>
+  Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
+
+/** A not-applicable result without sourced evidence of absence is not verified, naming that evidence. */
+function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
+  assertPlannedOutcome(item, result);
+  return result.outcome === "not-applicable" && !showsConditionAbsent(result.evidence)
+    ? {
+        caseId: result.caseId,
+        outcome: "not-verified",
+        missingInput: `Sourced evidence that the condition does not hold for ${item.caseId}`,
+      }
+    : result;
+}
+
 function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome) {
   const { evidenceMethod, trigger } = item.requirement;
   switch (result.outcome) {
@@ -334,11 +350,7 @@ function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome)
       if (trigger.kind === "unconditional") {
         throw new Error(`An unconditional requirement cannot be not applicable: ${item.caseId}`);
       }
-      if (
-        result.condition.coreLine !== trigger.coreLine ||
-        result.condition.condition !== trigger.condition ||
-        !result.evidence?.length
-      ) {
+      if (result.condition.coreLine !== trigger.coreLine || result.condition.condition !== trigger.condition) {
         throw new Error(`Missing evidence for the planned Core condition: ${item.caseId}`);
       }
       return;
@@ -386,11 +398,9 @@ export function buildAssessmentReport({
   const assessed = new Map<string, AssessedAssertion>();
   const omitted = new Set<string>();
   for (const item of plan) {
-    const result = byId.get(item.caseId);
+    const reported = byId.get(item.caseId);
     const { level } = item.requirement;
-    if (result) {
-      assertPlannedOutcome(item, result);
-    }
+    const result = reported && vetPlannedOutcome(item, reported);
     const assertion: AssessedAssertion = {
       ...(result ?? { outcome: "not-verified", missingInput: `Result for ${item.caseId}` }),
       ...item,
