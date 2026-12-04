@@ -20,7 +20,10 @@
 
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type {
@@ -29,6 +32,11 @@ import type {
   EvidenceVerdict,
 } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReviewEvidenceError, validateReviewEvidence } from "../src/report/review-evidence.ts";
+import type { SubjectPins } from "../src/report/subject.ts";
+import { deploymentScope } from "../src/report/subject.ts";
+import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { EVIDENCE_BINDING_CASES } from "../src/tests/evidence-binding.ts";
 
 type Json = Record<string, unknown>;
@@ -376,5 +384,120 @@ describe("only what the target served over HTTP is graded", () => {
   it("does not let the fixture supply the proof it grades", async () => {
     const stale = await run(REFS, { fixture: { accessToken: "wrong" } });
     assert.equal(stale.outcome, "fail");
+  });
+});
+
+const CONFIG_FIELD = /configSha256/u;
+const ARTIFACT_REASON = /artifact/u;
+const CONFIGURATION_REASON = /configuration/u;
+
+// A review packet binds to exactly the subject, role, artifact and configuration it
+// describes. A display version in common does not make two deployments the same.
+describe("a review packet matches only the exact subject it describes", () => {
+  const hex = (seed: string) => sha256(Buffer.from(seed));
+  const SUBJECT: SubjectPins = {
+    party: { id: "app-one", clientId: "client-1", issuer: "https://as.invalid" },
+    artifactSha256: [hex("image-a"), hex("image-b")],
+    configSha256: hex("config"),
+  };
+  const IDENTITY = { deploymentSha256: hex("deployment"), adapterFixtureSha256: hex("fixture") };
+  const directory = mkdtempSync(join(tmpdir(), "binding-"));
+  const artifactBytes = Buffer.from("review capture");
+  writeFileSync(join(directory, "capture.txt"), artifactBytes);
+  const base = { id: "target", version: "1.0.0", baseUrl: "https://t.invalid", reviewIdentity: IDENTITY };
+
+  function packet(subject: SubjectPins | undefined, role = "client") {
+    return {
+      clauseId: "3.0-2",
+      role,
+      target: { ...base, ...(subject && { subject }) },
+      specSha256: SPEC_SOURCE.sha256,
+      suiteSha256: SUITE_SHA256,
+      claim: "The client behaves as described.",
+      reviewedBy: "Reviewer",
+      reviewedOn: "2026-01-02",
+      outcome: "pass",
+      evidenceFiles: [{ path: "capture.txt", description: "capture", sha256: sha256(artifactBytes) }],
+    };
+  }
+  const validate = (subject: SubjectPins | undefined, claimed: SubjectPins | undefined, role = "client") =>
+    validateReviewEvidence(
+      { directory, packets: [packet(claimed, role)] },
+      { ...base, roles: ["client"], ...(subject && { subject }) },
+      SPEC_SOURCE.sha256
+    );
+
+  it("accepts a packet whose subject, artifacts and configuration all match", () => {
+    const [found] = validate(SUBJECT, SUBJECT);
+    assert.deepEqual(found?.target.subject, SUBJECT);
+  });
+
+  it("accepts the same artifacts listed in a different order", () => {
+    const reordered = { ...SUBJECT, artifactSha256: [...SUBJECT.artifactSha256].reverse() };
+    assert.equal(validate(SUBJECT, reordered).length, 1);
+  });
+
+  const mismatches: readonly [string, SubjectPins][] = [
+    ["a different client or app", { ...SUBJECT, party: { ...SUBJECT.party, id: "app-two" } }],
+    ["a different PDPP client identity", { ...SUBJECT, party: { ...SUBJECT.party, clientId: "client-2" } }],
+    ["a different issuer context", { ...SUBJECT, party: { ...SUBJECT.party, issuer: "https://other.invalid" } }],
+    ["a different deployed artifact", { ...SUBJECT, artifactSha256: [hex("image-a"), hex("image-z")] }],
+    ["a missing deployed artifact", { ...SUBJECT, artifactSha256: [hex("image-a")] }],
+    ["a different relevant configuration", { ...SUBJECT, configSha256: hex("other-config") }],
+  ];
+  for (const [name, claimed] of mismatches) {
+    it(`rejects ${name} even when the display version matches`, () => {
+      assert.throws(() => validate(SUBJECT, claimed), ReviewEvidenceError);
+    });
+  }
+
+  it("rejects a packet for a different role", () => {
+    assert.throws(() => validate(SUBJECT, SUBJECT, "authorization-server"), ReviewEvidenceError);
+  });
+
+  it("rejects a packet with no subject when the run pins one", () => {
+    assert.throws(() => validate(SUBJECT, undefined), ReviewEvidenceError);
+  });
+
+  it("rejects a packet that claims a subject the run does not pin", () => {
+    assert.throws(() => validate(undefined, SUBJECT), ReviewEvidenceError);
+  });
+
+  it("rejects an artifact digest that is not a lowercase SHA-256", () => {
+    assert.throws(() => validate(SUBJECT, { ...SUBJECT, artifactSha256: ["v1.0.0"] }), ReviewEvidenceError);
+  });
+
+  it("names the field that differs", () => {
+    assert.throws(() => validate(SUBJECT, { ...SUBJECT, configSha256: hex("other-config") }), CONFIG_FIELD);
+  });
+});
+
+describe("production attribution", () => {
+  const hex = (seed: string) => sha256(Buffer.from(seed));
+  const tested: SubjectPins = {
+    party: { id: "app-one" },
+    artifactSha256: [hex("image-a")],
+    configSha256: hex("config"),
+  };
+
+  it("keeps the test-deployment scope when no production release is named", () => {
+    assert.equal(deploymentScope(tested, undefined).scope, "test-deployment");
+  });
+
+  it("keeps the test-deployment scope when a production artifact differs", () => {
+    const result = deploymentScope(tested, { artifactSha256: [hex("image-b")], configSha256: tested.configSha256 });
+    assert.equal(result.scope, "test-deployment");
+    assert.match(result.reason, ARTIFACT_REASON);
+  });
+
+  it("keeps the test-deployment scope when the production configuration differs", () => {
+    const result = deploymentScope(tested, { artifactSha256: tested.artifactSha256, configSha256: hex("prod") });
+    assert.equal(result.scope, "test-deployment");
+    assert.match(result.reason, CONFIGURATION_REASON);
+  });
+
+  it("attributes production only when artifacts and configuration both match", () => {
+    const release = { artifactSha256: [...tested.artifactSha256], configSha256: tested.configSha256 };
+    assert.equal(deploymentScope(tested, release).scope, "production");
   });
 });

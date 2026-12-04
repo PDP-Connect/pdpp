@@ -7,9 +7,12 @@ import { validateTargetRoles } from "./result.ts";
 import type { ReviewEvidence, ReviewScope } from "./review-evidence.ts";
 import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
+import type { SubjectPins } from "./subject.ts";
 
 export type ReviewReceipt = ReviewScope &
   Pick<ReviewEvidence, "role" | "outcome" | "specSha256" | "suiteSha256"> & {
+    /** Present when the run pins a subject. */
+    readonly deploymentScope?: ReviewEvidence["deploymentScope"];
     readonly artifactSha256: readonly string[];
     readonly target: ReviewEvidence["target"];
   };
@@ -27,6 +30,19 @@ function digest(value: string): string {
 
 function shareableTarget({ id, version, baseUrl }: ReviewEvidence["target"] | ConformanceReport["target"]) {
   return { id: digest(id), version: digest(version), baseUrl: digest(baseUrl) };
+}
+
+/** Publish the subject as digests: identities stay private, artifact and configuration pins stay checkable. */
+function shareableSubject({ party, artifactSha256, configSha256 }: SubjectPins) {
+  return {
+    party: {
+      id: digest(party.id),
+      ...(party.clientId === undefined ? {} : { clientId: digest(party.clientId) }),
+      ...(party.issuer === undefined ? {} : { issuer: digest(party.issuer) }),
+    },
+    artifactSha256,
+    configSha256,
+  };
 }
 
 const SHA256 = /^[a-f0-9]{64}$/u;
@@ -166,14 +182,16 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
       }),
     })),
     reviewEvidence: report.reviewEvidence.map(
-      ({ clauseId, procedureId, role, specSha256, suiteSha256, outcome, evidenceFiles, target }) => ({
+      ({ clauseId, procedureId, role, specSha256, suiteSha256, outcome, evidenceFiles, target, deploymentScope }) => ({
         ...(clauseId === undefined ? { procedureId } : { clauseId }),
         role,
         specSha256,
         suiteSha256,
         outcome,
+        ...(target.subject && { deploymentScope }),
         target: {
           ...shareableTarget(target),
+          ...(target.subject && { subject: shareableSubject(target.subject) }),
           reviewIdentity: {
             deploymentSha256: target.reviewIdentity.deploymentSha256,
             adapterFixtureSha256: target.reviewIdentity.adapterFixtureSha256,
