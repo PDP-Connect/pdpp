@@ -58,6 +58,26 @@ const clauseWith = (predicate: (c: (typeof CLAUSE_MATRIX)[number]) => boolean) =
 const asRoles = (clause: (typeof CLAUSE_MATRIX)[number]) =>
   new Set(clause.role.filter((r) => r === "authorization-server" || r === "resource-server" || r === "client"));
 
+test("a scoped review failure shows even when the executable slot is absent or inapplicable", () => {
+  const clause = clauseWith((c) => c.clauseId === "6.10-1");
+  const roles = asRoles(clause);
+  const [role] = roles;
+  assert.ok(role);
+  const failed = new Map([[`${clause.clauseId}/${role}`, "fail"]]);
+  const absent = assessClause(clause, new Map(), roles, failed);
+  assert.equal(absent.result, "fail", "review fail with no executable case result");
+  assert.equal(
+    assessClause(clause, resultsFor(clause, "not-applicable"), roles, failed).result,
+    "fail",
+    "review fail with every executable case inapplicable"
+  );
+  assert.equal(
+    assessClause(clause, new Map(), roles, new Map([[`${clause.clauseId}/${role}`, "pass"]])).result,
+    "not-verified",
+    "a passing review still cannot close an absent executable slot"
+  );
+});
+
 test("a partial clause with passing cases stays Not verified and names its open slot, but can still fail", () => {
   const clause = clauseWith(
     (c) =>
