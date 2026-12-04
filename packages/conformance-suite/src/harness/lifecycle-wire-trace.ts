@@ -462,16 +462,19 @@ const accepted = (status: number) => status >= 200 && status < 300;
 const refused = (status: number) => status >= 400 && status < 500 && status !== 429;
 const noDecision = (status: number) => !(accepted(status) || refused(status));
 
-function recordProblem(decision: AsDecision, control: CredentialControl | undefined): string | null {
+function recordProblem(decision: AsDecision, control: CredentialControl | undefined, endpoint: string): string | null {
   if (!Number.isFinite(decision.receivedAt)) {
     return `Transaction ${decision.transactionId} has no finite AS receipt timestamp.`;
   }
   if (!control || control.clientId !== decision.clientId) {
     return `Transaction ${decision.transactionId} has no independent credential control for its client.`;
   }
-  return claimsDigest(decision.claims) === decision.claimsSha256
+  if (claimsDigest(decision.claims) !== decision.claimsSha256) {
+    return `Transaction ${decision.transactionId} AS record does not match its own digest.`;
+  }
+  return decision.claims.method === "POST" && sameUrl(decision.claims.url, endpoint)
     ? null
-    : `Transaction ${decision.transactionId} AS record does not match its own digest.`;
+    : `Transaction ${decision.transactionId} was not a POST to the configured lifecycle endpoint.`;
 }
 
 /** An ordinary request is evidence only with the client's own capture of the same bytes. */
@@ -517,12 +520,12 @@ function buildTransactions(
     const control = controls.get(decision.credentialId);
     const problem =
       (seen.has(decision.transactionId) ? `Transaction ${decision.transactionId} appears twice.` : null) ??
-      recordProblem(decision, control) ??
+      recordProblem(decision, control, expected.endpoint) ??
       pairingProblem(decision, egress.get(decision.transactionId));
     seen.add(decision.transactionId);
     if (problem) {
       problems.push(problem);
-    } else if (control && decision.claims.method === "POST" && sameUrl(decision.claims.url, expected.endpoint)) {
+    } else if (control) {
       out.push({
         captured: egress.has(decision.transactionId),
         control,
@@ -605,7 +608,7 @@ function replayKey(tx: Transaction, family: "dpop" | "assertion", windowMs: numb
       ? {
           jti: proof.jti,
           scope: `${tx.decision.clientId}|${proof.jwkThumbprint}`,
-          validUntil: tx.decision.receivedAt + windowMs,
+          validUntil: proof.iat + windowMs,
         }
       : null;
   }

@@ -36,6 +36,7 @@ const CREDENTIAL_MATERIAL = /credential material/u;
 const DUPLICATE_CONTROL = /Duplicate credential control/u;
 const DUPLICATE_CLIENT_REQUEST = /Duplicate client request/u;
 const MISSING_RECEIPT_TIMESTAMP = /finite AS receipt timestamp/u;
+const OUTSIDE_LIFECYCLE_ENDPOINT = /ok-1.*not a POST to the configured lifecycle endpoint/u;
 const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
 
 interface Row {
@@ -413,6 +414,15 @@ it("rejects a matching digest attributed to another client or credential", () =>
   }
 });
 
+it("reports paired observations outside the configured lifecycle endpoint", () => {
+  for (const request of [{ method: "GET" }, { url: "https://as.example/other" }]) {
+    const trace = edit((t) => tweak(t, "ok-1", (claims) => ({ ...claims, ...request })));
+    const result = evaluateWire(trace, EXPECTED, "dpop-binding");
+    assert.match(result.problems.join(" "), OUTSIDE_LIFECYCLE_ENDPOINT);
+    assert.deepEqual(result.findings, []);
+  }
+});
+
 it("fails AS acceptance of assertions without a current expiry at receipt", () => {
   for (const exp of [undefined, T + 1000, Number.POSITIVE_INFINITY]) {
     const trace = edit((t) => {
@@ -588,6 +598,19 @@ it("leaves replay unobserved when the reuse falls outside the first proof's wind
     }
   });
   assert.equal(states(trace, "dpop-checks")["as-refuses:dpop-jti-replay"], "unobserved");
+});
+
+it("uses the accepted proof timestamp to classify a recorded duplicate identifier", () => {
+  const trace = edit((t) => {
+    const proofTime = T + WINDOW / 2;
+    const claims = dpopClaims({ iat: proofTime });
+    reclaim(t, "ok-1", claims);
+    reclaim(t, "r-replay", claims);
+    Object.assign(t.decisions.find(({ transactionId }) => transactionId === "r-replay") ?? {}, {
+      receivedAt: proofTime + WINDOW,
+    });
+  });
+  assert.equal(states(trace, "dpop-checks")["as-refuses:dpop-jti-replay"], "verified");
 });
 
 it("fails a disabled credential that still authenticated and leaves an unexercised disable unobserved", () => {
