@@ -134,6 +134,21 @@ else
   STATE_DIR="$(mktemp -d -t pdpp-vana-target-XXXXXX)"
   stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
 fi
+# Claim a state directory this script is about to write into, so `stop` may
+# remove it. A directory is ours only if it did not exist or was empty: a
+# caller-supplied directory that already holds other files is never deleted.
+claim_state_dir() {
+  [ ! -L "$STATE_DIR" ] || return 0
+  if [ -d "$STATE_DIR" ] && [ -f "$STATE_DIR/.pdpp-state-owner" ]; then
+    return 0
+  fi
+  if [ -e "$STATE_DIR" ] && [ -n "$(ls -A -- "$STATE_DIR")" ]; then
+    return 0
+  fi
+  (umask 077 && mkdir -p -- "$STATE_DIR")
+  stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
+}
+
 PID_FILE="$STATE_DIR/server.pid"
 PID_IDENTITY="$STATE_DIR/server.identity"
 TREE_IDENTITY="$STATE_DIR/.pdpp-tree-owner"
@@ -762,6 +777,7 @@ recorded_process_alive() {
 
 cmd_up() {
   require_checkout
+  claim_state_dir
   mkdir -p "$STATE_DIR"
 
   if recorded_process_alive; then
@@ -1092,7 +1108,9 @@ cmd_stop() {
     fi
   fi
   remove_run_worktree || { log "cannot remove the registered conformance worktree; leaving state intact"; return 1; }
-  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$ENV_FILE"
+  # server.log holds the per-boot dev token, so it goes even when the rest of a
+  # caller-supplied directory is left in place.
+  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$ENV_FILE" "$LOG_FILE"
   if owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner"; then
     rm -rf -- "$STATE_DIR"
   fi
