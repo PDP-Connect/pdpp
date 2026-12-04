@@ -5362,6 +5362,19 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     text: "Implementations MAY maintain local records of grant issuance, disclosure, sync, token use, and revocation under local policy.",
   },
   {
+    id: "S11-auditability-and-transparency-boundary-2",
+    coreLine: 2811,
+    level: "should",
+    role: "specification-publisher",
+    evidenceMethod: "signed-statement",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2811,
+      condition: "Interoperable audit or transparency events are standardized.",
+    },
+    text: "If interoperable audit or transparency events are standardized in the future, they SHOULD be defined in a separate companion profile rather than by extending the core grant or query semantics.",
+  },
+  {
     id: "S12-predicate-based-grant-scoping-1",
     coreLine: 2888,
     level: "may",
