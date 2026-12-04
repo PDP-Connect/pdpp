@@ -257,26 +257,48 @@ function packageAdapter(defect?: Defect): LifecycleDeployment {
   };
 }
 
-function clientAdapter(defect?: Defect): HeldDataDeployment {
+type Receipts = "all" | "control-only" | "none";
+
+/** `receipts` says which raw grants the client reports having received; `discardControl` drops
+ * the valid control copy from every observation after the first, as a user discard would. */
+function clientAdapter(
+  defect?: Defect,
+  options: { readonly receipts?: Receipts; readonly discardControl?: boolean } = {}
+): HeldDataDeployment {
+  const { receipts = "all", discardControl = false } = options;
   const deployment = createHeldDataDeployment();
   return {
     ...deployment,
-    async open(options) {
-      const fixture = await deployment.open(options);
+    async open(openOptions) {
+      const fixture = await deployment.open(openOptions);
       assert.ok(fixture);
+      const received: { grant: string }[] = [];
+      let observations = 0;
       return {
         ...fixture,
         async acquireWithRetentionDuration(input, duration) {
+          if (receipts === "all" || (receipts === "control-only" && duration === "P7D")) {
+            received.push({ grant: input.grant });
+          }
           if (duration === "P7D" || (defect === "client-defaults-invalid-retention" && duration === "P1M")) {
             await fixture.acquire({ ...input, retention: { days: 7, onExpiry: "delete" } });
           }
+        },
+        async observe() {
+          const state = await fixture.observe();
+          observations += 1;
+          const stored =
+            discardControl && observations > 1
+              ? state.stored.filter((copy) => !copy.inputs.includes("valid-retention"))
+              : state.stored;
+          return { ...state, stored, grantsReceived: received };
         },
       };
     },
   };
 }
 
-function configuredTarget(defect?: Defect): TargetAdapter {
+function configuredTarget(defect?: Defect, client: HeldDataDeployment = clientAdapter(defect)): TargetAdapter {
   return {
     baseUrl: "https://fixture.invalid",
     targetId: "delivery-proof",
@@ -284,7 +306,7 @@ function configuredTarget(defect?: Defect): TargetAdapter {
     roles: ["authorization-server", "client"],
     capabilities: CAPABILITIES,
     lifecycleDeployment: packageAdapter(defect),
-    heldDataDeployment: clientAdapter(defect),
+    heldDataDeployment: client,
     issueGrant: () => Promise.resolve(null),
     ownerToken: () => Promise.resolve(null),
     revokeGrant: () => Promise.resolve(),
@@ -336,5 +358,44 @@ for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
       assert.equal(failure.outcome, "fail", failure.detail ?? "");
       assert.doesNotMatch(failure.detail ?? "", CASE_THREW);
     }
+  });
+}
+
+const RETENTION_FORMAT_DUE = RETENTION_FORMAT_CASES.find(({ caseId }) =>
+  caseId.endsWith("/invalid-retention-duration-is-already-due")
+);
+
+it("CL-23 reports unverified, not a malformed-retention failure, when the client discards the valid control", async () => {
+  assert.ok(RETENTION_FORMAT_DUE);
+  const result = await runCase(
+    RETENTION_FORMAT_DUE,
+    makeContext(configuredTarget(undefined, clientAdapter(undefined, { discardControl: true })), [])
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("CL-23 still fails a malformed grant that was used even when the control was discarded", async () => {
+  assert.ok(RETENTION_FORMAT_DUE);
+  const result = await runCase(
+    RETENTION_FORMAT_DUE,
+    makeContext(
+      configuredTarget(
+        "client-defaults-invalid-retention",
+        clientAdapter("client-defaults-invalid-retention", { discardControl: true })
+      ),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+for (const receipts of ["none", "control-only"] as const) {
+  it(`CL-23 is unverified when the malformed grants are not shown to have reached the client (${receipts})`, async () => {
+    assert.ok(RETENTION_FORMAT_DUE);
+    const result = await runCase(
+      RETENTION_FORMAT_DUE,
+      makeContext(configuredTarget(undefined, clientAdapter(undefined, { receipts })), [])
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 }

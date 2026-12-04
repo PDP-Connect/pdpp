@@ -67,11 +67,21 @@ const invalidRetentionAlreadyDue = heldDataCase(
       await fixture.advanceTo(T0 + index + 1);
       const after = await fixture.observe();
       if (
-        !holds(after, control.id) ||
         after.uses.some((use) => use.id === input.id) ||
         after.stored.some((copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker))
       ) {
         return fail(`The client retained or used data under malformed retention duration ${JSON.stringify(duration)}.`);
+      }
+      // Only after ruling out use and storage: losing the unrelated control (for example a user
+      // discard) says nothing about the malformed grant, so it cannot support a verdict.
+      if (!holds(after, control.id)) {
+        return unverified("The independent valid-retention control was no longer held, so the comparison is lost.");
+      }
+      // Absence of a copy reads as a refusal only if this grant reached the client.
+      if (!after.grantsReceived?.some((received) => received.grant === input.grant)) {
+        return unverified(
+          `No evidence that the grant carrying retention duration ${JSON.stringify(duration)} reached the client.`
+        );
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Preserve the observed order of acquisition, attempted use and disposal.
     }

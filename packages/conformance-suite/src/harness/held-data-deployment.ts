@@ -54,6 +54,12 @@ export interface StoredData {
 export interface HeldDataState {
   /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
+  /**
+   * The raw grants the client reports having received from the AS, by the grant label of the
+   * input it was delivered for. Omit when the client does not expose receipt; a refusal of a
+   * grant is then not distinguishable from a grant that never arrived.
+   */
+  readonly grantsReceived?: readonly { readonly grant: string }[];
   readonly anonymization: readonly { readonly id: string; readonly test: string; readonly identifiable: boolean }[];
   /**
    * Each positive or negative AS answer the client processed, with the request it associated

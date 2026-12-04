@@ -35,6 +35,23 @@ function stream(grant: Detail): Detail {
   return record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
 }
 
+/** The request names one field; the declaration's required floor is added by resolution. The request
+ * narrows no record or time range, so a resolved stream carries neither. Instance IDs and the source
+ * kind are opaque here (AS-22 reads the kind against the declaration independently). */
+function resolvesRequestedSelection(grant: Detail): boolean {
+  const row = stream(grant);
+  const fields = Array.isArray(row.fields) ? row.fields : [];
+  const expected = new Set([FIXTURE.floor, FIXTURE.minimum]);
+  return (
+    isDeepStrictEqual(new Set(fields), expected) &&
+    fields.length === expected.size &&
+    isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
+    row.resources === undefined &&
+    row.time_constraint === undefined &&
+    record(grant.source_declaration).version === FIXTURE.revision
+  );
+}
+
 function grantFrom(body: Detail): Detail {
   const details = body.authorization_details;
   const result = Array.isArray(details) && details.length === 1 ? record(details[0]) : {};
@@ -102,6 +119,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         isDeepStrictEqual(record(grant.client).client_display, shown) &&
         record(grant.client).client_id === family.client.id &&
         isDeepStrictEqual(record(grant.source).id, record(detail.source).id) &&
+        resolvesRequestedSelection(grant) &&
         grant.purpose_code === detail.purpose_code &&
         grant.access_mode === detail.access_mode &&
         isDeepStrictEqual(
