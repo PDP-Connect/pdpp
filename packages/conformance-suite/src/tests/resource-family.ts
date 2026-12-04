@@ -9,6 +9,7 @@ const protectedMetadata: FamilyCase<"resources"> = {
   family: "resources",
   requirement: {
     id: "RS-16", role: "resource-server", coreLine: 2595, level: "section9-item",
+    text: "Publishes RFC 9728 protected resource metadata at the location RFC 9728 Section 3 derives from its resource identifier, carrying `resource`, the four required `pdpp_`-prefixed members defined in Section 8, and `authorization_servers` when its issuer set is enumerable.",
     trigger: { kind: "unconditional" }, evidenceMethod: "exchange",
   },
   async run(family) {
