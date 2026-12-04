@@ -18,6 +18,16 @@
 export const CORE_ROLES = ["authorization-server", "resource-server", "client"] as const;
 export type Role = (typeof CORE_ROLES)[number];
 
+/** Normative actors outside the Section 9 deployment roles. Their duties are checked on artifacts, not deployments. */
+export type ExternalClauseActor =
+  | "source-declaration"
+  | "profile-publisher"
+  | "registry-maintainer"
+  | "conformance-report-publisher"
+  | "collection-runtime"
+  | "specification-publisher";
+export type ClauseRole = Role | ExternalClauseActor;
+
 export function isCoreRole(value: unknown): value is Role {
   return CORE_ROLES.some((role) => role === value);
 }
@@ -53,7 +63,7 @@ export interface RequirementRecord {
   readonly evidenceMethod: EvidenceMethod;
   readonly id: string;
   readonly level: RequirementLevel;
-  readonly role: Role;
+  readonly role: ClauseRole;
   readonly trigger: RequirementTrigger;
 }
 
@@ -67,7 +77,9 @@ export interface RequirementRecord {
  */
 export type Applicability = "always" | "conditional";
 
-export interface Requirement extends Pick<RequirementRecord, "id" | "role"> {
+export interface Requirement extends Pick<RequirementRecord, "id"> {
+  /** Section 9 items bind deployment roles only. */
+  readonly role: Role;
   readonly applicability: Applicability;
   /** Prose naming the condition, when `applicability` is `conditional`. */
   readonly appliesWhen?: string;

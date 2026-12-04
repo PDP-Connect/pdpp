@@ -38,20 +38,13 @@
 //  6. The matrix quotes the adopted spec-core.md v0.1.0, anchored to its
 //     headings. DEFAULT_SPEC_VERSION names the version for every entry.
 
-import type { Applicability, NormativeLevel, Role } from "./catalog.ts";
+import type { Applicability, ClauseRole, NormativeLevel, Role } from "./catalog.ts";
 
 export type SpecVersion = "0.1";
 export const DEFAULT_SPEC_VERSION: SpecVersion = "0.1";
 
 /** An obligation can bind a publisher or other actor outside Core wire conformance. */
-export type ExternalClauseActor =
-  | "source-declaration"
-  | "profile-publisher"
-  | "registry-maintainer"
-  | "conformance-report-publisher"
-  | "collection-runtime"
-  | "specification-publisher";
-export type ClauseRole = Role | ExternalClauseActor;
+export type { ClauseRole, ExternalClauseActor } from "./catalog.ts";
 export type Observable =
   | "adapter-observed"
   | "artifact-static"
