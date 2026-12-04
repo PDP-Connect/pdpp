@@ -22,11 +22,14 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 const NAMES = /^.*:\s*/u;
+const TRAILING_DOT = /\.$/u;
+const COMMA_SEPARATOR = /,\s*/u;
 
 const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], async (family) => {
   const { instances, time } = family.fixture.cast;
   const seen = new Observation("Time-constrained client reads");
   for (const entry of time.probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const { token } = await grantOf(family, [
       { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
     ]);
@@ -47,6 +50,7 @@ const invalidExcluded = defineCase(
     const { instances, time } = family.fixture.cast;
     const seen = new Observation("Reads under a time constraint");
     for (const entry of time.constrained) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const { token } = await grantOf(family, [
         { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
       ]);
@@ -56,6 +60,7 @@ const invalidExcluded = defineCase(
           query: instanceQuery(family, instances.first),
         });
       for (const { id, why } of entry.invalid) {
+        // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
         const response = await read(id);
         seen.expect(
           response.status === 404,
@@ -214,7 +219,7 @@ const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"],
   });
   const error = errorOf(response);
   const message = String(error.message ?? "");
-  const named = message.replace(NAMES, "").replace(/\.$/u, "").split(/,\s*/u);
+  const named = message.replace(NAMES, "").replace(TRAILING_DOT, "").split(COMMA_SEPARATOR);
   seen.expect(
     response.status === 403 &&
       error.code === "field_not_granted" &&

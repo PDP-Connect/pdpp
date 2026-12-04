@@ -168,6 +168,7 @@ interface ReadRows {
   readonly sources: Map<string, string>;
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one linear read-and-validate pass over the legacy file; each branch is a distinct refusal.
 function readRows(input: unknown): ReadRows {
   if (!isRecord(input)) {
     throw new LegacyImportError("A legacy assessment must be a JSON object.");
@@ -267,7 +268,7 @@ function publicLabelOf(value: unknown, what: string): string {
 /** The subject may come from a file the caller wrote, so its shape is checked, not trusted. */
 function publicSubject(input: unknown): AssessmentSubject {
   const subject = isRecord(input) ? input : {};
-  const limits = subject.limits;
+  const { limits } = subject;
   if (!Array.isArray(limits)) {
     throw new LegacyImportError("The subject limits must be a list of plain public labels.");
   }

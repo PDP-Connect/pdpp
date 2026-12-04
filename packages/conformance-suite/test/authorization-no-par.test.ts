@@ -12,6 +12,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
 // Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
 // must reach them through the authorization endpoint.
+const PRODUCTION_DEPLOYMENT = /production deployment/u;
 const PAR_RECOMMENDATION = "S10-grant-integrity-2";
 const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
   requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
@@ -81,5 +82,5 @@ test("with no deployment claim the PAR recommendation is Not verified and names 
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: null });
   const result = await runFamilyCase(recommendation, { families: { authorization } });
   assert.equal(result.outcome, "not-verified");
-  assert.match(JSON.stringify(result), /production deployment/u);
+  assert.match(JSON.stringify(result), PRODUCTION_DEPLOYMENT);
 });

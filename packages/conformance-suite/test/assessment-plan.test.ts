@@ -46,7 +46,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
         if (!(first && planned.has(assertionId(testCase, first)))) {
           return [];
         }
-        return runFamilyAssertions(testCase, adapter);
+        return await runFamilyAssertions(testCase, adapter);
       })
     )
   ).flat();

@@ -75,8 +75,17 @@ export const parsed = (reply: Reply): Record<string, unknown> => {
 
 const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status, body, reply.headers);
 
-const isRecordsList = (path: string) => /^\/v1\/streams\/[^/]+\/records$/u.test(path);
-const isRecordsRead = (path: string) => /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u.test(path);
+const RECORDS_LIST = /^\/v1\/streams\/[^/]+\/records$/u;
+const RECORDS_READ = /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u;
+const STREAM_METADATA = /^\/v1\/streams\/[^/]+$/u;
+const SINGLE_RECORD_OR_BLOB = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u;
+const BLOB_PATH = /^\/v1\/blobs\//u;
+const MESSAGE_PREFIX = /^.*:\s*/u;
+const TRAILING_DOT = /\.$/u;
+const COMMA_SEPARATOR = /,\s*/u;
+const READABLE_CURSOR = /^after-.+-(?<token>[0-9a-f-]{36})$/u;
+const isRecordsList = (path: string) => RECORDS_LIST.test(path);
+const isRecordsRead = (path: string) => RECORDS_READ.test(path);
 const SINGLE_RECORD = /^\/v1\/streams\/[^/]+\/records\/[^/]+$/u;
 const FILTER = /^filter\[(?<field>[^\]]+)\]/u;
 const DECLARED_FIELDS = new Set(["id", "title", "body", "created_at", "blob_ref", "folder", "name", "label"]);
@@ -105,7 +114,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // The filter on a declared field is evaluated instead of rejected.
-  "RS-5b": async ({ exchange, forward, reply }) => {
+  "RS-5b": ({ exchange, forward, reply }) => {
     const declared = [...exchange.query.keys()].some((name) =>
       DECLARED_FIELDS.has(FILTER.exec(name)?.groups?.field ?? "")
     );
@@ -117,7 +126,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Errors lose their `type`.
   "RS-6": ({ reply }) => {
-    const error = parsed(reply).error;
+    const { error } = parsed(reply);
     if (reply.status < 400 || typeof error !== "object" || error === null) {
       return;
     }
@@ -134,12 +143,12 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     if (!(unknown && reply.status === 400)) {
       return;
     }
-    const error = parsed(reply).error;
+    const { error } = parsed(reply);
     return withJson(reply, { error: { ...(error as object), code: "unknown_field" } });
   },
 
   // Unrecognized parameters are ignored instead of rejected.
-  "RS-10": async ({ exchange, forward, reply }) => {
+  "RS-10": ({ exchange, forward, reply }) => {
     const unknown = (name: string) => name === "bogus" || name === "view" || name.startsWith("expand");
     if (reply.status !== 400 || exchange.query.has("changes_since") || ![...exchange.query.keys()].some(unknown)) {
       return;
@@ -155,7 +164,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Client stream metadata discloses current declaration facts.
   "RS-15a": ({ exchange, reply }) => {
-    if (!/^\/v1\/streams\/[^/]+$/u.test(exchange.path) || reply.status !== 200) {
+    if (!STREAM_METADATA.test(exchange.path) || reply.status !== 200) {
       return;
     }
     return withJson(reply, {
@@ -183,7 +192,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
   "RS-23a": ({ defaultInstance, exchange, forward, reply }) => {
-    const read = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u.test(exchange.path);
+    const read = SINGLE_RECORD_OR_BLOB.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
       return;
     }
@@ -223,15 +232,15 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A mixed `fields` request is served with the ungranted names dropped.
-  "RS-31a": async ({ exchange, forward, reply }) => {
+  "RS-31a": ({ exchange, forward, reply }) => {
     const error = object(parsed(reply).error);
     if (!(isRecordsList(exchange.path) && reply.status === 403 && error.code === "field_not_granted")) {
       return;
     }
     const refused = String(error.message ?? "")
-      .replace(/^.*:\s*/u, "")
-      .replace(/\.$/u, "")
-      .split(/,\s*/u);
+      .replace(MESSAGE_PREFIX, "")
+      .replace(TRAILING_DOT, "")
+      .split(COMMA_SEPARATOR);
     const kept = (exchange.query.get("fields") ?? "").split(",").filter((name) => !refused.includes(name));
     const query = new URLSearchParams(exchange.query);
     query.set("fields", kept.join(","));
@@ -245,9 +254,9 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       return;
     }
     const names = String(error.message ?? "")
-      .replace(/^.*:\s*/u, "")
-      .replace(/\.$/u, "")
-      .split(/,\s*/u);
+      .replace(MESSAGE_PREFIX, "")
+      .replace(TRAILING_DOT, "")
+      .split(COMMA_SEPARATOR);
     return names.every((name) => !DECLARED_FIELDS.has(name))
       ? withJson(
           { ...reply, status: 400 },
@@ -339,7 +348,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "RS-21a": async ({ exchange, forward, issuedTokens, reply }) => {
     const body = parsed(reply);
     const asked = exchange.query.get("cursor") ?? exchange.query.get("changes_since");
-    const readable = asked ? /^after-.+-(?<token>[0-9a-f-]{36})$/u.exec(asked)?.groups?.token : undefined;
+    const readable = asked ? READABLE_CURSOR.exec(asked)?.groups?.token : undefined;
     if (readable) {
       const query = new URLSearchParams(exchange.query);
       for (const name of ["cursor", "changes_since"]) {
@@ -393,9 +402,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // A blob is served to a token whose readable records do not reference it.
   "RS-18a": async ({ exchange, forward, reply, widen }) =>
-    /^\/v1\/blobs\//u.test(exchange.path) && reply.status === 404
-      ? forward({ token: await widen("", "scope") })
-      : undefined,
+    BLOB_PATH.test(exchange.path) && reply.status === 404 ? forward({ token: await widen("", "scope") }) : undefined,
 };
 
 function decorate(reply: Reply): Reply {

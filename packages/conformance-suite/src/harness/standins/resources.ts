@@ -153,6 +153,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     return cached;
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one linear request rewrite (headers, body, authorization-server pointer); splitting it would scatter a single exchange across helpers.
   async function forward(exchange: Exchange): Promise<Reply> {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(exchange.headers)) {
@@ -245,6 +246,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
       ),
       body: await readBody(request),
     };
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: the header index can be missing at runtime (noUncheckedIndexedAccess); Biome types the record as always present.
     const presented = BEARER.exec(exchange.headers.authorization ?? "")?.groups?.token;
     const owner = presented === ownerToken;
     let reply: Reply;
@@ -301,6 +303,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
   frontUrl = `http://127.0.0.1:${address.port}`;
   void FIXTURE_AS_PATHS;
 
+  // biome-ignore lint/suspicious/useAwait: the stand-in interface types `write` as returning a Promise.
   async function write(change: ResourceWrite): Promise<void> {
     const same = (row: ClientFixtureRecord) =>
       row.stream === change.stream && row.instance_id === change.instanceId && row.id === change.id;

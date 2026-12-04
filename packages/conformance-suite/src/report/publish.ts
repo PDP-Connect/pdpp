@@ -72,7 +72,7 @@ export function screenAssessment(
   const closed = new Set(screened.slots.map(({ requirementId }) => requirementId));
   return {
     ...screened.report,
-    counts: { ...report.counts, attested: report.records.filter(({ record }) => closed.has(record.id)).length },
+    counts: { ...report.counts, attested: report.records.filter((entry) => closed.has(entry.record.id)).length },
     // A statement accepted for some slots still shows why it could not close the others.
     refused: [
       ...screened.refused,

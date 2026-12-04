@@ -10,7 +10,10 @@ export function markdownFromText(text: string): string {
     .split("\n")
     .map((line, index) => {
       const escaped = line.replace(/[\\`*_[\]|!~#]/gu, "\\$&");
-      return index === 0 ? `# ${escaped}` : escaped ? `${escaped}  ` : "";
+      if (index === 0) {
+        return `# ${escaped}`;
+      }
+      return escaped ? `${escaped}  ` : "";
     })
     .join("\n");
 }

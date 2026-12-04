@@ -17,6 +17,8 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
+const TRAILING_SLASH = /\/$/u;
+const BEARER_WORD = /\bBearer\b/iu;
 const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
@@ -83,7 +85,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     "A client token cannot delete a record.",
     `A client token's DELETE returned ${clientDelete.status}.`
   );
-  const ownerToken = family.ownerToken;
+  const { ownerToken } = family;
   if (!ownerToken) {
     return { outcome: "not-verified", missingInput: "Owner token for the store" };
   }
@@ -207,6 +209,7 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
     { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
   ]);
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
     seen.expect(
       response.status === 400,
@@ -266,6 +269,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
     },
   ];
   for (const probe of probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, probe.path, probe.options);
     const error = errorOf(response);
     seen.expect(
@@ -288,6 +292,7 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
   for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
     seen.expect(
       response.status === 400 && errorOf(response).code === "invalid_request",
@@ -306,6 +311,7 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
   ]);
   for (const query of [{ bogus: "1" }, { view: "basic" }, { "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
     const name = Object.keys(query)[0] ?? "";
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
     seen.expect(
       response.status === 400,
@@ -337,6 +343,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     `An explicit 0.1 returned ${exact.status}.`
   );
   for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await read({ "PDPP-Version": alias });
     const error = errorOf(response);
     seen.expect(
@@ -349,6 +356,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     );
   }
   for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await read({ "PDPP-Version": malformed });
     const error = errorOf(response);
     seen.expect(
@@ -386,6 +394,7 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
     ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
     ["without it", unsorted, ["id", "title"], undefined],
   ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
     const body = object(response.json);
     const properties = keys(object(body.schema).properties);
@@ -408,7 +417,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
   const seen = new Observation("RFC 9728 metadata and unauthenticated request");
   const resource = new URL(family.resource);
   const metadataUrl = new URL(
-    `/.well-known/oauth-protected-resource${resource.pathname.replace(/\/$/u, "")}`,
+    `/.well-known/oauth-protected-resource${resource.pathname.replace(TRAILING_SLASH, "")}`,
     resource.origin
   );
   const metadata = await seen.raw(family, metadataUrl.href);
@@ -430,7 +439,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
   );
   seen.expect(
     challenged.status === 401 &&
-      /\bBearer\b/iu.test(challenge) &&
+      BEARER_WORD.test(challenge) &&
       challenge.includes(`resource_metadata="${metadataUrl.href}"`),
     "The 401 challenge named the metadata document.",
     "The 401 challenge omitted Bearer or the resource_metadata parameter."

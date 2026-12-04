@@ -13,6 +13,7 @@ import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/ind
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { SOURCE_SIGNED_STATEMENT_DUTIES } from "../src/source/family-statements.ts";
 
+// biome-ignore lint/suspicious/noExplicitAny: faults edit arbitrary nested members of a declaration under test.
 type Json = Record<string, any>;
 const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
 const casesFor = (id: string) => SOURCE_ARTIFACT_CASES.filter((item) => item.requirements[0].id === id);
@@ -22,8 +23,21 @@ const runAll = (declaration: unknown) =>
       runFamilyCase(item, { families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration } } })
     )
   );
-const runOne = async (id: string, declaration: unknown) =>
-  (await runAll(declaration)).find((result) => result.caseId.startsWith(`${id}/`))!;
+const runOne = async (id: string, declaration: unknown) => {
+  const found = (await runAll(declaration)).find((result) => result.caseId.startsWith(`${id}/`));
+  if (found === undefined) {
+    throw new Error(`No case result for ${id}.`);
+  }
+  return found;
+};
+const caseAt = (index: number) => {
+  const item = SOURCE_ARTIFACT_CASES[index];
+  if (item === undefined) {
+    throw new Error(`No source artifact case at ${index}.`);
+  }
+  return item;
+};
+const byDefaultOrder = (a: string, b: string) => Number(a > b) - Number(a < b);
 
 test("every source artifact requirement cites its verbatim Core duty", () => {
   assert.deepEqual(
@@ -37,7 +51,7 @@ test("every source artifact requirement cites its verbatim Core duty", () => {
 test("each fault id has exactly one case and each case has a fault", () => {
   assert.deepEqual(
     SOURCE_ARTIFACT_CASES.map(({ requirements }) => requirements[0].id).sort(),
-    [...SOURCE_ARTIFACT_FAULTS].sort()
+    [...SOURCE_ARTIFACT_FAULTS].sort(byDefaultOrder)
   );
 });
 
@@ -68,12 +82,12 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
       d.streams[0].schema.properties.id.type = ["string", "null"];
     },
     (d) => {
-      delete d.streams[0].schema.properties.id.type;
+      Reflect.deleteProperty(d.streams[0].schema.properties.id, "type");
     },
   ],
   "4.6-4": [
     (d) => {
-      delete d.streams[0].schema.required;
+      Reflect.deleteProperty(d.streams[0].schema, "required");
     },
   ],
   "5.3-3": [
@@ -105,15 +119,15 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
     },
     (d) => {
       d.streams[0].display = { label: { en: "A" } };
-      delete d.display.default_language;
+      Reflect.deleteProperty(d.display, "default_language");
       d.display.name = "plain";
-      delete d.selection_presets;
-      delete d.streams[0].description;
+      Reflect.deleteProperty(d, "selection_presets");
+      Reflect.deleteProperty(d.streams[0], "description");
     },
   ],
   "5.3-5": [
     (d) => {
-      delete d.streams[0].schema.properties.updated_at.format;
+      Reflect.deleteProperty(d.streams[0].schema.properties.updated_at, "format");
     },
     (d) => {
       d.streams[0].consent_time_field = ["updated_at"];
@@ -156,7 +170,7 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
       d.display.default_language = "fr";
     },
     (d) => {
-      delete d.display.name.en;
+      Reflect.deleteProperty(d.display.name, "en");
     },
   ],
   "5.L856-1": [
@@ -166,7 +180,7 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
   ],
   "5.R875-1": [
     (d) => {
-      delete d.streams[0].schema.properties.updated_at.format;
+      Reflect.deleteProperty(d.streams[0].schema.properties.updated_at, "format");
     },
     (d) => {
       d.streams[0].schema.properties.updated_at.format = "time";
@@ -195,6 +209,7 @@ for (const [fault, edits] of Object.entries(alternates) as [SourceArtifactFault,
     for (const edit of edits) {
       const declaration = cleanSourceDeclaration();
       edit(declaration);
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
       assert.equal((await runOne(fault, declaration)).outcome, "fail");
     }
   });
@@ -205,6 +220,7 @@ test("an unrelated declaration shape error does not hide a violation", async () 
     const fixture = createSourceArtifactStandIn();
     fixture.fault(fault);
     const declaration = { ...(fixture.declaration as Json), protocol_version: 123, publisher: "nope", display: 7 };
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     assert.equal((await runOne(fault, declaration)).outcome, "fail", fault);
   }
 });
@@ -220,18 +236,18 @@ test("a violation in one stream is not hidden by a malformed other stream", asyn
 
 test("a clause whose members are absent is not applicable with its Core condition, and an unconditional clause never is", async () => {
   const declaration = cleanSourceDeclaration();
-  delete declaration.streams[0].schema.$schema;
-  delete declaration.streams[0].schema.properties.tags;
-  delete declaration.streams[0].schema.$defs;
+  Reflect.deleteProperty(declaration.streams[0].schema, "$schema");
+  Reflect.deleteProperty(declaration.streams[0].schema.properties, "tags");
+  Reflect.deleteProperty(declaration.streams[0].schema, "$defs");
   const results = await runAll(declaration);
   const bare = cleanSourceDeclaration();
-  delete bare.display;
-  delete bare.selection_presets;
+  Reflect.deleteProperty(bare, "display");
+  Reflect.deleteProperty(bare, "selection_presets");
   bare.streams = [{ ...bare.streams[1], display: undefined }];
-  delete bare.streams[0].display;
+  Reflect.deleteProperty(bare.streams[0], "display");
   const bareResults = await runAll(bare);
   for (const [index, result] of bareResults.entries()) {
-    const [requirement] = SOURCE_ARTIFACT_CASES[index]!.requirements;
+    const [requirement] = caseAt(index).requirements;
     if (requirement.trigger.kind !== "unconditional") {
       assert.equal(result.outcome, "not-applicable", requirement.id);
       assert.ok(
@@ -242,7 +258,7 @@ test("a clause whose members are absent is not applicable with its Core conditio
     }
   }
   for (const [index, result] of results.entries()) {
-    const [requirement] = SOURCE_ARTIFACT_CASES[index]!.requirements;
+    const [requirement] = caseAt(index).requirements;
     if (requirement.trigger.kind === "unconditional") {
       assert.notEqual(result.outcome, "not-applicable", requirement.id);
     } else if (["5.R798-1", "5.R798-3"].includes(requirement.id)) {
@@ -258,6 +274,7 @@ test("a clause whose members are absent is not applicable with its Core conditio
 
 test("a non-object declaration is not verified for every check", async () => {
   for (const declaration of [null, "text", [], undefined]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     assert.ok((await runAll(declaration)).every((result) => result.outcome === "not-verified"));
   }
 });
@@ -311,6 +328,7 @@ test("a remote reference is found whether it names a scheme, is network-relative
   for (const edit of remote) {
     const declaration = cleanSourceDeclaration();
     edit(declaration);
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     assert.equal((await runOne("5.R798-4", declaration)).outcome, "fail");
   }
   // A local fragment under a remote $id names a part of the same document: nothing is fetched.
@@ -322,7 +340,7 @@ test("a remote reference is found whether it names a scheme, is network-relative
 
 test("only schema keywords at schema positions count as references", async () => {
   const declaration = cleanSourceDeclaration();
-  const schema = declaration.streams[0].schema;
+  const { schema } = declaration.streams[0];
   schema.default = { $ref: "https://example.com/not-a-schema" };
   schema.examples = [{ $dynamicRef: "other.json" }];
   schema.properties.id.const = { $ref: "https://example.com/also-data" };
@@ -340,10 +358,11 @@ test("a bare format with no declared string type does not satisfy the consent ti
     const declaration = cleanSourceDeclaration();
     const field = declaration.streams[0].schema.properties.updated_at;
     if (type === undefined) {
-      delete field.type;
+      Reflect.deleteProperty(field, "type");
     } else {
       field.type = type;
     }
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     assert.equal((await runOne("5.R875-1", declaration)).outcome, "fail", JSON.stringify(type));
   }
   const dateOnly = cleanSourceDeclaration();
@@ -368,6 +387,7 @@ test("an empty stream list or an unreadable declaration is Not verified, never a
     const stream = new Set(
       SOURCE_ARTIFACT_CASES.filter((item) => !LANGUAGE_ONLY.has(item.requirements[0].id)).map((item) => item.caseId)
     );
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     for (const result of (await runAll(declaration)).filter((item) => stream.has(item.caseId))) {
       assert.equal(result.outcome, "not-verified", result.caseId);
     }
@@ -376,6 +396,7 @@ test("an empty stream list or an unreadable declaration is Not verified, never a
   for (const item of SOURCE_ARTIFACT_CASES) {
     const [requirement] = item.requirements;
     if (requirement.trigger.kind === "unconditional") {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
       const result = await runFamilyCase(item, {
         families: { sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration: { streams: [] } } },
       });
@@ -433,8 +454,9 @@ test("every coupled fault is named here with its Core line, and the recorded cou
     const fixture = createSourceArtifactStandIn();
     fixture.fault(fault);
     assert.deepEqual(
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
       (await failing(fixture.declaration)).sort(),
-      [fault, alsoFails].sort(),
+      [fault, alsoFails].sort(byDefaultOrder),
       `${fault} is the coupled fault`
     );
   }
@@ -442,13 +464,29 @@ test("every coupled fault is named here with its Core line, and the recorded cou
 
 test("a fault of the dependent duty alone leaves its partner passing", async () => {
   const cases: readonly [string, (d: Json) => void][] = [
-    ["5.R798-3", (d) => (d.streams[0].schema.properties.tags.items.$ref = "other.json#/$defs/tag")],
-    ["5.5-6", (d) => (d.display.name = { es: "Ejemplo" })],
-    ["5.R875-1", (d) => (d.streams[0].schema.properties.updated_at.type = "integer")],
+    [
+      "5.R798-3",
+      (d) => {
+        d.streams[0].schema.properties.tags.items.$ref = "other.json#/$defs/tag";
+      },
+    ],
+    [
+      "5.5-6",
+      (d) => {
+        d.display.name = { es: "Ejemplo" };
+      },
+    ],
+    [
+      "5.R875-1",
+      (d) => {
+        d.streams[0].schema.properties.updated_at.type = "integer";
+      },
+    ],
   ];
   for (const [id, edit] of cases) {
     const declaration = cleanSourceDeclaration();
     edit(declaration);
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration builds and judges one declaration or stand-in, and assertions must report in fault order.
     assert.deepEqual(await failing(declaration), [id], id);
   }
 });

@@ -21,7 +21,11 @@ export class Observation {
   private readonly problems: string[] = [];
   private readonly observed: string[] = [];
 
-  constructor(private readonly source: string) {}
+  private readonly source: string;
+
+  constructor(source: string) {
+    this.source = source;
+  }
 
   async get(
     family: ResourcesFamily,
@@ -107,8 +111,8 @@ export const errorOf = (response: PdppResponse) => object(object(response.json).
 export async function grantOf(family: ResourcesFamily, streams: readonly ResourceStreamSelection[]) {
   try {
     return await family.grant(streams);
-  } catch {
-    throw new MissingFamilyInput("An approved client grant for the case's synthetic selection");
+  } catch (error) {
+    throw new MissingFamilyInput("An approved client grant for the case's synthetic selection", { cause: error });
   }
 }
 

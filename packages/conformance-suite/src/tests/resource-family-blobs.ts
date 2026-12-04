@@ -98,6 +98,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
   for (const path of ["/streams"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, path, { token });
     seen.expect(
       response.status === 200 && !JSON.stringify(response.json).includes("subject_id"),

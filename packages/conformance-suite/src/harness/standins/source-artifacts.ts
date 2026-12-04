@@ -3,6 +3,7 @@
 
 import type { SourceArtifactFault, SourceArtifactStandIn } from "../families/source-artifacts.ts";
 
+// biome-ignore lint/suspicious/noExplicitAny: faults edit arbitrary nested members of a declaration under test.
 type Json = Record<string, any>;
 
 /** A declaration that uses every member the checks govern and breaks none of their duties. */
@@ -83,7 +84,7 @@ const edits: Readonly<Record<SourceArtifactFault, (declaration: Json) => void>> 
     d.streams[0].schema.properties.tags.items.$ref = "https://example.com/tag.json";
   },
   "5.3-2": (d) => {
-    delete d.display.default_language;
+    Reflect.deleteProperty(d.display, "default_language");
   },
   "5.3-5": (d) => {
     d.streams[0].consent_time_field = "ghost";
