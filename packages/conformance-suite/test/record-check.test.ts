@@ -355,3 +355,29 @@ test("a MUST sentence is not covered by a MUST NOT record, and the reverse", () 
     []
   );
 });
+
+const receiptSpec = "## Receipts\n\nIf the client has verified the grant, the server MUST issue a receipt.\n";
+const receiptRecord = (condition: string): RequirementRecord => ({
+  coreLine: 3,
+  evidenceMethod: "exchange",
+  id: "x.receipt",
+  level: "must",
+  role: "authorization-server",
+  text: "If the client has verified the grant, the server MUST issue a receipt.",
+  trigger: { kind: "core-condition", coreLine: 3, condition },
+});
+
+test("a condition that inverts Core with extra words that leave no exact overlap is refused", () => {
+  const problems = requirementRecordProblems(
+    receiptSpec,
+    receiptRecord("The client has not yet fully and independently verified the grant.")
+  );
+  assert.match(problems.join(), CONDITION_NOT_STATED);
+});
+
+test("a paraphrase that keeps Core's polarity is accepted", () => {
+  assert.deepEqual(
+    requirementRecordProblems(receiptSpec, receiptRecord("The client has already fully and independently verified the grant.")),
+    []
+  );
+});

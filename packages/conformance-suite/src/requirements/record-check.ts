@@ -218,14 +218,17 @@ const CLAUSE_SPLIT = /(?<=[.!?:])\s+(?=[A-Z`"'([])|[,;]|\bbut\b/u;
  * condition, and "whether or not" and "not applicable" negate nothing. A
  * negator that governs other words ("without read access") is not this one.
  */
-function negates(clause: string, wanted: ReadonlySet<string>): boolean {
-  const words = clause
+function negates(clause: string, wanted: ReadonlySet<string>, skeleton = false): boolean {
+  const spoken = clause
     .replace(KEYWORD_SPAN, " ")
     .toLowerCase()
     .replace(IDIOM, " ")
     .replace(CONTRACTED_NOT, " not")
     .replace(NON_WORD, " ")
     .split(WORD_SPLIT);
+  // A skeleton keeps only negators and the words both texts share, so extra words ("not yet fully verified")
+  // do not push the negated word out of reach.
+  const words = skeleton ? spoken.filter((word) => NEGATOR_WORD.has(word) || wanted.has(stem(word))) : spoken;
   return words.some(
     (word, at) =>
       NEGATOR_WORD.has(word) && words.slice(at + 1, at + 1 + NEGATION_REACH).some((next) => wanted.has(stem(next)))
@@ -246,7 +249,21 @@ function polarityDiffers(condition: string, block: string): boolean {
   const clauses = block.split(CLAUSE_SPLIT);
   const restated = clauses.filter((clause) => shared(wanted, contentWords(clause)) === wanted.size);
   const bearing = clauses.filter((clause) => statesCondition(wanted, contentWords(clause)));
-  return restated.length > 0 && restated.every((clause) => negates(clause, wanted) !== wanting) && bearing.every((clause) => negates(clause, wanted) !== wanting);
+  if (restated.length > 0) {
+    return restated.every((clause) => negates(clause, wanted) !== wanting) && bearing.every((clause) => negates(clause, wanted) !== wanting);
+  }
+  // Extra words can leave no clause fully restated. The clauses that overlap most are then the ones the
+  // condition paraphrases. Compared over the words they share, a condition whose polarity differs from all
+  // of them inverts Core.
+  const overlap = (clause: string) => shared(wanted, contentWords(clause));
+  const closest = Math.max(0, ...bearing.map(overlap));
+  const nearest = bearing.filter((clause) => overlap(clause) === closest);
+  const common = new Set(
+    [...wanted].filter((word) => nearest.some((clause) => contentWords(clause).has(word)))
+  );
+  // Only a negated condition against a block that never negates those words is judged: Core blocks carry
+  // other negations, and a negation anywhere in the block over these words means Core states the negative too.
+  return nearest.length > 0 && negates(condition, common, true) && !negates(block, common, true);
 }
 
 /** Content words reduced to a short stem, so "queries" and "query", "directs" and "direction" meet. */
