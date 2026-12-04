@@ -1199,4 +1199,339 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     text: "The client MUST record the data disclosed, recipient, time, and legal obligation, unless law prohibits that record.",
     trigger: { kind: "core-condition", coreLine: 1676, condition: "A client discloses PDPP data under the legal-requirement exception." },
   },
+  {
+    id: "7.21-1", coreLine: 1688, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Every AS MUST provide it.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1692-0", coreLine: 1692, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Discovery. In the OAuth binding, the AS MUST advertise the operation as `pdpp_grant_lifecycle_endpoint` in its RFC 8414 metadata.",
+    trigger: { kind: "core-condition", coreLine: 1692, condition: "The AS offers the OAuth binding." },
+  },
+  {
+    id: "7-1698-3", coreLine: 1698, level: "may", role: "client", evidenceMethod: "exchange",
+    text: "A confidential client MAY repeat the parameter to ask about several grants in one query.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.21-3", coreLine: 1698, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A public client MUST send it once.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.21-4", coreLine: 1709, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A write MUST name exactly one grant.",
+    trigger: { kind: "core-condition", coreLine: 1709, condition: "The client sends a lifecycle write." },
+  },
+  {
+    id: "7.21-5", coreLine: 1709, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST reject, with HTTP 400 `invalid_request`, a malformed request, a missing required parameter, an unknown parameter value, and a request that carries both `report` and `pdpp_disposition`.",
+    trigger: { kind: "core-condition", coreLine: 1709, condition: "A request is malformed, lacks a required parameter, has an unknown parameter value, or carries both `report` and `pdpp_disposition`." },
+  },
+  {
+    id: "7.21-6", coreLine: 1713, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST accept any access token or refresh token that it issued to that client and that covers the grant, whether active, expired, superseded, or revoked.",
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A public client queries with a token the AS issued to it that covers the grant." },
+  },
+  {
+    id: "7.21-7", coreLine: 1713, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A confidential client MUST authenticate as at the token endpoint.",
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client sends a lifecycle query." },
+  },
+  {
+    id: "7-1713-4", coreLine: 1713, level: "may", role: "client", evidenceMethod: "exchange",
+    text: "It MAY omit `token`; the AS then authorizes each `grant_id` by checking that it issued that grant to the client.",
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A confidential client sends a lifecycle query." },
+  },
+  {
+    id: "7.21-8", coreLine: 1713, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A token bound to a key under [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) (DPoP) MUST come with a valid DPoP proof for that key.",
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A lifecycle request presents a DPoP-bound token." },
+  },
+  {
+    id: "7-1715-0", coreLine: 1715, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "Assertions and proofs. A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client authenticates with a JWT assertion." },
+  },
+  {
+    id: "7-1715-0b", coreLine: 1715, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "Assertions and proofs. A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A client authenticates with a JWT assertion." },
+  },
+  {
+    id: "7.21-10", coreLine: 1715, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST reject an assertion with any other audience or with a missing or empty `jti`.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "An assertion carries another audience or a missing or empty `jti`." },
+  },
+  {
+    id: "7.21-11", coreLine: 1715, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST reject reuse of a `jti` already accepted for that client while the previously accepted assertion remains valid.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A `jti` already accepted for the client is reused while its assertion remains valid." },
+  },
+  {
+    id: "7.21-12", coreLine: 1715, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A DPoP proof MUST carry `htm` `POST` and an `htu` equal to the lifecycle endpoint URL.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A lifecycle request carries a DPoP proof." },
+  },
+  {
+    id: "7.21-13", coreLine: 1715, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "When `token` is an access token, the proof MUST carry `ath` for that token.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A lifecycle request carries a DPoP proof and `token` is an access token." },
+  },
+  {
+    id: "7.21-14", coreLine: 1715, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST check the proof as RFC 9449 Section 4.3 defines, including `jti` replay detection.",
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A lifecycle request carries a DPoP proof." },
+  },
+  {
+    id: "7-1716-0", coreLine: 1716, level: "may", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Compromise. The AS MAY disable a token for lifecycle use when it learns that the token is compromised.",
+    trigger: { kind: "core-condition", coreLine: 1716, condition: "The AS learns that a token is compromised." },
+  },
+  {
+    id: "7.21-15", coreLine: 1716, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST be able to disable any token it issued, including one never presented to this operation.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.21-16", coreLine: 1716, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST then refuse that token for this operation.",
+    trigger: { kind: "core-condition", coreLine: 1716, condition: "The AS has disabled a token for lifecycle use." },
+  },
+  {
+    id: "7-1717-0", coreLine: 1717, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Recovery. A client whose tokens are disabled for lifecycle use MUST be able to recover lifecycle access without a new data grant and without read access.",
+    trigger: { kind: "core-condition", coreLine: 1717, condition: "A client's tokens are disabled for lifecycle use." },
+  },
+  {
+    id: "7.21-18", coreLine: 1717, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "For a public client, the AS MUST support [lifecycle recovery](#lifecycle-recovery).",
+    trigger: { kind: "core-condition", coreLine: 1717, condition: "The client is public." },
+  },
+  {
+    id: "7-1718-0", coreLine: 1718, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Storage. For this operation the AS MUST keep digests of tokens, not the tokens themselves.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.21-20", coreLine: 1735, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST use the same entry schema and error in each of these cases, echoing only the requested `grant_id`, so that a caller cannot tell them apart.",
+    trigger: { kind: "core-condition", coreLine: 1735, condition: "The grant is unknown, was not issued to the client, or is not covered by the presented token." },
+  },
+  {
+    id: "7.21-21", coreLine: 1739, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MAY rate-limit the operation with HTTP 429, but MUST admit at least one query per grant per retry interval from each client.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.21-21b", coreLine: 1739, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MAY rate-limit the operation with HTTP 429, but MUST admit at least one query per grant per retry interval from each client.",
+    trigger: { kind: "core-condition", coreLine: 1739, condition: "The AS rate-limits the operation." },
+  },
+  {
+    id: "7.21-22", coreLine: 1746, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST end the grant if it has not ended.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A request carries `pdpp_disposition=delete`." },
+  },
+  {
+    id: "7.21-23", coreLine: 1746, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When `reported_at` is present, the request also reports that receipt, and the AS MUST record that event time under the rules for `report=received`.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request carries `reported_at`." },
+  },
+  {
+    id: "7.21-24", coreLine: 1746, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When it is absent, the AS records the erasure request but MUST NOT infer a receipt time or a receipt-based deadline from the request's arrival.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request carries no `reported_at`." },
+  },
+  {
+    id: "7.21-25", coreLine: 1748, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST reject, with `invalid_request`, a `reported_at` later than the request, a `retained_until` in none of its three forms, and a date-time `retained_until` earlier than `reported_at`.",
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "A write carries a `reported_at` or `retained_until` that Core refuses." },
+  },
+  {
+    id: "7.21-26", coreLine: 1748, level: "must-not", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST NOT show a `retained` report, or the absence of a report, as completed deletion.",
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "The AS holds a `retained` report or no report." },
+  },
+  {
+    id: "7.21-27", coreLine: 1748, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST show the end of a `retained` report in the form the client gave: a date, the event or condition, or that the end is unknown.",
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "The AS shows a `retained` report." },
+  },
+  {
+    id: "7-1804-0", coreLine: 1804, level: "may", role: "client", evidenceMethod: "exchange",
+    text: "An authorization request MAY carry one `authorization_details` element of type `https://pdpp.dev/grant-lifecycle`, with `grant_ids` containing a non-empty array of distinct, non-empty grant identifier strings.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.22-1", coreLine: 1804, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Every AS MUST support this type and advertise it in `authorization_details_types_supported`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.22-2", coreLine: 1804, level: "must", role: "client", evidenceMethod: "exchange",
+    text: "A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.22-2b", coreLine: 1804, level: "must-not", role: "client", evidenceMethod: "exchange",
+    text: "A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7.22-3", coreLine: 1804, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MUST reject a malformed or mixed request with `invalid_authorization_details`.",
+    trigger: { kind: "core-condition", coreLine: 1804, condition: "A recovery request is malformed or mixed." },
+  },
+  {
+    id: "7.22-4", coreLine: 1806, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The AS MUST authenticate the owner and verify that it issued each named grant to the requesting client for that owner, including when the grant has ended.",
+    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+  },
+  {
+    id: "7.22-5", coreLine: 1806, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "It MUST reject the element with `invalid_authorization_details` when any grant fails that check, without revealing which grant failed.",
+    trigger: { kind: "core-condition", coreLine: 1806, condition: "A named grant fails the issuance check." },
+  },
+  {
+    id: "7.22-6", coreLine: 1806, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "Before approval it MUST show the client, source, purpose, and issue date of each grant.",
+    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+  },
+  {
+    id: "7.22-7", coreLine: 1806, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "It MUST state that recovery permits lifecycle queries, erasure reports, and client-conveyed erasure requests for those grants, but gives no read or processing authority.",
+    trigger: { kind: "core-condition", coreLine: 1806, condition: "A recovery request names grants." },
+  },
+  {
+    id: "7.22-8", coreLine: 1806, level: "must", role: "authorization-server", evidenceMethod: "isolated-control",
+    text: "The approved grant identifier set and client binding MUST be fixed in the approval artifact and retained consent evidence.",
+    trigger: { kind: "core-condition", coreLine: 1806, condition: "The owner approves a recovery request." },
+  },
+  {
+    id: "7-1808-3", coreLine: 1808, level: "may", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS MAY give it an expiry; absence of an expiry does not make it expired.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+  },
+  {
+    id: "7.L1808-1", coreLine: 1808, level: "should", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS SHOULD keep a recovery token valid for lifecycle writes until at least the deletion bound after the client's first authenticated receipt of each covered instruction.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+  },
+  {
+    id: "7.22-9", coreLine: 1808, level: "must", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Its lifecycle validity is separate from introspection `active`: introspection MUST report `active: false`, and the RS MUST reject it.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+  },
+  {
+    id: "7.22-9b", coreLine: 1808, level: "must", role: "resource-server", evidenceMethod: "exchange",
+    text: "Its lifecycle validity is separate from introspection `active`: introspection MUST report `active: false`, and the RS MUST reject it.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+  },
+  {
+    id: "7.22-10", coreLine: 1808, level: "must-not", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Issuance MUST NOT create or reopen any data grant, read window, or processing authority.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS issues a recovery token." },
+  },
+  {
+    id: "7.L1808-2", coreLine: 1808, level: "should", role: "client", evidenceMethod: "exchange",
+    text: "A client SHOULD resend a report that the AS refused because its credential had expired, once it holds a credential that authenticates the write.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The AS refused a report because the client's credential had expired." },
+  },
+  {
+    id: "7-1714-0", coreLine: 1714, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Writes. A write needs current client authentication.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1714-3", coreLine: 1714, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An expired, superseded, or revoked token never authenticates a write.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1720-0", coreLine: 1720, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Response. On success the AS returns HTTP 200 with `Content-Type: application/json`, `Cache-Control: no-store`, and `Pragma: no-cache`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1720-1", coreLine: 1720, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The body is an object with one member, `grants`: an array with one entry per requested `grant_id`, in request order.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1731-0", coreLine: 1731, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A grant keeps its first ending.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1731-3", coreLine: 1731, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A later revocation attempt, disposition, or erasure request for an ended grant does not change its `read_state` or `ended_at`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1739-0", coreLine: 1739, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Request-level failures use the error response of RFC 6749 Section 5.2.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1739-1", coreLine: 1739, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A malformed request gets HTTP 400 `invalid_request`, and failed client authentication gets HTTP 401 `invalid_client`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1739-2", coreLine: 1739, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A `token` that is unknown, malformed, issued to another client, or disabled for lifecycle use gets HTTP 401 `invalid_token`.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1739-3", coreLine: 1739, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "When the AS cannot compute an answer from ordered state ([Lifecycle durability](#lifecycle-durability)), it returns HTTP 503 `temporarily_unavailable` with `Retry-After`.",
+    trigger: { kind: "core-condition", coreLine: 1739, condition: "The AS cannot compute an answer from ordered state." },
+  },
+  {
+    id: "7-1746-2", coreLine: 1746, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "If an advance instruction exists, it becomes effective at that ending.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+  },
+  {
+    id: "7-1746-3", coreLine: 1746, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "If an effective instruction exists, the AS returns it without changing its clocks.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+  },
+  {
+    id: "7-1746-4", coreLine: 1746, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Otherwise the AS records a new instruction whose acceptance and effective times are the time it durably records the request.",
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "A `pdpp_disposition=delete` request arrives." },
+  },
+  {
+    id: "7-1748-1", coreLine: 1748, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The AS records the first `received` report and the first `completed` report for an instruction.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1748-2", coreLine: 1748, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "A repeated report of that kind succeeds and changes nothing.",
+    trigger: { kind: "core-condition", coreLine: 1748, condition: "A repeated `received` or `completed` report arrives." },
+  },
+  {
+    id: "7-1748-3", coreLine: 1748, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "Each `retained` report is kept with the time the AS received it; a later one with a different `retained_until`, `retention_basis`, or `retention_scope` corrects the earlier one and does not overwrite it.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1748-6", coreLine: 1748, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "The entry returned for a write is the lifecycle answer after the write.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "7-1808-0", coreLine: 1808, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "On approval, the token response issues a lifecycle-only access token for exactly the approved grants, returns the approved recovery element in `authorization_details`, and returns no refresh token.",
+    trigger: { kind: "core-condition", coreLine: 1808, condition: "The owner approves a recovery request." },
+  },
+  {
+    id: "7-1808-11", coreLine: 1808, leadInLine: 1688, level: "normative-statement", role: "authorization-server", evidenceMethod: "exchange",
+    text: "An expired, superseded, or revoked data-access token never authenticates a report.",
+    trigger: { kind: "unconditional" },
+  },
 ];
