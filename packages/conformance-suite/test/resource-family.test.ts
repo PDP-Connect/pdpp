@@ -220,6 +220,46 @@ test("a server that refuses the optional instance_id on a record read is judged 
   }
 });
 
+const CURSOR_MEMBER = /"(?<name>next_changes_since|next_cursor)":"[^"]+"/gu;
+
+/** The stand-in behind a front that replaces every continuation token with the one given. */
+async function withTokens(
+  token: string,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(CURSOR_MEMBER, `"$<name>":"${token}"`),
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("an opaque continuation token that holds the digits 2026 by chance is not a disclosure", async () => {
+  await withTokens("4c2026f1-9ab3-4e0d-8b7a-0d5e6f7a8b9c", async (family) => {
+    const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  });
+});
+
+test("a continuation token that carries a stored timestamp still fails RS-21b, raw or encoded", async () => {
+  for (const token of [
+    "pos-2026-01-10T00:00:00Z",
+    Buffer.from("2026-02-10T00:00:00Z").toString("base64url"),
+    Buffer.from("2026-03-10T00:00:00Z").toString("hex"),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withTokens(token, async (family) => {
+      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
+    });
+  }
+});
+
 test("a relative blob fetch_url is resolved against the response that carried it", async () => {
   assert.equal(
     resolveFetchUrl("/v1/blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r?x=1"),

@@ -6,6 +6,7 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
 import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
 
 const primaryGrant = (family: ResourcesFamily) =>
@@ -14,6 +15,7 @@ const primaryGrant = (family: ResourcesFamily) =>
     fields: ["id", "title"],
     instanceIds: [family.fixture.cast.instances.first],
   }) as const;
+const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
 /** What a page answered, for a failure message: the status and the error code when there is one. */
 const answered = (response: PdppResponse) =>
@@ -282,19 +284,23 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
   );
   const resume = String(next(session));
   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
+  // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
+  const stamps = [...dataOf(session), ...dataOf(plain)]
+    .map((row) => object(row.data).created_at)
+    .filter((at): at is string => typeof at === "string" && FULL_INSTANT.test(at) && !Number.isNaN(Date.parse(at)))
+    .flatMap((at) => timeMarkers("created_at", at));
   const cursor = String(object(plain.json).next_cursor);
   for (const [name, value] of [
     ["next_changes_since", resume],
     ["next_cursor", cursor],
   ] as const) {
+    const decoded = tokenDisclosure(value, stamps);
     const leaks = [
-      records.shared,
-      records.blobbed,
-      records.deletable,
-      titles.sharedFirst,
-      "2026",
-      instances.first,
-    ].filter((word) => value.includes(word));
+      ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
+        value.includes(word)
+      ),
+      ...(decoded ? [decoded] : []),
+    ];
     seen.expect(
       leaks.length === 0,
       `${name} carried no readable position or value.`,
