@@ -9,6 +9,8 @@ import type { Role } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
+import type { DeploymentScope, ProductionRelease, SubjectPins } from "./subject.ts";
+import { deploymentScope, readSubjectPins, SubjectPinError, subjectMismatches } from "./subject.ts";
 
 export interface ReviewEvidenceFile {
   readonly description: string;
@@ -20,6 +22,8 @@ interface ReviewedTarget {
   readonly baseUrl: string;
   readonly id: string;
   readonly reviewIdentity: TargetReviewIdentity;
+  /** Exact party, artifact and configuration pins. Present when the run pins a subject. */
+  readonly subject?: SubjectPins;
   readonly version: string;
 }
 
@@ -38,6 +42,8 @@ export type ReviewEvidence = ReviewScope & {
   readonly reviewedBy: string;
   readonly reviewedOn: string;
   readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
+  /** Production only when the run names a production release whose pins equal the reviewed subject's. */
+  readonly deploymentScope: DeploymentScope;
 };
 
 export interface ReviewEvidenceInput {
@@ -165,12 +171,65 @@ function reviewDate(value: unknown, key: string): string {
   return reviewedOn;
 }
 
+function sameRun(
+  packet: Record<string, unknown>,
+  reviewedTarget: Record<string, unknown>,
+  target: Omit<ReviewedTarget, "reviewIdentity">,
+  reviewIdentity: TargetReviewIdentity,
+  specSha256: string
+): boolean {
+  const reviewedIdentity = readTargetReviewIdentity(reviewedTarget.reviewIdentity);
+  return (
+    reviewedTarget.id === target.id &&
+    reviewedTarget.version === target.version &&
+    reviewedTarget.baseUrl === target.baseUrl &&
+    reviewedIdentity?.deploymentSha256 === reviewIdentity.deploymentSha256 &&
+    reviewedIdentity.adapterFixtureSha256 === reviewIdentity.adapterFixtureSha256 &&
+    packet.specSha256 === specSha256 &&
+    packet.suiteSha256 === SUITE_SHA256
+  );
+}
+
+/** A packet describes the run's pinned subject exactly, or it does not match. A display version never does. */
+function bindSubject(key: string, pinned: SubjectPins | undefined, claimed: unknown): SubjectPins | undefined {
+  if (pinned === undefined) {
+    if (claimed !== undefined) {
+      throw new ReviewEvidenceError(`Review evidence "${key}" names a subject this run does not pin.`);
+    }
+    return;
+  }
+  if (claimed === undefined) {
+    throw new ReviewEvidenceError(
+      `Review evidence "${key}" must pin the subject, its artifacts and its configuration.`
+    );
+  }
+  let reviewed: SubjectPins;
+  try {
+    reviewed = readSubjectPins(claimed, `Review evidence "${key}" subject`);
+  } catch (error) {
+    if (error instanceof SubjectPinError) {
+      // biome-ignore lint/style/useErrorCause: the message is already a bounded, path-free description.
+      throw new ReviewEvidenceError(error.message);
+    }
+    throw error;
+  }
+  const differs = subjectMismatches(pinned, reviewed);
+  if (differs.length > 0) {
+    throw new ReviewEvidenceError(
+      `Review evidence "${key}" describes a different subject than this run (${differs.join(", ")}).`
+    );
+  }
+  return pinned;
+}
+
 /** Verify scope and artifact contents before including the packet metadata in either report. */
 export function validateReviewEvidence(
   input: ReviewEvidenceInput,
   target: Omit<ReviewedTarget, "reviewIdentity"> & {
     readonly reviewIdentity?: TargetReviewIdentity;
     readonly roles: readonly Role[];
+    readonly subject?: SubjectPins;
+    readonly production?: ProductionRelease;
   },
   specSha256: string
 ): readonly ReviewEvidence[] {
@@ -202,20 +261,13 @@ export function validateReviewEvidence(
     seen.add(key);
 
     const reviewedTarget = object(packet.target, "Reviewed target");
-    const reviewedIdentity = readTargetReviewIdentity(reviewedTarget.reviewIdentity);
-    if (
-      reviewedTarget.id !== target.id ||
-      reviewedTarget.version !== target.version ||
-      reviewedTarget.baseUrl !== target.baseUrl ||
-      reviewedIdentity?.deploymentSha256 !== reviewIdentity.deploymentSha256 ||
-      reviewedIdentity.adapterFixtureSha256 !== reviewIdentity.adapterFixtureSha256 ||
-      packet.specSha256 !== specSha256 ||
-      packet.suiteSha256 !== SUITE_SHA256
-    ) {
+    if (!sameRun(packet, reviewedTarget, target, reviewIdentity, specSha256)) {
       throw new ReviewEvidenceError(
         `Review evidence "${key}" does not match the target, deployment, adapter fixture, locked spec, or suite revision for this run.`
       );
     }
+
+    const subject = bindSubject(key, target.subject, reviewedTarget.subject);
 
     const { outcome, evidenceFiles } = packet;
     if (!(outcome === "pass" || outcome === "fail" || outcome === "pending" || outcome === "not-applicable")) {
@@ -232,7 +284,14 @@ export function validateReviewEvidence(
     return {
       ...scope,
       role,
-      target: { id: target.id, version: target.version, baseUrl: target.baseUrl, reviewIdentity },
+      target: {
+        id: target.id,
+        version: target.version,
+        baseUrl: target.baseUrl,
+        reviewIdentity,
+        ...(subject && { subject }),
+      },
+      deploymentScope: subject ? deploymentScope(subject, target.production).scope : "test-deployment",
       specSha256,
       suiteSha256: SUITE_SHA256,
       claim: text(packet.claim, "Review claim"),

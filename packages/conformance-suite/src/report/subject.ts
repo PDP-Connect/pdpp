@@ -1,0 +1,140 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The exact party and deployment a report or a signed statement describes.
+// A display version never identifies a subject: only digests and identities do.
+// Design: docs/design/conformance-report-model.md, sections 4 and 6.
+
+/** The party that carries responsibility for the assessed role. */
+export interface SubjectParty {
+  /** The PDPP client identity, when the grant-bound client is the subject. */
+  readonly clientId?: string;
+  /** The organization or app that the report names as the subject. */
+  readonly id: string;
+  /** The issuer context, when the client's issuer binding is part of the claim. */
+  readonly issuer?: string;
+}
+
+/** Everything that must match for a finding to describe this subject and no other. */
+export interface SubjectPins {
+  /** Full runtime artifact digests (image or bundle) of each evaluated workload. Order does not matter. */
+  readonly artifactSha256: readonly string[];
+  /** SHA-256 of the flag and configuration set that determines the evaluated behavior. */
+  readonly configSha256: string;
+  readonly party: SubjectParty;
+}
+
+/** The release that serves production, as a deployer records it. */
+export interface ProductionRelease {
+  readonly artifactSha256: readonly string[];
+  readonly configSha256: string;
+}
+
+export type DeploymentScope = "test-deployment" | "production";
+
+export class SubjectPinError extends Error {}
+
+function byCode(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+const SHA256 = /^[a-f0-9]{64}$/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: reject terminal and bidi controls in untrusted metadata.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
+
+function record(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new SubjectPinError(`${label} must be an object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function line(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.trim() === "" || CONTROL.test(value)) {
+    throw new SubjectPinError(`${label} must be nonempty single-line text.`);
+  }
+  return value;
+}
+
+function digest(value: unknown, label: string): string {
+  if (typeof value !== "string" || !SHA256.test(value)) {
+    throw new SubjectPinError(`${label} must be a lowercase SHA-256 digest.`);
+  }
+  return value;
+}
+
+function digests(value: unknown, label: string): readonly string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new SubjectPinError(`${label} must list at least one artifact digest.`);
+  }
+  const all = value.map((entry, index) => digest(entry, `${label} entry ${index + 1}`));
+  if (new Set(all).size !== all.length) {
+    throw new SubjectPinError(`${label} repeats a digest.`);
+  }
+  return [...all].sort(byCode);
+}
+
+/** Read untrusted subject pins. Artifact digests come back sorted so comparison ignores order. */
+export function readSubjectPins(value: unknown, label = "Subject"): SubjectPins {
+  const pins = record(value, label);
+  const party = record(pins.party, `${label} party`);
+  return {
+    party: {
+      id: line(party.id, `${label} party id`),
+      ...(party.clientId === undefined ? {} : { clientId: line(party.clientId, `${label} client identity`) }),
+      ...(party.issuer === undefined ? {} : { issuer: line(party.issuer, `${label} issuer`) }),
+    },
+    artifactSha256: digests(pins.artifactSha256, `${label} artifactSha256`),
+    configSha256: digest(pins.configSha256, `${label} configSha256`),
+  };
+}
+
+/** Names of the fields that differ. An empty list means the two pins describe the same subject. */
+export function subjectMismatches(expected: SubjectPins, claimed: SubjectPins): readonly string[] {
+  const differs: string[] = [];
+  if (expected.party.id !== claimed.party.id) {
+    differs.push("party.id");
+  }
+  if (expected.party.clientId !== claimed.party.clientId) {
+    differs.push("party.clientId");
+  }
+  if (expected.party.issuer !== claimed.party.issuer) {
+    differs.push("party.issuer");
+  }
+  const mine = [...expected.artifactSha256].sort(byCode);
+  const theirs = [...claimed.artifactSha256].sort(byCode);
+  if (mine.length !== theirs.length || mine.some((entry, index) => entry !== theirs[index])) {
+    differs.push("artifactSha256");
+  }
+  if (expected.configSha256 !== claimed.configSha256) {
+    differs.push("configSha256");
+  }
+  return differs;
+}
+
+/**
+ * Production attribution needs the tested artifacts and configuration to equal the active
+ * production release. Anything less keeps the test-deployment scope.
+ */
+export function deploymentScope(
+  tested: SubjectPins,
+  production: ProductionRelease | undefined
+): { readonly scope: DeploymentScope; readonly reason: string } {
+  if (production === undefined) {
+    return { scope: "test-deployment", reason: "No production release is named, so production attribution is open." };
+  }
+  const probe: SubjectPins = { party: tested.party, ...production };
+  const differs = subjectMismatches(tested, probe);
+  if (differs.includes("artifactSha256")) {
+    return { scope: "test-deployment", reason: "The tested artifact digests differ from the production release." };
+  }
+  if (differs.includes("configSha256")) {
+    return {
+      scope: "test-deployment",
+      reason: "The tested configuration digest differs from the production configuration.",
+    };
+  }
+  return { scope: "production", reason: "Artifact and configuration digests match the production release." };
+}
