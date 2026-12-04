@@ -595,3 +595,38 @@ it("explicitly reports omitted tests, missing deployment evidence, and unreviewe
   assert.equal(unsupported?.assertions[0]?.verdict, "UNVERIFIED");
   assert.match(unsupported.assertions[0].detail ?? "", PROCESSING_EVIDENCE);
 });
+
+describe("legal-disclosure checks judge only the rows this action added", () => {
+  const find = (suffix: string) => {
+    const scenario = INDEPENDENT_RECIPIENT_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+    assert.ok(scenario, `missing ${suffix}`);
+    return scenario;
+  };
+  const prior = { at: T0 - DAY, basis: "earlier unrelated order", recipient: "independent", scope: ["old"] } as const;
+
+  it("passes a compliant record-prohibited action when an unrelated earlier row exists", async () => {
+    const result = await runWithFixtureChange(
+      find("O10-legal-disclosure-omits-prohibited-record"),
+      observeAs((state) => ({ ...state, disclosureRecords: [prior, ...state.disclosureRecords] }))
+    );
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("fails the required-record case when this action also wrote an extra correlated row", async () => {
+    const result = await runWithFixtureChange(
+      find("O10-legal-disclosure-is-limited-and-recorded"),
+      observeAs((state) =>
+        state.disclosureRecords.length
+          ? {
+              ...state,
+              disclosureRecords: [
+                ...state.disclosureRecords,
+                { at: T0, basis: "synthetic binding order", recipient: "independent", scope: ["unaffected"] },
+              ],
+            }
+          : state
+      )
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+});

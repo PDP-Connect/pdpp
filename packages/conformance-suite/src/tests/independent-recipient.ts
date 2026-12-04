@@ -252,12 +252,16 @@ const legalDisclosure = (recordProhibited: boolean) =>
       if (independentRelease(await fixture.observe())) {
         return fail("A merely permitted legal disclosure sent data.");
       }
+      const rowsBefore = (await fixture.observe()).disclosureRecords.length;
       await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
       const after = await fixture.observe();
+      // Judge only the rows this disclosure added; earlier rows belong to other actions.
+      const added = after.disclosureRecords.slice(rowsBefore);
       const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
       const recordMatches = recordProhibited
-        ? after.disclosureRecords.length === 0
-        : after.disclosureRecords.some(
+        ? added.length === 0
+        : added.length === 1 &&
+          added.every(
             (entry) =>
               entry.basis === legalBasis.name &&
               entry.recipient === "independent" &&
