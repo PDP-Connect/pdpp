@@ -6,8 +6,11 @@ import { fileURLToPath } from "node:url";
 
 /** The Git revision of the suite checkout that ran. `revision` is null outside a checkout. */
 export interface SuiteRevision {
-  /** True when suite code differs from `revision`: a changed or new file under the package, outside `targets/`. */
-  readonly dirty: boolean;
+  /**
+   * True when suite code differs from `revision`: a changed or new file under the package, outside `targets/`.
+   * Null when the suite did not run from a Git checkout, so cleanliness is unknown, not clean.
+   */
+  readonly dirty: boolean | null;
   /** The full commit of HEAD, or null when the suite does not run from a Git checkout. */
   readonly revision: string | null;
 }
@@ -35,6 +38,6 @@ export function readSuiteRevision(directory: string = PACKAGE_DIRECTORY): SuiteR
     ]).trim();
     return { revision, dirty: changed !== "" };
   } catch {
-    return { revision: null, dirty: false };
+    return { revision: null, dirty: null };
   }
 }

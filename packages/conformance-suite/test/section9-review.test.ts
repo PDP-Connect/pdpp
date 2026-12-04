@@ -63,7 +63,7 @@ function fixture(t: TestContext, roles: readonly Role[]) {
     runTarget: Parameters<typeof buildReport>[0]["target"] = target
   ) =>
     buildReport({
-      suite: SUITE,
+      suite: { ...SUITE, revision: "a".repeat(40), dirty: false },
       target: runTarget,
       run: { startedAt: "", finishedAt: "", timestampsFixed: true },
       cases,

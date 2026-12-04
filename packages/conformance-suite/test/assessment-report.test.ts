@@ -32,3 +32,43 @@ test("an unconditional Core duty cannot be assessed as not applicable", () => {
     { message: "An unconditional requirement cannot be not applicable: AS-47/recovery-required" }
   );
 });
+
+const NAMES_EVIDENCE = /evidence/iu;
+const conditional: AssertionPlanItem = {
+  caseId: "AS-9/par-required",
+  requirement: {
+    id: "AS-9",
+    role: "authorization-server",
+    coreLine: 100,
+    text: "When the AS supports PAR, it MUST require it.",
+    level: "must",
+    evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", condition: "the AS supports PAR", coreLine: 99 },
+  },
+};
+const notApplicableWith = (evidence: readonly { observation: string; source: string }[]): AssertionResult => {
+  const [first, ...rest] = evidence;
+  return {
+    caseId: conditional.caseId,
+    outcome: "not-applicable",
+    condition: { condition: "the AS supports PAR", coreLine: 99 },
+    evidence: [first as { observation: string; source: string }, ...rest],
+  };
+};
+const assessConditional = (result: AssertionResult) =>
+  buildAssessmentReport({ subject: { id: "as", version: "1", limits: [] }, plan: [conditional], results: [result] });
+
+test("not-applicable needs a sourced, nonblank observation; blank evidence leaves the requirement not verified", () => {
+  for (const evidence of [
+    [{ source: "", observation: "The PAR endpoint is absent." }],
+    [{ source: "metadata", observation: "   " }],
+  ]) {
+    const [record] = assessConditional(notApplicableWith(evidence)).records;
+    assert.equal(record?.outcome, "not-verified", JSON.stringify(evidence));
+    assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+  }
+  const accepted = assessConditional(
+    notApplicableWith([{ source: "metadata", observation: "No pushed_authorization_request_endpoint is advertised." }])
+  );
+  assert.equal(accepted.records.at(0)?.outcome, "not-applicable");
+});

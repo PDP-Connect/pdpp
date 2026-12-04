@@ -166,8 +166,8 @@ export interface AssessmentCounts {
 
 /** The suite that produced an assessment, apart from the Core text it assessed (`spec`). */
 export interface AssessmentSuite {
-  /** True when suite code differed from `revision` at run time. */
-  readonly dirty: boolean;
+  /** True when suite code differed from `revision` at run time. Null when unknown (no Git checkout). */
+  readonly dirty: boolean | null;
   readonly name: string;
   /** Full commit of the suite checkout that ran, or null when it did not run from a Git checkout. */
   readonly revision: string | null;
@@ -318,6 +318,22 @@ export function countRecords(
   };
 }
 
+/** Evidence that a Core condition does not hold: at least one nonblank observation with a named source. */
+const showsConditionAbsent = (evidence: readonly AssertionEvidence[] | undefined) =>
+  Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
+
+/** A not-applicable result without sourced evidence of absence is not verified, naming that evidence. */
+function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
+  assertPlannedOutcome(item, result);
+  return result.outcome === "not-applicable" && !showsConditionAbsent(result.evidence)
+    ? {
+        caseId: result.caseId,
+        outcome: "not-verified",
+        missingInput: `Sourced evidence that the condition does not hold for ${item.caseId}`,
+      }
+    : result;
+}
+
 function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome) {
   const { evidenceMethod, trigger } = item.requirement;
   switch (result.outcome) {
@@ -334,11 +350,7 @@ function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome)
       if (trigger.kind === "unconditional") {
         throw new Error(`An unconditional requirement cannot be not applicable: ${item.caseId}`);
       }
-      if (
-        result.condition.coreLine !== trigger.coreLine ||
-        result.condition.condition !== trigger.condition ||
-        !result.evidence?.length
-      ) {
+      if (result.condition.coreLine !== trigger.coreLine || result.condition.condition !== trigger.condition) {
         throw new Error(`Missing evidence for the planned Core condition: ${item.caseId}`);
       }
       return;
@@ -386,11 +398,9 @@ export function buildAssessmentReport({
   const assessed = new Map<string, AssessedAssertion>();
   const omitted = new Set<string>();
   for (const item of plan) {
-    const result = byId.get(item.caseId);
+    const reported = byId.get(item.caseId);
     const { level } = item.requirement;
-    if (result) {
-      assertPlannedOutcome(item, result);
-    }
+    const result = reported && vetPlannedOutcome(item, reported);
     const assertion: AssessedAssertion = {
       ...(result ?? { outcome: "not-verified", missingInput: `Result for ${item.caseId}` }),
       ...item,
@@ -587,7 +597,14 @@ export interface ConformanceReport {
    * The spec revision this report’s clause inventory was selected at.
    */
   readonly specVersion: SpecVersion;
-  readonly suite: { readonly name: string; readonly version: string; readonly sha256: string };
+  /** The suite that ran. `revision` and `dirty` are null when the run was not from a Git checkout. */
+  readonly suite: {
+    readonly dirty: boolean | null;
+    readonly name: string;
+    readonly revision: string | null;
+    readonly sha256: string;
+    readonly version: string;
+  };
   /**
    * The one-line honest summary. Deliberately NOT a boolean: a caller asking
    * "did it pass" must confront coverage, because a run with zero failures and
@@ -710,6 +727,11 @@ function clauseEvidenceOutcome(
   return "pending";
 }
 
+/** An omitted revision is recorded as unknown (null), never as a clean build. */
+function reportSuite(suite: Parameters<typeof buildReport>[0]["suite"]): ConformanceReport["suite"] {
+  return { ...suite, revision: suite.revision ?? null, dirty: suite.dirty ?? null, sha256: SUITE_SHA256 };
+}
+
 /**
  * Build the report from the cases a run produced.
  *
@@ -718,7 +740,12 @@ function clauseEvidenceOutcome(
  * cannot drift when someone deletes a test.
  */
 export function buildReport(input: {
-  readonly suite: { readonly name: string; readonly version: string };
+  readonly suite: {
+    readonly dirty?: boolean | null;
+    readonly name: string;
+    readonly revision?: string | null;
+    readonly version: string;
+  };
   readonly target: ConformanceReport["target"];
   readonly run: ConformanceReport["run"];
   readonly cases: readonly CaseResult[];
@@ -887,7 +914,7 @@ export function buildReport(input: {
 
   return {
     reportVersion: "2",
-    suite: { ...input.suite, sha256: SUITE_SHA256 },
+    suite: reportSuite(input.suite),
     processingProfileClaim: profileClaimReceipt(input.processingSupport),
     spec: SPEC_SOURCE,
     specVersion,
