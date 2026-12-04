@@ -316,14 +316,22 @@ it("does not credit a refusal that the controls do not explain", () => {
   }
 });
 
-it("does not turn a violation into a fail when a control did not hold", () => {
+it("fails a revoked token served after the deadline even with no control read at all", () => {
   const served = edit((draft) => {
     mustAsRs(draft).rs.reads[1].status = 200;
     mustAsRs(draft).rs.reads.splice(2, 1);
   });
   const evaluation = evaluateRsSignedTokenStatus(served);
+  assert.ok(only(evaluation, "violated").includes("refused-after-revocation"));
+});
+
+it("does not count a refusal as verified when no control read shows the path still works", () => {
+  const refusedAlone = edit((draft) => {
+    mustAsRs(draft).rs.reads.splice(2, 1);
+  });
+  const evaluation = evaluateRsSignedTokenStatus(refusedAlone);
   assert.deepEqual(only(evaluation, "violated"), []);
-  assert.ok(only(evaluation, "unobserved").includes("refused-after-revocation"));
+  assert.ok(only(evaluation, "unobserved").includes("control-read"));
 });
 
 it("accepts a co-located RS that resolves status locally and needs no AS call for it", () => {

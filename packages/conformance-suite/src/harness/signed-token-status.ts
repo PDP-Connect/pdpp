@@ -398,9 +398,12 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
       )
     );
   } else if (working.length === 0) {
-    controls.push(
-      unobserved("control-read", "No unrevoked control read of the same path succeeded close to the revoked read.")
-    );
+    // A control read only backs a refusal. A served revoked read is a violation without one.
+    if (!after.some((read) => read.status === 200)) {
+      controls.push(
+        unobserved("control-read", "No unrevoked control read of the same path succeeded close to the revoked read.")
+      );
+    }
   } else {
     controls.push(
       verified(
