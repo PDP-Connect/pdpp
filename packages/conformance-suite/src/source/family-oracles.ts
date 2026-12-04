@@ -219,8 +219,10 @@ function eachLanguageMap(
   return maps.every(judge) ? "ok" : "violation";
 }
 
+const LANGUAGE_TAG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]{1,8})*$/u;
+
 function isWellFormedLanguageTag(tag: string): boolean {
-  if (!/^[A-Za-z0-9]+(?:-[A-Za-z0-9]{1,8})*$/u.test(tag)) {
+  if (!LANGUAGE_TAG.test(tag)) {
     return false;
   }
   const language = parse(tag.toLowerCase(), { normalize: false });
@@ -250,7 +252,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (!Array.isArray(stream.primary_key) || schema === undefined) {
         return "unreadable";
       }
-      const required = schema.required;
+      const { required } = schema;
       return stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
         ? "violation"
         : "ok";
@@ -301,7 +303,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
     if (languageMaps(declaration).length === 0) {
       return "inapplicable";
     }
-    const display = declaration.display;
+    const { display } = declaration;
     return isObject(display) && display.default_language !== undefined && display.default_language !== null
       ? "ok"
       : "violation";
@@ -348,7 +350,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
     if (languageMaps(declaration).length === 0) {
       return "inapplicable";
     }
-    const display = declaration.display;
+    const { display } = declaration;
     const language = isObject(display) ? display.default_language : undefined;
     if (typeof language !== "string") {
       return "violation";
@@ -395,7 +397,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (!Object.hasOwn(stream, "views")) {
         return "inapplicable";
       }
-      const views = stream.views;
+      const { views } = stream;
       const wellFormed = (view: unknown) =>
         isObject(view) &&
         typeof view.id === "string" &&

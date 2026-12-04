@@ -35,13 +35,17 @@ export const SOURCE_ARTIFACT_CHECKS: readonly CheckDefinition[] = [
   { id: "5.8-1", slug: "suggested-views-shape" },
 ];
 
+function observationFor(id: string, verdict: Verdict): string {
+  if (verdict === "violation") {
+    return `${id} violation found.`;
+  }
+  return verdict === "inapplicable"
+    ? `No declaration member that ${id} governs is present.`
+    : `No ${id} violation found.`;
+}
+
 function evidenceFor(id: string, verdict: Verdict) {
-  const observation =
-    verdict === "violation"
-      ? `${id} violation found.`
-      : verdict === "inapplicable"
-        ? `No declaration member that ${id} governs is present.`
-        : `No ${id} violation found.`;
+  const observation = observationFor(id, verdict);
   return [{ source: "Parsed source declaration", observation }] as const;
 }
 
@@ -53,6 +57,7 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       caseId: `${definition.id}/${definition.slug}`,
       family: "sourceArtifacts",
       requirements: [requirement],
+      // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
       async run({ declaration }) {
         const verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
         const evidence = evidenceFor(definition.id, verdict);

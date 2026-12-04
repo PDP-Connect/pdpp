@@ -4,11 +4,31 @@ import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./re
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
 export function assessmentText(value: string): string {
-  return value
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu, " ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return (
+    value
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: this sanitizer exists to strip control characters.
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu, " ")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+  );
+}
+
+function verdictText(exitCode: number, unverified: number, suiteSide: number): string {
+  if (exitCode === 0) {
+    return "every required assertion passed or is not applicable with evidence";
+  }
+  if (exitCode === 1) {
+    return "at least one required assertion failed";
+  }
+  return `assessment incomplete (${unverified} Not verified: ${suiteSide} need a suite case, ${unverified - suiteSide} need an input from the target)`;
+}
+
+function signedStatementLabel(screened: boolean, kind: string): string {
+  if (!screened) {
+    return "Not screened, not counted";
+  }
+  return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
 function assertionView(assertion: AssessedAssertion) {
@@ -20,6 +40,7 @@ function assertionView(assertion: AssessedAssertion) {
     coreText: assessmentText(assertion.requirement.text),
     outcome: assertion.outcome,
   };
+  // biome-ignore lint/style/useDefaultSwitchClause: exhaustive over the outcome union; a default would hide a newly added outcome from the compiler.
   switch (assertion.outcome) {
     case "not-verified":
       return { ...common, missingInput: assessmentText(assertion.missingInput) };
@@ -89,12 +110,7 @@ export function assessmentView(report: AssessmentReport) {
   });
   const unverified = required.filter((entry) => entry.outcome === "not-verified");
   const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
-  const verdict =
-    report.exitCode === 0
-      ? "every required assertion passed or is not applicable with evidence"
-      : report.exitCode === 1
-        ? "at least one required assertion failed"
-        : `assessment incomplete (${unverified.length} Not verified: ${suiteSide} need a suite case, ${unverified.length - suiteSide} need an input from the target)`;
+  const verdict = verdictText(report.exitCode, unverified.length, suiteSide);
   return {
     subject: {
       id: assessmentText(report.subject.id),
@@ -120,12 +136,7 @@ export function assessmentView(report: AssessmentReport) {
     may: report.may.map(assertionView),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
-      label:
-        report.slots === undefined
-          ? "Not screened, not counted"
-          : s.kind === "reviewed"
-            ? "Attested — reviewed"
-            : "Attested, not reviewed",
+      label: signedStatementLabel(report.slots !== undefined, s.kind),
       signer: assessmentText(s.signer),
       reviewer: s.kind === "reviewed" ? assessmentText(s.reviewer) : undefined,
       requirementIds: s.requirementIds.map(assessmentText),
