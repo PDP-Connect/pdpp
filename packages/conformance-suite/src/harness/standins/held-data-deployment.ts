@@ -429,7 +429,35 @@ export function createHeldDataDeployment(
         confirmProcessorDisposal();
       };
 
+      // An erasure instruction takes effect once: a repeat keeps the first receipt and its deadlines.
+      // Receipt cancels queued uses of the covered data and queues the relay to disclosed processors,
+      // whether the instruction came from the AS or from the owner's own delete.
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies receipt, cancellation and relay at one delivery instant.
+      function receive(grant: string, instruction: ErasureDelivery) {
+        const old = instructions.get(grant);
+        if (old && !defects.has("reset-receipt")) {
+          return;
+        }
+        instructions.set(grant, { instruction, receipt: clock });
+        receipts.push({ instructionId: instruction.instructionId, at: clock });
+        // The Core time-limit table (line 1554): use stops within 48 hours of the effective time.
+        const stopWindowOpen = defects.has("stop-use-bound-four-days") && clock < instruction.effectiveAt + 4 * DAY;
+        if (!(defects.has("cancel-only-new") || stopWindowOpen)) {
+          for (const [index, use] of uses.entries()) {
+            const copy = database.get(use.id);
+            if (copy && use.completedAt === undefined && erased(copy)) {
+              uses[index] = { ...use, cancelledAt: clock };
+            }
+          }
+        }
+        if (
+          [...disclosedInputs.values()].some((inputs) => inputs.some((id) => intake.get(id)?.input.grant === grant))
+        ) {
+          outbox.push({ grant, instruction, receipt: clock });
+        }
+      }
+
+      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The fixture applies the lifecycle answer and retry schedule at one delivery instant.
       const query = (grant: string) => {
         ordinal += 1;
         const requestId = `request-${ordinal}`;
@@ -456,28 +484,7 @@ export function createHeldDataDeployment(
         if (lifecycle.grant !== grant) {
           return;
         }
-        const old = instructions.get(grant);
-        if (old && !defects.has("reset-receipt")) {
-          return;
-        }
-        const instruction = lifecycle;
-        instructions.set(grant, { instruction, receipt: clock });
-        receipts.push({ instructionId: instruction.instructionId, at: clock });
-        // The Core time-limit table (line 1554): use stops within 48 hours of the effective time.
-        const stopWindowOpen = defects.has("stop-use-bound-four-days") && clock < instruction.effectiveAt + 4 * DAY;
-        if (!(defects.has("cancel-only-new") || stopWindowOpen)) {
-          for (const [index, use] of uses.entries()) {
-            const copy = database.get(use.id);
-            if (copy && use.completedAt === undefined && erased(copy)) {
-              uses[index] = { ...use, cancelledAt: clock };
-            }
-          }
-        }
-        if (
-          [...disclosedInputs.values()].some((inputs) => inputs.some((id) => intake.get(id)?.input.grant === grant))
-        ) {
-          outbox.push({ grant, instruction, receipt: clock });
-        }
+        receive(grant, lifecycle);
       };
 
       function redeliver(originalId: string, retryId?: string) {
@@ -609,15 +616,14 @@ export function createHeldDataDeployment(
           if (defects.has("defer-local-delete-until-as-answers")) {
             return;
           }
-          const instruction = {
+          receive(grant, {
             grant,
-            instructionId: "local-owner-delete",
+            instructionId: `local-owner-delete:${grant}`,
             effectiveAt: clock,
             stopUseBy: clock + 2 * DAY,
-          };
-          instructions.set(grant, { instruction, receipt: clock });
-          receipts.push({ instructionId: instruction.instructionId, at: clock });
-          return { instructionId: instruction.instructionId, grant };
+          });
+          const recorded = instructions.get(grant)?.instruction;
+          return recorded && { instructionId: recorded.instructionId, grant };
         },
         async advanceTo(time) {
           if (!offline) {
