@@ -24,7 +24,13 @@ import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requi
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
 import type { SpecVersion } from "../requirements/matrix.ts";
-import { CLAUSE_MATRIX, clauseById, clausesForRequirement, DEFAULT_SPEC_VERSION } from "../requirements/matrix.ts";
+import {
+  CLAUSE_MATRIX,
+  clauseById,
+  clausesForRequirement,
+  DEFAULT_SPEC_VERSION,
+  hasClauseCheck,
+} from "../requirements/matrix.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
@@ -413,7 +419,7 @@ export function buildReport(input: {
       cases,
       clauseIds: clauses.map((c) => c.clauseId),
       uncoveredMustClauses: clauses
-        .filter((c) => c.level === "must" && c.caseIds.length === 0)
+        .filter((c) => c.level === "must" && !hasClauseCheck(c))
         .map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" })),
     };
   });
@@ -441,7 +447,7 @@ export function buildReport(input: {
   // "how much of the spec does this suite reach" is about the suite, and
   // scoping it to the target's roles would let a single-role run report a
   // flattering clause number that says nothing about the suite's reach.
-  const mustWithCase = mustClauses.filter((c) => c.caseIds.length > 0).length;
+  const mustWithCase = mustClauses.filter(hasClauseCheck).length;
 
   const mustClausesPassed = assessments.filter(({ result }) => result === "pass").length;
   const failedMustClauses = assessments.filter(({ result }) => result === "fail").map(({ clause }) => clause.clauseId);
@@ -491,7 +497,7 @@ export function buildReport(input: {
   // summarize to no Section 9 item. Reported here so a growing denominator is
   // always traceable to named clauses carrying their own gap notes.
   const unmappedMustClauses = mustClauses
-    .filter((c) => c.caseIds.length === 0 && c.requirementIds.length === 0)
+    .filter((c) => !hasClauseCheck(c) && c.requirementIds.length === 0)
     .map((c) => ({ clauseId: c.clauseId, gapNote: evidenceGapNote(c) ?? "" }));
 
   return {

@@ -13,6 +13,7 @@ import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION } from "../src/requirements/matrix.ts";
 import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
+import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
 import { ALL_CASES } from "../src/suite.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -291,4 +292,15 @@ test("list-records citations retain their frozen line, role and level", () => {
   assert.equal(byId.get("8.L2232-1")?.text, "clients SHOULD branch on `code`, not on message text.");
   assert.ok(SPEC_LINES[2246]?.startsWith(byId.get("8.12-23")?.text ?? ""));
   assert.ok(byId.get("8.12-23")?.text.endsWith("The selected `PDPP-Version` contract is also part of that context."));
+});
+
+test("a Source-runner link names the check the Source runner reports for that clause", () => {
+  const linked = CLAUSE_MATRIX.filter((clause) => clause.externalCheckIds !== undefined);
+  assert.ok(linked.length > 0);
+  for (const clause of linked) {
+    assert.ok(clause.role.includes("source-declaration"), clause.clauseId);
+    assert.deepEqual(clause.externalCheckIds, [sourceDeclarationCheckId(clause.clauseId)], clause.clauseId);
+    assert.deepEqual(clause.caseIds, [], clause.clauseId);
+    assert.notEqual(clause.partial, true, clause.clauseId);
+  }
 });

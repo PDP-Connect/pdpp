@@ -64,6 +64,13 @@ export interface ClauseEntry {
   readonly applicability: Applicability | string;
   readonly caseIds: readonly string[];
   readonly clauseId: string;
+  /**
+   * Source-runner checks (check IDs from `src/source/declaration-evidence.ts`)
+   * that assert the WHOLE clause text for a source-declaration actor. A clause
+   * listed here counts as covered, the same as one with a registered case. Each
+   * ID must be the one the Source runner reports for this clause.
+   */
+  readonly externalCheckIds?: readonly string[];
   readonly gapNote?: string;
   readonly level: NormativeLevel;
   readonly observable: Observable;
@@ -648,6 +655,7 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-3",
+    externalCheckIds: ["primary-key-string-types"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -661,6 +669,7 @@ const SECTION_4: readonly ClauseEntry[] = [
   },
   {
     clauseId: "4.6-4",
+    externalCheckIds: ["primary-key-required-fields"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1407,6 +1416,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-2",
+    externalCheckIds: ["default-language-with-maps"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1418,6 +1428,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-3",
+    externalCheckIds: ["declared-key-and-cursor-fields"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1442,6 +1453,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.3-5",
+    externalCheckIds: ["declared-consent-time-field"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -1583,6 +1595,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-1",
+    externalCheckIds: ["language-tag-syntax"],
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1594,6 +1607,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-2",
+    externalCheckIds: ["case-insensitive-language-key-uniqueness"],
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1605,6 +1619,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-3",
+    externalCheckIds: ["nonempty-language-maps-and-values"],
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1643,6 +1658,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.5-6",
+    externalCheckIds: ["each-map-includes-default-language"],
     requirementIds: ["AS-22"],
     level: "must",
     role: ["source-declaration"],
@@ -1681,6 +1697,7 @@ const SECTION_5: readonly ClauseEntry[] = [
   },
   {
     clauseId: "5.6-2",
+    externalCheckIds: ["declared-consent-time-format"],
     requirementIds: [],
     level: "must",
     role: ["source-declaration"],
@@ -8933,7 +8950,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     caseIds: [],
     gapNote:
-      "The cases inspect specific freshness members and do not assess whether the RS reports a staleness verdict.",
+      "Partial. RS-25/record-list-freshness-entries-carry-no-staleness-verdict checks the freshness entries of a client record list for members Core does not define. It does not check stream listings, stream metadata or other top-level response members for a verdict.",
   },
   {
     clauseId: "8.11-1",
@@ -9518,7 +9535,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     caseIds: [],
     gapNote:
-      "The fan-in cases select another covered instance for a key absent there. Neither case selects an instance outside the owner scope or the grant.",
+      "Partial. RS-23/client-detail-refuses-instance-outside-grant names a handle the grant never lists, which need not exist. It does not name an existing instance outside the grant, so a server that serves a record from another instance it recognises is not caught. Owner scope is not exercised.",
   },
   {
     clauseId: "8.13-7",
@@ -10261,7 +10278,7 @@ const SECTION_9: readonly ClauseEntry[] = [
     observable: "artifact-static",
     caseIds: [],
     gapNote:
-      "Run --check-classification on the shareable report. It compares all required held-data assertions, roles and observation kinds to the pinned plan.",
+      "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers.",
   },
   {
     clauseId: "9.5-1",
@@ -10274,7 +10291,7 @@ const SECTION_9: readonly ClauseEntry[] = [
     observable: "artifact-static",
     caseIds: [],
     gapNote:
-      "Run --check-classification on the shareable report. It compares all required independent-recipient assertions, roles and observation kinds to the pinned plan.",
+      "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers.",
   },
 ];
 
@@ -11134,6 +11151,11 @@ export function clausesWithoutRequirement(): readonly ClauseEntry[] {
   return CLAUSE_MATRIX.filter((c) => c.requirementIds.length === 0);
 }
 
+/** A clause is checked when a registered case or a Source-runner check asserts its whole text. */
+export function hasClauseCheck(clause: ClauseEntry): boolean {
+  return clause.caseIds.length > 0 || (clause.externalCheckIds?.length ?? 0) > 0;
+}
+
 export function uncoveredMustClauses(): readonly ClauseEntry[] {
-  return CLAUSE_MATRIX.filter((c) => c.level === "must" && c.caseIds.length === 0);
+  return CLAUSE_MATRIX.filter((c) => c.level === "must" && !hasClauseCheck(c));
 }
