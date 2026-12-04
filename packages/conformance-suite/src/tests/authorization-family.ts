@@ -8,6 +8,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
+import { judged } from "./case-judgements.ts";
 import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
@@ -167,7 +168,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
-];
+].map(judged);
 
 /** Evidence slots outside an in-process calibration scope. Include these in a broader assessment. */
 export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [

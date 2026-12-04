@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -42,12 +42,29 @@ test("every authorization case passes clean and contributes to the scoped report
       )
     )
   ).flat();
+  // A record a case declares it does not observe is Not verified in that case, never a pass.
+  const unobserved = new Set(
+    AUTHORIZATION_CASES.flatMap((testCase) =>
+      testCase.requirements
+        .filter(({ id }) => testCase.unjudged?.[id] !== undefined)
+        .map((record) => assertionId(testCase, record))
+    )
+  );
   for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    if (unobserved.has(result.caseId)) {
+      assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
+    } else {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
   }
-  const report = buildAssessmentReport({ subject, plan, results });
+  const judgedPlan = plan.filter(({ caseId }) => !unobserved.has(caseId));
+  const report = buildAssessmentReport({
+    subject,
+    plan: judgedPlan,
+    results: results.filter(({ caseId }) => !unobserved.has(caseId)),
+  });
   assert.equal(report.exitCode, 0);
-  assert.equal(report.required.length + report.should.length + report.may.length, plan.length);
+  assert.equal(report.required.length + report.should.length + report.may.length, judgedPlan.length);
 });
 
 for (const fault of AUTHORIZATION_FAULTS) {

@@ -3,6 +3,7 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { ACCESS_CASES } from "./resource-family-access.ts";
+import { judged } from "./case-judgements.ts";
 import { BLOB_CASES } from "./resource-family-blobs.ts";
 import { READ_CASES } from "./resource-family-reads.ts";
 import { SUBJECT_CASES } from "./resource-family-subject.ts";
@@ -14,4 +15,4 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   ...SYNC_CASES,
   ...BLOB_CASES,
   ...SUBJECT_CASES,
-];
+].map(judged);

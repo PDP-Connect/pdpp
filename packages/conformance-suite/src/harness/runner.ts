@@ -48,8 +48,25 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
   readonly family: Kind;
   readonly requirements: CaseRecords;
-  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome>;
+  /**
+   * A case that cites several records says how its verdict reaches them. `every-record` declares
+   * that one verdict judges each cited record, except those named in `unjudged`, which stay Not
+   * verified with the reason the case does not observe them. Without it, a case returns `byRecord`.
+   * A multi-record case that does neither is a suite error.
+   */
+  readonly verdict?: "every-record";
+  /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
+  readonly unjudged?: Readonly<Record<string, string>>;
+  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
 }
+
+/** A case's outcome for each record it cites, keyed by record id. A cited record left out was not observed. */
+export interface PerRecordOutcomes {
+  readonly byRecord: Readonly<Record<string, AssertionOutcome>>;
+}
+
+const isPerRecord = (outcome: AssertionOutcome | PerRecordOutcomes): outcome is PerRecordOutcomes =>
+  "byRecord" in outcome;
 
 /** The identifier of the assertion a case makes about one record. A single-record case keeps its own. */
 export function assertionId(
@@ -76,7 +93,11 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
   }
   try {
-    return { caseId, ...(await testCase.run(family)) };
+    const outcome = await testCase.run(family);
+    if (isPerRecord(outcome)) {
+      return unjudged(caseId, new Error("a per-record outcome needs runFamilyAssertions"));
+    }
+    return { caseId, ...outcome };
   } catch (error) {
     return unjudged(caseId, error);
   }
@@ -91,26 +112,76 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families">
 ): Promise<readonly AssertionResult[]> {
-  const result = await runFamilyCase(testCase, adapter);
+  const family = adapter.families?.[testCase.family];
+  if (!family) {
+    return testCase.requirements.map((record) => ({
+      caseId: assertionId(testCase, record),
+      outcome: "not-verified",
+      missingInput: `Family adapter: ${testCase.family}`,
+    }));
+  }
+  let outcome: AssertionOutcome | PerRecordOutcomes;
+  try {
+    outcome = await testCase.run(family);
+  } catch (error) {
+    const unjudgedCase = unjudged(testCase.caseId, error);
+    return testCase.requirements.map((record) => ({ ...unjudgedCase, caseId: assertionId(testCase, record) }));
+  }
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
-    if (result.outcome !== "not-applicable") {
-      return { ...result, caseId };
+    if (isPerRecord(outcome)) {
+      const own = outcome.byRecord[record.id];
+      return own
+        ? recordOutcome(record, caseId, own)
+        : {
+            caseId,
+            outcome: "not-verified",
+            missingInput: `Observation of ${record.id}: ${testCase.caseId} returned no outcome for it`,
+            cause: "suite",
+          };
     }
-    const { trigger } = record;
-    const matches =
-      trigger.kind !== "unconditional" &&
-      trigger.coreLine === result.condition.coreLine &&
-      trigger.condition === result.condition.condition;
-    return matches
-      ? { ...result, caseId }
-      : {
-          caseId,
-          outcome: "not-verified",
-          missingInput: `Evidence that the Core condition of ${record.id} is absent (the case observed: ${result.condition.condition})`,
-          cause: "suite",
-        };
+    const unobserved = testCase.unjudged?.[record.id];
+    if (unobserved !== undefined) {
+      return {
+        caseId,
+        outcome: "not-verified",
+        missingInput: `Observation of ${record.id}: ${unobserved}`,
+        cause: "suite",
+      };
+    }
+    if (testCase.requirements.length > 1 && testCase.verdict !== "every-record") {
+      return {
+        caseId,
+        outcome: "not-verified",
+        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges`,
+        cause: "suite",
+      };
+    }
+    return recordOutcome(record, caseId, outcome);
   });
+}
+
+/**
+ * Not applicable carries one Core condition, so it holds only for a record whose trigger is that
+ * condition; any other record stays Not verified, naming the condition it still needs.
+ */
+function recordOutcome(record: RequirementRecord, caseId: string, outcome: AssertionOutcome): AssertionResult {
+  if (outcome.outcome !== "not-applicable") {
+    return { ...outcome, caseId };
+  }
+  const { trigger } = record;
+  const matches =
+    trigger.kind !== "unconditional" &&
+    trigger.coreLine === outcome.condition.coreLine &&
+    trigger.condition === outcome.condition.condition;
+  return matches
+    ? { ...outcome, caseId }
+    : {
+        caseId,
+        outcome: "not-verified",
+        missingInput: `Evidence that the Core condition of ${record.id} is absent (the case observed: ${outcome.condition.condition})`,
+        cause: "suite",
+      };
 }
 
 /**

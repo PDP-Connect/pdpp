@@ -9,6 +9,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
+import { judged } from "./case-judgements.ts";
 
 const BEARER_CHALLENGE = /\bBearer\b/iu;
 const DAY = 24 * 60 * 60 * 1000;
@@ -490,7 +491,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedByExpiry,
   bindingsKept,
   inactiveBearer,
-];
+].map(judged);
 
 /** Duties the token stand-in cannot express, each Not verified with the input it lacks. */
 export const TOKEN_LIFECYCLE_EVIDENCE_GAPS: readonly AssessedAssertion[] = requirementRecords([
