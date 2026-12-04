@@ -551,7 +551,7 @@ async function startFixture(
         typeof refreshResponse?.access_token === "string" &&
         presented === refreshResponse.access_token);
     const active = presented ? authorize.grants.readAccess(presented) : {};
-    if (!(legacyToken || active.grants)) {
+    if (!(legacyToken || active.grant)) {
       const version = request.headers["pdpp-version"];
       if (version === undefined || version === "0.1") {
         response.setHeader("PDPP-Version", "0.1");
@@ -564,8 +564,8 @@ async function startFixture(
       return;
     }
     if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
-      if (active.grants) {
-        resources.serve(url, path, active.grants, response);
+      if (active.grant) {
+        resources.serve(url, path, active.grant, response);
       } else {
         resourceError(response, 403, "grant_stream_not_allowed");
       }

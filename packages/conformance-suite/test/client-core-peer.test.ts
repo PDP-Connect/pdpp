@@ -133,8 +133,9 @@ async function issue(as: Metadata, details: readonly object[] = [BASIC]): Promis
   return await json<Tokens>(response);
 }
 
-function granted(result: Tokens, index = 0) {
-  const grant = result.authorization_details[index]?.grant;
+function granted(result: Tokens) {
+  assert.equal(result.authorization_details.length, 1);
+  const grant = result.authorization_details[0]?.grant;
   assert.ok(grant);
   assert.deepEqual(grantSchemaViolations(grant), []);
   return grant;
@@ -220,7 +221,23 @@ test("form PAR binds the selection, PKCE and callback to a single redemption", a
   );
 });
 
-test("approval resolves multiple declarations and narrows only within the requested ceiling", async (t) => {
+test("PAR rejects two Core data-access details without a companion binding", async (t) => {
+  const { as } = await fixture(t);
+  const params = selectionParams(as, [BASIC, { ...BASIC, streams: [{ name: STREAM, fields: ["id"] }] }]);
+  await error(await form(as.pushed_authorization_request_endpoint, params), 400, "invalid_authorization_details");
+});
+
+test("direct authorization rejects two Core data-access details without a code", async (t) => {
+  const { as } = await fixture(t);
+  const params = new URLSearchParams(
+    selectionParams(as, [BASIC, { ...BASIC, streams: [{ name: STREAM, fields: ["id"] }] }])
+  );
+  const result = callback(await fetch(`${as.authorization_endpoint}?${params}`, { redirect: "manual" }));
+  assert.equal(result.get("error"), "invalid_authorization_details");
+  assert.equal(result.has("code"), false);
+});
+
+test("separate approvals resolve their declarations and narrow within the requested ceiling", async (t) => {
   const other = "urn:fixture:other";
   const simpleStream = {
     name: "other_stream",
@@ -230,6 +247,22 @@ test("approval resolves multiple declarations and narrows only within the reques
   };
   const { peer, as } = await fixture(t, {
     clock: () => NOW,
+    records: [
+      {
+        sourceId: SOURCE,
+        stream: STREAM,
+        id: "row-b",
+        instance_id: "one",
+        data: { id: "row-b", label: "Selected note", day: "2026-06-10" },
+      },
+      {
+        sourceId: other,
+        stream: simpleStream.name,
+        id: "other-record",
+        instance_id: "other-a",
+        data: { id: "other-record", label: "Selected provider record" },
+      },
+    ],
     sources: [
       {
         id: SOURCE,
@@ -303,9 +336,10 @@ test("approval resolves multiple declarations and narrows only within the reques
         : undefined;
     },
   });
-  const tokens = await issue(as, [rich, selectedPreset]);
+  const tokens = await issue(as, [rich]);
+  const otherTokens = await issue(as, [selectedPreset]);
   const first = granted(tokens);
-  const second = granted(tokens, 1);
+  const second = granted(otherTokens);
   assert.deepEqual(first.streams, [
     {
       name: STREAM,
@@ -333,14 +367,50 @@ test("approval resolves multiple declarations and narrows only within the reques
   );
   const refreshToken = tokens.refresh_token;
   assert.ok(refreshToken);
+  const refreshedResponse = await form(as.token_endpoint, {
+    grant_type: "refresh_token",
+    client_id: CLIENT,
+    refresh_token: refreshToken,
+  });
+  assert.equal(refreshedResponse.status, 200);
+  const refreshed = await json<Tokens>(refreshedResponse);
+  assert.deepEqual(refreshed.authorization_details, tokens.authorization_details);
+  async function assertStreamScope(token: string, allowed: string, denied: string, recordId: string) {
+    assert.deepEqual(await json(await get(peer, token, "/v1/streams")), {
+      object: "list",
+      data: [{ object: "stream", name: allowed, record_count: 1 }],
+    });
+    const read = await get(peer, token, `/v1/streams/${allowed}/records`);
+    assert.equal(read.status, 200);
+    assert.deepEqual(
+      (await json<ListPage>(read)).data.map(({ id }) => id),
+      [recordId]
+    );
+    await error(await get(peer, token, `/v1/streams/${denied}/records`), 403, "grant_stream_not_allowed");
+  }
+  await assertStreamScope(tokens.access_token, STREAM, simpleStream.name, "row-b");
+  await assertStreamScope(refreshed.access_token, STREAM, simpleStream.name, "row-b");
+  await assertStreamScope(otherTokens.access_token, simpleStream.name, STREAM, "other-record");
+  assert.ok(refreshed.refresh_token);
   const revoked = await form(as.revocation_endpoint, {
     client_id: CLIENT,
-    token: refreshToken,
+    token: refreshed.refresh_token,
     pdpp_disposition: "delete",
   });
   assert.equal(revoked.status, 200);
   assert.equal((await lifecycle(as, refreshToken, first.grant_id)).held_data, "erase");
-  assert.equal((await lifecycle(as, refreshToken, second.grant_id)).held_data, "erase");
+  assert.deepEqual(await lifecycle(as, refreshToken, second.grant_id), {
+    grant_id: second.grant_id,
+    error: "invalid_grant",
+  });
+  assert.equal((await lifecycle(as, otherTokens.access_token, second.grant_id)).read_state, "active");
+  const recovery = { type: RECOVERY, grant_ids: [first.grant_id, second.grant_id] };
+  const lifecycleOnly = await issue(as, [recovery]);
+  assert.deepEqual(lifecycleOnly.authorization_details, [recovery]);
+  assert.equal(lifecycleOnly.refresh_token, undefined);
+  assert.equal((await lifecycle(as, lifecycleOnly.access_token, first.grant_id)).held_data, "erase");
+  assert.equal((await lifecycle(as, lifecycleOnly.access_token, second.grant_id)).read_state, "active");
+  await error(await get(peer, lifecycleOnly.access_token, "/v1/streams"), 401, "authentication_error");
 });
 
 test("discovery leads to grant-scoped stream inventory, metadata, records and blob GET/HEAD", async (t) => {
@@ -760,27 +830,30 @@ test("a confidential client can query grants in order and report with its curren
   const encoded = Buffer.from(`${CLIENT}:${encodeURIComponent(secret)}`).toString("base64");
   const post = (endpoint: string, body: URLSearchParams) =>
     fetch(endpoint, { method: "POST", body, headers: { Authorization: `Basic ${encoded}` } });
-  const params = selectionParams(as, [{ ...BASIC, streams: [{ name: STREAM, view: "basic" }] }, BASIC]);
+  const params = selectionParams(as, [{ ...BASIC, streams: [{ name: STREAM, view: "basic" }] }]);
   await error(await form(as.pushed_authorization_request_endpoint, params), 401, "invalid_client");
-  const pushed = await post(as.pushed_authorization_request_endpoint, new URLSearchParams(params));
-  assert.equal(pushed.status, 201);
-  const { request_uri: uri } = await json<{ request_uri: string }>(pushed);
-  const code = callback(await resolvePar(as, uri)).get("code");
-  assert.ok(code);
-  await error(await redeem(as, code), 401, "invalid_client");
-  const tokenResponse = await post(
-    as.token_endpoint,
-    new URLSearchParams({
-      grant_type: "authorization_code",
-      redirect_uri: `${as.issuer}/callback`,
-      code,
-      code_verifier: VERIFIER,
-    })
-  );
-  assert.equal(tokenResponse.status, 200);
-  const tokens = await json<Tokens>(tokenResponse);
+  async function issueConfidential(selection: Record<string, string>) {
+    const pushed = await post(as.pushed_authorization_request_endpoint, new URLSearchParams(selection));
+    assert.equal(pushed.status, 201);
+    const { request_uri: uri } = await json<{ request_uri: string }>(pushed);
+    const code = callback(await resolvePar(as, uri)).get("code");
+    assert.ok(code);
+    await error(await redeem(as, code), 401, "invalid_client");
+    const response = await post(
+      as.token_endpoint,
+      new URLSearchParams({
+        grant_type: "authorization_code",
+        redirect_uri: `${as.issuer}/callback`,
+        code,
+        code_verifier: VERIFIER,
+      })
+    );
+    assert.equal(response.status, 200);
+    return await json<Tokens>(response);
+  }
+  const tokens = await issueConfidential(params);
   const first = granted(tokens).grant_id;
-  const second = granted(tokens, 1).grant_id;
+  const second = granted(await issueConfidential(selectionParams(as, [BASIC]))).grant_id;
   const life = as.pdpp_grant_lifecycle_endpoint;
   await error(await form(life, { grant_id: first }), 401, "invalid_client");
   const batch = new URLSearchParams([

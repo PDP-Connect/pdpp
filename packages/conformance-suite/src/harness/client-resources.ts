@@ -303,7 +303,7 @@ export function createFixtureResources(
     });
   }
 
-  function serveBlob(url: URL, id: string, grants: readonly FixtureGrant[], response: ServerResponse) {
+  function serveBlob(url: URL, id: string, grant: FixtureGrant, response: ServerResponse) {
     const instance = url.searchParams.get("instance_id");
     if (!(instance && validQuery(url.searchParams, ["instance_id"]))) {
       resourceError(response, 400, "invalid_request", "instance_id");
@@ -313,18 +313,13 @@ export function createFixtureResources(
       (entry) =>
         entry.id === id &&
         entry.instanceId === instance &&
-        grants.some(
-          (grant) =>
-            grant.source.id === entry.sourceId &&
-            grant.streams.some(
-              (stream) =>
-                stream.fields.includes("blob_ref") &&
-                records.some(
-                  (row) =>
-                    row.instance_id === instance &&
-                    matches(row, grant, stream) &&
-                    object(row.data.blob_ref)?.blob_id === id
-                )
+        grant.source.id === entry.sourceId &&
+        grant.streams.some(
+          (stream) =>
+            stream.fields.includes("blob_ref") &&
+            records.some(
+              (row) =>
+                row.instance_id === instance && matches(row, grant, stream) && object(row.data.blob_ref)?.blob_id === id
             )
         )
     );
@@ -499,25 +494,17 @@ export function createFixtureResources(
     servePage(url, grant, stream, fields, rows, response);
   }
 
-  function serve(url: URL, path: ResourcePath, grants: readonly FixtureGrant[], response: ServerResponse) {
+  function serve(url: URL, path: ResourcePath, grant: FixtureGrant, response: ServerResponse) {
     if (path.kind === "blob") {
-      serveBlob(url, path.id, grants, response);
+      serveBlob(url, path.id, grant, response);
       return;
     }
     if (!validQuery(url.searchParams, RESOURCE_QUERY[path.kind])) {
       resourceError(response, 400, "invalid_request");
       return;
     }
-    const streams = new Map<string, { grant: FixtureGrant; stream: FixtureStreamGrant }>();
-    for (const grant of grants) {
-      for (const stream of grant.streams) {
-        if (!streams.has(stream.name)) {
-          streams.set(stream.name, { grant, stream });
-        }
-      }
-    }
     if (path.kind === "streams") {
-      const data = [...streams.values()].map(({ grant, stream }) => ({
+      const data = grant.streams.map((stream) => ({
         object: "stream",
         name: stream.name,
         record_count: records.filter((row) => matches(row, grant, stream)).length,
@@ -525,12 +512,12 @@ export function createFixtureResources(
       resourceJson(response, 200, { object: "list", data });
       return;
     }
-    const selected = streams.get(path.name);
+    const selected = grant.streams.find(({ name }) => name === path.name);
     if (!selected) {
       resourceError(response, 403, "grant_stream_not_allowed");
       return;
     }
-    serveStream(url, path, selected.grant, selected.stream, response);
+    serveStream(url, path, grant, selected, response);
   }
 
   return {

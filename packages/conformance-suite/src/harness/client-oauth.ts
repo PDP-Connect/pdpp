@@ -80,14 +80,14 @@ function repeats(params: URLSearchParams) {
 }
 
 type PreparedDetails =
-  | { readonly kind: "data"; readonly details: readonly ResolvedDetail[] }
+  | { readonly kind: "data"; readonly detail: ResolvedDetail }
   | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
 
 type Approval =
   | {
       readonly kind: "data";
-      readonly granted: readonly Omit<FixtureGrant, "issued_at">[];
-      readonly requested: readonly Detail[];
+      readonly grant: Omit<FixtureGrant, "issued_at">;
+      readonly selection: Detail;
     }
   | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
 
@@ -149,19 +149,21 @@ export function createFixtureAuthorization(
 
   function prepare(params: URLSearchParams): PreparedDetails | undefined {
     const details = parseAuthorizationDetails(params.get("authorization_details") ?? "");
-    if (!details?.length) {
+    const detail = details?.[0];
+    // Core §7 permits one data-access detail without a companion binding.
+    // Core lifecycle recovery also requires a single detail with no other entries.
+    if (!detail || details.length !== 1) {
       return;
     }
-    if (details.length === 1 && details[0]?.type === LIFECYCLE_RECOVERY) {
-      const [detail] = details;
+    if (detail.type === LIFECYCLE_RECOVERY) {
       const ids = detail.grant_ids;
       if (Object.keys(detail).length === 2 && distinctStrings(ids) && ids.every(grants.ownsGrant)) {
         return { kind: "recovery", grantIds: ids };
       }
       return;
     }
-    const resolved = details.map((detail) => resolveDetail(detail, sources));
-    return resolved.every((detail) => detail !== undefined) ? { kind: "data", details: resolved } : undefined;
+    const resolved = resolveDetail(detail, sources);
+    return resolved ? { kind: "data", detail: resolved } : undefined;
   }
 
   function approve(prepared: PreparedDetails): Approval | undefined {
@@ -171,22 +173,22 @@ export function createFixtureAuthorization(
     if (prepared.kind === "recovery") {
       return prepared;
     }
-    const granted: Omit<FixtureGrant, "issued_at">[] = [];
-    for (const detail of prepared.details) {
-      const terms = approveDetail(detail, owner);
-      if (!terms) {
-        return;
-      }
-      granted.push({
+    const terms = approveDetail(prepared.detail, owner);
+    if (!terms) {
+      return;
+    }
+    return {
+      kind: "data",
+      selection: prepared.detail.requested,
+      grant: {
         ...terms,
-        version: "0.1.0" as const,
+        version: "0.1.0",
         grant_id: randomUUID(),
         subject: { id: "fixture-subject" },
         client: { client_id: clientId },
         ...(owner.expiresAt ? { expires_at: owner.expiresAt } : {}),
-      });
-    }
-    return { kind: "data", granted, requested: prepared.details.map((detail) => detail.requested) };
+      },
+    };
   }
 
   function prepareAuthorization(params: URLSearchParams): { prepared: PreparedDetails } | { error: string } {
@@ -320,18 +322,13 @@ export function createFixtureAuthorization(
       return;
     }
     const now = clock();
-    if (approval.granted.some(({ expires_at }) => expiryOf(expires_at) <= now)) {
+    if (expiryOf(approval.grant.expires_at) <= now) {
       oauthJson(response, 400, { error: "invalid_grant" });
       return;
     }
-    const artifacts = approval.granted.map((grant) => ({ ...grant, issued_at: new Date(now).toISOString() }));
-    const result = grants.issue(artifacts);
-    for (const [index, grant] of artifacts.entries()) {
-      const selection = approval.requested[index];
-      if (selection) {
-        issued.push({ selection, grant, accessToken: result.access_token });
-      }
-    }
+    const grant = { ...approval.grant, issued_at: new Date(now).toISOString() };
+    const result = grants.issue(grant);
+    issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
     oauthJson(response, 200, result);
   }
 

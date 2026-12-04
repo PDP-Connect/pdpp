@@ -92,7 +92,7 @@ export async function startIssuerFixture(
       ],
     };
     mintSeedRefresh = true;
-    const result = authorization.grants.issue([grant]);
+    const result = authorization.grants.issue(grant);
     bootstrap = false;
     if (options.erasureReportTrial) {
       authorization.grants.endGrant(grant.grant_id, "delete");

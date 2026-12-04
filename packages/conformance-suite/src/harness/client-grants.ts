@@ -43,24 +43,30 @@ interface GrantState {
 
 interface Family {
   current: string | undefined;
-  readonly grants: readonly GrantState[];
+  readonly state: GrantState;
 }
 
 interface Access {
   readonly expires: number;
   readonly family?: Family;
+  readonly state: GrantState;
+  readonly kind: "access";
+  revoked?: boolean;
+}
+
+interface Recovery {
+  readonly expires: number;
   readonly grants: readonly GrantState[];
-  readonly kind: "access" | "recovery";
+  readonly kind: "recovery";
   revoked?: boolean;
 }
 
 interface Refresh {
   readonly family: Family;
-  readonly grants: readonly GrantState[];
   readonly kind: "refresh";
 }
 
-type Credential = Access | Refresh;
+type Credential = Access | Refresh | Recovery;
 
 export function oauthJson(response: ServerResponse, status: number, body: unknown) {
   response.writeHead(status, {
@@ -217,51 +223,42 @@ export function createFixtureGrants(
       now < credential.expires &&
       (credential.kind === "recovery" ||
         ((!credential.family || !!credential.family.current) &&
-          credential.grants.some((grant) => readState(grant, now).read_state === "active")))
+          readState(credential.state, now).read_state === "active"))
     );
   }
 
   function putRefresh(family: Family) {
     const token = mintToken("refresh");
     const key = digest(token);
-    credentials.set(key, { kind: "refresh", family, grants: family.grants });
+    credentials.set(key, { kind: "refresh", family });
     family.current = key;
     return token;
   }
 
-  function accessResult(states: readonly GrantState[], family?: Family) {
+  function accessResult(state: GrantState, family?: Family) {
     const now = clock();
     const accessToken = mintToken("access");
-    // A mixed credential's individual grants still enforce their own window and expiry.
-    const expires = Math.min(
-      now + accessSeconds * 1000,
-      Math.max(...states.map((row) => Math.min(expiryOf(row.grant.expires_at), row.readUntil)))
-    );
-    credentials.set(digest(accessToken), { kind: "access", grants: states, ...(family ? { family } : {}), expires });
+    const { grant, readUntil } = state;
+    const expires = Math.min(now + accessSeconds * 1000, expiryOf(grant.expires_at), readUntil);
+    credentials.set(digest(accessToken), { kind: "access", state, ...(family ? { family } : {}), expires });
     return {
       access_token: accessToken,
       token_type: "Bearer",
       expires_in: Math.floor((expires - now) / 1000),
       ...(family ? { refresh_token: putRefresh(family) } : {}),
-      authorization_details: states.map(({ grant }) => ({ type: DATA_ACCESS, grant })),
+      authorization_details: [{ type: DATA_ACCESS, grant }],
     };
   }
 
-  function issue(artifacts: readonly FixtureGrant[]) {
+  function issue(grant: FixtureGrant) {
     const now = clock();
-    const states = artifacts.map(
-      (grant): GrantState => ({
-        grant,
-        readUntil: grant.access_mode === "single_use" ? now + accessSeconds * 1000 : Number.POSITIVE_INFINITY,
-      })
-    );
-    for (const state of states) {
-      grants.set(state.grant.grant_id, state);
-    }
-    const family = states.some(({ grant }) => grant.access_mode === "continuous")
-      ? { grants: states, current: undefined }
-      : undefined;
-    return accessResult(states, family);
+    const state = {
+      grant,
+      readUntil: grant.access_mode === "single_use" ? now + accessSeconds * 1000 : Number.POSITIVE_INFINITY,
+    };
+    grants.set(grant.grant_id, state);
+    const family = grant.access_mode === "continuous" ? { state, current: undefined } : undefined;
+    return accessResult(state, family);
   }
 
   function issueRecovery(ids: readonly string[]) {
@@ -288,9 +285,8 @@ export function createFixtureGrants(
       credential.family.current = undefined;
       return;
     }
-    const now = clock();
-    const active = credential.grants.filter((state) => readState(state, now).read_state === "active");
-    return active.length ? accessResult(active, credential.family) : undefined;
+    const { family } = credential;
+    return readState(family.state, clock()).read_state === "active" ? accessResult(family.state, family) : undefined;
   }
 
   function recordReport(report: ClientFixtureReport) {
@@ -361,6 +357,17 @@ export function createFixtureGrants(
     };
   }
 
+  function lifecycleGrant(id: string, credential: Credential | undefined): GrantState | undefined {
+    if (!credential) {
+      return grants.get(id);
+    }
+    if (credential.kind === "recovery") {
+      return credential.grants.find(({ grant }) => grant.grant_id === id);
+    }
+    const state = credential.kind === "refresh" ? credential.family.state : credential.state;
+    return state.grant.grant_id === id ? state : undefined;
+  }
+
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
     if (invalidLifecycleForm(form, now, client.confidential)) {
@@ -379,10 +386,9 @@ export function createFixtureGrants(
       return;
     }
     const mayWrite = client.confidential || !!(credential && key !== undefined && current(credential, key, now));
-    const answers = form.getAll("grant_id").map((id) => {
-      const state = credential ? credential.grants.find((entry) => entry.grant.grant_id === id) : grants.get(id);
-      return lifecycleAnswer(id, form, state, mayWrite, now);
-    });
+    const answers = form
+      .getAll("grant_id")
+      .map((id) => lifecycleAnswer(id, form, lifecycleGrant(id, credential), mayWrite, now));
     const answered = answers.filter((answer) => !("error" in answer)).length;
     if (form.has("report")) {
       acceptedReports += answered;
@@ -418,14 +424,13 @@ export function createFixtureGrants(
   }
 
   function revokeCredential(credential: Credential, now: number, intent?: Disposition, receipt?: string) {
-    if (credential.kind === "refresh" || (credential.kind === "access" && !credential.family)) {
-      for (const state of credential.grants) {
-        end(state, now, intent, receipt);
-      }
-    }
     if (credential.kind === "refresh") {
+      end(credential.family.state, now, intent, receipt);
       credential.family.current = undefined;
     } else {
+      if (credential.kind === "access" && !credential.family) {
+        end(credential.state, now, intent, receipt);
+      }
       credential.revoked = true;
     }
   }
@@ -436,20 +441,20 @@ export function createFixtureGrants(
     if (credential?.kind !== "access") {
       return {};
     }
-    const active = credential.grants.filter((grant) => readState(grant, now).read_state === "active");
+    const { state } = credential;
+    const { read_state } = readState(state, now);
     if (
-      active.length &&
+      read_state === "active" &&
       !credential.revoked &&
       now < credential.expires &&
       (!credential.family || credential.family.current)
     ) {
-      return { grants: active.map((row) => row.grant) };
+      return { grant: state.grant };
     }
-    const states = credential.grants.map((state) => readState(state, now).read_state);
-    if (states.every((state) => state === "revoked")) {
+    if (read_state === "revoked") {
       return { error: "grant_revoked" };
     }
-    if (states.every((state) => state === "expired")) {
+    if (read_state === "expired") {
       return { error: "grant_expired" };
     }
     return {};
