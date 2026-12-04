@@ -340,7 +340,14 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
       sourceId: SOURCE_ID,
       cast: seeded.cast,
       streams: seeded.streamFixtures,
-      blobs: [{ id: seeded.blob.id, instanceId: seeded.blob.instanceId, contentType: seeded.blob.contentType }],
+      blobs: [
+        {
+          id: seeded.blob.id,
+          instanceId: seeded.blob.instanceId,
+          contentType: seeded.blob.contentType,
+          bytes: seeded.blob.bytes,
+        },
+      ],
     },
     ownerToken,
     controls: { ...peer.tokenLifecycle.controls, write },

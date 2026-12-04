@@ -66,13 +66,20 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get a single record returned ${single.status}.`
   );
   const withBlob = dataOf(list).find((row) => object(object(row.data).blob_ref).blob_id);
-  const fetchUrl = object(object(object(withBlob?.data).blob_ref)).fetch_url;
+  const blobRef = object(object(withBlob?.data).blob_ref);
+  const fetchUrl = blobRef.fetch_url;
   const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
   const blob = blobUrl ? await seen.raw(family, blobUrl, authorization) : undefined;
+  const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;
+  if (blob?.status === 200 && !known) {
+    return { outcome: "not-verified", missingInput: "The known bytes of the fixture blob, to compare the blob fetch with" };
+  }
   seen.expect(
-    blob?.status === 200,
-    "Get a blob returned the bytes.",
-    `Get a blob returned ${blob?.status ?? "no fetch_url to follow"}.`
+    blob?.status === 200 && known !== undefined && Buffer.from(blob.body).equals(Buffer.from(known)),
+    "Get a blob returned the stored bytes.",
+    blob?.status === 200
+      ? `Get a blob returned ${blob.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
+      : `Get a blob returned ${blob?.status ?? "no fetch_url to follow"}.`
   );
 
   const clientDelete = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {

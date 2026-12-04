@@ -239,6 +239,7 @@ export class DataConnectFamilies {
   private readonly clients = new Map<string, Promise<string>>();
   private caseNumber = 0;
   private currentSourceId = "";
+  private currentBlobId: string | undefined = undefined;
   private resourceFixture: Promise<ResourceFixtureState> | null = null;
   private selectionOnce: Promise<void> | null = null;
   /** The last arrangement step that failed, so a run can say why a case read Not verified. */
@@ -516,6 +517,7 @@ export class DataConnectFamilies {
         for (const row of mine) {
           if (row === blobRow) {
             const blob = await this.uploadBlob(key, aliases[alias] as string, row.id, token, name);
+            this.currentBlobId = text(blob.blob_id);
             lines.push({ key: row.id, data: { ...row.data, blob_ref: blob } });
             mirror.set(`${alias}/${name}/${row.id}`, { ...row.data, blob_ref: blob });
           } else {
@@ -612,6 +614,7 @@ export class DataConnectFamilies {
     const asMetadata = `${this.config.asUrl}/.well-known/oauth-authorization-server`;
     const relay = this.relay;
     const current = () => this.currentSourceId;
+    const currentBlob = () => this.currentBlobId;
     const begin = () => this.beginCase();
     const ownerBearer = await this.ownerToken(OPEN_OWNER).catch(() => undefined);
     const resources: ResourcesFamily = {
@@ -619,7 +622,15 @@ export class DataConnectFamilies {
       ...(ownerBearer ? { ownerToken: ownerBearer } : {}),
       limits: DATA_CONNECT_LIMITS,
       get fixture() {
-        return { blobs: [], cast: RESOURCES.cast, sourceId: current(), streams: RESOURCES.streamFixtures };
+        const blob = currentBlob();
+        return {
+          blobs: blob
+            ? [{ id: blob, instanceId: FIRST_INSTANCE, contentType: "text/plain", bytes: Buffer.from(BLOB_TEXT) }]
+            : [],
+          cast: RESOURCES.cast,
+          sourceId: current(),
+          streams: RESOURCES.streamFixtures,
+        };
       },
       grant: (streams) => this.grantFor(streams),
       protectedUrl: `${relay.origin}/v1/streams/${RESOURCES.cast.streams.primary}/records`,

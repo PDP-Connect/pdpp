@@ -1455,6 +1455,7 @@ export class ReferenceServer {
       headers: new Headers({ "content-type": "application/json" }),
       json: body,
       text: JSON.stringify(body),
+      body: new TextEncoder().encode(JSON.stringify(body)),
       evidence: {
         request: { method: "POST", url: `${this.baseUrl}/introspect`, headers: {} },
         response: { status: 200, headers: {}, body: JSON.stringify(body) },
