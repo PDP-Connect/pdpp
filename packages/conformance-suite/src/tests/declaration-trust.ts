@@ -31,6 +31,10 @@ import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } f
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { hasDecision } from "./declaration-admission.ts";
+
+const NOT_A_DECISION =
+  "The target did not return a structured admission decision (an infrastructure failure or redirect is not a refusal), so the refusal this case asserts was not observed.";
 
 const NO_HOOK =
   "The adapter has no submitDeclaration hook, so what this AS accepts as a source declaration cannot be observed. Closing this needs a target that can be offered a declaration without approving anything.";
@@ -84,6 +88,14 @@ async function acceptedControl(
   return { outcome };
 }
 
+/** An absolute URI that is the accepted identifier with one more path segment, so it can never equal it. */
+const QUERY_OR_FRAGMENT = /[?#].*$/u;
+const TRAILING_SLASHES = /\/+$/u;
+function mismatchedResourceId(resourceId: string): string {
+  const base = resourceId.replace(QUERY_OR_FRAGMENT, "").replace(TRAILING_SLASHES, "");
+  return `${base}/conformance-not-the-accepted-resource`;
+}
+
 export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
   // ----------------------------------------------------------------- 5.8-2 ---
   {
@@ -111,10 +123,17 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         return unverified(control.reason);
       }
 
+      // Derived from the accepted identifier itself: a fixed URI could be the
+      // very identifier this target was configured with, which a correct AS
+      // would rightly accept.
+      const mismatched = mismatchedResourceId(resourceId);
+      if (mismatched === resourceId) {
+        return unverified("Could not derive a source.id that differs from the accepted resource identifier.");
+      }
       const outcome = await adapter.submitDeclaration?.({
         ...base,
         declarationVersion: "conformance-provider-native-mismatch",
-        source: { kind: "provider_native", id: "https://not-the-accepted-resource.example/pdpp" },
+        source: { kind: "provider_native", id: mismatched },
       });
       if (!outcome) {
         return unverified(NO_HOOK);
@@ -123,6 +142,9 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("declaration: accepted provider-native source (control)", control.outcome),
         outcomeEvidence("declaration: provider_native source.id mismatch", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           "A provider_native declaration whose source.id is not the protected-resource identifier this AS already accepted was accepted. Core Section 5: for a provider_native source, source.id MUST be identical to the accepted protected-resource identifier, and the AS MUST reject any mismatch before consent or grant issuance. That binding is what ties the declaration to the resource server that will actually serve it: broken, the owner consents against a description of one surface while the grant reaches another.",
@@ -176,6 +198,9 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("declaration: different content under the same key", second),
       ];
 
+      if (!hasDecision(second)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (second.accepted) {
         return fail(
           `A second declaration with different content was accepted under the same (authority, source.id, declaration_version) key '${version}'. Core Section 5: different parsed content under an accepted key is equivocation — the AS MUST reject it and MUST NOT infer ordering or freshness from declaration_version. Accepting means the document the owner's consent was written against can be changed without the owner ever seeing the change.`,
@@ -256,6 +281,9 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("declaration: well-formed preset (control)", control.outcome),
         outcomeEvidence("declaration: preset naming one stream twice", duplicate),
       ];
+      if (!hasDecision(duplicate)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (duplicate.accepted) {
         return fail(
           `A declaration whose selection preset 'conformance_dup' names stream '${seeded.name}' twice was accepted. Core Section 6: "Each selection preset MUST NOT contain the same stream name more than once. Duplicate stream names make the declaration invalid. They are not deferred to grant issuance." Retaining such a document means the owner later consents against a preset whose expansion is ambiguous, and every party may resolve the repeat differently.`,

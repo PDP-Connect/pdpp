@@ -68,7 +68,8 @@ const editName =
     declaration(revision, { display: { ...display, name } });
 const editFieldLabel = (label: unknown): Change => editBooks({ display: { fields: { title: { label } } } });
 
-function hasDecision(outcome: DeclarationOutcome | null): outcome is DeclarationOutcome {
+/** True only for a structured admission decision: 2xx accepted, or 4xx refused. A 5xx or 3xx is not a decision. */
+export function hasDecision(outcome: DeclarationOutcome | null): outcome is DeclarationOutcome {
   if (outcome === null || typeof outcome.accepted !== "boolean") {
     return false;
   }

@@ -41,6 +41,10 @@ import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } f
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { hasDecision } from "./declaration-admission.ts";
+
+const NOT_A_DECISION =
+  "The target did not return a structured admission decision (an infrastructure failure or redirect is not a refusal), so the refusal this case asserts was not observed.";
 
 const NO_HOOK =
   "The adapter has no submitDeclaration hook, so what this AS accepts as a source declaration cannot be observed. Closing this needs a target that can be offered a candidate declaration without approving anything.";
@@ -166,6 +170,9 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
         outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           "A declaration whose cursor_field names 'field_the_schema_does_not_declare' — a field its own stream schema does not declare — was accepted. Core Section 5: \"`primary_key` and `cursor_field` MUST reference fields declared here\". Retaining it means the record ordering the declaration promises is defined over a field that does not exist, which no resource server can honour; the contradiction surfaces at read time, long after the owner consented to the document.",
@@ -220,6 +227,9 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
         outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           'A declaration whose consent_time_field names \'consent_field_the_schema_does_not_declare\' — a field its own stream schema does not declare — was accepted. Core Section 5 requires consent_time_field to "reference a field declared in the schema". This is the field a time_range grant is evaluated against, so retaining a declaration that names a nonexistent one means an owner who consents to "the last six months" has their boundary applied to nothing: either every record passes the filter or none does, and which one is an implementation accident.',
@@ -235,6 +245,9 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
       evidence.push(outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
+      if (!hasDecision(ineligible)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (ineligible.accepted) {
         return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
       }
@@ -305,6 +318,9 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
         outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           'A declaration whose embedded stream schema resolves a field through `$ref: https://schemas.example/mutable/field.json` was accepted. Core Section 5: "Embedded `$ref` and `$dynamicRef` values MUST be local fragment references. A declaration MUST NOT make consent interpretation depend on a mutable remote schema." Retaining it means the meaning of the data the owner consented to is held at a URL the AS never fetched, never froze, and does not control — a third party can change what the consent covers without the declaration changing at all.',
