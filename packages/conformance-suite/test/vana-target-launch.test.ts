@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+const WHITESPACE = /\s+/u;
+const REFUSED = /different build|does not match/u;
+const ALREADY = /already running/u;
+const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
+const SCRATCH = path.join(homedir(), ".tmp");
+
+function scratch(prefix: string): string {
+  mkdirSync(SCRATCH, { recursive: true });
+  return mkdtempSync(path.join(SCRATCH, prefix));
+}
+
+function identityOf(pid: number): string {
+  const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  return `${boot} ${stat.slice(stat.lastIndexOf(")") + 1).trim().split(WHITESPACE)[19]}`;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync(
+    "git",
+    ["-c", "user.email=t@t.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+/** A disposable PS checkout with two commits A (HEAD~1) and B (HEAD). */
+function fixturePs(): { ps: string; a: string; b: string } {
+  const ps = scratch("vsh-launch-ps-");
+  mkdirSync(path.join(ps, "packages/server"), { recursive: true });
+  git(ps, "init", "-q");
+  writeFileSync(path.join(ps, "packages/server/f"), "a");
+  git(ps, "add", ".");
+  git(ps, "commit", "-q", "-m", "a");
+  const a = git(ps, "rev-parse", "HEAD");
+  writeFileSync(path.join(ps, "packages/server/f"), "b");
+  git(ps, "commit", "-q", "-am", "b");
+  return { ps, a, b: git(ps, "rev-parse", "HEAD") };
+}
+
+async function withSleeper<T>(fn: (pid: number) => Promise<T> | T): Promise<T> {
+  const child = spawn("sleep", ["60"], { stdio: "ignore" });
+  try {
+    await once(child, "spawn");
+    return await fn(child.pid as number);
+  } finally {
+    child.kill("SIGTERM");
+  }
+}
+
+/** Source the script (it defines functions and runs nothing) and run `body`. */
+function sourced(body: string, env: Record<string, string | undefined>) {
+  return spawnSync("bash", ["-c", `source "${SCRIPT}"\n${body}`], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, ...env },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+}
+
+function up(env: Record<string, string>) {
+  return spawnSync("bash", [SCRIPT, "up"], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, PDPP_VANA_PORT: "1", ...env },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+}
+
+test("up refuses to reuse a live owned process that runs a different ref", async () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, a, b } = fixturePs();
+  try {
+    await withSleeper((pid) => {
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), `${identityOf(pid)}\n`);
+      // Start ref A: let the script itself record what it would record.
+      const rec = sourced("write_launch_manifest", {
+        PDPP_VANA_STATE_DIR: state,
+        PDPP_VANA_PS: ps,
+        PDPP_VANA_REF: a,
+      });
+      assert.equal(rec.status, 0, rec.stderr);
+      // Ask for ref B on the same port and state.
+      const r = up({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: b });
+      assert.notEqual(r.status, 0, r.stderr);
+      assert.match(r.stderr, REFUSED);
+      assert.doesNotMatch(r.stderr, ALREADY);
+    });
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("up refuses to reuse a live owned process with no recorded launch manifest", async () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, a } = fixturePs();
+  try {
+    await withSleeper((pid) => {
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), `${identityOf(pid)}\n`);
+      const r = up({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: a });
+      assert.notEqual(r.status, 0, r.stderr);
+      assert.match(r.stderr, REFUSED);
+      assert.doesNotMatch(r.stderr, ALREADY);
+    });
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the launch manifest matches the same request and not a different ref or merged ref", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, a, b } = fixturePs();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps };
+    assert.equal(sourced("write_launch_manifest", { ...env, PDPP_VANA_REF: a }).status, 0);
+    assert.equal(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: a }).status, 0);
+    assert.notEqual(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: b }).status, 0);
+    assert.notEqual(
+      sourced("launch_manifest_matches", {
+        ...env,
+        PDPP_VANA_REF: a,
+        PDPP_VANA_RS_REF: b,
+      }).status,
+      0,
+    );
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("a branch name that moves to a new commit no longer matches the recorded launch", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, a } = fixturePs();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: "tip" };
+    git(ps, "branch", "tip", a);
+    assert.equal(sourced("write_launch_manifest", env).status, 0);
+    assert.equal(sourced("launch_manifest_matches", env).status, 0);
+    git(ps, "branch", "-f", "tip", "HEAD");
+    assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("an empty recorded identity with a failing lookup is not a live owned process", async () => {
+  const state = scratch("vsh-launch-state-");
+  try {
+    await withSleeper((pid) => {
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), "");
+      const r = sourced("process_identity() { return 1; }\nrecorded_process_alive", {
+        PDPP_VANA_STATE_DIR: state,
+      });
+      assert.notEqual(r.status, 0, "empty identity + failed lookup must not count as alive");
+    });
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("a whitespace-only recorded identity is not a live owned process", async () => {
+  const state = scratch("vsh-launch-state-");
+  try {
+    await withSleeper((pid) => {
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), "\n");
+      const r = sourced("process_identity() { printf '\\n'; }\nrecorded_process_alive", {
+        PDPP_VANA_STATE_DIR: state,
+      });
+      assert.notEqual(r.status, 0);
+    });
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});

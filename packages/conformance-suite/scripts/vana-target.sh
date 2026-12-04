@@ -156,6 +156,7 @@ claim_state_dir() {
 
 PID_FILE="$STATE_DIR/server.pid"
 PID_IDENTITY="$STATE_DIR/server.identity"
+LAUNCH_FILE="$STATE_DIR/server.launch"
 TREE_IDENTITY="$STATE_DIR/.pdpp-tree-owner"
 LOG_FILE="$STATE_DIR/server.log"
 ENV_FILE="$STATE_DIR/target.env"
@@ -773,11 +774,48 @@ wait_until_ready() {
 # boot and same start tick, the identity `stop` also checks. kill -0 alone says
 # only that SOME process holds the number, and PIDs are reused.
 recorded_process_alive() {
-  local pid
+  local pid live recorded
   [ -f "$PID_FILE" ] && [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] || return 1
   pid="$(cat -- "$PID_FILE")"
   [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  [ "$(process_identity "$pid" 2>/dev/null)" = "$(cat -- "$PID_IDENTITY")" ]
+  # Both sides must be a real "<boot id> <start tick>". An empty recorded
+  # identity compared with a failed, silent lookup is "equal" and must not pass.
+  live="$(process_identity "$pid" 2>/dev/null)" || return 1
+  recorded="$(cat -- "$PID_IDENTITY")"
+  [[ "$live" =~ ^[^[:space:]]+\ [0-9]+$ ]] || return 1
+  [ "$live" = "$recorded" ]
+}
+
+# What the caller asked this run to test: the requested refs as typed AND the
+# commits they resolve to now. A branch name that has moved is a different
+# build, so the name alone is not an identity.
+launch_request() {
+  local ref_sha rs_sha=""
+  ref_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$VANA_REF^{commit}")" || return 1
+  if [ -n "$EXTRA_REF" ]; then
+    rs_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$EXTRA_REF^{commit}")" || return 1
+  fi
+  printf 'ref=%s\nref_sha=%s\nrs_ref=%s\nrs_sha=%s\n' "$VANA_REF" "$ref_sha" "$EXTRA_REF" "$rs_sha"
+}
+
+# Record the build a fresh launch is about to boot, atomically (temp file in the
+# same directory, then rename), so a crash never leaves a half-written record.
+write_launch_manifest() {
+  local request tmp
+  request="$(launch_request)" || return 1
+  tmp="$(mktemp -- "$STATE_DIR/.server.launch.XXXXXX")" || return 1
+  printf '%s\nhead=%s\n' "$request" "$RUN_HEAD" > "$tmp" && mv -f -- "$tmp" "$LAUNCH_FILE"
+}
+
+# True only if the recorded launch is for exactly the refs and commits now
+# requested. No record, an unreadable request or any difference is a mismatch.
+launch_manifest_matches() {
+  local request recorded
+  [ -f "$LAUNCH_FILE" ] && [ ! -L "$LAUNCH_FILE" ] || return 1
+  request="$(launch_request)" || return 1
+  [ -n "$request" ] || return 1
+  recorded="$(grep -v '^head=' -- "$LAUNCH_FILE")" || return 1
+  [ "$recorded" = "$request" ]
 }
 
 # target.env is meant for `eval`, so every value goes through printf %q: a token
@@ -805,14 +843,17 @@ cmd_up() {
   mkdir -p "$STATE_DIR"
 
   if recorded_process_alive; then
+    launch_manifest_matches || die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR that does not match the requested build (a different build or ref, or no launch record). Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
     log "already running as PID $(cat "$PID_FILE"); reusing it."
     wait_until_ready && cmd_seed
     return
   fi
 
+  rm -f -- "$LAUNCH_FILE"
   cmd_compose
   cmd_build
   write_boot_file
+  write_launch_manifest || die "could not record the launch manifest."
 
   log "starting server (state $STATE_DIR)"
   (
@@ -820,8 +861,9 @@ cmd_up() {
     setsid nohup node --import tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
     local pid=$!
     printf '%s\n' "$pid" > "$PID_FILE"
-    process_identity "$pid" > "$PID_IDENTITY"
-  )
+    process_identity "$pid" > "$PID_IDENTITY.tmp" && [ -s "$PID_IDENTITY.tmp" ] &&
+      mv -f -- "$PID_IDENTITY.tmp" "$PID_IDENTITY"
+  ) || die "could not record the server identity."
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
   wait_until_ready || die "server did not become ready."
@@ -1125,7 +1167,7 @@ cmd_stop() {
   remove_run_worktree || { log "cannot remove the registered conformance worktree; leaving state intact"; return 1; }
   # server.log holds the per-boot dev token, so it goes even when the rest of a
   # caller-supplied directory is left in place.
-  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$ENV_FILE" "$LOG_FILE"
+  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$PID_IDENTITY.tmp" "$LAUNCH_FILE" "$ENV_FILE" "$LOG_FILE"
   if owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner"; then
     rm -rf -- "$STATE_DIR"
   fi
