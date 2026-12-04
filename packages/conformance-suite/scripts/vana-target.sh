@@ -65,7 +65,7 @@
 #   PDPP_VANA_REF        the composed ref to test   (default below)
 #   PDPP_VANA_RS_REF     optional extra ref to merge in (unsupported, see above)
 #   PDPP_VANA_PORT       port to listen on          (default 8420)
-#   PDPP_VANA_STATE_DIR  pid/db/log directory       (default mktemp -d)
+#   PDPP_VANA_STATE_DIR  pid/db/log directory       (default $XDG_RUNTIME_DIR or ~/.cache, pdpp-vana-target-<port>)
 
 set -euo pipefail
 
@@ -126,13 +126,18 @@ EXTRA_REF="${PDPP_VANA_RS_REF:-}"
 
 SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${PDPP_VANA_PORT:-8420}"
-# A temp dir by default: this target's state is disposable, and a fixed path
-# under $HOME made two concurrent runs silently share one SQLite file.
+# One stable per-user default, shared by every subcommand: `up` records the PID
+# here and a later `stop`, `env`, `seed` or `status` is a separate process that
+# must find the same record. A fresh mktemp per call made each of them look at
+# an empty directory, so `stop` exited 0 while the server kept running. The port
+# is part of the name, so concurrent runs on different ports keep separate
+# SQLite files. Ownership of the directory is still the `.pdpp-state-owner`
+# marker, written by `up` (see claim_state_dir), and `stop` still verifies the
+# recorded process identity before signalling anything.
 if [ -n "${PDPP_VANA_STATE_DIR:-}" ]; then
   STATE_DIR="$PDPP_VANA_STATE_DIR"
 else
-  STATE_DIR="$(mktemp -d -t pdpp-vana-target-XXXXXX)"
-  stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
+  STATE_DIR="${XDG_RUNTIME_DIR:-${HOME:?HOME or XDG_RUNTIME_DIR must be set}/.cache}/pdpp-vana-target-$PORT"
 fi
 # Claim a state directory this script is about to write into, so `stop` may
 # remove it. A directory is ours only if it did not exist or was empty: a
@@ -145,7 +150,7 @@ claim_state_dir() {
   if [ -e "$STATE_DIR" ] && [ -n "$(ls -A -- "$STATE_DIR")" ]; then
     return 0
   fi
-  (umask 077 && mkdir -p -- "$STATE_DIR")
+  (umask 077 && mkdir -p -- "$(dirname -- "$STATE_DIR")" "$STATE_DIR")
   stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
 }
 
