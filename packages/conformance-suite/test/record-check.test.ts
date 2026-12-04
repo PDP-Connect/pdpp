@@ -174,6 +174,20 @@ test("a condition Core states in the governing sentence is accepted", () => {
   assert.deepEqual(requirementRecordProblems(spec, record), []);
 });
 
+test("a condition that inverts the Core sentence it cites is refused", () => {
+  const line = lineOf("An AS that offers clients a way to disconnect SHOULD support");
+  const record: RequirementRecord = {
+    ...tokenRecord,
+    id: "9.x-rfc7009",
+    coreLine: line,
+    level: "should",
+    role: "authorization-server",
+    text: lines[line - 1]?.match(/An AS that offers clients a way to disconnect SHOULD support[^.]*\./u)?.[0] ?? "",
+    trigger: { kind: "core-condition", coreLine: line, condition: "The AS does not offer clients a way to disconnect." },
+  };
+  assert.match(requirementRecordProblems(spec, record).join(), /does not state the condition/u);
+});
+
 test("text that starts mid-sentence is refused", () => {
   assert.match(
     requirementRecordProblems(spec, {
