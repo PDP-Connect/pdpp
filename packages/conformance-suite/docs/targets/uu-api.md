@@ -67,3 +67,15 @@ Billing: a test-mode key reads free.
 ## Out of scope / not supplied
 
 Account, Personal Server, Hydra, billing and paid reads (x402). Production and real users.
+
+## Run path and what the client cases judge
+
+- The adapter loads through the suite's CLI: `--target src/targets/uu-api-target.ts` (environment `UU_BASE_URL`,
+  `UU_COMMIT`, `UU_ENC_KEY`, `PG*`). `scripts/uu-api-target.sh` boots the product and runs exactly that command; there is no
+  separate assessment script.
+- UU API answers its callers with its own envelope, so its adapter declares `surfacesPeerOutcome: false`. CL-2, CL-7 and CL-32
+  then judge what UU API sends the peer (the peer's request log): the bearer, one request after an error, the `PDPP-Version`
+  header. A duty about what UU API surfaces (an unknown error code kept as the actual status, a rejected unconfirmed
+  `PDPP-Version`) reads Not verified, naming "the client's surfaced handling of ...".
+- The seeded grant carries a token and grant the peer issued through its own authorization endpoint, so the peer's lifecycle
+  endpoint answers about them. The first live run seeded the peer's plain read token, which that endpoint did not know.

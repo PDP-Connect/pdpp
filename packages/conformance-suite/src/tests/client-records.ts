@@ -13,6 +13,7 @@ import type {
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
+import { surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
 export const SOURCE = "https://fixture.invalid/source";
@@ -186,7 +187,8 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
     if (uses[0]?.path !== PATH || uses[0].method !== "GET") {
       return unverified("The credential did not reach the controlled 401 response.");
     }
-    if (denied.ok || denied.status !== 401 || uses.length !== 1) {
+    // A client with its own envelope has no peer status to read; what it sent to the peer is judged either way.
+    if ((client && surfacesPeerOutcome(client) && (denied.ok || denied.status !== 401)) || uses.length !== 1) {
       return fail("The application ignored the 401 or reused the rejected bearer during the failing operation.");
     }
     fixture.configure({ kind: "page", records: [ROW] });

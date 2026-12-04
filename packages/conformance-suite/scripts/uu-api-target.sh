@@ -5,8 +5,8 @@
 # Assess UU API (vana-com/uu-api) in the PDPP client role, once, in one sandbox.
 #
 # One command: verify the pinned checkout, then inside `test-sandbox --net none --pg 18`: migrate a
-# disposable Postgres, boot UU API (`next dev`, fake auth, no hosted secrets), run the held-data client
-# cases against the suite's own peer, write the report, stop the server. Nothing outlives the run: the
+# disposable Postgres, boot UU API (`next dev`, fake auth, no hosted secrets), run the client
+# cases against the suite's own peer through the CLI, write the report, stop the server. Nothing outlives the run: the
 # server's PID lives in a shell variable and the EXIT trap kills exactly that child.
 #
 #   UU_API_REF=<uu-api checkout at the pin> scripts/uu-api-target.sh run --out <dir>
@@ -50,8 +50,13 @@ if [[ "${1:-}" == inner ]]; then
   # Compile the record route before the first timed read.
   curl --silent --max-time 300 "http://127.0.0.1:$port/app/api/v1/connections/none/records/none" > /dev/null || true
   cd "$here"
+  # The suite's own run path: `--target` loads src/targets/uu-api-target.ts, which reads the environment below.
+  # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
+  rc=0
   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$PIN UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
-    node --import tsx scripts/uu-api-assess.ts
+    node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+      --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
+  [[ -s "$UU_OUT/uu-api.report.json" ]] || exit "${rc:-1}"
   exit 0
 fi
 

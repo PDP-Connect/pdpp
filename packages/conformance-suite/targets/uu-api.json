@@ -1,8 +1,9 @@
 {
   "_comment": [
     "UU API (vana-com/uu-api) assessed in the PDPP client role against the suite's own controlled peer.",
-    "This is a run descriptor, not an HTTP target config: the adapter is src/targets/uu-api-adapter.ts and",
-    "scripts/uu-api-target.sh boots the product and runs scripts/uu-api-assess.ts in one sandbox.",
+    "This is a run descriptor, not an HTTP target config. The CLI loads the adapter as a module:",
+    "`--target src/targets/uu-api-target.ts` (env UU_BASE_URL, UU_COMMIT, UU_ENC_KEY, PG*).",
+    "scripts/uu-api-target.sh boots the product and runs that CLI command in one sandbox.",
     "Plan and per-control coverage: docs/targets/uu-api.md. Read targets/uu-api.report.notes.md with the report."
   ],
   "kind": "uu-api-client",

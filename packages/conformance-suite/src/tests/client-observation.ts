@@ -31,3 +31,14 @@ export function selectionAttempts(client: ClientUnderTest, start: number) {
       : [];
   });
 }
+
+/**
+ * Whether the client says its action results carry the peer's own status and error code. When it
+ * does not (it answers its caller in its own envelope), a duty about what it surfaces cannot be
+ * read from the result; the cases judge what it sent to the peer instead.
+ */
+export const surfacesPeerOutcome = (client: ClientUnderTest): boolean => client.surfacesPeerOutcome === true;
+
+/** The named missing input for a duty that concerns what the client surfaces to its caller. */
+export const surfacedHandlingInput = (condition: string): string =>
+  `The client's surfaced handling of ${condition}: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)`;
