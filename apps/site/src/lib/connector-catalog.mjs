@@ -60,6 +60,15 @@ export function publishedArtifactIdentity(latest) {
   const { version, digest } = latest;
   if (typeof version !== "string" || !/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version) ||
       typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) return undefined;
+  if (version.trim() !== version || digest.trim() !== digest) return undefined;
+  // Only numeric prerelease identifiers prohibit leading zeroes; build
+  // metadata and alphanumeric prerelease identifiers keep their exact bytes.
+  const coreAndPrerelease = version.split("+", 1)[0];
+  const separator = coreAndPrerelease.indexOf("-");
+  if (
+    separator >= 0 &&
+    coreAndPrerelease.slice(separator + 1).split(".").some((id) => /^0[0-9]+$/.test(id))
+  ) return undefined;
   return { version, digest };
 }
 
