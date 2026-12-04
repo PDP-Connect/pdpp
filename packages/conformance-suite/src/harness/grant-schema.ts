@@ -34,7 +34,7 @@ const PURPOSE_CODES = new Set([
 ]);
 const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
 const ABSOLUTE_URI = /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]*$/u;
-const POSITIVE_DAYS = /^P0*[1-9][0-9]*D$/u;
+export const POSITIVE_DAYS = /^P0*[1-9][0-9]*D$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
