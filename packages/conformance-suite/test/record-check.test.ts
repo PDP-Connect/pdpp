@@ -112,3 +112,10 @@ test("a row of a table Core declares normative is a normative statement", () => 
   assert.match(requirementRecordProblems(spec, unbound).join(), /needs a leadInLine/);
   assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), /needs a leadInLine/);
 });
+
+test("a line naming the cases below conformance requirements binds their rows", () => {
+  const force = lineOf("Each case below is a conformance requirement on the roles it names");
+  assert.ok(force > 0);
+  assert.match(lines[force - 1] ?? "", /conformance requirement/);
+  assert.doesNotMatch(lines[force - 1] ?? "", /\b(?:MUST|REQUIRED|SHALL)\b/);
+});

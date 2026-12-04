@@ -19,8 +19,9 @@ const LEVEL_KEYWORD: Readonly<Record<RequirementLevel, RegExp | undefined>> = {
 };
 
 // What makes a keyword-free statement binding: a conformance lead-in, a table
-// declared normative, or a requirement keyword.
-const FORCE = /^A conformant\b|\bnormative\b|\b(?:MUST|REQUIRED|SHALL)\b/;
+// declared normative, a line naming its cases conformance requirements, or a
+// requirement keyword.
+const FORCE = /^A conformant\b|\bnormative\b|\bconformance requirement\b|\b(?:MUST|REQUIRED|SHALL)\b/;
 
 const LIST_MARKER = /^\s*(?:\d+\.|[-*])\s+/;
 
