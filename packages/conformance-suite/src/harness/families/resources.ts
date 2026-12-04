@@ -137,6 +137,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly blobs: readonly { readonly id: string; readonly instanceId: string; readonly contentType: string }[];
     readonly cast: ResourceCast;
     readonly sourceId: string;
+    /**
+     * The instances this store really holds, when it holds fewer than the cast names (a server with one
+     * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.
+     */
+    readonly storedInstances?: readonly string[];
     readonly streams: readonly ResourceStreamFixture[];
   };
   /** Issue a client grant through ordinary OAuth review and return its bearer. */

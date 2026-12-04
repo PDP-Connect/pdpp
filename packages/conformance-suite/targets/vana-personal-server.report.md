@@ -1,17 +1,17 @@
 # Assessment: sha256:50ad51e34cf65fa86a4211367ab2a44de36831fd5c56d1f505a7453a48e9fbda vsha256:661876c98408ea75b75a09d20ea0792de013582ff3a287451009369207d0797b
 Limits: One owner, one instance per source, single process. Introspection is the owner-authenticated co-located route., The authorization journey is a session (authorize, review, approve, PKCE exchange); the server publishes no RFC 9126 pushed-authorization endpoint., No clock, crash or restart control is offered by the server; none is supplied., This server derives one instance handle per source, so a grant that names a second instance is refused and the cases that need one read Not verified., The family seeds its own fixture through the owner ingest and blob routes and restores it before each grant., Declaration read from the file the operator configured the server with, not from a server route.  
-Suite: pdpp-conformance-suite 0.2.0, revision ffc41a2963a55502a812c756908e47e12c19d28c  
+Suite: pdpp-conformance-suite 0.2.0, revision a3dcaacfdf39487f0aad5ef6f67e004c588da469  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
 Verdict: at least one required assertion failed  
-Scope: 1268 in scope, 348 belong to unclaimed roles and are listed apart  
+Scope: 1266 in scope, 346 belong to unclaimed roles and are listed apart  
 
 Required assertions  
 
-resource-server: pass 8, fail 16, not applicable 0, not verified 401, attested 0  
+resource-server: pass 9, fail 15, not applicable 0, not verified 400, attested 0  
 FAIL · RS-1 · Core line 2579 · RS-1/query-endpoints-and-owner-delete  
   Core: Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).  
-  Detail: List records returned 200. Get a single record returned 400. Get a blob returned no fetch\_url to follow. The owner's DELETE returned 400, not 204. The deleted record still read as 400.  
-  Evidence: List records returned 200. Get a single record returned 400. Get a blob returned no fetch\_url to follow. The owner's DELETE returned 400, not 204. The deleted record still read as 400. (source: Core query endpoints and owner delete)  
+  Detail: List records returned 200. Get a blob returned no fetch\_url to follow.  
+  Evidence: List records returned 200. Get a blob returned no fetch\_url to follow. (source: Core query endpoints and owner delete)  
 NOT-VERIFIED · RS-2a · Core line 2580 · RS-2a/grant-constraints-bound-every-read  
   Core: Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen \`time\_constraint\`, \`fields\` allowlist, \`required\_fields\`, frozen \`sort\_field\`, and \`resources\` filter.  
   Missing input: An approved client grant for the case's synthetic selection  
@@ -24,12 +24,11 @@ NOT-VERIFIED · RS-2a · Core line 2580 · RS-2b/each-disclosure-under-one-grant
 PASS · RS-5b · Core line 2583 · RS-5b/client-request-predicates-rejected  
   Core: For client tokens in v0.1, rejects request-time predicate filters and enforces the frozen grant constraints.  
   Evidence: filter\[title\] was rejected. filter\[created\_at\]\[gte\] was rejected. (source: Client record list with request-time predicates)  
-FAIL · RS-6 · Core line 2584 · RS-6/structured-errors  
+PASS · RS-6 · Core line 2584 · RS-6/structured-errors  
   Core: Returns structured errors as defined in Section 8 (unified error table).  
-  Detail: The unknown record response was 400 {"error":{"type":"invalid\_request\_error","code":"invalid\_request","message":"Unsupported query parameter 'instance\_id'","param":"instance\_id","request\_id":"req\_ef701269-9dd4-4035-b17c-1fa534d476d9"}}, not 404 not\_found\_error/not\_found with message and request\_id.  
-  Evidence: The unknown record response was 400 {"error":{"type":"invalid\_request\_error","code":"invalid\_request","message":"Unsupported query parameter 'instance\_id'","param":"instance\_id","request\_id":"req\_ef701269-9dd4-4035-b17c-1fa534d476d9"}}, not 404 not\_found\_error/not\_found with message and request\_id. (source: Errors from client reads)  
+  Evidence: The missing token error carried type, code, message and request\_id. The stream outside the grant error carried type, code, message and request\_id. The unknown record error carried type, code, message and request\_id. The malformed limit error carried type, code, message and request\_id. The unknown cursor error carried type, code, message and request\_id. (source: Errors from client reads)  
 PASS · RS-9a · Core line 2587 · RS-9a/filter-rejected-before-declaration  
-  Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata  
+  Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.  
   Evidence: filter\[no\_such\_field\] was rejected as invalid\_request. filter\[no\_such\_field\]\[gte\] was rejected as invalid\_request. (source: Client record list with filter parameters)  
 PASS · RS-10 · Core line 2589 · RS-10/unknown-parameters-and-shapes-rejected  
   Core: Rejects unknown query parameters and unsupported query shapes with 400 instead of silently ignoring them.  
@@ -56,12 +55,12 @@ FAIL · RS-22a · Core line 2601 · RS-22a/time-bounds-follow-the-frozen-type
   Evidence: The read bounded by calendar dates, upper bound exclusive returned d4, d2, d1, not d1, d2. The read bounded by an instant compared by its UTC value, not its written offset returned 200, not m3. (source: Time-constrained client reads)  
 FAIL · RS-22c · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22c  
   Core: Excludes a record whose value is absent, null, or invalid from every read surface.  
-  Detail: The record with an invalid leap second returned 400; it must not be readable. A valid record returned 400. The record with a date-time in a date field returned 400; it must not be readable. The record with a null value returned 400; it must not be readable. A valid record returned 400. An incremental sync returned 410, not d1, d2, d3.  
-  Evidence: The record with an invalid leap second returned 400; it must not be readable. A valid record returned 400. The record with a date-time in a date field returned 400; it must not be readable. The record with a null value returned 400; it must not be readable. A valid record returned 400. An incremental sync returned 410, not d1, d2, d3. (source: Reads under a time constraint)  
+  Detail: The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3.  
+  Evidence: The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3. (source: Reads under a time constraint)  
 FAIL · RS-22a · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22a  
   Core: Compares time values and bounds by the grant's frozen \`time\_constraint.type\`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone.  
-  Detail: The record with an invalid leap second returned 400; it must not be readable. A valid record returned 400. The record with a date-time in a date field returned 400; it must not be readable. The record with a null value returned 400; it must not be readable. A valid record returned 400. An incremental sync returned 410, not d1, d2, d3.  
-  Evidence: The record with an invalid leap second returned 400; it must not be readable. A valid record returned 400. The record with a date-time in a date field returned 400; it must not be readable. The record with a null value returned 400; it must not be readable. A valid record returned 400. An incremental sync returned 410, not d1, d2, d3. (source: Reads under a time constraint)  
+  Detail: The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3.  
+  Evidence: The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3. (source: Reads under a time constraint)  
 NOT-VERIFIED · RS-23a · Core line 2602 · RS-23a/instance-handles-on-records-and-reads  
   Core: Puts \`instance\_id\` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token.  
   Missing input: An approved client grant for the case's synthetic selection  
@@ -91,24 +90,24 @@ NOT-VERIFIED · RS-33a · Core line 2612 · RS-33a/list-order-follows-the-frozen
   Missing input: An approved client grant for the case's synthetic selection  
 FAIL · RS-7b · Core line 2585 · RS-7b/session-returns-only-changes-in-the-projection  
   Core: Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did not change, unless the previous session withheld it, or redacted a reference in it, after a deletion.  
-  Detail: The first sync page carried no next\_changes\_since to resume from.  
-  Evidence: The first sync page carried no next\_changes\_since to resume from. (source: Incremental sync after owner and store changes)  
+  Detail: The first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since to resume from.  
+  Evidence: The first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since to resume from. (source: Incremental sync after owner and store changes)  
 FAIL · RS-8 · Core line 2586 · RS-8/continuation-token-on-the-terminal-page-only  
   Core: Returns \`next\_changes\_since\` on the terminal page of every \`changes\_since\` response and on no other page.  
-  Detail: Page 1 was terminal but carried no next\_changes\_since. The session fit on one page, so no non-terminal page was observed.  
-  Evidence: Page 1 was terminal but carried no next\_changes\_since. The session fit on one page, so no non-terminal page was observed. (source: Pages of a changes\_since session)  
+  Detail: Page 1 was terminal but carried no next\_changes\_since (it answered 410 cursor\_expired). The session fit on one page, so no non-terminal page was observed.  
+  Evidence: Page 1 was terminal but carried no next\_changes\_since (it answered 410 cursor\_expired). The session fit on one page, so no non-terminal page was observed. (source: Pages of a changes\_since session)  
 FAIL · RS-20c · Core line 2599 · RS-20c/tombstones-for-removed-records-only  
   Core: Uses the exact client tombstone shape for client tokens.  
-  Detail: The first sync page carried no next\_changes\_since.  
-  Evidence: The first sync page carried no next\_changes\_since. (source: Tombstones in a changes\_since session)  
+  Detail: The first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since.  
+  Evidence: The first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since. (source: Tombstones in a changes\_since session)  
 FAIL · RS-20d · Core line 2599 · RS-20d/owner-tombstones-say-why@RS-20d  
   Core: For owner tokens, adds \`removal\`, and \`deleted\_at\` and \`emitted\_at\` only for a deletion.  
-  Detail: The owner's first sync page carried no next\_changes\_since.  
-  Evidence: The owner's first sync page carried no next\_changes\_since. (source: Owner tombstones)  
+  Detail: The owner's first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since.  
+  Evidence: The owner's first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since. (source: Owner tombstones)  
 FAIL · RS-20c · Core line 2599 · RS-20d/owner-tombstones-say-why@RS-20c  
   Core: Uses the exact client tombstone shape for client tokens.  
-  Detail: The owner's first sync page carried no next\_changes\_since.  
-  Evidence: The owner's first sync page carried no next\_changes\_since. (source: Owner tombstones)  
+  Detail: The owner's first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since.  
+  Evidence: The owner's first sync page (changes\_since=beginning) returned 410 cursor\_expired and carried no next\_changes\_since. (source: Owner tombstones)  
 FAIL · RS-21a · Core line 2600 · RS-21a/tokens-bind-to-their-query-context  
   Core: Binds each page cursor and \`changes\_since\` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as \`invalid\_cursor\`.  
   Detail: A page cursor presented under another grant returned 200.  
@@ -348,9 +347,6 @@ NOT VERIFIED · 7-1469-1 · Core line 1469 · no-case
 NOT VERIFIED · 7.7-2 · Core line 1473 · no-case  
   Core: RS MUST reject grants with unsupported major versions, returning 400 \`unsupported\_version\`.  
   Missing input (the suite must supply): Suite case for 7.7-2 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7.8-2 · Core line 1483 · no-case  
-  Core: A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.  
-  Missing input (the suite must supply): Suite case for 7.8-2 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.10-1 · Core line 1508 · no-case  
   Core: It MUST NOT apply a host, viewer, or owner time zone.  
   Missing input (the suite must supply): Suite case for 7.10-1 (exchange); no case asserts this record yet  
@@ -381,9 +377,6 @@ NOT VERIFIED · 7-1402-8 · Core line 1402 · no-case
 NOT VERIFIED · 7-1403-6 · Core line 1403 · no-case  
   Core: Absent means all records.  
   Missing input (the suite must supply): Suite case for 7-1403-6 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1453-1 · Core line 1453 · no-case  
-  Core: A resource server enforces a grant with \`grantors\` exactly as any other grant; \`grantors\` records who approved and does not change what the grant authorizes.  
-  Missing input (the suite must supply): Suite case for 7-1453-1 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.22-9b · Core line 1808 · no-case  
   Core: Its lifecycle validity is separate from introspection \`active\`: introspection MUST report \`active: false\`, and the RS MUST reject it.  
   Missing input (the suite must supply): Suite case for 7.22-9b (exchange); no case asserts this record yet  
@@ -492,6 +485,9 @@ NOT VERIFIED · 8.2-11 · Core line 1985 · no-case
 NOT VERIFIED · 8.3-1 · Core line 1991 · no-case  
   Core: For separated AS/RS deployments, the RS MUST authenticate to the AS introspection endpoint as required by RFC 7662.  
   Missing input (the suite must supply): Suite case for 8.3-1 (exchange); no case asserts this record yet  
+NOT VERIFIED · 8.3-2b · Core line 1997 · no-case  
+  Core: It MAY be an internal identifier that differs from the grant's pairwise \`subject.id\`, and the RS MUST NOT disclose it to a client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
+  Missing input (the suite must supply): Suite case for 8.3-2b (exchange); no case asserts this record yet  
 NOT VERIFIED · 8.L1997b · Core line 1997 · no-case  
   Core: It MAY be an internal identifier that differs from the grant's pairwise \`subject.id\`, and the RS MUST NOT disclose it to a client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
   Missing input (the suite must supply): Suite case for 8.L1997b (exchange); no case asserts this record yet  
@@ -1321,7 +1317,7 @@ NOT VERIFIED · S12-extensions-2 · Core line 2896 · no-case
   Core: Optional capabilities MUST be discoverable via declared metadata rather than assumed to be present.  
   Missing input (the suite must supply): Suite case for S12-extensions-2 (exchange); no case asserts this record yet  
 
-authorization-server: pass 0, fail 27, not applicable 0, not verified 683, attested 0  
+authorization-server: pass 0, fail 27, not applicable 0, not verified 681, attested 0  
 FAIL · AS-1 · Core line 2514 · AS-1/authorization-family-rar-envelope  
   Core: Accepts selection requests using the RFC 9396 \`authorization\_details\` envelope with \`type: "https://pdpp.dev/data-access"\`.  
   Detail: Unexpected PAR decisions. Valid accepted: false. Invalid classified: false.  
@@ -1922,9 +1918,12 @@ NOT VERIFIED · 6.8-22-mn · Core line 1154 · no-case
 NOT VERIFIED · 6.8-23 · Core line 1154 · no-case  
   Core: The AS MUST render each permission as a distinct, labeled term, not as part of the purpose.  
   Missing input (the suite must supply): Suite case for 6.8-23 (exchange); no case asserts this record yet  
-NOT VERIFIED · 6.8-24 · Core line 1156 · no-case  
+NOT VERIFIED · 6.8-24a · Core line 1156 · no-case  
   Core: The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.  
-  Missing input (the suite must supply): Suite case for 6.8-24 (exchange); no case asserts this record yet  
+  Missing input (the suite must supply): Suite case for 6.8-24a (exchange); no case asserts this record yet  
+NOT VERIFIED · 6.8-24b · Core line 1156 · no-case  
+  Core: The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.  
+  Missing input (the suite must supply): Suite case for 6.8-24b (exchange); no case asserts this record yet  
 NOT VERIFIED · 6.8-25 · Core line 1156 · no-case  
   Core: The final approval artifact, review revision, retained consent evidence, issued grant, token result, and introspection result MUST carry the exact permission set.  
   Missing input (the suite must supply): Suite case for 6.8-25 (exchange); no case asserts this record yet  
@@ -2582,18 +2581,6 @@ NOT VERIFIED · 7-1403-4 · Core line 1403 · no-case
 NOT VERIFIED · 7-1403-5 · Core line 1403 · no-case  
   Core: Present only when \`instance\_ids\` has exactly one handle.  
   Missing input (the suite must supply): Suite case for 7-1403-5 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1431-2 · Core line 1431 · no-case  
-  Core: When a representative listed in \`grantors\` authenticates, \`sub\` is that representative's pairwise identifier, the same value as their \`grantors\[\].id\`, and not the subject's.  
-  Missing input (the suite must supply): Suite case for 7-1431-2 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1435-3 · Core line 1435 · no-case  
-  Core: An introspection result or grant that the AS returns to a client carries only that client's pairwise identifiers.  
-  Missing input (the suite must supply): Suite case for 7-1435-3 (exchange); no case asserts this record yet  
-NOT VERIFIED · 7-1451-1 · Core line 1451 · no-case  
-  Core: The AS establishes a person's current authority when such an operation is requested.  
-  Missing input (the suite must supply): Suite case for 7-1451-1 (isolated-control); no case asserts this record yet  
-NOT VERIFIED · 7-1453-0 · Core line 1453 · no-case  
-  Core: An AS that does not support representative approval never issues a grant with \`grantors\`.  
-  Missing input (the suite must supply): Suite case for 7-1453-0 (exchange); no case asserts this record yet  
 NOT VERIFIED · 7.14-1 · Core line 1558 · no-case  
   Core: ASs and clients MUST enforce these limits using conservative time bounds that include clock uncertainty.  
   Missing input (the suite must supply): Suite case for 7.14-1 (isolated-control); no case asserts this record yet  
@@ -3479,6 +3466,9 @@ NOT VERIFIED · S10-revocation-20 · Core line 2785 · no-case
 NOT VERIFIED · SA-1 · Core line 3223 · no-case  
   Core: Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
   Missing input (the suite must supply): Suite case for SA-1 (passive); no case asserts this record yet  
+NOT VERIFIED · SA-1b · Core line 3223 · no-case  
+  Core: Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
+  Missing input (the suite must supply): Suite case for SA-1b (passive); no case asserts this record yet  
 
 source-declaration: pass 7, fail 0, not applicable 7, not verified 7, attested 0  
 PASS · 4.6-3 · Core line 402 · 4.6-3/primary-key-string-types  
@@ -3554,15 +3544,13 @@ NOT VERIFIED · S12-predicate-based-grant-scoping-4 · Core line 2890 · no-case
 
 SHOULD  
 authorization-server:  
-FAIL · S10-grant-integrity-2 · Core line 2751 · S10-grant-integrity-2/authorization-family-pushed-authorization-requests  
+NOT-VERIFIED · S10-grant-integrity-2 · Core line 2751 · S10-grant-integrity-2/authorization-family-pushed-authorization-requests  
   Core: Production deployments SHOULD use Pushed Authorization Requests (PAR, RFC 9126).  
-  Detail: The metadata publishes no pushed\_authorization\_request\_endpoint, so the server offers no RFC 9126 pushed requests.  
-  Evidence: The metadata publishes no pushed\_authorization\_request\_endpoint, so the server offers no RFC 9126 pushed requests. (source: RFC 8414 metadata)  
+  Missing input: Target claim that the assessed deployment is a production deployment or a test one  
 resource-server:  
-FAIL · RS-13 · Core line 2592 · RS-13/owner-reads-records-without-a-grant  
+PASS · RS-13 · Core line 2592 · RS-13/owner-reads-records-without-a-grant  
   Core: SHOULD support owner-authenticated access to the \`/v1/streams/{stream}/records\` query endpoints without a client grant, allowing the data subject to export their own data directly (self-export).  
-  Detail: The owner's list returned 200 with 5 records.  
-  Evidence: The owner's list returned 200 with 5 records. (source: Owner self-export)  
+  Evidence: The owner listed its records without a client grant. (source: Owner self-export)  
 source-declaration:  
 NOT-APPLICABLE · 5.L856-1 · Core line 856 · 5.L856-1/primary-subtag-key  
   Core: A publisher SHOULD include a key with only a primary language subtag, such as \`es\`, so that a regional preference such as \`es-MX\` finds it.  

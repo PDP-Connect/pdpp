@@ -2,61 +2,39 @@
 
 Report: `vana-personal-server.report.json` and `vana-personal-server.report.md`, one run of `scripts/vana-target.sh`
 against personal-server-ts `9b19e89c348bc152927034217d26c89c975f10c2`, by suite revision
-`ffc41a2963a55502a812c756908e47e12c19d28c` (named in the report's `suite` field). Counts: in scope 1268; pass 16;
-fail 47; not applicable 10; not verified 1195 (target 129, suite 1066). The previous report had pass 8, fail 5,
-not applicable 10, not verified 1245 (target 179, suite 1066).
+`a3dcaacfdf39487f0aad5ef6f67e004c588da469` (named in the report's `suite` field). Counts: in scope 1266; pass 18;
+fail 44; not applicable 10; not verified 1194 (target 130, suite 1064). The previous report (lane R, suite
+`ffc41a2963`) had in scope 1268, pass 16, fail 47, not applicable 10, not verified 1195. Two records left the inventory
+and six joined it between those suite revisions (the Core sentence split in #459), so compare the Fail list, not only totals.
 
-Read the Fails by cause before you read them as product results. Only the first cluster below is a cause this run
-isolated in the product code; the rest are marked with what is and is not known.
+Lane F5 read every new Fail of the previous report against the product at the pin, the adapter and the cases. The table
+says which are the product's and which were the suite's or the adapter's. Every Fail left in this report was read in the
+product code or on the wire; none is a guess.
 
-## What moved, and why (51 records)
+## Verdicts
 
-- 8 records, Not verified to Pass (RS-5b, RS-9a, RS-10, RS-12b, RS-21b, RS-26a, RS-30c, RS-32a): the resources family
-  now exists for this target, so the cases run and the product answered as Core says.
-- 17 records, Not verified to Fail (RS family), 25 more, Not verified to Fail (authorization family, one of them
-  S10-grant-integrity-2), and 1 record (6.12-22) from target to suite: see the clusters. The five Fails of the earlier
-  report did not change.
+| Suspect | Records | Verdict | Evidence |
+|---|---|---|---|
+| Authorization endpoint refuses every request | 25 authorization-family records (5.10-4, 6.6-6, 6.11-4, 6.11-5, AS-1, AS-2a-d, AS-5a-c, AS-6a-c, AS-12, AS-14a-c, AS-22a-c, AS-27a-f, AS-33) | **Product Fail** (Core 954, 1099, 2514 and each record's own line) | The metadata names `authorization_endpoint` `/pdpp/v1/authorize` (`pdppAsMetadataHandler`). The only route there is `POST`, owner-authenticated, JSON (`app.post("/authorize")` in `routes/pdpp-auth.ts`). `GET /pdpp/v1/authorize?response_type=code&client_id=...` on the live server answered `404 NOT_FOUND`. The requests reached the server; the route is not an OAuth authorization endpoint (RFC 6749 Section 3.1: GET MUST be supported). The cases read it as Core 954 asks (`authorization_details` in an OAuth 2.0 authorization request) and cannot start a client request here. Read with care: the server's own owner-session journey works (the resources family uses it), so this says "a client cannot start a PDPP request at the advertised endpoint", not "grants cannot be issued". |
+| RS-13 second instance | RS-13 | **Suite defect, fixed** (now Pass) | The case needed the second instance's records and also compared a client handle with the owner's records. Core 2592 asks that an owner lists its own data. The case now finds records by key, and looks for the second instance only when `fixture.storedInstances` holds one. |
+| `instance_id` on single reads and deletes | RS-1, RS-6, RS-22c, RS-22a (second case) | **Suite defect, fixed** for RS-6 (now Pass), RS-22c and RS-1's read and delete steps; **product gap** kept | Core 2336: REQUIRED only when the query context covers more than one instance, otherwise OPTIONAL. The product's `getRecord` and `deleteRecord` accept no `instance_id` (`KNOWN_QUERY_PARAMS`), so it refuses the optional parameter with 400. A store with one instance has no context that covers more, so the cases leave the parameter out there. The product's refusal of the parameter is still visible in the cases that test it (RS-23a). The Vana adapter's own patch read sent it too, and its patches therefore overwrote the record; it no longer does. |
+| `next_changes_since` absent on the first page | RS-7b, RS-8, RS-20c, RS-20d | **Product Fail** (Core 2226, item 7 at 2585 "starting from `beginning`") | The first request is `changes_since=beginning`; it answered `410 cursor_expired`. The store treats any truthy `changes_since` as a token (`decodeCursor("beginning")` throws, then `CursorExpiredError`); no code path handles `beginning`. The cases' failure text now carries the status and code. Not the adapter's reseeding and not the request form: `beginning` is the form Core names. |
+| RS-23e relative `fetch_url` | RS-23e, RS-23a (second case), RS-18a | **Suite defect, fixed**; **product Fail** kept | `new URL(fetch_url)` threw on a relative reference; Core types it as a string (2918). The cases now resolve it against the response URL (RFC 3986). The product serves no `fetch_url` at all (no `fetch_url` in the pinned tree; Core 566 and 2354 require the RS to inject it with `instance_id`), so these three still Fail for that reason. |
+| RS-15a | RS-15a | **Product Fail** (Core 2108 client-token paragraph, item 15 at 2594) | The client metadata carried `primary_key`, `cursor_field` (`emitted_at`) and `consent_time_field`. Core: a client token MUST NOT expose the current `cursor_field`, and the response is a closed projection of granted fields and frozen grant facts. |
+| RS-21a | RS-21a | **Product Fail** (Core 2600) | A page cursor from one grant answered 200 under another grant. The list cursor carries only order, sort value and key (`encodeCursor({kind:"list",...})`); nothing binds it to a grant. |
+| RS-22a | RS-22a (both cases), RS-22c | **Product Fail** (Core 2601) | `withinTimeConstraint` compares strings (`value < since`, `value >= until`): a date-time in a date field is readable under a date window (d4), and an instant written with an offset is not compared by its UTC value. |
 
-### Product code does what the case calls a failure (read at the pin)
+## Product Fails not in the list above, unchanged from the previous report
 
-- Single-record read and owner delete accept no `instance_id` (`KNOWN_QUERY_PARAMS` in `routes/pdpp-records.ts`:
-  `getRecord: ["fields"]`, `deleteRecord: []`), so the suite's reads answer 400 `Unsupported query parameter`.
-  Records: RS-1, RS-6. RS-22c, RS-22a (second case) and RS-23a (second case) follow from it, because every valid record read
-  in them answered 400. Core line 2602 requires the parameter only when a query covers more than one instance, and the
-  suite sends it always: a suite defect or a product gap, not settled.
-- `blob_ref` carries no `fetch_url` (no `fetch_url` in the pinned tree). Records: RS-18a, RS-23e, RS-23a (second case).
-- Version selection answers `2026-04-06` for an absent header and 400 for `0.1` (RS-11a); mixed granted and ungranted
-  `fields` answers 400 `invalid_request`, not 403 `field_not_granted` (RS-31a); the 401 challenge names no
-  `resource_metadata` and the metadata lacks a required `pdpp_` member (RS-16a).
+RS-11a (version selection: absent header answers `2026-04-06`, `0.1` is refused), RS-16a (the 401 challenge names no
+`resource_metadata`; the metadata lacks a required `pdpp_` member), RS-31a (mixed granted and ungranted `fields` answers 400
+`invalid_request`, not 403 `field_not_granted`).
 
-### Cause not isolated
+## What was not settled
 
-- RS-7b, RS-8, RS-20c, RS-20d: the first `changes_since` page carried no `next_changes_since`, and an incremental
-  request answered 410. The product implements the member (`routes/pdpp-records.ts`), so the request form the case
-  sends, or the reseeding this adapter does before each grant, may be the cause. Needs a read of the case's first request.
-- RS-15a, RS-21a, RS-22a (first case): the case's own detail names the product behaviour (a stream metadata with fields
-  the grant does not name; a page cursor accepted under another grant; date-bound ordering). Not reproduced outside the run.
-
-### A fixture cause, known
-
-- RS-13 (`owner-reads-records-without-a-grant`, Core line 2592, a SHOULD): the owner's list returned 200 with 5 records.
-  The case expects the records of both instances in the cast, including `instances.second`. This server holds one
-  instance per source, so the second instance cannot exist and the case cannot pass here. Read this Fail as
-  "the fixture cannot supply a second instance", not as a failure of owner self-export.
-
-### Authorization family (24 records plus S10-grant-integrity-2)
-
-The server publishes no RFC 9126 pushed-authorization endpoint (`VANA_SERVER_LIMITS`). The cases then start each
-request at `authorization_endpoint` with `authorization_details`
-(`src/tests/authorization-family-support.ts`). This server's journey is an owner-authenticated session
-(`POST /pdpp/v1/authorize`), so every request the cases send, valid or not, was refused ("Valid accepted: false").
-The valid-request refusals mean the cases cannot tell a product refusal from a request this route never accepts. They
-read as Fail, not Not verified. This is a suspected suite or adapter-fit defect, not confirmed: the server log records
-no requests, so the refusal was not read on the wire. S10-grant-integrity-2 (Core Section 10, a SHOULD) is a true
-statement about the product: no pushed endpoint is published.
-
-## Resources family: supplied and missing
-
-See `docs/targets/vana-personal-server.md`. Supplied: the five-stream cast seeded through the server's ingest and blob
-routes, owner token, grant journey, owner remove, upsert and patch. Missing (stay Not verified, named input): a second
-and an absent instance, a clock, and any control the server does not publish.
+- The 25 authorization-family Fails rest on the reading that Core 954 requires the AS to accept the client's authorization
+  request at its advertised endpoint. Core Section 6 also says product-specific consent flows are out of scope. If the
+  suite's owners decide an owner-session journey is a conformant alternative, these records move to Not verified with a named
+  input ("a client-startable authorization request"). The product facts above do not change.
+- S10-grant-integrity-2 (a SHOULD) reads Not verified in this suite revision (its Core condition now needs a
+  production or test claim from the target); the earlier Fail came from the earlier record shape.

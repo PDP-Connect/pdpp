@@ -69,7 +69,7 @@ ordinary client grants.
 | records | `POST /v1/streams/:stream/records/ingest` with the owner bearer | supplied |
 | `fixture.blobs`, the blobbed record's `blob_ref` | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries | supplied |
 | `grant(selections)` | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection") |
-| `controls.write` | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer and re-ingests the merge); `remove` through ingest `op: "delete"` | supplied |
+| `controls.write` | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer, without `instance_id`, and re-ingests the merge); `remove` through ingest `op: "delete"` | supplied |
 | `ownerToken` | `POST /pdpp/v1/owner/token` | supplied |
 | `queryBase`, `resource`, `protectedUrl` | the server origin, `/v1`, `/v1/streams` | supplied |
 | `fixture.cast.instances.second` and the records held only there | none: this server derives one instance handle per source (`singleInstanceInventory` in `packages/server/src/pdpp/deployment.ts`) and its owner read covers that one handle | missing |
@@ -80,10 +80,14 @@ another against one store and several of them delete or add records.
 
 What the missing second instance does to the cases: a selection that names the
 second instance is refused by the server's own eligibility check, so the cases
-that grant it read Not verified with the grant input named. A case that needs
-the second instance without a grant (the owner self-export, RS-13, expects the
-owner to list a record held only there) cannot be satisfied by a one-instance
-server; see the report notes for how that record reads.
+that grant it read Not verified with the grant input named. The family declares
+`fixture.storedInstances` as the one handle. Two things follow. The owner
+self-export case (RS-13) looks for the second instance's records only when the
+store holds one, so a one-instance server can Pass it. A case that is not about
+`instance_id` leaves the parameter out of a single-record read or delete, which
+Core 2336 makes OPTIONAL when the query context covers one instance; this
+server's record read refuses the parameter (`KNOWN_QUERY_PARAMS.getRecord` is
+`["fields"]`), and the cases that test the parameter itself still send it.
 
 ### `sourceArtifacts`
 

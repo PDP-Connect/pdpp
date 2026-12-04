@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
 import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
@@ -13,6 +15,7 @@ import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
 const RENAMED: ResourceNames = {
@@ -117,4 +120,142 @@ test("an omitted family adapter yields a named unverified assertion", async () =
     outcome: "not-verified",
     missingInput: "Family adapter: resources",
   });
+});
+
+// ---- Targets that differ from the stand-in's shape: what the cases may and may not demand of them.
+
+const RECORD_PATH = /\/records\/[^/]+$/u;
+
+const byId = (id: string) => {
+  const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
+  assert.ok(found, id);
+  return found;
+};
+
+/** Forwards to the stand-in, letting a test change a request or a reply on the way. */
+async function through(
+  peer: Awaited<ReturnType<typeof startResourceStandIn>>,
+  edit: {
+    readonly request?: (url: URL, method: string) => Response | undefined;
+    readonly reply?: (body: string) => string;
+  }
+) {
+  const { origin } = new URL(peer.queryBase);
+  const server = createServer(async (incoming, outgoing) => {
+    const url = new URL(incoming.url ?? "/", origin);
+    const refused = edit.request?.(url, incoming.method ?? "GET");
+    if (refused) {
+      outgoing.writeHead(refused.status, { "content-type": "application/json" });
+      outgoing.end(await refused.text());
+      return;
+    }
+    const forwarded = await fetch(url, {
+      method: incoming.method ?? "GET",
+      headers: { authorization: incoming.headers.authorization ?? "" },
+    });
+    const body = edit.reply ? edit.reply(await forwarded.text()) : await forwarded.text();
+    outgoing.writeHead(forwarded.status, {
+      "content-type": forwarded.headers.get("content-type") ?? "application/json",
+    });
+    outgoing.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { cast } = peer.fixture;
+    const write = peer.controls?.write;
+    assert.ok(write);
+    for (const id of [cast.records.shared, cast.records.secondOnly]) {
+      // biome-ignore lint/performance/noAwaitInLoops: removals run in order
+      await write({ kind: "remove", stream: cast.streams.primary, instanceId: cast.instances.second, id });
+    }
+    const single = { ...peer, fixture: { ...peer.fixture, storedInstances: [cast.instances.first] } };
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: single } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const claimsTwo = {
+      ...peer,
+      fixture: { ...peer.fixture, storedInstances: [cast.instances.first, cast.instances.second] },
+    };
+    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: claimsTwo } });
+    assert.equal(missing.outcome, "fail", "a store that holds two instances must still list both");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a server that refuses the optional instance_id on a record read is judged on RS-6 and RS-22c, not on that parameter", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("instance_id") && RECORD_PATH.test(url.pathname)
+        ? Response.json(
+            {
+              error: { type: "invalid_request_error", code: "invalid_request", message: "Unsupported query parameter" },
+            },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const single = {
+      ...front.family,
+      fixture: { ...peer.fixture, storedInstances: [peer.fixture.cast.instances.first] },
+    };
+    for (const id of ["RS-6", "RS-22c"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one case at a time
+      const result = await runFamilyCase(byId(id), { families: { resources: single } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a relative blob fetch_url is resolved against the response that carried it", async () => {
+  assert.equal(
+    resolveFetchUrl("/v1/blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r?x=1"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(
+    resolveFetchUrl("../../../blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(resolveFetchUrl("http://cdn.test/b1", "http://rs.test/v1/x"), "http://cdn.test/b1");
+  for (const id of ["RS-23e", "RS-18a", "RS-1"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: a fresh store per case, one at a time
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      reply: (body) => body.replace(/"fetch_url":"https?:\/\/[^/"]+(?<path>[^"]*)"/gu, '"fetch_url":"$<path>"'),
+    });
+    try {
+      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  }
+});
+
+test("RS-13 finds the owner's records by key, because an owner's instance handles are not a client's", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(/"instance_id":"[^"]+"/gu, '"instance_id":"owner-handle"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
 });
