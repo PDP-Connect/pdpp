@@ -155,6 +155,10 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
     "S10-connector-trust-1",
     "How a runtime isolates connector processes is an operating practice; no artifact this suite receives records it."
   ),
+  duty(
+    "S11-auditability-and-transparency-boundary-2",
+    "Where future audit or transparency events are defined is the specification publisher's decision when it publishes; no artifact this suite receives records it."
+  ),
 ];
 
 export const SOURCE_SIGNED_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
