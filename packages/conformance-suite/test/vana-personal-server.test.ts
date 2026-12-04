@@ -118,11 +118,11 @@ test("only the families the server can supply are offered", () => {
   const offered = vanaFamilies(config);
   assert.deepEqual(
     Object.keys(offered).sort((a, b) => a.localeCompare(b)),
-    ["authorization", "tokens"]
+    ["authorization", "resources", "tokens"]
   );
   assert.deepEqual(
     Object.keys(vanaFamilies({ ...config, declaration: { streams: [] } })).sort((a, b) => a.localeCompare(b)),
-    ["authorization", "sourceArtifacts", "tokens"]
+    ["authorization", "resources", "sourceArtifacts", "tokens"]
   );
   assert.equal(offered.tokens?.controls, undefined);
 });
@@ -221,7 +221,7 @@ test("the committed target configuration loads as an adapter that supplies the f
       assert.deepEqual(adapter?.roles, ["resource-server", "authorization-server"]);
       assert.deepEqual(
         Object.keys(adapter?.families ?? {}).sort((a, b) => a.localeCompare(b)),
-        ["authorization", "sourceArtifacts", "tokens"]
+        ["authorization", "resources", "sourceArtifacts", "tokens"]
       );
       assert.equal(vanaTargetFromConfig({ kind: "http" }, path), undefined);
     } finally {
