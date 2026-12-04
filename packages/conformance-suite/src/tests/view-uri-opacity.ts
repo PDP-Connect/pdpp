@@ -62,13 +62,21 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      // Only a structured unknown-view refusal is an opacity refusal. A 429, an
-      // unrelated 401 or an unstructured error says nothing about how the RS
-      // treats the identifier, and a refusal means little unless the published
-      // view still works afterwards in the same session.
-      if (response.status !== 400 || errorBody(response)?.code !== "invalid_request") {
+      // Core names no status or error code for an unknown view, so any 4xx with a
+      // structured error code is an opacity refusal. 401, 403 and 429 say nothing
+      // about the view, and an unstructured or 5xx answer is no refusal. A refusal
+      // also means little unless the published view still works afterwards in the
+      // same session.
+      const code = errorBody(response)?.code;
+      const refusedAsUnknownView =
+        response.status >= 400 &&
+        response.status < 500 &&
+        ![401, 403, 429].includes(response.status) &&
+        typeof code === "string" &&
+        code !== "";
+      if (!refusedAsUnknownView) {
         return unverified(
-          `The unrecognized view URI was answered ${response.status} without a structured invalid_request refusal, so it is not shown to have been refused as an unknown view.`,
+          `The unrecognized view URI was answered ${response.status} without a structured 4xx error refusal (other than 401, 403 or 429), so it is not shown to have been refused as an unknown view.`,
           evidence
         );
       }

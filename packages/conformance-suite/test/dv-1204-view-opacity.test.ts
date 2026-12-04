@@ -77,6 +77,23 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
   it("a structured 400 with a working same-session control passes", async () => {
     assert.equal((await runAgainst(() => ({ status: 400, body: structured }))).outcome, "pass");
   });
+  it("a 404 not_found with a working control passes", async () => {
+    assert.equal(
+      (await runAgainst(() => ({ status: 404, body: { error: { type: "not_found_error", code: "not_found" } } })))
+        .outcome,
+      "pass"
+    );
+  });
+  it("a 400 with another structured code and a working control passes", async () => {
+    assert.equal(
+      (await runAgainst(() => ({ status: 400, body: { error: { type: "invalid_request_error", code: "invalid_view" } } })))
+        .outcome,
+      "pass"
+    );
+  });
+  it("a 404 without a structured error stays not-verified", async () => {
+    assert.equal((await runAgainst(() => ({ status: 404 }))).outcome, "not-verified");
+  });
   it("a 2xx bypass stays a fail", async () => {
     assert.equal((await runAgainst(() => ({ status: 200, body: { data: [] } }))).outcome, "fail");
   });
