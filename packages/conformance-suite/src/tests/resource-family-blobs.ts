@@ -10,7 +10,6 @@ import {
   errorOf,
   fetchUrlOf,
   grantOf,
-  idsOf,
   input,
   instanceQuery,
   Observation,
@@ -72,17 +71,19 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
   const owner = input(family.ownerToken, "Owner token for the store");
   const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
-  const ids = idsOf(list);
+  // An owner token carries the owner's own instance handles, which are not the handles a client grant names
+  // (Core 1184: a handle is scoped to issuer, subject and client). The records are found by their keys.
+  const keys = dataOf(list).map((row) => String(row.id));
   seen.expect(
-    list.status === 200 && ids.includes(`${instances.first}/${records.shared}`),
+    list.status === 200 && keys.includes(records.shared),
     "The owner listed its records without a client grant.",
-    `The owner's list returned ${list.status} with ${dataOf(list).length} records.`
+    `The owner's list returned ${list.status} with ${dataOf(list).length} records, without ${records.shared}.`
   );
   // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
   // when the store holds one; a store with a single instance has nothing more to list.
   if (stored.includes(instances.second)) {
     seen.expect(
-      ids.includes(`${instances.second}/${records.secondOnly}`),
+      keys.includes(records.secondOnly),
       "The owner's list also reached the records of the second instance.",
       "The owner's list omitted the records of the second instance."
     );

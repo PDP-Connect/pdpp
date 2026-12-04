@@ -245,3 +245,17 @@ test("a relative blob fetch_url is resolved against the response that carried it
     }
   }
 });
+
+test("RS-13 finds the owner's records by key, because an owner's instance handles are not a client's", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(/"instance_id":"[^"]+"/gu, '"instance_id":"owner-handle"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
