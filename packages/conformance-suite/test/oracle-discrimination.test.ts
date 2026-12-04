@@ -3053,3 +3053,82 @@ describe("ordinary disposable Section 4 operator cases", () => {
     }
   });
 });
+
+describe("8.13-6: a detail read naming an instance the grant does not list is refused", () => {
+  const caseId = "RS-23/client-detail-refuses-instance-outside-grant";
+
+  it("passes against the reference target", async () => {
+    const result = await runAgainst(caseId, []);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("fails when the target serves the record under any instance the caller names", async () => {
+    const result = await runAgainst(caseId, ["serve-record-for-any-selected-instance"]);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(result.detail?.includes("instead of 404 not_found"), result.detail ?? "");
+  });
+});
+
+describe("8.10-12: a client record list's freshness entries carry no staleness verdict", () => {
+  const caseId = "RS-25/record-list-freshness-entries-carry-no-staleness-verdict";
+
+  // The reference target attaches no freshness, so the verdict branch is judged
+  // on a stubbed record list that carries the entries under test.
+  async function runWithListFreshness(
+    t: { mock: { method: typeof mock.method } },
+    freshness: (instanceId: string) => unknown[]
+  ) {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(fixture));
+      t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(
+          Response.json(
+            { object: "list", data: [], has_more: false, freshness: freshness(fixture.instanceId) },
+            { status: 200, headers: { "PDPP-Version": "0.1" } }
+          )
+        )
+      );
+      return await runCase(caseById(caseId), makeContext(adapter, streams));
+    } finally {
+      await adapter.teardown();
+    }
+  }
+
+  it("passes when every entry carries only Core's members", async (t) => {
+    const result = await runWithListFreshness(t, (instanceId) => [
+      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z" },
+    ]);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("fails when an entry carries a staleness verdict member", async (t) => {
+    const result = await runWithListFreshness(t, (instanceId) => [
+      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z", stale: true },
+    ]);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(result.detail?.includes("stale"), result.detail ?? "");
+  });
+
+  it("skips without observing a verdict when the list attaches no freshness", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(
+          Response.json(
+            { object: "list", data: [], has_more: false },
+            { status: 200, headers: { "PDPP-Version": "0.1" } }
+          )
+        )
+      );
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "skip", result.detail ?? "");
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});

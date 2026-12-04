@@ -381,6 +381,8 @@ export type Defect =
   | "allow-owner-fan-in-delete-without-instance"
   /** Deletes the keyed record from whichever instance holds it, ignoring the selected instance_id (RS-23, 8.13-2). */
   | "owner-delete-ignores-selected-instance"
+  /** Serves a detail read for the keyed record under any instance_id the caller names, including one the grant does not list (RS-23, 8.13-6). */
+  | "serve-record-for-any-selected-instance"
   /** Answers a successful owner delete with 200 and a body instead of the locked 204 (Core Section 8 "Delete a record"). */
   | "owner-delete-returns-200"
   | "emit-outside-window-tombstone"
@@ -1865,7 +1867,9 @@ export class ReferenceServer {
         const instance = String(entry._instance ?? SEEDED_INSTANCE);
         return (
           this.canonicalKey(fixture, entry) === recordId &&
-          (selectedInstance === null || selectedInstance === instance) &&
+          (selectedInstance === null ||
+            selectedInstance === instance ||
+            this.has("serve-record-for-any-selected-instance")) &&
           (!fixture.multiInstance || grantedInstances === undefined || grantedInstances.includes(instance))
         );
       });

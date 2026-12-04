@@ -191,6 +191,95 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     },
   },
   {
+    caseId: "RS-23/client-detail-refuses-instance-outside-grant",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering exactly one instance, a detail read that names an instance the grant does not list returns 404 not_found.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return skip("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+      }
+      const { grant, stream, id, instanceId } = fixture;
+      if (!(grant.accessToken && stream && id)) {
+        return skip("The client detail fixture does not provide a credential, stream, and seeded record key.");
+      }
+      if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
+        return skip("The frozen client grant does not establish exactly one handle matching the seeded record.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const token = grant.accessToken;
+      // The grant lists exactly `instanceId`, so this handle is never granted.
+      const uncovered = `${instanceId}-outside-grant`;
+      const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
+      const probe = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: uncovered } });
+      const evidence = [control.evidence, probe.evidence];
+      if (control.status !== 200) {
+        return skip("The explicit covered selector did not return the seeded record, so the refusal cannot be judged.");
+      }
+      if (probe.status !== 404 || errorBody(probe)?.code !== "not_found") {
+        return fail(
+          `A detail read naming instance ${uncovered}, which the grant does not list, returned ${probe.status} instead of 404 not_found.`,
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+    requirementId: "RS-25",
+    assertion:
+      "A client record list attaches freshness entries whose members are only the ones Core defines, so no staleness verdict is reported on the wire.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return skip("Requires a singleInstanceClientReadFixture with a client grant for one stream.");
+      }
+      const { grant, stream, instanceId } = fixture;
+      if (!(grant.accessToken && stream)) {
+        return skip("The client fixture does not provide a credential and stream.");
+      }
+      const list = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
+        token: grant.accessToken,
+      });
+      const evidence = [list.evidence];
+      if (list.status !== 200) {
+        return skip(
+          "The client record list did not return 200, so its freshness entries cannot be inspected.",
+          evidence
+        );
+      }
+      const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
+      if (freshness === undefined) {
+        return skip(
+          "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
+          evidence
+        );
+      }
+      if (!Array.isArray(freshness)) {
+        return fail("The record list's freshness member is not an array of entries.", evidence);
+      }
+      // Core's entry table defines exactly these members (spec-core.md, Freshness metadata).
+      const defined = new Set(["instance_id", "last_success_at", "last_failure_at"]);
+      const verdicts = freshness.flatMap((entry) =>
+        entry !== null && typeof entry === "object"
+          ? Object.keys(entry).filter((key) => !defined.has(key))
+          : ["<non-object entry>"]
+      );
+      if (verdicts.length > 0) {
+        return fail(
+          `A freshness entry on the client record list carries member(s) Core does not define: ${[...new Set(verdicts)].join(", ")}. Core defines no staleness verdict on the wire.`,
+          evidence
+        );
+      }
+      return freshness.length > 0 &&
+        freshness.some((entry) => (entry as { instance_id?: unknown }).instance_id === instanceId)
+        ? pass(evidence)
+        : skip("The freshness array does not list the granted instance, so its entries cannot be judged.", evidence);
+    },
+  },
+  {
     caseId: "RS-23/client-single-instance-read-allows-omitted-selector",
     requirementId: "RS-23",
     assertion:
