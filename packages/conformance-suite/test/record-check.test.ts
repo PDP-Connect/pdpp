@@ -59,3 +59,56 @@ test("every token family record is sound", () => {
     [],
   );
 });
+
+test("a list item wrapped over several Core lines is read whole, and stops at the next item", () => {
+  const start = lineOf("15. For Core `data-access` details, resolves omitted instance IDs");
+  const record: RequirementRecord = {
+    coreLine: start,
+    evidenceMethod: "exchange",
+    id: "AS-15",
+    leadInLine: lineOf("A conformant authorization server:"),
+    level: "normative-statement",
+    role: "authorization-server",
+    text: "Binds exact resolved instances and all final decision fields to an immutable review revision or digest.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.deepEqual(requirementRecordProblems(spec, record), []);
+  const next = lines[start + 3]?.replace(/^\s*\d+\.\s+/, "").slice(0, 40) ?? "";
+  assert.match(requirementRecordProblems(spec, { ...record, text: `before approval. ${next}` }).join(), /not verbatim/);
+});
+
+test("a section's conformance statement can give a keyword-free duty its force", () => {
+  const force = lineOf("A conformant resource server MUST implement this interface");
+  const item = lineOf("3. If all checks pass, returns records filtered accordingly.");
+  const record: RequirementRecord = {
+    coreLine: item,
+    evidenceMethod: "exchange",
+    id: "8.x-filtered-return",
+    leadInLine: force,
+    level: "normative-statement",
+    role: "resource-server",
+    text: "If all checks pass, returns records filtered accordingly.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.ok(force > 0 && item > force);
+  assert.deepEqual(requirementRecordProblems(spec, record), []);
+});
+
+test("a row of a table Core declares normative is a normative statement", () => {
+  const force = lineOf("**The following field table is normative.**");
+  const row = lineOf("| `version` | string | yes | Protocol metadata |");
+  const record: RequirementRecord = {
+    coreLine: row,
+    evidenceMethod: "exchange",
+    id: "7.x-grant-version",
+    leadInLine: force,
+    level: "normative-statement",
+    role: "authorization-server",
+    text: "This contract requires exactly `0.1.0`.",
+    trigger: { kind: "unconditional" },
+  };
+  assert.deepEqual(requirementRecordProblems(spec, record), []);
+  const { leadInLine: _, ...unbound } = record;
+  assert.match(requirementRecordProblems(spec, unbound).join(), /needs a leadInLine/);
+  assert.match(requirementRecordProblems(spec, { ...record, leadInLine: row - 3 }).join(), /needs a leadInLine/);
+});

@@ -1,14 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// One oracle for every requirement record: its text is verbatim Core on its
-// line, its level's keyword is on that line or its lead-in, and a conditional
-// trigger cites Core text that exists. Inventory tests share it.
+// One oracle for every requirement record: its text is verbatim Core where it
+// starts (wrapped lines included), its level's keyword is in the text or its
+// lead-in, a normative-statement names the line that makes it binding, and a
+// conditional trigger cites Core text that exists. Inventory tests share it.
 
 import type { RequirementLevel, RequirementRecord } from "./catalog.ts";
 import { normalizeSpecText } from "./spec-scan.ts";
-
-const SECTION9 = { first: 2504, last: 2717 };
 
 const LEVEL_KEYWORD: Readonly<Record<RequirementLevel, RegExp | undefined>> = {
   must: /\b(?:MUST|REQUIRED|SHALL)\b(?! NOT\b)/,
@@ -16,8 +15,12 @@ const LEVEL_KEYWORD: Readonly<Record<RequirementLevel, RegExp | undefined>> = {
   should: /\b(?:SHOULD|RECOMMENDED)\b(?! NOT\b)/,
   "should-not": /\b(?:SHOULD NOT|NOT RECOMMENDED)\b/,
   may: /\b(?:MAY|OPTIONAL)\b/,
-  "section9-item": undefined,
+  "normative-statement": undefined,
 };
+
+// What makes a keyword-free statement binding: a conformance lead-in, a table
+// declared normative, or a requirement keyword.
+const FORCE = /^A conformant\b|\bnormative\b|\b(?:MUST|REQUIRED|SHALL)\b/;
 
 const LIST_MARKER = /^\s*(?:\d+\.|[-*])\s+/;
 
@@ -26,11 +29,24 @@ function lineText(lines: readonly string[], line: number): string | undefined {
   return text === undefined ? undefined : normalizeSpecText(text.replace(LIST_MARKER, ""));
 }
 
+const BLOCK_END = /^\s*(?:$|\d+\.\s|[-*]\s|#|```|\|)/;
+
+/** The line plus its wrapped continuation lines, up to a blank line, list item, heading, fence or table. */
+function blockText(lines: readonly string[], line: number): string | undefined {
+  const first = lines[line - 1];
+  if (first === undefined) return undefined;
+  const parts = [first.replace(LIST_MARKER, "")];
+  for (let next = line; next < lines.length && !BLOCK_END.test(lines[next] ?? ""); next++) {
+    parts.push(lines[next] ?? "");
+  }
+  return normalizeSpecText(parts.join(" "));
+}
+
 /** Problems with one record against the locked Core text; empty when it is sound. */
 export function requirementRecordProblems(specText: string, record: RequirementRecord): readonly string[] {
   const lines = specText.split("\n");
   const problems: string[] = [];
-  const at = lineText(lines, record.coreLine);
+  const at = blockText(lines, record.coreLine);
   const text = normalizeSpecText(record.text);
   if (at === undefined) {
     problems.push(`${record.id}: coreLine ${record.coreLine} is outside Core`);
@@ -38,18 +54,16 @@ export function requirementRecordProblems(specText: string, record: RequirementR
     problems.push(`${record.id}: text is not verbatim on line ${record.coreLine}`);
   }
   const keyword = LEVEL_KEYWORD[record.level];
+  const leadIn = record.leadInLine === undefined ? undefined : blockText(lines, record.leadInLine);
+  if (record.leadInLine !== undefined && (leadIn === undefined || record.leadInLine >= record.coreLine)) {
+    problems.push(`${record.id}: leadInLine must precede coreLine`);
+  }
   if (keyword === undefined) {
-    if (record.coreLine < SECTION9.first || record.coreLine > SECTION9.last) {
-      problems.push(`${record.id}: section9-item outside Section 9`);
+    if (leadIn === undefined || !FORCE.test(leadIn)) {
+      problems.push(`${record.id}: normative-statement needs a leadInLine that makes it binding`);
     }
-  } else {
-    const leadIn = record.leadInLine === undefined ? undefined : lineText(lines, record.leadInLine);
-    if (record.leadInLine !== undefined && (leadIn === undefined || record.leadInLine >= record.coreLine)) {
-      problems.push(`${record.id}: leadInLine must precede coreLine`);
-    }
-    if (!keyword.test(text) && !(leadIn !== undefined && keyword.test(leadIn))) {
-      problems.push(`${record.id}: no ${record.level} keyword in its text or lead-in`);
-    }
+  } else if (!keyword.test(text) && !(leadIn !== undefined && keyword.test(leadIn))) {
+    problems.push(`${record.id}: no ${record.level} keyword in its text or lead-in`);
   }
   if (record.trigger.kind !== "unconditional") {
     const condition = lineText(lines, record.trigger.coreLine);

@@ -43,7 +43,14 @@ export function isCoreRole(value: unknown): value is Role {
 export type NormativeLevel = "must" | "should" | "may";
 
 /** Level of one assertion, including keyword-free duties in Section 9. */
-export type RequirementLevel = NormativeLevel | "must-not" | "should-not" | "section9-item";
+/**
+ * `normative-statement` is a keyword-free sentence that Core makes binding by
+ * context: a Section 9 conformance item ("A conformant authorization
+ * server:"), a row of a table Core declares normative, or a step of an
+ * interface a conformant implementation MUST implement. Its `leadInLine`
+ * names that context. A failure is a conformance failure, as for `must`.
+ */
+export type RequirementLevel = NormativeLevel | "must-not" | "should-not" | "normative-statement";
 
 export interface CoreCondition {
   readonly condition: string;
@@ -59,13 +66,16 @@ export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "sign
 
 /** One planned assertion from locked Core. A numbered item may yield several records. */
 export interface RequirementRecord {
-  /** Line of spec-core.md that holds `text`. */
+  /** Line of spec-core.md where `text` starts; it may run onto the wrapped lines of the same item. */
   readonly coreLine: number;
   readonly evidenceMethod: EvidenceMethod;
   readonly id: string;
   /**
-   * Line of the lead-in that carries the keyword for a keyword-free list item
-   * ("An authorization server ... MUST:" followed by numbered duties).
+   * Line that gives a keyword-free sentence its force. For a list whose lead-in
+   * carries a keyword ("An authorization server ... MUST:"), the item takes
+   * that keyword's level. For a `normative-statement`, it is the line that makes
+   * the sentence binding: the Section 9 lead-in, the "is normative" line of a
+   * table, or the section's "MUST implement this interface" statement.
    */
   readonly leadInLine?: number;
   readonly level: RequirementLevel;
