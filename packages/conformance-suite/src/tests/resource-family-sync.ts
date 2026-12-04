@@ -98,7 +98,8 @@ const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", 
   const { token } = await grantOf(family, [primaryGrant(family)]);
   let cursor: string | undefined;
   let pages = 0;
-  for (; pages < 10; pages++) {
+  for (; pages < 10; pages += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const page = await seen.get(family, `/streams/${names.primary}/records`, {
       token,
       query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
@@ -154,7 +155,7 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
     `The session carried ${gone.length} tombstones.`
   );
   const shape = Object.keys(gone[0] ?? {})
-    .sort()
+    .sort((a, b) => Number(a > b) - Number(a < b))
     .join(",");
   seen.expect(
     shape === "deleted,id,instance_id,object,stream",
