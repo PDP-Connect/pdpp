@@ -8,13 +8,20 @@
 import type { ClientActionResult, ClientDefect, SyncRecord } from "../client-adapter.ts";
 import { createPdppClientUnderTest } from "../client-adapter.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
-import { HELD_DATA_CASE_DEFECTS, HELD_DATA_STAND_IN_LIMIT } from "../families/held-data.ts";
+import {
+  HELD_DATA_CASE_ALTERNATIVES,
+  HELD_DATA_CASE_DEFECTS,
+  HELD_DATA_STAND_IN_LIMIT,
+} from "../families/held-data.ts";
 import {
   openDiscoveredReaderWith,
   openIssuerAppWith,
   openRecordReaderWith,
   openResultReaderWith,
 } from "./client-readers.ts";
+import { withClientRecords } from "./held-data-client-records.ts";
+import type { HeldDataAlternative } from "./held-data-deployment.ts";
+import { createHeldDataDeployment } from "./held-data-deployment.ts";
 
 const key = (row: SyncRecord) => JSON.stringify([row.instance_id, row.id]);
 
@@ -66,6 +73,15 @@ export function createHeldDataStandIn(): HeldDataStandIn {
       };
       return {
         ...base,
+        heldDataDeployment: withClientRecords(
+          createHeldDataDeployment(
+            active,
+            (options.alternative ?? (options.caseId && HELD_DATA_CASE_ALTERNATIVES[options.caseId])) as
+              | HeldDataAlternative
+              | undefined
+          ),
+          active
+        ),
         openDiscoveredReader: openDiscoveredReaderWith(active),
         openIssuerBoundClient: openIssuerAppWith(active),
         openRecordReader:

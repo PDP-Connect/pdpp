@@ -3,6 +3,10 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { HELD_DATA_CLIENT_CASES } from "./held-data-family-client.ts";
+import { HELD_DATA_RETAINED_CASES } from "./held-data-family-held.ts";
 
 /** Every held-data family case, in Core order. */
-export const HELD_DATA_FAMILY_CASES: readonly FamilyCase<"heldData">[] = [...HELD_DATA_CLIENT_CASES];
+export const HELD_DATA_FAMILY_CASES: readonly FamilyCase<"heldData">[] = [
+  ...HELD_DATA_CLIENT_CASES,
+  ...HELD_DATA_RETAINED_CASES,
+];

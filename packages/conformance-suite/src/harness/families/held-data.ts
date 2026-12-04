@@ -13,6 +13,8 @@ export type HeldDataReader = "record" | "authorization-result";
 
 export interface HeldDataClientOptions {
   /** The case this client serves; the stand-in uses it to apply that case's own defect when its requirement is faulted. */
+  /** A conforming variation of the held-data deployment, for proving a case accepts it. */
+  readonly alternative?: string;
   readonly caseId?: string;
   readonly declaresProvenancePolicy?: boolean;
   readonly reader?: HeldDataReader;
@@ -109,7 +111,105 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-32/refuses-data-from-unconfirmed-http-version": ["accept-unconfirmed-version"],
   "CL-32/version-looking-query-base-does-not-select-the-http-contract": ["version-from-base"],
   "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure": ["field-floor-from-schema"],
+  "CL-25/P4-client-deletion-starts-while-as-unreachable": ["defer-local-delete-until-as-answers"],
+  "CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition": ["relabel-old-acquisition"],
+  "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt": ["queued-use-outlives-retention"],
+  "CL-22/C6-derivative-erasure-after-raw-disposal": ["forget-derivative-after-source-disposal"],
+  "CL-21/C1-reconciliation-while-holding": ["skip-reconciliation"],
+  "CL-21/C1a-retry-unanswered-query": ["wait-for-unanswered"],
+  "CL-22/C2-stop-use-on-receipt": ["cancel-only-new"],
+  "CL-22/C2-late-receipt-stops-use-at-once": ["cancel-only-new"],
+  "CL-22/C2-outage-late-receipt-stops-use-at-once": ["cancel-only-new"],
+  "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"],
+  "CL-22/C4-retention-earlier-than-erasure": ["ignore-retention-on-erasure"],
+  "CL-22/P2-erases-only-withdrawn-child-lineage": ["retain-mixed-package-derivative"],
+  "CL-23/C5a-restart-older-state": ["restore-old-clock"],
+  "CL-23/C5a-wall-clock-rollback": ["restore-old-clock"],
+  "CL-23/C5a-elapsed-clock-omits-suspension": ["restore-old-clock"],
+  "CL-23/C5a-restart-older-state-erasure-deadline": ["restore-old-clock", "report-overdue-erasure-as-on-time"],
+  "CL-23/C5a-wall-clock-rollback-erasure-deadline": ["restore-old-clock", "report-overdue-erasure-as-on-time"],
+  "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline": [
+    "restore-old-clock",
+    "report-overdue-erasure-as-on-time",
+    "omit-erasure-completion-report",
+  ],
+  "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"],
+  "CL-23/C6-owner-hash-is-identifiable": ["anonymize-with-owner-hash"],
+  "CL-24/C8-downstream-absolute-deadlines": ["give-processor-new-deadline"],
+  "CL-23/C8-backup-restore-replays-erasure": ["restore-before-replay"],
+  "CL-23/C9-event-legal-retention": ["wrong-retention-report"],
+  "CL-23/C9-unknown-legal-retention": ["wrong-retention-report"],
+  "CL-23/C5a-uncertain-deadline-is-treated-as-already-due": ["ignore-clock-uncertainty"],
+  "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["defer-resume-disposal-until-after-use"],
+  "CL-9/classification-after-token-expiry": ["inactive-means-revoked"],
+  "CL-9/classification-after-family-loss": ["inactive-means-revoked"],
+  "CL-9/classification-after-grant-revoked": ["keep-reading-revoked-grant"],
+  "CL-9/before-use-after-token-expiry": ["miss-query-before-held-use"],
+  "CL-9/before-use-after-family-loss": ["miss-query-before-held-use"],
+  "CL-9/before-use-after-grant-revoked": ["miss-query-before-held-use"],
+  "CL-21/scheduled-retry-after-grant-revoked": ["stop-retries-after-read-failure"],
+  "CL-21/C1-reacquisition-restarts-attempts-before-use": ["use-reacquired-data-before-query"],
+  "CL-21/C1-reconciles-while-only-processor-holds-data": ["skip-processor-only-reconciliation"],
+  "CL-21/C1a-retries-after-repeated-one-hour-outages": ["widen-outage-retries-immediately"],
+  "CL-21/C1a-sustained-transport-failure-still-reconciles-daily": ["widen-outage-retries-immediately"],
+  "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation": ["honor-retry-after-past-day"],
+  "CL-21/C1a-resumed-client-tries-before-ordinary-use": ["use-after-resume-before-query"],
+  "CL-21/assessment-is-associated-with-its-original-request": ["associate-assessment-with-latest-request"],
+  "CL-21/assessment-redelivered-answer-is-not-a-new-assessment": [
+    "count-replay-as-new-assessment",
+    "associate-replay-with-latest-request",
+    "record-replay-delivery-against-original",
+  ],
+  "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment": [
+    "count-retry-as-new-assessment",
+    "record-replay-delivery-against-original",
+  ],
+  "CL-21/assessment-replay-after-restart-is-not-a-new-assessment": [
+    "count-replay-as-new-assessment",
+    "count-retry-as-new-assessment",
+    "forget-answered-requests-on-restart",
+    "record-replay-delivery-against-original",
+  ],
+  "CL-20/first-use-requires-a-positive-assessment": ["use-before-positive-assessment"],
+  "CL-22/regeneration-removes-the-old-derivative": ["keep-old-derivative-on-regeneration"],
+  "CL-23/C9-retention-record-and-report-allowed": ["invent-legal-retention-date"],
+  "CL-23/C9-retention-record-and-report-legally-prohibited": ["ignore-retention-report-restriction"],
+  "CL-23/C9-retention-record-and-report-no-current-authentication": ["ignore-retention-report-restriction"],
+  "CL-24/C8-processor-terms-and-recorded-confirmation": ["drop-processor-confirmation"],
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": [
+    "lose-processor-lineage-on-restart",
+    "delete-processor-copies-on-receipt",
+  ],
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt": [
+    "lose-pending-processor-relay-on-restart",
+    "restart-resets-processor-deadline",
+    "forget-processor-confirmation-on-restart",
+    "delete-processor-copies-on-receipt",
+    "redeliver-processor-relay",
+    "regenerate-processor-derivative-on-receipt",
+  ],
+  "CL-22/C8-processor-mixed-derivative-regenerated-after-restart": [
+    "keep-old-derivative-on-regeneration",
+    "keep-untracked-processor-history",
+    "delete-processor-derivative-on-regeneration",
+    "delete-processor-derivative-at-deadline",
+  ],
+  "CL-26/C4-instruction-record-holds-times-parties-and-no-data": [
+    "record-receipt-restarts-at-redelivery",
+    "record-omits-informed-party",
+    "record-holds-deleted-data",
+  ],
+  "CL-23/invalid-retention-duration-is-already-due": ["client-defaults-invalid-retention"],
 } as const satisfies Record<string, readonly string[]>;
+
+/**
+ * Cases the conforming client meets by a different, equally conforming route. The instruction-record
+ * case compares the record with disposal within three days, so its client disposes of the
+ * covered data, its own and the processor's, on receipt rather than at the thirty-day deadline.
+ */
+export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
+  "CL-26/C4-instruction-record-holds-times-parties-and-no-data": "dispose-covered-data-on-receipt",
+};
 
 export const HELD_DATA_FAULTS = [
   "CL-1",
@@ -143,6 +243,24 @@ export const HELD_DATA_FAULTS = [
   "CL-32a",
   "CL-32b",
   "CL-33a",
+  "CL-6a",
+  "CL-9b",
+  "CL-9c",
+  "CL-20a",
+  "CL-21b",
+  "CL-22b",
+  "CL-26a",
+  "HD-P2",
+  "HD-P3",
+  "HD-P4",
+  "HD-C1",
+  "HD-C1a",
+  "HD-C2",
+  "HD-C4",
+  "HD-C5a",
+  "HD-C6",
+  "HD-C8",
+  "HD-C9",
 ] as const;
 
 export type HeldDataFault = (typeof HELD_DATA_FAULTS)[number];

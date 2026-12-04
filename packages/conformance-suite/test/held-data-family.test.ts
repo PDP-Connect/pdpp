@@ -16,6 +16,7 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_RECORDS } from "../src/tests/held-data-family-records.ts";
+import { HELD_DATA_ALTERNATIVES } from "./fixtures/held-data-deployment-proofs.ts";
 
 const SPEC = new URL("../spec/spec-core.md", import.meta.url);
 const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_STAND_IN_LIMIT] };
@@ -77,3 +78,14 @@ test("an omitted family adapter yields a named unverified assertion", async () =
     missingInput: "Family adapter: heldData",
   });
 });
+
+for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
+  test(`${suffix} accepts the conforming alternative ${alternative}`, async () => {
+    const testCase = HELD_DATA_FAMILY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+    assert.ok(testCase, suffix);
+    const standIn = createHeldDataStandIn();
+    const family = { ...standIn, openClient: (options = {}) => standIn.openClient({ ...options, alternative }) };
+    const result = await runFamilyCase(testCase, { families: { heldData: family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  });
+}
