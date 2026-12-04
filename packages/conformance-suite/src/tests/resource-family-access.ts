@@ -72,6 +72,10 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   const blob = blobUrl ? await seen.raw(family, blobUrl, authorization) : undefined;
   const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;
   if (blob?.status === 200 && !known) {
+    // A failure already observed is a finding on its own; a missing witness only limits the blob check.
+    if (seen.failed) {
+      return seen.outcome();
+    }
     return { outcome: "not-verified", missingInput: "The known bytes of the fixture blob, to compare the blob fetch with" };
   }
   seen.expect(

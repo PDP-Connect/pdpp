@@ -385,3 +385,22 @@ test("RS-1 is not verified when the fixture holds no known bytes to compare, and
     await peer.close();
   }
 });
+
+test("RS-1 keeps a recorded failure when the blob read has no declared bytes to compare", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const blind = {
+      ...front.family,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});

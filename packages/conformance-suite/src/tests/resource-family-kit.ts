@@ -52,6 +52,11 @@ export class Observation {
     }
   }
 
+  /** True once any expectation has failed. */
+  get failed(): boolean {
+    return this.problems.length > 0;
+  }
+
   outcome(): AssertionOutcome {
     const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
       {
