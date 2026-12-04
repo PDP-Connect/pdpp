@@ -11,6 +11,7 @@ import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   accepted,
+  authorizationRequirement,
   defineAuthorizationCase,
   discovery,
   oauth,
@@ -238,14 +239,12 @@ export const AUTHORIZATION_EVIDENCE_GAPS = [
 ].map(
   ({ id, coreLine, suffix, condition, missingInput }): AssessedAssertion => ({
     caseId: `${id}/authorization-family-${suffix}`,
-    requirement: {
+    requirement: authorizationRequirement(
       id,
-      role: "authorization-server",
       coreLine,
-      evidenceMethod: id === "AS-38" || id === "5.10-3" ? "signed-statement" : "passive",
-      level: id.startsWith("AS-") ? "section9-item" : "must",
-      trigger: condition === null ? { kind: "unconditional" } : { kind: "core-condition", coreLine, condition },
-    },
+      id === "AS-38" || id === "5.10-3" ? "signed-statement" : "passive",
+      condition === null ? { kind: "unconditional" } : { kind: "core-condition", coreLine, condition }
+    ),
     outcome: "not-verified",
     missingInput,
   })

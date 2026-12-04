@@ -14,6 +14,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
+import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -26,6 +27,47 @@ export function selection(changes: Detail = {}): Detail {
     access_mode: "single_use",
     streams: [plain],
     ...changes,
+  };
+}
+
+const SPLIT_SUFFIX = /^[a-z]$/u;
+
+/** Case ids whose sentences the inventory records under other ids. */
+const RENAMED_RECORDS: Readonly<Record<string, readonly string[]>> = {
+  "5.10-2": ["5.R936-1", "5.R936-2"],
+};
+
+/**
+ * Core sentence for a case id. The inventory splits some Section 9 items into one
+ * record per sentence (AS-2 becomes AS-2a..AS-2d); such a case asserts all of them
+ * until the family is reconciled to cite the split records directly.
+ */
+export function authorizationRequirement(
+  id: string,
+  coreLine: number,
+  evidenceMethod: RequirementRecord["evidenceMethod"],
+  trigger: RequirementRecord["trigger"]
+): RequirementRecord {
+  const exact = CORE_RECORDS.find((entry) => entry.id === id);
+  const renamed = RENAMED_RECORDS[id];
+  const parts = exact
+    ? [exact]
+    : CORE_RECORDS.filter((entry) =>
+        renamed ? renamed.includes(entry.id) : entry.id.startsWith(id) && SPLIT_SUFFIX.test(entry.id.slice(id.length))
+      );
+  if (parts.length === 0) {
+    throw new Error(`Authorization case ${id} cites no Core inventory record.`);
+  }
+  const section9 = id.startsWith("AS-");
+  return {
+    id,
+    role: "authorization-server",
+    coreLine,
+    level: section9 ? "normative-statement" : (exact?.level ?? "must"),
+    ...(section9 ? { leadInLine: 2512 } : {}),
+    text: parts.map((entry) => entry.text).join(" "),
+    evidenceMethod,
+    trigger,
   };
 }
 
@@ -42,14 +84,12 @@ export function defineAuthorizationCase(
   return {
     caseId: `${id}/authorization-family-${slug}`,
     family: "authorization",
-    requirement: {
+    requirement: authorizationRequirement(
       id,
-      role: "authorization-server",
       coreLine,
-      level: id.startsWith("AS-") ? "section9-item" : "must",
-      evidenceMethod: options?.evidenceMethod ?? "exchange",
-      trigger: options?.trigger ?? { kind: "unconditional" },
-    },
+      options?.evidenceMethod ?? "exchange",
+      options?.trigger ?? { kind: "unconditional" }
+    ),
     run,
   };
 }

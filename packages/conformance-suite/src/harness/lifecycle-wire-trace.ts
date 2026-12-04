@@ -1088,9 +1088,10 @@ const requestShape = {
         { ath: textShape }
       ),
       form: fields(
-        { contentType: textShape, grantIdCount: numberShape, instructionIdPresent: booleanShape },
+        { contentType: textShape, instructionIdPresent: booleanShape },
         {
           authMethod: textShape,
+          grantIdCount: numberShape,
           disposition: textShape,
           malformed: booleanShape,
           report: textShape,
