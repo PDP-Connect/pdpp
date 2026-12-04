@@ -42,6 +42,7 @@ import { parseApplicabilityDeclarations } from "./requirements/applicability.ts"
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
+import { withDataConnectFamilies } from "./targets/data-connect-target.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
@@ -168,7 +169,10 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
     // so the grant-shape cases can run instead of skipping.
     const adapter =
       parsed.kind === "reference-as"
-        ? new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig)
+        ? withDataConnectFamilies(
+            new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig),
+            parsed as unknown as ReferenceAsConfig
+          )
         : httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
     // Evidence for Core conditions that gate duties. A flag in `capabilities` cannot stand in for it.
     try {

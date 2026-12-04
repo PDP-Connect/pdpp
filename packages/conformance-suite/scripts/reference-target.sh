@@ -738,15 +738,21 @@ PY
 cmd_run_inner() {
   local out="$1" rc=0
   shift
-  local -a suite_options=()
+  local -a suite_options=() assessment_options=()
+  local one_case=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --case|--match-report)
         [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+        [ "$1" != "--case" ] || one_case=1
         suite_options+=("$1" "$2"); shift 2 ;;
       *) die "unknown internal run option: $1" ;;
     esac
   done
+  # The four-outcome assessment covers the whole suite; a one-case run has none.
+  if [ "$one_case" = 0 ]; then
+    assessment_options=(--assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md")
+  fi
   OUT_DIR="$out"
   mkdir -p "$STATE_ROOT"
   RUN_DIR="$(mktemp -d "$STATE_ROOT/run.XXXXXX")"
@@ -780,7 +786,7 @@ cmd_run_inner() {
   # of after the suite finishes; one exec'd process, so SUITE_PID is the suite.
   (
     cd "$PACKAGE_DIR"
-    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" \
+    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" "${assessment_options[@]}" \
       --json "$out/report.json" --markdown "$out/report.md" --requirements-json "$out/requirements.json" > "$out/suite.stdout" 2> "$out/suite.stderr"
   ) &
   SUITE_PID=$!
@@ -795,7 +801,7 @@ cmd_run_inner() {
 # The files one run writes into its output directory. A run clears exactly these
 # (never the rest of the directory) so a previous run's report cannot be mistaken
 # for this run's, even when this run fails before writing its own.
-OUT_FILES=(results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
+OUT_FILES=(assessment.json assessment.md results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
 
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),
