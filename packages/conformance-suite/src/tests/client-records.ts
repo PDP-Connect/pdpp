@@ -12,7 +12,7 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
 
 export const STREAM = "fixture_stream";
 export const SOURCE = "https://fixture.invalid/source";
@@ -434,7 +434,18 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         return unverified("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return unverified("Requires a client with a provenance-dependent local policy.");
+        return notApplicable(
+          "The client declares no provenance-dependent policy. Section 9 client item 8 binds only a client whose local policy depends on source provenance; one with no such policy has nothing to check.",
+          {
+            condition: { coreLine: 2627, condition: "Where local policy depends on source provenance" },
+            evidence: [
+              {
+                source: "Client declaration",
+                observation: "The client declares that no local policy depends on source provenance.",
+              },
+            ],
+          }
+        );
       }
       for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
         // biome-ignore lint/performance/noAwaitInLoops: each control establishes applicability before the negative observation.

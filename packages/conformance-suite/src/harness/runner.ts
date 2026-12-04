@@ -28,6 +28,7 @@ import type {
   NotVerifiedCause,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
+import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
@@ -36,10 +37,31 @@ import type { ClientUnderTest } from "./client-adapter.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
 
-/** Family cases use the typed assertion path. Legacy ConformanceCase keeps its v2 verdict. */
-export interface FamilyCase<Kind extends keyof FamilyAdapters> extends AssertionPlanItem {
+/** The records a family case asserts: at least one, each taken from the inventory. */
+export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
+
+/**
+ * Family cases use the typed assertion path. Legacy ConformanceCase keeps its v2 verdict.
+ * One case can observe several Core sentences; each cited record gets the case's outcome.
+ */
+export interface FamilyCase<Kind extends keyof FamilyAdapters> {
+  readonly caseId: string;
   readonly family: Kind;
+  readonly requirements: CaseRecords;
   run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome>;
+}
+
+/** The identifier of the assertion a case makes about one record. A single-record case keeps its own. */
+export function assertionId(
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">,
+  record: RequirementRecord
+) {
+  return testCase.requirements.length === 1 ? testCase.caseId : `${testCase.caseId}@${record.id}`;
+}
+
+/** One planned assertion per cited record, in citation order. */
+export function familyPlanItems(testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">): readonly AssertionPlanItem[] {
+  return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
@@ -56,6 +78,37 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   } catch (error) {
     return unjudged(caseId, error);
   }
+}
+
+/**
+ * Run a case once and state its outcome for every record it cites. A not-applicable outcome
+ * carries one Core condition, so it holds only for a record whose trigger is that condition; any
+ * other record the case cites stays Not verified, naming the condition it still needs.
+ */
+export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  adapter: Pick<TargetAdapter, "families">
+): Promise<readonly AssertionResult[]> {
+  const result = await runFamilyCase(testCase, adapter);
+  return testCase.requirements.map((record): AssertionResult => {
+    const caseId = assertionId(testCase, record);
+    if (result.outcome !== "not-applicable") {
+      return { ...result, caseId };
+    }
+    const { trigger } = record;
+    const matches =
+      trigger.kind !== "unconditional" &&
+      trigger.coreLine === result.condition.coreLine &&
+      trigger.condition === result.condition.condition;
+    return matches
+      ? { ...result, caseId }
+      : {
+          caseId,
+          outcome: "not-verified",
+          missingInput: `Evidence that the Core condition of ${record.id} is absent (the case observed: ${result.condition.condition})`,
+          cause: "suite",
+        };
+  });
 }
 
 /**

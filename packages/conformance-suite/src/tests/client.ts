@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
@@ -628,8 +628,17 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return unverified(
-          "The client does not declare a provenance-dependent policy. Section 9 client item 8 binds only a client whose local policy depends on source provenance; one with no such policy has nothing to check."
+        return notApplicable(
+          "The client declares no provenance-dependent policy. Section 9 client item 8 binds only a client whose local policy depends on source provenance; one with no such policy has nothing to check.",
+          {
+            condition: { coreLine: 2627, condition: "Where local policy depends on source provenance" },
+            evidence: [
+              {
+                source: "Client declaration",
+                observation: "The client declares that no local policy depends on source provenance.",
+              },
+            ],
+          }
         );
       }
       const before = client.fixture.requestLog().length;

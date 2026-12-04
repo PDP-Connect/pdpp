@@ -112,7 +112,7 @@ function disclosure(retention: unknown, fault?: AuthorizationFault): readonly Di
   ];
   return [
     ...terms.filter(({ facet }) => !(fault === "AS-45" && facet === "attempt-not-answer")),
-    ...(fault === "AS-56"
+    ...(fault === "AS-56a"
       ? []
       : [
           {
@@ -191,12 +191,12 @@ export function renderReview(
     : [];
   const [claim] = normalized;
   const localized = declarationLabel(
-    fault === "AS-34" ? "" : `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`
+    fault === "AS-34a" ? "" : `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`
   );
   const shownLabel =
     declarationText === undefined ? localized : { member: "display.name", language: null, text: declarationText };
   const statements = disclosure(terms.retention, fault);
-  const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28");
+  const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a");
   const shown: AuthorizationReviewTerms = {
     accessMode: terms.access_mode,
     clientId,
@@ -217,7 +217,7 @@ export function renderReview(
       : {
           claimPresentation: {
             claim,
-            attributedTo: fault === "AS-7" ? null : clientId,
+            attributedTo: fault === "AS-7a" ? null : clientId,
             claimTreatment: "client assertion",
             declarationTreatment: "publisher description",
             fieldTreatment: "enforced access",

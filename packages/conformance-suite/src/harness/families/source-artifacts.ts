@@ -13,20 +13,20 @@ export const SOURCE_ARTIFACT_FAULTS = [
   "4.6-3",
   "4.6-4",
   "5.3-3",
-  "5.3-8",
-  "5.L798-1",
-  "5.L798-2",
+  "5.R798-1",
+  "5.R798-3",
+  "5.R798-4",
   "5.3-2",
   "5.3-5",
   "5.4-1",
-  "5.4-4",
+  "5.4-4-sd",
   "5.5-1",
   "5.5-2",
   "5.5-3",
   "5.5-6",
   "5.L856-1",
-  "5.6-2",
-  "5.L875-1",
+  "5.R875-1",
+  "5.R875-2",
   "5.8-1",
 ] as const;
 export type SourceArtifactFault = (typeof SOURCE_ARTIFACT_FAULTS)[number];
@@ -38,8 +38,8 @@ export type SourceArtifactStandIn = SourceArtifactsFamily & { fault: (id?: Sourc
  * fault's own id; no other case may fail.
  */
 export const SOURCE_ARTIFACT_ALSO_FAILS: Readonly<Partial<Record<SourceArtifactFault, readonly SourceArtifactFault[]>>> = {
-  "5.L798-2": ["5.L798-1"],
+  "5.R798-4": ["5.R798-3"],
   "5.3-2": ["5.5-6"],
-  "5.3-5": ["5.6-2"],
-  "5.L875-1": ["5.6-2"],
+  "5.3-5": ["5.R875-1"],
+  "5.R875-2": ["5.R875-1"],
 };

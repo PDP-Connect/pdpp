@@ -7,10 +7,9 @@
 // declaration becomes a Core-conditioned not-applicable).
 
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
-import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { AssertionOutcome } from "../report/result.ts";
-import type { RequirementRecord } from "../requirements/catalog.ts";
+import type { AssertionOutcome, CaseApplicability } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
 
 export const PEER_LOG = "Peer fixture request log and client readback";
@@ -19,13 +18,16 @@ export interface LegacyBinding {
   /** Options for the family's client. */
   readonly client?: HeldDataClientOptions | undefined;
   readonly legacy: ConformanceCase;
-  readonly requirement: RequirementRecord;
+  readonly requirements: CaseRecords;
 }
 
 function outcomeOf(
-  requirement: RequirementRecord,
   assertion: string,
-  result: { readonly outcome: string; readonly detail?: string }
+  result: {
+    readonly outcome: string;
+    readonly detail?: string;
+    readonly applicability?: CaseApplicability;
+  }
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   switch (result.outcome) {
@@ -37,29 +39,30 @@ function outcomeOf(
         detail,
         evidence: [{ source: PEER_LOG, observation: detail || assertion }],
       };
-    case "unsupported":
-      return requirement.trigger.kind === "unconditional"
-        ? { outcome: "not-verified", missingInput: `Declaration that this requirement applies: ${detail}` }
-        : {
-            outcome: "not-applicable",
-            condition: { coreLine: requirement.trigger.coreLine, condition: requirement.trigger.condition },
-            evidence: [{ source: "Client declaration", observation: detail }],
-          };
+    case "not-applicable": {
+      // The oracle states the Core condition and the client's claim; the runner keeps it only
+      // for a record whose trigger is that condition.
+      const { condition } = result.applicability ?? {};
+      const [first, ...rest] = result.applicability?.evidence ?? [];
+      return condition && first
+        ? { outcome: "not-applicable", condition, evidence: [first, ...rest] }
+        : { outcome: "not-verified", missingInput: `The Core condition and the client's evidence for it: ${detail}` };
+    }
     default:
       return { outcome: "not-verified", missingInput: detail || "A completed observation" };
   }
 }
 
-export function legacyFamilyCase({ client: options, legacy, requirement }: LegacyBinding): FamilyCase<"heldData"> {
+export function legacyFamilyCase({ client: options, legacy, requirements }: LegacyBinding): FamilyCase<"heldData"> {
   return {
     caseId: legacy.caseId,
     family: "heldData",
-    requirement,
+    requirements,
     async run(family: HeldDataFamily) {
-      const client = await family.openClient({ ...options, caseId: legacy.caseId, requirementId: requirement.id });
+      const client = await family.openClient({ ...options, caseId: legacy.caseId, requirementId: requirements[0].id });
       try {
         const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-        return outcomeOf(requirement, legacy.assertion, result);
+        return outcomeOf(legacy.assertion, result);
       } finally {
         await client.fixture.close();
       }

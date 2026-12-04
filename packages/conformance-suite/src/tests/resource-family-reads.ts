@@ -5,7 +5,7 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation, rsRecord } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, object, Observation } from "./resource-family-kit.ts";
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
@@ -13,7 +13,7 @@ const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 const NAMES = /^.*:\s*/u;
 
-const timeByType = defineCase("time-bounds-follow-the-frozen-type", rsRecord(22, 0), async (family) => {
+const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], async (family) => {
   const seen = new Observation("Time-constrained client reads");
   const cases = [
     {
@@ -52,7 +52,7 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", rsRecord(22,
   return seen.outcome();
 });
 
-const invalidExcluded = defineCase("absent-or-invalid-time-excluded-everywhere", rsRecord(22, 2), async (family) => {
+const invalidExcluded = defineCase("absent-or-invalid-time-excluded-everywhere", ["RS-22c", "RS-22a"], async (family) => {
   const seen = new Observation("Reads under a time constraint");
   const moments = await grantOf(family, [
     {
@@ -86,7 +86,7 @@ const invalidExcluded = defineCase("absent-or-invalid-time-excluded-everywhere",
   return seen.outcome();
 });
 
-const instances = defineCase("instance-handles-on-records-and-reads", rsRecord(23, 0), async (family) => {
+const instances = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
   const seen = new Observation("Reads over a grant that lists two instances");
   const { token } = await grantOf(family, [
     { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a", "inst-b"] },
@@ -114,7 +114,7 @@ const instances = defineCase("instance-handles-on-records-and-reads", rsRecord(2
   return seen.outcome();
 });
 
-const blobInstance = defineCase("blob-fetch-requires-instance-id", rsRecord(23, 4), async (family) => {
+const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "RS-23a"], async (family) => {
   const seen = new Observation("Blob fetch");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "blob_ref"], instanceIds: ["inst-a"] }]);
   const read = await seen.get(family, "/streams/notes/records/n2", { token, query: { instance_id: "inst-a" } });
@@ -135,7 +135,7 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", rsRecord(23, 
   return seen.outcome();
 });
 
-const noNulls = defineCase("withheld-members-are-absent", rsRecord(26, 0), async (family) => {
+const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (family) => {
   const seen = new Observation("Client projection");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const list = await seen.get(family, "/streams/notes/records", { token, query: { limit: "100" } });
@@ -147,7 +147,7 @@ const noNulls = defineCase("withheld-members-are-absent", rsRecord(26, 0), async
   return seen.outcome();
 });
 
-const requiredFloor = defineCase("required-fields-survive-narrowing", rsRecord(30, 2), async (family) => {
+const requiredFloor = defineCase("required-fields-survive-narrowing", ["RS-30c"], async (family) => {
   const seen = new Observation("Sparse fieldset under a grant");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title", "body"], instanceIds: ["inst-a"] }]);
   const list = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title", limit: "100" } });
@@ -161,7 +161,7 @@ const requiredFloor = defineCase("required-fields-survive-narrowing", rsRecord(3
   return seen.outcome();
 });
 
-const mixedFields = defineCase("mixed-fields-request-refused-whole", rsRecord(31, 0), async (family) => {
+const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"], async (family) => {
   const seen = new Observation("Client list with granted and ungranted fields");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const response = await seen.get(family, "/streams/notes/records", { token, query: { fields: "title,body,created_at" } });
@@ -181,7 +181,7 @@ const mixedFields = defineCase("mixed-fields-request-refused-whole", rsRecord(31
   return seen.outcome();
 });
 
-const sameRefusal = defineCase("existing-and-invented-names-refused-alike", rsRecord(32, 0), async (family) => {
+const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a"], async (family) => {
   const seen = new Observation("Two refusals that differ only in the ungranted name");
   const { token } = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] }]);
   const shape = (response: PdppResponse, name: string) => {
@@ -202,7 +202,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", rsRe
   return seen.outcome();
 });
 
-const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", rsRecord(33, 0), async (family) => {
+const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
   const seen = new Observation("List order under two grants");
   const keyed = await grantOf(family, [{ name: "notes", fields: ["id", "title"], instanceIds: ["inst-a", "inst-b"] }]);
   const dated = await grantOf(family, [{ name: "notes", fields: ["id", "title", "created_at"], instanceIds: ["inst-a", "inst-b"] }]);

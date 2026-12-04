@@ -82,10 +82,8 @@ async function representativeStage(
 }
 
 export const AUTHORIZATION_ADMISSION_CASES = [
-  defineAuthorizationCase(
-    "AS-12",
+  defineAuthorizationCase(["AS-12"],
     "declared-view-field-membership",
-    2525,
     async (family) => {
       const registry = input(family.declarations, "Operator declaration admission control");
       const withView = (field: string) => ({
@@ -100,14 +98,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "The valid view was retained, and a view naming a nonexistent field was refused.",
         "Admission did not preserve the valid view or accepted a view outside its schema."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-21",
+  defineAuthorizationCase(["AS-21a", "AS-21b"],
     "invalid-persisted-state-fails-closed",
-    2537,
     async (family) => {
       const load = input(family.controls?.loadAuthorizationState, "Isolated persisted authorization state loader");
       const introspect = input(family.introspect, "Authenticated RS state observation");
@@ -135,14 +129,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-22",
+  defineAuthorizationCase(["AS-22a", "AS-22b", "AS-22c"],
     "closed-declaration-enums-and-languages",
-    2538,
     async (family) => {
       const registry = input(family.declarations, "Operator declaration admission control");
       const bad = [
@@ -179,14 +169,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Admission accepts the valid declaration and rejects invalid enums, language structure, time metadata and duplicate presets.",
         `A declaration enum, language, consent-time field or preset was misclassified: ${rejected.join(", ")}.`
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-23",
+  defineAuthorizationCase(["AS-23a", "AS-23b", "AS-23c"],
     "same-revision-representative-approval",
-    2539,
     async (family) => {
       const sessions = input(family.representativeSessions, "Authorized and unauthorized representative sessions");
       const [first] = sessions.authorized;
@@ -243,14 +229,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
         "The AS showed protected details, accepted an incomplete approval, or mismatched the grantor or subject bindings."
       );
-    },
-    {
-      evidenceMethod: "passive",
-      trigger: { kind: "core-condition", coreLine: 1443, condition: "The AS issues a grant with grantors." },
-    }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-36", "no-implicit-processing-authority", 2552, async (family) => {
+  defineAuthorizationCase(["AS-36d"], "no-implicit-processing-authority", async (family) => {
     const legacy = await issue(
       family,
       selection({
@@ -274,10 +255,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "AS-48",
+  defineAuthorizationCase(["AS-48a", "AS-48b", "AS-48c", "AS-48d"],
     "retrieval-policy-audit",
-    2564,
     async (family) => {
       const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
       const allowed = input(await registry.fetch("accepted-pointer"), "Accepted HTTPS declaration capture");
@@ -294,17 +273,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Each connection used its own HTTPS policy decision; out-of-policy redirects and remote schemas were refused.",
         "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
       );
-    },
-    {
-      evidenceMethod: "passive",
-      trigger: { kind: "core-condition", coreLine: 942, condition: "The AS retrieves a declaration." },
-    }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-49",
+  defineAuthorizationCase(["AS-49"],
     "inert-declaration-review-text",
-    2565,
     async (family) => {
       const client = await oauth(family);
       const inert = "Fiction & <history>";
@@ -320,11 +292,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Literal declaration display text survives the HTML context as data.",
         "The declaration label was not preserved as literal rendered text."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-50", "hosted-identity-and-policy", 2566, async (family) => {
+  defineAuthorizationCase(["AS-50a", "AS-50b"], "hosted-identity-and-policy", async (family) => {
     const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
     const valid = await oauth(family, identities.valid);
     const mismatch = await oauth(family, identities.invalid);
@@ -343,10 +313,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "5.10-2",
+  defineAuthorizationCase(["5.R936-2"],
     "provider-native-resource-binding",
-    936,
     async (family) => {
       const registry = input(family.declarations, "Provider-native declaration admission");
       const provider = {
@@ -360,14 +328,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Only the provider declaration that names the already accepted protected resource is admitted.",
         "Admission accepted a mismatched resource identifier or refused the matched control."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "5.10-4",
+  defineAuthorizationCase(["5.10-4"],
     "declaration-equivocation",
-    940,
     async (family) => {
       const registry = input(family.declarations, "Accepted declaration revision readback");
       const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
@@ -383,14 +347,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Admission keeps exact content for an accepted key and accepts a distinct opaque revision.",
         "A declaration changed in place or an opaque revision was treated as ordered."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "7.4-4",
+  defineAuthorizationCase(["7.4-4"],
     "chosen-identifier-binding",
-    1433,
     async (family) => {
       const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
       const arranged = await choose(family.client.id, "chosen");
@@ -408,21 +368,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "The exact owner-chosen identifier is bound to its receiving client throughout approval.",
         "A surface failed to bind the chosen identifier to the receiving client."
       );
-    },
-    {
-      evidenceMethod: "passive",
-      trigger: {
-        kind: "core-condition",
-        coreLine: 1433,
-        condition: "The owner explicitly chooses to disclose a globally resolvable identifier.",
-      },
-    }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "7.4-5",
+  defineAuthorizationCase(["7.4-5"],
     "stable-identifier-election",
-    1433,
     async (family) => {
       const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
       const other = input(family.otherClient, "A second client for the opposite identifier election");
@@ -446,7 +395,5 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Both clients keep their original subject identifiers after opposite election changes.",
         "An existing client's subject identifier switched after its first grant."
       );
-    },
-    { evidenceMethod: "isolated-control" }
-  ),
+    }),
 ];

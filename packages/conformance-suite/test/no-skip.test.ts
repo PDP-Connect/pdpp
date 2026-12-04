@@ -10,7 +10,7 @@ import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
-import { fail, makeContext, pass, runCase, runFamilyCase, unverified } from "../src/harness/runner.ts";
+import { fail, makeContext, pass, runCase, runFamilyAssertions, unverified } from "../src/harness/runner.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { CLAUSE_RESULTS } from "../src/report/requirements.ts";
@@ -20,7 +20,7 @@ import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 
 const FORBIDDEN_OUTCOME = /"(?:outcome|result|caseOutcome)":"(?:skip|unsupported|not-tested|partial|untestable)"/u;
 const FORBIDDEN_MARKER = /\b(?:SKIP|UNSUPPORTED|NOT TESTED|SKIPPED|PARTIAL|UNTESTABLE)\b/u;
@@ -126,13 +126,10 @@ test("an assessment against a fake adapter with only the token family has no unl
       } satisfies TokenLifecycleFamily,
     },
   };
+  const planned = new Set(plan.cases.map(({ caseId }) => caseId));
   const results: AssertionResult[] = await Promise.all(
-    plan.cases.map((item) => {
-      const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === item.caseId);
-      assert.ok(testCase, item.caseId);
-      return runFamilyCase(testCase, adapter);
-    })
-  );
+    registeredFamilyCaseList().map((testCase) => runFamilyAssertions(testCase, adapter))
+  ).then((groups) => groups.flat().filter(({ caseId }) => planned.has(caseId)));
   const report = assessPlan({ subject, plan, results });
   assert.ok(
     report.records.every(({ outcome }) => ["pass", "fail", "not-applicable", "not-verified"].includes(outcome))

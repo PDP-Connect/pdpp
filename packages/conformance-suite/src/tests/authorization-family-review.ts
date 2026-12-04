@@ -74,10 +74,8 @@ const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
 export const AUTHORIZATION_REVIEW_CASES = [
-  defineAuthorizationCase(
-    "AS-7",
+  defineAuthorizationCase(["AS-7a", "AS-7b", "AS-7c", "AS-7d"],
     "attributed-claims-and-requester-display",
-    2520,
     async (family) => {
       const client = await oauth(family);
       const policy = "https://client.conformance.invalid/privacy";
@@ -148,14 +146,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Requester links, distinct presentation and exact attributed claims were preserved.",
         "Requester identity, claim attribution, presentation, or approval binding differed."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-34",
+  defineAuthorizationCase(["AS-34a", "AS-34b", "AS-34c", "AS-34d"],
     "localized-display-binding",
-    2550,
     async (family) => {
       const client = await oauth(family);
       const vectors = [
@@ -181,14 +175,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
         `A chosen display language, text or binding differed: ${results.join(", ")}.`
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-45",
+  defineAuthorizationCase(["AS-45"],
     "post-ending-disclosure",
-    2561,
     async (family) => {
       const client = await oauth(family);
       const expected = [
@@ -216,14 +206,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
         "A required post-ending disclosure was absent or inconsistent with the terms."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "5.10-8",
+  defineAuthorizationCase(["5.10-8"],
     "inert-client-review-text",
-    946,
     async (family) => {
       const client = await oauth(family);
       const ordinaryText = "Fiction & <history>";
@@ -241,11 +227,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "The inert text reached all exercised review sinks as escaped text.",
         "An exercised sink interpreted untrusted text as markup or lost the text."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-52", "owner-independent-entry-points", 2568, async (family) => {
+  defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
     const trial = await comparison(family, "eligible", "pushed");
     const ineligible = await comparison(family, "no-instance", "pushed");
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
@@ -290,7 +274,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase("AS-54", "equivalent-refusal-transcripts", 2570, async (family) => {
+  defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
     const decline = await comparison(family, "eligible", "direct");
     const ineligible = await comparison(family, "no-instance", "direct");
     return observed(
@@ -304,10 +288,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    "AS-55",
+  defineAuthorizationCase(["6.12-22"],
     "privacy-observation-inventory",
-    2571,
     async (family) => {
       const published = input(family.privacyReport, "Published privacy observation inventory");
       const entries = input(family.entryPoints, "Independent inventory of supported authorization entry points");
@@ -345,14 +327,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Every supported entry point records its variants, timing method, limits and observation status.",
         "One or more supported entry points have incomplete or overstated privacy evidence."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase(
-    "AS-56",
+  defineAuthorizationCase(["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
     "independent-recipient-disclosure",
-    2572,
     async (family) => {
       const client = await oauth(family);
       const review = await reviewFrom(family, await client.direct([selection()]));
@@ -371,11 +349,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
         "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
       );
-    },
-    { evidenceMethod: "passive" }
-  ),
+    }),
 
-  defineAuthorizationCase("AS-57", "matched-private-selection-variants", 2573, async (family) => {
+  defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;
     for (const entryPoint of ["direct", "pushed"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.

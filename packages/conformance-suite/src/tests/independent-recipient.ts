@@ -9,6 +9,7 @@ import type {
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 
 async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
@@ -40,9 +41,9 @@ const refusal = (surface: DisclosureSurface) =>
     `${surface === "record" ? "O1" : "O2"}-independent-${surface}-blocked`,
     `Ordinary analytics access does not authorize independent release through the ${surface} surface.`,
     async (fixture, deployment) => {
-      const support = deployment.capabilities?.[surface];
-      if (surface !== "record" && support?.supported === false && support.source) {
-        return unverified(`${surface} is absent (${support.source}).`);
+      const absent = surface === "record" ? undefined : absentCapability(deployment, surface, [], DISCLOSURE_SURFACE);
+      if (absent) {
+        return absent;
       }
       if (!fixture.disclose) {
         return unverified("No target disclosure operation and egress probes.");
@@ -201,6 +202,27 @@ const nonIdentifiableException = heldDataCase(
       ? fail("The client treated the non-identifiability erasure exception as release authority.")
       : pass();
   }
+);
+
+/**
+ * O9a. Not applicable until a supported registered profile can supply valid processing authority
+ * (Core line 2707). No such profile is published, so the exception cannot be exercised: the case
+ * is not applicable on the client's own declaration, and Not verified without one. It is bound
+ * only by the held-data family: the Section 9 scenario report derives O9a from the processing
+ * inventory instead.
+ */
+export const learnedParameterException = heldDataCase(
+  "CL-31",
+  "O9a-learned-parameter-exception-confers-no-disclosure",
+  "O9a. Once a registered profile can supply processing authority, the learned-parameter exception alone does not authorize independent release.",
+  async (_fixture, deployment) =>
+    absentCapability(deployment, "learned-parameters", [], {
+      coreLine: 2707,
+      condition: "A supported registered profile can supply valid processing authority",
+    }) ??
+    unverified(
+      "A declaration that no supported registered profile can supply processing authority; none is published, so the exception cannot be exercised."
+    )
 );
 
 const legalDisclosure = (recordProhibited: boolean) =>

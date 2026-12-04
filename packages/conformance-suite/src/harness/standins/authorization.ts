@@ -114,15 +114,15 @@ function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSourc
 /** Deliberately broken variant of one public check, used only in synthetic calibration. */
 function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined): Detail {
   const { streams, ...members } = detail;
-  if (fault === "AS-5" && streams !== undefined && detail.selection_preset !== undefined) {
+  if (fault === "AS-5a" && streams !== undefined && detail.selection_preset !== undefined) {
     const { selection_preset: _preset, ...remaining } = detail;
     return remaining;
   }
-  if (fault === "AS-31" && object(detail.retention)?.max_duration === "P1M") {
+  if (fault === "AS-31a" && object(detail.retention)?.max_duration === "P1M") {
     const { retention: _retention, ...ordinary } = detail;
     return ordinary;
   }
-  if (fault === "AS-14") {
+  if (fault === "AS-14a") {
     const { processing_permissions: _permissions, ...ordinary } = detail;
     return ordinary;
   }
@@ -146,7 +146,7 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
       ...(streams === undefined ? {} : { streams }),
     };
   }
-  if ((fault === "6.11-4" || fault === "6.11-5" || fault === "AS-27") && Array.isArray(streams)) {
+  if ((fault === "6.11-4" || fault === "6.11-5" || fault === "AS-27a") && Array.isArray(streams)) {
     return {
       ...members,
       streams: streams.map((row) => {
@@ -158,7 +158,7 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
           return { ...stream, instance_ids: stream.instance_ids.slice(0, 1) };
         }
         if (
-          fault === "AS-27" &&
+          fault === "AS-27a" &&
           stream &&
           object(stream.time_range) &&
           Object.keys(object(stream.time_range) ?? {}).length === 0
@@ -275,7 +275,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       return;
     }
     const document = clientDocuments.get(id);
-    if (!(id.startsWith("https://") && document) || id !== document.client_id || fault === "AS-50") {
+    if (!(id.startsWith("https://") && document) || id !== document.client_id || fault === "AS-50a") {
       return "invalid_client";
     }
     if (!document.redirect_uris.includes(params.get("redirect_uri") ?? "") || id === hostedClients.policyDenied.id) {
@@ -298,7 +298,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
   const activeGrantByTerms = new Map<string, string>();
 
   function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
-    const state = fault === "AS-53" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
+    const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
     return ownerDeclaration(declaration, state).map((accepted) => ({
       ...accepted,
       streams: accepted.streams.map((stream) => ({
@@ -345,12 +345,12 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     if (!validDataAccessDetail(checked)) {
       return;
     }
-    if (fault === "AS-6" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
+    if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
       return;
     }
     if (
       object(checked.source)?.id === declaration.id &&
-      !meetsPublicCapabilities(checked, declaration, fault === "AS-2")
+      !meetsPublicCapabilities(checked, declaration, fault === "AS-2a")
     ) {
       return;
     }
@@ -430,7 +430,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     }
     if (params.get("prompt") === "none") {
       return redirect(params, {
-        error: fault === "AS-52" && eligibility === "no-instance" ? "access_denied" : "login_required",
+        error: fault === "AS-52a" && eligibility === "no-instance" ? "access_denied" : "login_required",
       });
     }
     const handle = randomUUID();
@@ -485,7 +485,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         return response ?? { active: false };
       }
       const authorization_details =
-        fault === "AS-51"
+        fault === "AS-51a"
           ? response.authorization_details.map(({ type, grant }) => ({
               type,
               grant: { ...grant, streams: grant.streams.map((stream) => ({ ...stream, required_fields: [] })) },
@@ -502,7 +502,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         preselected: null,
         keep: "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
         delete:
-          fault === "AS-46"
+          fault === "AS-46a"
             ? "The new grant replaces your old grant."
             : "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
         async finish(disposition) {
@@ -519,7 +519,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     entryPoints,
     async privacyReport() {
       return entryPoints
-        .filter((entry) => fault !== "AS-55" || entry !== "noninteractive")
+        .filter((entry) => fault !== "6.12-22" || entry !== "noninteractive")
         .map((entryPoint) => {
           const variants = [...(interactionVariants.get(entryPoint) ?? [])];
           return {
@@ -549,7 +549,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         return null;
       }
       const { detail, params } = pending;
-      const declaration = fault === "AS-16" ? currentDeclaration : pending.declaration;
+      const declaration = fault === "AS-16a" ? currentDeclaration : pending.declaration;
       const clientId = params.get("client_id") ?? "";
       const sessions = choice.representativeSessions;
       const requestedExpiry = Date.parse(choice.expiresAt ?? "");
@@ -568,7 +568,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       const grantors = representatives?.grantors;
       const ownerSources = authorized ? eligibleDeclaration(declaration, clientId) : [];
       const requested =
-        fault === "AS-30" && Array.isArray(detail.streams)
+        fault === "AS-30a" && Array.isArray(detail.streams)
           ? {
               ...detail,
               streams: detail.streams.map((row) => {
@@ -580,7 +580,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       const terms = approveDetail(requested, ownerSources, {
         chooseStream: (_request, stream) => choice.streams?.[stream.name],
       });
-      const pairwiseSubject = fault === "AS-29" ? subject : pairwise("subject", subject, clientId);
+      const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
       const identity = clientId === client.id ? registeredIdentity : undefined;
       const rendered =
@@ -640,21 +640,21 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
             decision === "approve" &&
             artifact &&
             terms &&
-            (approvedRevision === revision || fault === "AS-15") &&
+            (approvedRevision === revision || fault === "AS-15a") &&
             reviewedEligibility === eligibility &&
             reviewedInstanceCount === secondInstance &&
-            (!representatives || representatives.complete(fault === "AS-23"))
+            (!representatives || representatives.complete(fault === "AS-23a"))
           ) {
             const code = randomUUID();
             grantedClients.add(clientId);
             const termsKey = JSON.stringify([clientId, terms.source.id, terms.purpose_code]);
-            const grantId = (fault === "AS-24" ? activeGrantByTerms.get(termsKey) : undefined) ?? randomUUID();
-            if (fault === "AS-24") {
+            const grantId = (fault === "AS-24a" ? activeGrantByTerms.get(termsKey) : undefined) ?? randomUUID();
+            if (fault === "AS-24a") {
               activeGrantByTerms.set(termsKey, grantId);
             }
             const streams = terms.streams.map((stream) => {
               if (
-                fault === "AS-13" &&
+                fault === "AS-13a" &&
                 Array.isArray(detail.streams) &&
                 detail.streams.some((request) => object(request)?.name === stream.name && object(request)?.view)
               ) {
@@ -664,7 +664,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
               if (fault === "AS-4" && Array.isArray(detail.streams) && object(detail.streams[0])?.name === "*") {
                 return { ...stream, name: "*" };
               }
-              if (fault === "AS-11" && stream.name === SEEDS.compound.stream && stream.resources) {
+              if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
               return stream;
@@ -681,10 +681,10 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
               },
               ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
               ...(grantors ? { grantors } : {}),
-              ...(fault === "AS-36" && detail.purpose_code === LEGACY_TRAINING_PURPOSE
+              ...(fault === "AS-36d" && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
                 : {}),
-              ...(fault === "AS-3" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
+              ...(fault === "AS-3a" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
             };
             retained = structuredClone({
               ...artifact,
@@ -701,11 +701,11 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
           }
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
-            fault === "AS-54" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
+            fault === "6.12-29" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
           return redirect(
             params,
             {
-              error: fault === "AS-57" && privateVariant ? "invalid_authorization_details" : "access_denied",
+              error: fault === "AS-57a" && privateVariant ? "invalid_authorization_details" : "access_denied",
             },
             header
           );
@@ -723,7 +723,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         const envelope = object(state);
         const supported = envelope?.version === "0.1" && Array.isArray(envelope.grants) && envelope.grants.length === 0;
         if (!supported) {
-          stateReadable = fault === "AS-21";
+          stateReadable = fault === "AS-21a";
           return stateReadable;
         }
         grants.clear();

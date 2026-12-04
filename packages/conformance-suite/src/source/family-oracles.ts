@@ -162,14 +162,14 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       const named = [...stream.primary_key, ...(stream.cursor_field === undefined ? [] : [stream.cursor_field])];
       return named.some((key: unknown) => typeof key !== "string" || !Object.hasOwn(properties, key)) ? "violation" : "ok";
     }),
-  "5.3-8": (declaration) =>
+  "5.R798-1": (declaration) =>
     eachStream(declaration, (stream) => {
       const schema = schemaOf(stream);
       if (schema === undefined) return "unreadable";
       if (!Object.hasOwn(schema, "$schema")) return "inapplicable";
       return schema.$schema === DIALECT ? "ok" : "violation";
     }),
-  "5.L798-1": (declaration) =>
+  "5.R798-3": (declaration) =>
     eachStream(declaration, (stream) => {
       const schema = schemaOf(stream);
       if (schema === undefined) return "unreadable";
@@ -177,7 +177,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (references.length === 0) return "inapplicable";
       return references.every((reference) => reference.startsWith("#")) ? "ok" : "violation";
     }),
-  "5.L798-2": (declaration) =>
+  "5.R798-4": (declaration) =>
     eachStream(declaration, (stream) => {
       const schema = schemaOf(stream);
       if (schema === undefined) return "unreadable";
@@ -199,7 +199,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (!Object.hasOwn(stream, "display")) return "inapplicable";
       return isObject(stream.display) ? "ok" : "violation";
     }),
-  "5.4-4": (declaration) =>
+  "5.4-4-sd": (declaration) =>
     eachStream(declaration, (stream) => {
       if (!isObject(stream.display) || !Object.hasOwn(stream.display, "fields")) return "inapplicable";
       const properties = propertiesOf(stream);
@@ -229,7 +229,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       const keys = new Set(Object.keys(map).map((key) => key.toLowerCase()));
       return [...keys].every((key) => !key.includes("-") || keys.has(key.split("-")[0] ?? ""));
     }),
-  "5.6-2": (declaration) =>
+  "5.R875-1": (declaration) =>
     eachStream(declaration, (stream) => {
       const schema = consentTimeSchema(stream);
       if (typeof schema === "string") return schema;
@@ -238,7 +238,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
         types === undefined || (types.includes("string") && types.every((type) => type === "string" || type === "null"));
       return typeof schema.format === "string" && TIME_FORMATS.has(schema.format) && stringLike ? "ok" : "violation";
     }),
-  "5.L875-1": (declaration) =>
+  "5.R875-2": (declaration) =>
     eachStream(declaration, (stream) => {
       const schema = consentTimeSchema(stream);
       if (typeof schema === "string") return schema === "violation" ? "inapplicable" : schema;

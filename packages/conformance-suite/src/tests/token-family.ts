@@ -8,7 +8,7 @@ import { request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
 
 const BEARER_CHALLENGE = /\bBearer\b/iu;
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
@@ -120,7 +120,7 @@ function assessment(response: Awaited<ReturnType<OAuth["lifecycle"]>>, grantId: 
 }
 
 function defineCase(id: TokenLifecycleFault, slug: string, run: FamilyCase<"tokens">["run"]): FamilyCase<"tokens"> {
-  return { caseId: `${id}/${slug}`, family: "tokens", requirement: requirementRecord(id), run };
+  return { caseId: `${id}/${slug}`, family: "tokens", requirements: requirementRecords([id]), run };
 }
 
 const revocationStatus = defineCase("AS-8", "token-family-immediate-introspection-revocation", async (family) => {

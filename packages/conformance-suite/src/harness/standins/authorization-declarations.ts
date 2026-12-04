@@ -47,14 +47,14 @@ export function createDeclarationRegistry(
   function admit(document: unknown, protectedResource?: string): "accepted" | "rejected" {
     const candidate = object(document);
     const source = object(candidate?.source);
-    if (source?.kind === "provider_native" && source.id !== protectedResource && fault() !== "5.10-2") {
+    if (source?.kind === "provider_native" && source.id !== protectedResource && fault() !== "5.R936-2") {
       return "rejected";
     }
     const unsupportedKind = candidate && source && !["connector", "provider_native"].includes(String(source.kind));
     let inspected = document;
     if (fault() === "AS-12") {
       inspected = removeViews(document);
-    } else if (fault() === "AS-22" && unsupportedKind) {
+    } else if (fault() === "AS-22a" && unsupportedKind) {
       inspected = { ...candidate, source: { ...source, kind: "connector" } };
     }
     const checked = checkDeclaration(inspected);
@@ -86,7 +86,7 @@ export function createDeclarationRegistry(
           url.origin === pointer.origin && url.protocol === "https:" && !url.username && !url.password;
         const resolved = [permittedUrl ? `192.0.2.${10 + hop}` : "192.0.2.99"];
         const freshPolicyDecision = { resolved, allowed: permittedUrl ? resolved : [], at: hop * 2 + 1 };
-        const prior = permittedUrl && fault() === "AS-48" ? attempts[0]?.validation : undefined;
+        const prior = permittedUrl && fault() === "AS-48a" ? attempts[0]?.validation : undefined;
         const validation = prior ?? freshPolicyDecision;
         const [address] = validation.allowed;
         const connection = address ? { address, at: hop * 2 + 2 } : undefined;

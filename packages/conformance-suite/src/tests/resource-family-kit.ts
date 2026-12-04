@@ -1,8 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Resource Server family cases. Each case cites one duty sentence of Core Section 9 and a
-// requirement id; the stand-in's fault for that id changes the behavior the case observes.
+// Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
 import type { ResourceFault, ResourcesFamily, ResourceStreamSelection } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
@@ -10,42 +9,11 @@ import { request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
-import type { RequirementRecord } from "../requirements/catalog.ts";
-import { RS_ITEMS } from "./resource-family-core.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 export const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
-/** The Core record for sentence `index` of Section 9 Resource Server item `item`. */
-export function rsRecord(
-  item: number,
-  index: number,
-  evidenceMethod: RequirementRecord["evidenceMethod"] = "exchange"
-): RequirementRecord {
-  const entry = RS_ITEMS[item];
-  const text = entry?.sentences[index];
-  if (!(entry && text)) {
-    throw new Error(`Core Section 9 Resource Server item ${item} has no sentence ${index}.`);
-  }
-  const level = /\bMUST NOT\b/u.test(text)
-    ? "must-not"
-    : /\bMUST\b/u.test(text)
-      ? "must"
-      : /\bSHOULD\b/u.test(text)
-        ? "should"
-        : "normative-statement";
-  return {
-    id: `RS-${item}`,
-    role: "resource-server",
-    coreLine: entry.line,
-    level,
-    ...(level === "normative-statement" ? { leadInLine: 2577 } : {}),
-    text,
-    trigger: { kind: "unconditional" },
-    evidenceMethod,
-  };
-}
 
 /** Collects exchanges and the first thing that did not match, then decides. */
 export class Observation {
@@ -116,11 +84,11 @@ export async function grantOf(family: ResourcesFamily, streams: readonly Resourc
   }
 }
 
+/** A case over the inventory records it observes. The first id keys the case and its fault. */
 export function defineCase(
   slug: string,
-  record: RequirementRecord,
+  ids: readonly [string, ...string[]],
   run: FamilyCase<"resources">["run"]
 ): FamilyCase<"resources"> {
-  return { caseId: `${record.id}/${slug}`, family: "resources", requirement: record, run };
+  return { caseId: `${ids[0]}/${slug}`, family: "resources", requirements: requirementRecords(ids), run };
 }
-

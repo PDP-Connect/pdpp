@@ -9,8 +9,8 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { HELD_DATA_CASES } from "./held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./held-data-clock.ts";
 import { legacyFamilyCase } from "./held-data-family-legacy.ts";
-import type { HeldDataRecordId } from "./held-data-family-records.ts";
-import { HELD_DATA_RECORDS } from "./held-data-family-records.ts";
+import type { HeldDataLabel } from "./held-data-family-records.ts";
+import { heldDataRecords } from "./held-data-family-records.ts";
 import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./held-data-instruction-records.ts";
 import { HELD_DATA_RECONCILIATION_CASES } from "./held-data-reconciliation.ts";
 import { HELD_DATA_RECORD_CASES } from "./held-data-records.ts";
@@ -26,7 +26,7 @@ const LEGACY = [
 ];
 
 /** Legacy oracle → the Core requirement it observes. */
-const BINDINGS: readonly (readonly [HeldDataRecordId, string])[] = [
+const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-P4", "CL-25/P4-client-deletion-starts-while-as-unreachable"],
   ["HD-P3", "CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition"],
   ["HD-C2", "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt"],
@@ -88,5 +88,5 @@ export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDI
   if (!legacy) {
     throw new Error(`No held-data case ${caseId}`);
   }
-  return legacyFamilyCase({ legacy, requirement: HELD_DATA_RECORDS[id] });
+  return legacyFamilyCase({ legacy, requirements: heldDataRecords(id) });
 });

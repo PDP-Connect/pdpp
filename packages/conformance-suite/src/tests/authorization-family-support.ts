@@ -13,8 +13,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import type { RequirementRecord } from "../requirements/catalog.ts";
-import { CORE_RECORDS } from "../requirements/records/index.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -30,66 +29,16 @@ export function selection(changes: Detail = {}): Detail {
   };
 }
 
-const SPLIT_SUFFIX = /^[a-z]$/u;
-
-/** Case ids whose sentences the inventory records under other ids. */
-const RENAMED_RECORDS: Readonly<Record<string, readonly string[]>> = {
-  "5.10-2": ["5.R936-1", "5.R936-2"],
-};
-
-/**
- * Core sentence for a case id. The inventory splits some Section 9 items into one
- * record per sentence (AS-2 becomes AS-2a..AS-2d); such a case asserts all of them
- * until the family is reconciled to cite the split records directly.
- */
-export function authorizationRequirement(
-  id: string,
-  coreLine: number,
-  evidenceMethod: RequirementRecord["evidenceMethod"],
-  trigger: RequirementRecord["trigger"]
-): RequirementRecord {
-  const exact = CORE_RECORDS.find((entry) => entry.id === id);
-  const renamed = RENAMED_RECORDS[id];
-  const parts = exact
-    ? [exact]
-    : CORE_RECORDS.filter((entry) =>
-        renamed ? renamed.includes(entry.id) : entry.id.startsWith(id) && SPLIT_SUFFIX.test(entry.id.slice(id.length))
-      );
-  if (parts.length === 0) {
-    throw new Error(`Authorization case ${id} cites no Core inventory record.`);
-  }
-  const section9 = id.startsWith("AS-");
-  return {
-    id,
-    role: "authorization-server",
-    coreLine,
-    level: section9 ? "normative-statement" : (exact?.level ?? "must"),
-    ...(section9 ? { leadInLine: 2512 } : {}),
-    text: parts.map((entry) => entry.text).join(" "),
-    evidenceMethod,
-    trigger,
-  };
-}
-
+/** A case over the inventory records it observes. The first id keys the case and its fault. */
 export function defineAuthorizationCase(
-  id: AuthorizationFault,
+  ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
-  coreLine: number,
-  run: FamilyCase<"authorization">["run"],
-  options?: {
-    readonly evidenceMethod?: RequirementRecord["evidenceMethod"];
-    readonly trigger?: RequirementRecord["trigger"];
-  }
+  run: FamilyCase<"authorization">["run"]
 ): FamilyCase<"authorization"> {
   return {
-    caseId: `${id}/authorization-family-${slug}`,
+    caseId: `${ids[0]}/authorization-family-${slug}`,
     family: "authorization",
-    requirement: authorizationRequirement(
-      id,
-      coreLine,
-      options?.evidenceMethod ?? "exchange",
-      options?.trigger ?? { kind: "unconditional" }
-    ),
+    requirements: requirementRecords(ids),
     run,
   };
 }
@@ -223,13 +172,12 @@ export async function publicRefusal(response: Response): Promise<boolean> {
 }
 
 export function shapeCase(
-  id: AuthorizationFault,
+  ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
-  coreLine: number,
   controls: readonly (readonly unknown[])[],
   invalid: readonly (readonly unknown[])[]
 ) {
-  return defineAuthorizationCase(id, slug, coreLine, async (family) => {
+  return defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
     const positive = await Promise.all(controls.map(async (value) => accepted(await client.push(value))));
     const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.push(value))));

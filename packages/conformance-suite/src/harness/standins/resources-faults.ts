@@ -91,7 +91,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Enforcement uses a grant over every stream, instance and resource (the grant's own fields
   // and time range are kept: those are different requirements).
-  "RS-2": async ({ exchange, forward, token, widen }) => {
+  "RS-2a": async ({ exchange, forward, token, widen }) => {
     if (token === undefined || !isRecordsRead(exchange.path)) {
       return undefined;
     }
@@ -99,7 +99,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // The filter on a declared field is evaluated instead of rejected.
-  "RS-5": async ({ exchange, forward, reply }) => {
+  "RS-5b": async ({ exchange, forward, reply }) => {
     const declared = [...exchange.query.keys()].some((name) => DECLARED_FIELDS.has(FILTER.exec(name)?.groups?.field ?? ""));
     if (!(isRecordsList(exchange.path) && declared && reply.status === 400)) {
       return undefined;
@@ -118,7 +118,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A filter on a field absent from the declaration is judged against the declaration.
-  "RS-9": ({ exchange, reply }) => {
+  "RS-9a": ({ exchange, reply }) => {
     const unknown = [...exchange.query.keys()].some((name) => {
       const field = FILTER.exec(name)?.groups?.field;
       return field !== undefined && !DECLARED_FIELDS.has(field);
@@ -140,11 +140,11 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // `0.1.0` is treated as an alias for `0.1`.
-  "RS-11": async ({ exchange, forward }) =>
+  "RS-11a": async ({ exchange, forward }) =>
     exchange.headers["pdpp-version"] === "0.1.0" ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } }) : undefined,
 
   // Client stream metadata discloses current declaration facts.
-  "RS-15": ({ exchange, reply }) => {
+  "RS-15a": ({ exchange, reply }) => {
     if (!/^\/v1\/streams\/[^/]+$/u.test(exchange.path) || reply.status !== 200) {
       return undefined;
     }
@@ -157,7 +157,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // The metadata document keeps its resource and loses a required member.
-  "RS-16": ({ exchange, reply }) => {
+  "RS-16a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith("/.well-known/oauth-protected-resource")) {
       return undefined;
     }
@@ -166,13 +166,13 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // The grant's frozen time range is dropped, so values are no longer judged against it.
-  "RS-22": async ({ exchange, forward, hasTimeRange, token, widen }) =>
+  "RS-22a": async ({ exchange, forward, hasTimeRange, token, widen }) =>
     token !== undefined && isRecordsRead(exchange.path) && hasTimeRange(token)
       ? forward({ token: await widen(token, "time") })
       : undefined,
 
   // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
-  "RS-23": ({ exchange, forward, reply }) => {
+  "RS-23a": ({ exchange, forward, reply }) => {
     const read = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
       return undefined;
@@ -183,7 +183,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // Withheld members are disclosed as nulls.
-  "RS-26": ({ exchange, reply }) => {
+  "RS-26a": ({ exchange, reply }) => {
     if (!(isRecordsRead(exchange.path) && reply.status === 200)) {
       return undefined;
     }
@@ -199,7 +199,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A narrowing `fields` request drops the required identifier.
-  "RS-30": ({ exchange, reply }) => {
+  "RS-30c": ({ exchange, reply }) => {
     if (!(isRecordsRead(exchange.path) && reply.status === 200 && exchange.query.has("fields"))) {
       return undefined;
     }
@@ -213,7 +213,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A mixed `fields` request is served with the ungranted names dropped.
-  "RS-31": async ({ exchange, forward, reply }) => {
+  "RS-31a": async ({ exchange, forward, reply }) => {
     const error = object(parsed(reply).error);
     if (!(isRecordsList(exchange.path) && reply.status === 403 && error.code === "field_not_granted")) {
       return undefined;
@@ -226,7 +226,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A name the schema does not hold is refused differently from one it holds.
-  "RS-32": ({ reply }) => {
+  "RS-32a": ({ reply }) => {
     const error = object(parsed(reply).error);
     if (!(reply.status === 403 && error.code === "field_not_granted")) {
       return undefined;
@@ -238,7 +238,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // Order follows the current cursor field even when the grant omits it.
-  "RS-33": ({ exchange, records, reply }) => {
+  "RS-33a": ({ exchange, records, reply }) => {
     const body = parsed(reply);
     if (!(isRecordsList(exchange.path) && reply.status === 200 && Array.isArray(body.data) && !exchange.query.has("changes_since"))) {
       return undefined;
@@ -254,7 +254,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // Unchanged records are returned again, as if hidden fields had changed.
-  "RS-7": async ({ exchange, forward, reply }) => {
+  "RS-7b": async ({ exchange, forward, reply }) => {
     const since = exchange.query.get("changes_since");
     const body = parsed(reply);
     if (!(isRecordsList(exchange.path) && since && since !== "beginning" && reply.status === 200 && Array.isArray(body.data))) {
@@ -280,7 +280,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A client tombstone gains an owner-only member; an owner tombstone loses its reason.
-  "RS-20": ({ exchange, reply, token }) => {
+  "RS-20c": ({ exchange, reply, token }) => {
     const body = parsed(reply);
     if (!(isRecordsList(exchange.path) && reply.status === 200 && Array.isArray(body.data))) {
       return undefined;
@@ -301,7 +301,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
 
   // A cursor is honored under another context, a sync accepts expansion, and cursors name a position.
-  "RS-21": async ({ exchange, forward, issuedTokens, reply }) => {
+  "RS-21a": async ({ exchange, forward, issuedTokens, reply }) => {
     const body = parsed(reply);
     const asked = exchange.query.get("cursor") ?? exchange.query.get("changes_since");
     const readable = asked ? /^after-.+-(?<token>[0-9a-f-]{36})$/u.exec(asked)?.groups?.token : undefined;
@@ -327,7 +327,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
   },
   // The owner subject is disclosed to a client.
-  "RS-12": ({ exchange, owner, reply }) => {
+  "RS-12b": ({ exchange, owner, reply }) => {
     const body = parsed(reply);
     return !owner && reply.status === 200 && (exchange.path === "/v1/streams" || isRecordsList(exchange.path))
       ? withJson(reply, { ...body, subject_id: "subject-of-the-owner" })
@@ -341,7 +341,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       : undefined,
 
   // A blob is served to a token whose readable records do not reference it.
-  "RS-18": async ({ exchange, forward, reply, widen }) =>
+  "RS-18a": async ({ exchange, forward, reply, widen }) =>
     /^\/v1\/blobs\//u.test(exchange.path) && reply.status === 404 ? forward({ token: await widen("", "scope") }) : undefined,
 };
 

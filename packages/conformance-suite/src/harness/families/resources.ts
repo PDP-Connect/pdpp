@@ -63,53 +63,53 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
 
 export type ResourceFault =
   | "RS-1"
-  | "RS-2"
-  | "RS-5"
+  | "RS-2a"
+  | "RS-5b"
   | "RS-6"
-  | "RS-9"
+  | "RS-9a"
   | "RS-10"
-  | "RS-11"
-  | "RS-15"
-  | "RS-16"
-  | "RS-22"
-  | "RS-23"
-  | "RS-26"
-  | "RS-30"
-  | "RS-31"
-  | "RS-32"
-  | "RS-33"
-  | "RS-7"
+  | "RS-11a"
+  | "RS-15a"
+  | "RS-16a"
+  | "RS-22a"
+  | "RS-23a"
+  | "RS-26a"
+  | "RS-30c"
+  | "RS-31a"
+  | "RS-32a"
+  | "RS-33a"
+  | "RS-7b"
   | "RS-8"
-  | "RS-20"
-  | "RS-21"
-  | "RS-12"
+  | "RS-20c"
+  | "RS-21a"
+  | "RS-12b"
   | "RS-13"
-  | "RS-18";
+  | "RS-18a";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
   "RS-1",
-  "RS-2",
-  "RS-5",
+  "RS-2a",
+  "RS-5b",
   "RS-6",
-  "RS-9",
+  "RS-9a",
   "RS-10",
-  "RS-11",
-  "RS-15",
-  "RS-16",
-  "RS-22",
-  "RS-23",
-  "RS-26",
-  "RS-30",
-  "RS-31",
-  "RS-32",
-  "RS-33",
-  "RS-7",
+  "RS-11a",
+  "RS-15a",
+  "RS-16a",
+  "RS-22a",
+  "RS-23a",
+  "RS-26a",
+  "RS-30c",
+  "RS-31a",
+  "RS-32a",
+  "RS-33a",
+  "RS-7b",
   "RS-8",
-  "RS-20",
-  "RS-21",
-  "RS-12",
+  "RS-20c",
+  "RS-21a",
+  "RS-12b",
   "RS-13",
-  "RS-18",
+  "RS-18a",
 ] as const satisfies readonly ResourceFault[];

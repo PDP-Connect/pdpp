@@ -4,12 +4,12 @@
 // Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation, rsRecord } from "./resource-family-kit.ts";
+import { dataOf, defineCase, errorOf, grantOf, idsOf, input, object, Observation } from "./resource-family-kit.ts";
 
 const NOTES = { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a"] } as const;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
 
-const delta = defineCase("session-returns-only-changes-in-the-projection", rsRecord(7, 1), async (family) => {
+const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-7b"], async (family) => {
   const seen = new Observation("Incremental sync after owner and store changes");
   const write = input(family.controls?.write, "A control that changes the store's records");
   const { token } = await grantOf(family, [NOTES]);
@@ -37,7 +37,7 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", rsRec
   return seen.outcome();
 });
 
-const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", rsRecord(8, 0), async (family) => {
+const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", ["RS-8"], async (family) => {
   const seen = new Observation("Pages of a changes_since session");
   const { token } = await grantOf(family, [NOTES]);
   let cursor: string | undefined;
@@ -63,7 +63,7 @@ const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", 
   return seen.outcome();
 });
 
-const tombstones = defineCase("tombstones-for-removed-records-only", rsRecord(20, 2), async (family) => {
+const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"], async (family) => {
   const seen = new Observation("Tombstones in a changes_since session");
   const write = input(family.controls?.write, "A control that changes the store's records");
   const owner = input(family.ownerToken, "Owner token for the store");
@@ -90,7 +90,7 @@ const tombstones = defineCase("tombstones-for-removed-records-only", rsRecord(20
   return seen.outcome();
 });
 
-const ownerTombstones = defineCase("owner-tombstones-say-why", rsRecord(20, 3), async (family) => {
+const ownerTombstones = defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
   const seen = new Observation("Owner tombstones");
   const write = input(family.controls?.write, "A control that changes the store's records");
   const owner = input(family.ownerToken, "Owner token for the store");
@@ -112,7 +112,7 @@ const ownerTombstones = defineCase("owner-tombstones-say-why", rsRecord(20, 3), 
   return seen.outcome();
 });
 
-const binding = defineCase("tokens-bind-to-their-query-context", rsRecord(21, 0), async (family) => {
+const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const seen = new Observation("Reusing continuation tokens");
   const { token } = await grantOf(family, [{ ...NOTES, fields: ["id", "title", "created_at"] }]);
   const firstPage = await seen.get(family, "/streams/notes/records", { token, query: { limit: "2" } });
@@ -147,7 +147,7 @@ const binding = defineCase("tokens-bind-to-their-query-context", rsRecord(21, 0)
   return seen.outcome();
 });
 
-const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", rsRecord(21, 1), async (family) => {
+const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b", "RS-21a"], async (family) => {
   const seen = new Observation("A changes_since session");
   const { token } = await grantOf(family, [{ ...NOTES, fields: ["id", "title", "created_at"] }]);
   const session = await seen.get(family, "/streams/notes/records", { token, query: { changes_since: "beginning", limit: "100" } });
