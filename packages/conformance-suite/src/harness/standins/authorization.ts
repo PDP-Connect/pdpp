@@ -518,19 +518,17 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     metadataUrl: ORIGIN + P.metadata,
     entryPoints,
     async privacyReport() {
-      return entryPoints
-        .filter((entry) => fault !== "6.12-22" || entry !== "noninteractive")
-        .map((entryPoint) => {
-          const variants = [...(interactionVariants.get(entryPoint) ?? [])];
-          return {
-            entryPoint,
-            variants,
-            timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
-            observationLimits:
-              "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
-            status: variants.length === privateVariants.length ? "exercised" : "unverified",
-          };
-        });
+      return entryPoints.map((entryPoint) => {
+        const variants = [...(interactionVariants.get(entryPoint) ?? [])];
+        return {
+          entryPoint,
+          variants,
+          timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
+          observationLimits:
+            "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
+          status: variants.length === privateVariants.length ? "exercised" : "unverified",
+        };
+      });
     },
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
     async review(location, choice = {}) {
