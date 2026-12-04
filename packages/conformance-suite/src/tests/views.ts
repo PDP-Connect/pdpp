@@ -130,6 +130,19 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         return unverified(NO_SELECTION_HOOK);
       }
       evidence.push(outcomeEvidence(`selection: view ${declared.view}`, outcome));
+      // The terminal authorization outcome decides, not the status class: a 302
+      // can carry the error this request is about, or no outcome at all.
+      if (outcome.status >= 300 && outcome.status < 400) {
+        if (outcome.errorCode === undefined) {
+          return unverified(
+            `The selection naming view '${declared.view}' was answered with a redirect (${outcome.status}) that carries no terminal authorization outcome, so acceptance of the view is unobserved.`
+          );
+        }
+        return fail(
+          `A selection naming the AS's own declared view '${declared.view}' ended in an error redirect (${outcome.status}, ${outcome.errorCode}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
+          evidence
+        );
+      }
       if (outcome.status >= 400) {
         return fail(
           `A selection naming the AS's own declared view '${declared.view}' was refused (${outcome.status}, ${outcome.errorCode ?? "no error code"}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
