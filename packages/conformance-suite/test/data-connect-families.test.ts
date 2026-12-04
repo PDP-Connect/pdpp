@@ -275,6 +275,43 @@ test("the relay maps aliases to real handles going in, and real handles and orig
   }
 });
 
+test("the relay keeps blob bytes and ordinary record values intact, and rewrites only typed URL and handle fields", async () => {
+  const BLOB = `see ${RS}/v1/streams/notes/records?instance=${REAL_A} for ${REAL_A}\n`;
+  const NOTE = `copied from ${RS}/docs about ${REAL_A}`;
+  const send: typeof fetch = async (input) => {
+    const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+    if (path.startsWith("/v1/blobs/")) {
+      return new Response(BLOB, { headers: { "content-type": "text/plain" } });
+    }
+    return reply({
+      data: [
+        {
+          id: "r1",
+          instance_id: REAL_A,
+          data: { note: NOTE, blob_ref: { fetch_url: `${RS}/v1/blobs/b1?instance_id=${REAL_A}` } },
+        },
+      ],
+      next: `${RS}/v1/streams/notes/records?instance_id=${REAL_A}`,
+    });
+  };
+  const relay = await startAliasRelay(RS, send);
+  try {
+    relay.setAliases({ "inst-a": REAL_A });
+    const blob = await fetch(`${relay.origin}/v1/blobs/b1?instance_id=inst-a`);
+    assert.equal(await blob.text(), BLOB, "blob bytes must pass through untouched");
+    const record = (await (await fetch(`${relay.origin}/v1/streams/notes/records/r1`)).json()) as {
+      data: { instance_id: string; data: { note: string; blob_ref: { fetch_url: string } } }[];
+      next: string;
+    };
+    assert.equal(record.data[0]?.data.note, NOTE, "an ordinary record value must pass through untouched");
+    assert.equal(record.data[0]?.instance_id, "inst-a");
+    assert.equal(record.data[0]?.data.blob_ref.fetch_url, `${relay.origin}/v1/blobs/b1?instance_id=inst-a`);
+    assert.equal(record.next, `${relay.origin}/v1/streams/notes/records?instance_id=inst-a`);
+  } finally {
+    await relay.stop();
+  }
+});
+
 test("a patch rewrites the seeded record without reading it back from the product", async () => {
   const product = fakeProduct();
   const supply = new DataConnectFamilies(config(product.send));
