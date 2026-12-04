@@ -41,7 +41,12 @@ function replaceAll(text: string, pairs: readonly (readonly [string, string])[])
   return pairs.reduce((value, [from, to]) => (from ? value.split(from).join(to) : value), text);
 }
 
-export async function startAliasRelay(target: string, send: typeof fetch = fetch): Promise<AliasRelay> {
+export async function startAliasRelay(
+  target: string,
+  send: typeof fetch = fetch,
+  /** Runs before each request is forwarded, so aliases and owner scope are current. */
+  before: () => Promise<void> = () => Promise.resolve()
+): Promise<AliasRelay> {
   let toReal: [string, string][] = [];
   let toAlias: [string, string][] = [];
   let relayOrigin = "";
@@ -54,6 +59,7 @@ export async function startAliasRelay(target: string, send: typeof fetch = fetch
     incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
     incoming.on("end", async () => {
       try {
+        await before();
         let url = replaceAll(incoming.url ?? "/", toReal);
         if (ownerBearer && incoming.headers.authorization === `Bearer ${ownerBearer}`) {
           const parsed = new URL(url, targetOrigin);

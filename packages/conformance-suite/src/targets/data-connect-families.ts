@@ -32,7 +32,7 @@ import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
-import { initialRecords, SOURCES as RESOURCE_SOURCES, STREAM_FIXTURES } from "../harness/standins/resources-data.ts";
+import { resourceData } from "../harness/standins/resources-data.ts";
 import type { AliasRelay } from "./data-connect-relay.ts";
 import { startAliasRelay } from "./data-connect-relay.ts";
 
@@ -51,13 +51,16 @@ const CALLBACK = "http://127.0.0.1/conformance-callback";
 const PURPOSE = "https://pdpp.dev/purpose/analytics";
 /** The subject the product assigns to an owner action taken without a session. */
 const OPEN_OWNER = "owner_local";
-const INSTANCE_ALIASES = ["inst-a", "inst-b"] as const;
+/** The fixture the resource cases read: the suite's own cast, seeded into the product under a fresh source per case. */
+const RESOURCES = resourceData();
+const { first: FIRST_INSTANCE, second: SECOND_INSTANCE } = RESOURCES.cast.instances;
+const INSTANCE_ALIASES = [FIRST_INSTANCE, SECOND_INSTANCE] as const;
 const REGISTRY = "https://registry.pdpp.dev/connectors/";
 const BLOB_TEXT = "PDPP resource blob\n";
 
 export const DATA_CONNECT_LIMITS = [
   "The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password).",
-  "Resource reads go through a local relay that maps the suite's fixed instance handles (inst-a, inst-b) to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles.",
+  "Resource reads go through a local relay that maps the cast's instance handles to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles.",
   "Owner reads through the relay carry the product's owner scope parameter (connector_id), which the cases do not know.",
   "Each resource case runs on a fresh source with two connections, so no case sees another's writes.",
   "The product has no controllable clock and no crash or restart hook; cases that need them read Not verified.",
@@ -434,13 +437,16 @@ export class DataConnectFamilies {
 
   // ---- resources ----------------------------------------------------------------------------
 
-  /** Start a case on a fresh source. FamilyControls has no reset hook, so the run driver calls this. */
-  async beginCase(): Promise<void> {
+  /**
+   * Start a case on a fresh source. FamilyControls has no reset hook, so the run asks for the resources
+   * family once per case (the `resources` getter calls this) and the source builds on the case's first
+   * use: a grant, a write or a read through the relay. The cast's names are fixed, so the case needs
+   * no handle before then.
+   */
+  beginCase(): void {
     this.caseNumber += 1;
     this.resourceFixture = null;
     this.lastArrangementError = null;
-    // Build now so the case sees the fixture's handles; a failure resurfaces when the case asks for a grant.
-    await this.ensureResourceFixture().catch(() => undefined);
   }
 
   private connectorKey(): string {
@@ -462,7 +468,7 @@ export class DataConnectFamilies {
       throw this.refused("the relay is not running; setup() has not been called");
     }
     const key = this.connectorKey();
-    const [declared] = RESOURCE_SOURCES;
+    const [declared] = RESOURCES.sources;
     if (!declared) {
       throw this.refused("the resource fixture declares no source");
     }
@@ -490,19 +496,24 @@ export class DataConnectFamilies {
     const token = await this.ownerToken(OPEN_OWNER);
     const instances = [await this.openConnection(key, token), await this.openConnection(key, token)];
     const aliases = Object.fromEntries(INSTANCE_ALIASES.map((alias, index) => [alias, instances[index] as string]));
-    const records = initialRecords();
+    const records = RESOURCES.initialRecords();
     const mirror = new Map<string, Json>();
     for (const alias of INSTANCE_ALIASES) {
-      for (const { name } of STREAM_FIXTURES) {
+      for (const { name } of RESOURCES.streamFixtures) {
         const mine = records.filter((row) => row.instance_id === alias && row.stream === name);
         if (mine.length === 0) {
           continue;
         }
-        const blobRow = mine.find((row) => row.id === "n2" && alias === "inst-a" && name === "notes");
+        const blobRow = mine.find(
+          (row) =>
+            row.id === RESOURCES.cast.records.blobbed &&
+            alias === FIRST_INSTANCE &&
+            name === RESOURCES.cast.streams.primary
+        );
         const lines = [];
         for (const row of mine) {
           if (row === blobRow) {
-            const blob = await this.uploadBlob(key, aliases[alias] as string, row.id, token);
+            const blob = await this.uploadBlob(key, aliases[alias] as string, row.id, token, name);
             lines.push({ key: row.id, data: { ...row.data, blob_ref: blob } });
             mirror.set(`${alias}/${name}/${row.id}`, { ...row.data, blob_ref: blob });
           } else {
@@ -519,10 +530,16 @@ export class DataConnectFamilies {
     return { aliases, connectorKey: key, mirror, sourceId: source.id };
   }
 
-  private async uploadBlob(key: string, instanceId: string, recordKey: string, token: string): Promise<Json> {
-    const uploaded = await this.stepJson(`blob upload for notes/${recordKey}`, () =>
+  private async uploadBlob(
+    key: string,
+    instanceId: string,
+    recordKey: string,
+    token: string,
+    stream: string
+  ): Promise<Json> {
+    const uploaded = await this.stepJson(`blob upload for ${stream}/${recordKey}`, () =>
       this.send(
-        `${this.config.rsUrl}/v1/blobs?${new URLSearchParams({ connector_id: key, connector_instance_id: instanceId, stream: "notes", record_key: recordKey, json_path: "/blob_ref", mime_type: "text/plain" })}`,
+        `${this.config.rsUrl}/v1/blobs?${new URLSearchParams({ connector_id: key, connector_instance_id: instanceId, stream, record_key: recordKey, json_path: "/blob_ref", mime_type: "text/plain" })}`,
         { method: "POST", headers: { "Content-Type": "text/plain", Authorization: `Bearer ${token}` }, body: BLOB_TEXT }
       )
     );
@@ -585,29 +602,40 @@ export class DataConnectFamilies {
 
   /** Start the relay and register the clients the families use. Call once per run. */
   async start(): Promise<Partial<FamilyAdapters>> {
-    this.relay = await startAliasRelay(this.config.rsUrl, this.send);
+    this.relay = await startAliasRelay(this.config.rsUrl, this.send, async () => {
+      // A request from a case builds that case's source first, so a read never meets the last case's.
+      await this.ensureResourceFixture().catch(() => undefined);
+    });
     const asMetadata = `${this.config.asUrl}/.well-known/oauth-authorization-server`;
     const relay = this.relay;
     const current = () => this.currentSourceId;
+    const begin = () => this.beginCase();
+    const ownerBearer = await this.ownerToken(OPEN_OWNER).catch(() => undefined);
     const resources: ResourcesFamily = {
       kind: "resources",
+      ...(ownerBearer ? { ownerToken: ownerBearer } : {}),
       limits: DATA_CONNECT_LIMITS,
       get fixture() {
-        return { blobs: [], sourceId: current(), streams: STREAM_FIXTURES };
+        return { blobs: [], cast: RESOURCES.cast, sourceId: current(), streams: RESOURCES.streamFixtures };
       },
       grant: (streams) => this.grantFor(streams),
-      protectedUrl: `${relay.origin}/v1/streams/notes/records`,
+      protectedUrl: `${relay.origin}/v1/streams/${RESOURCES.cast.streams.primary}/records`,
       queryBase: `${relay.origin}/v1`,
       resource: relay.origin,
       controls: { write: (change) => this.write(change) },
     };
-    const ownerBearer = await this.ownerToken(OPEN_OWNER).catch(() => undefined);
-    const resourcesWithOwner: ResourcesFamily = { ...resources, ...(ownerBearer ? { ownerToken: ownerBearer } : {}) };
-    return {
+    const supplied: Partial<FamilyAdapters> = {
       authorization: await this.authorizationFamily(asMetadata),
-      resources: resourcesWithOwner,
       tokens: await this.tokensFamily(asMetadata),
     };
+    // Each resource case asks the adapter for this family once, which is the boundary between cases.
+    return Object.defineProperty(supplied, "resources", {
+      enumerable: true,
+      get: () => {
+        begin();
+        return resources;
+      },
+    });
   }
 
   async stop(): Promise<void> {

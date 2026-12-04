@@ -16,9 +16,11 @@ scope for this target:
 | `heldData` (123 cases) | client | out of scope: data-connect claims no client role |
 | `sourceArtifacts` (18 cases) | source-declaration | out of scope: an external actor's artifact, assessed only when its publisher supplies it |
 
-`families` is added to the existing `ReferenceAsAdapter` (`src/targets/reference-as-adapter.ts`),
-built by `src/targets/data-connect-families.ts` from the same config and routes the adapter already
-uses. There is no second adapter.
+`ReferenceAsAdapter` (`src/targets/reference-as-adapter.ts`) drives the product's routes for the legacy
+cases and holds no families. When `--target <config>.json` names a `reference-as` configuration, the CLI
+wraps it with `withDataConnectFamilies` (`src/targets/data-connect-target.ts`): `setup()` also starts the
+families built by `src/targets/data-connect-families.ts` from the same config, and `teardown()` stops
+them. This is the pattern of the Vana and UU API targets. There is no second adapter.
 
 ## Routes and owner hooks the product has
 
@@ -57,14 +59,18 @@ Instance handles are assigned by the product; the caller cannot choose them.
 
 Two arrangement facts shape the adapter.
 
-1. The cases name the stand-in's fixed handles (`inst-a`, `inst-b`) and its fixed records. The
-   adapter registers a source with the same streams, opens two connections, and seeds the same
-   records. The product assigns its own instance handles, so a local relay in front of the RS maps
-   `inst-a` and `inst-b` to the product's handles in requests and back in responses (JSON and
-   headers only; blob bytes are untouched). The report says so under the family's limits.
-2. The cases mutate the store (remove, patch, add). `beginCase()` on the adapter registers a fresh
-   source and connections per case, so one case never sees another's writes. FamilyControls has no
-   reset hook; the run driver calls `beginCase()` between cases.
+1. The cases read the stand-in's cast (`resourceData`, via `ResourcesFamily.fixture.cast`): its
+   streams, records and fixed instance handles (`inst-a`, `inst-b`). The adapter registers a source
+   with the cast's streams, opens two connections, and seeds the cast's records. The product assigns
+   its own instance handles and takes no handle from a caller, so the cast's instance names cannot
+   be the product's. A local relay in front of the RS maps those two names to the product's handles
+   in requests and back in responses (JSON and headers only; blob bytes are untouched). The report
+   says so under the family's limits. Every other name in the cast (streams, record keys, titles) is
+   the product's own once seeded.
+2. The cases mutate the store (remove, patch, add), so each case runs on a fresh source and two new
+   connections. FamilyControls has no reset hook, but a run asks the adapter for the `resources`
+   family once per case, so that property is a getter that starts a new source. The source builds on
+   the case's first use (a grant, a write, or any request through the relay).
 
 ### tokens (AS + RS)
 
@@ -111,7 +117,8 @@ roles.
 
 ## How the run is made
 
-`scripts/reference-target.sh` installs, boots and stops the product at the pin. The run driver
-`scripts/data-connect-assess.ts` loads `targets/reference-implementation.json`, plans the claimed
-roles, runs each registered case once (`runFamilyAssertions`), and writes
-`targets/data-connect.report.json` and `.md` with the product commit. One boot, one run.
+`scripts/reference-target.sh run` installs, boots and stops the product at the pin and runs the
+suite's standard path, `src/cli.ts --target <target.json>`. A `reference-as` target loaded this way supplies its
+families in `setup()`, so the one run writes the legacy report, the requirements report and the
+four-outcome assessment (`--assessment-json`, `--assessment-markdown`); the assessment is committed
+as `targets/data-connect.report.json` and `.md` with the product commit. One boot, one run.

@@ -738,17 +738,21 @@ PY
 cmd_run_inner() {
   local out="$1" rc=0
   shift
-  local -a suite_options=()
-  local families=0
+  local -a suite_options=() assessment_options=()
+  local one_case=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --families) families=1; shift ;;
       --case|--match-report)
         [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+        [ "$1" != "--case" ] || one_case=1
         suite_options+=("$1" "$2"); shift 2 ;;
       *) die "unknown internal run option: $1" ;;
     esac
   done
+  # The four-outcome assessment covers the whole suite; a one-case run has none.
+  if [ "$one_case" = 0 ]; then
+    assessment_options=(--assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md")
+  fi
   OUT_DIR="$out"
   mkdir -p "$STATE_ROOT"
   RUN_DIR="$(mktemp -d "$STATE_ROOT/run.XXXXXX")"
@@ -782,11 +786,7 @@ cmd_run_inner() {
   # of after the suite finishes; one exec'd process, so SUITE_PID is the suite.
   (
     cd "$PACKAGE_DIR"
-    if [ "$families" = 1 ]; then
-      # The case families (authorization, tokens, resources): one run, report to families.json/.md.
-      exec "${GUARD[@]}" node --import tsx scripts/data-connect-assess.ts "$RUN_DIR/target.json" "$out/families" > "$out/suite.stdout" 2> "$out/suite.stderr"
-    fi
-    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" \
+    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" "${assessment_options[@]}" \
       --json "$out/report.json" --markdown "$out/report.md" --requirements-json "$out/requirements.json" > "$out/suite.stdout" 2> "$out/suite.stderr"
   ) &
   SUITE_PID=$!
@@ -801,7 +801,7 @@ cmd_run_inner() {
 # The files one run writes into its output directory. A run clears exactly these
 # (never the rest of the directory) so a previous run's report cannot be mistaken
 # for this run's, even when this run fails before writing its own.
-OUT_FILES=(families.json families.md results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
+OUT_FILES=(assessment.json assessment.md results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
 
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),
@@ -835,13 +835,12 @@ claim_out_dir() {
 cmd_run() {
   # Unless --out / PDPP_CONF_OUT names a directory, every run gets its own, so
   # two ordinary invocations from one directory cannot overwrite each other.
-  local out="${PDPP_CONF_OUT:-}" explicit=0 case_id="" match_report="" families=
+  local out="${PDPP_CONF_OUT:-}" explicit=0 case_id="" match_report=""
   local -a selectors=()
   [ -z "$out" ] || explicit=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --out) [ $# -ge 2 ] || die "--out needs a directory"; out="$2"; explicit=1; shift 2 ;;
-      --families) families=1; shift ;;
       --case)
         [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$case_id" ] || die "--case needs one nonempty case ID"
         case_id="$2"; shift 2 ;;
@@ -870,7 +869,6 @@ cmd_run() {
   mkdir -p -- "$out"
   out="$(cd -- "$out" && pwd -P)"
   claim_out_dir "$out" "$match_report"
-  if [ -n "$families" ]; then selectors+=(--families); fi
   if [ -n "$case_id" ]; then selectors+=(--case "$case_id"); fi
   if [ -n "$match_report" ]; then selectors+=(--match-report "$match_report"); fi
   log "output directory: $out"
@@ -899,7 +897,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     _run-inner) shift; cmd_run_inner "$@" ;;
     install) cmd_install ;;
     *)
-      printf 'usage: %s {run [--out DIR] [--families] [--case ID] [--match-report FILE]|install}\n' "$0" >&2
+      printf 'usage: %s {run [--out DIR] [--case ID] [--match-report FILE]|install}\n' "$0" >&2
       exit 2
       ;;
   esac

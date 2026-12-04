@@ -13,6 +13,7 @@ import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { MissingFamilyInput } from "../src/harness/runner.ts";
 import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
+import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
 
 const AS = "http://as.test";
 const RS = "http://rs.test";
@@ -115,7 +116,6 @@ test("a resource grant seeds a fresh source with two connections, then asks the 
   const supply = new DataConnectFamilies(config(product.send));
   const families = await supply.start();
   try {
-    await supply.beginCase();
     const grant = await families.resources?.grant([
       { name: "notes", fields: ["id", "title"], instanceIds: ["inst-a", "inst-b"] },
     ]);
@@ -132,14 +132,12 @@ test("a resource grant seeds a fresh source with two connections, then asks the 
   }
 });
 
-test("each case starts on a new source so one case's writes never reach the next", async () => {
+test("each ask for the resources family starts a new source, so one case's writes never reach the next", async () => {
   const product = fakeProduct();
   const supply = new DataConnectFamilies(config(product.send));
   const families = await supply.start();
   try {
-    await supply.beginCase();
     await families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
-    await supply.beginCase();
     await families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
     const keys = product.calls
       .filter((call) => call.url === `${AS}/connectors`)
@@ -150,12 +148,24 @@ test("each case starts on a new source so one case's writes never reach the next
   }
 });
 
+test("a request through the relay builds the case's source first", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const family = families.resources;
+    await fetch(`${family?.queryBase}/streams/notes/records`);
+    assert.equal(product.calls.filter((call) => call.url === `${AS}/connectors`).length, 1);
+  } finally {
+    await supply.stop();
+  }
+});
+
 test("a refused arrangement step is a precondition failure that names the step and status", async () => {
   const product = fakeProduct({ refuse: "/connectors" });
   const supply = new DataConnectFamilies(config(product.send));
   const families = await supply.start();
   try {
-    await supply.beginCase();
     await assert.rejects(
       () => Promise.resolve(families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }])),
       (error: unknown) => error instanceof PreconditionFailed && /registration.*403/u.test(error.message)
@@ -246,7 +256,6 @@ test("a patch rewrites the seeded record without reading it back from the produc
   const supply = new DataConnectFamilies(config(product.send));
   const families = await supply.start();
   try {
-    await supply.beginCase();
     await families.resources?.controls?.write?.({
       kind: "patch",
       instanceId: "inst-a",
@@ -263,4 +272,30 @@ test("a patch rewrites the seeded record without reading it back from the produc
   } finally {
     await supply.stop();
   }
+});
+
+test("a loaded target supplies the families after setup and stops them at teardown", async () => {
+  const product = fakeProduct();
+  const calls: string[] = [];
+  const inner = {
+    setup: async () => {
+      calls.push("setup");
+      return { streams: [] };
+    },
+    teardown: async () => {
+      calls.push("teardown");
+    },
+  };
+  const target = withDataConnectFamilies(inner as never, config(product.send) as never, product.send);
+  const supplied = () => target.families;
+  assert.equal(supplied(), undefined);
+  await target.setup();
+  assert.deepEqual(
+    Object.keys(supplied() ?? {}).sort((a, b) => a.localeCompare(b)),
+    ["authorization", "resources", "tokens"]
+  );
+  const origin = supplied()?.resources?.queryBase ?? "";
+  await target.teardown();
+  assert.deepEqual(calls, ["setup", "teardown"]);
+  await assert.rejects(() => fetch(`${origin}/streams`));
 });
