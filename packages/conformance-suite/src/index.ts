@@ -181,5 +181,6 @@ export {
   SPEC_SOURCE,
 } from "./requirements/catalog.ts";
 export { requirementRecordProblems } from "./requirements/record-check.ts";
+export { CORE_RECORDS } from "./requirements/records/index.ts";
 export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
 export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";
