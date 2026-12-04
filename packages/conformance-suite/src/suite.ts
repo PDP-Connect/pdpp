@@ -5,11 +5,13 @@
 
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { ConformanceCase } from "./harness/runner.ts";
-import { makeContext, runCases, unverified } from "./harness/runner.ts";
-import type { ConformanceReport } from "./report/result.ts";
+import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } from "./harness/runner.ts";
+import { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
+import type { AssertionResult, AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
+import { digest } from "./report/shareable.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
@@ -25,6 +27,7 @@ import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "./tests/declaration-validity.ts";
 import { EVIDENCE_BINDING_CASES } from "./tests/evidence-binding.ts";
+import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 import { FIELD_REFUSAL_CASES } from "./tests/field-refusal.ts";
 import { GRANT_DELIVERY_CASES } from "./tests/grant-delivery.ts";
 import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
@@ -220,6 +223,32 @@ function isolateAccessorCases(
 }
 
 /**
+ * Assess every Core duty of the claimed roles from the target's family adapters. A family the
+ * target does not supply leaves its records Not verified, naming the adapter that is missing.
+ */
+export async function assessFamilies(
+  adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
+  roles: ConformanceReport["target"]["roles"]
+): Promise<AssessmentReport> {
+  const plan = buildAssessmentPlan({ roles });
+  const planned = new Set(plan.cases.map(({ caseId }) => caseId));
+  const groups = await Promise.all(
+    registeredFamilyCaseList().map((testCase) => {
+      const [first] = testCase.requirements;
+      return first && planned.has(assertionId(testCase, first)) ? runFamilyAssertions(testCase, adapter) : [];
+    })
+  );
+  const results: AssertionResult[] = groups.flat().filter(({ caseId }) => planned.has(caseId));
+  const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
+  return assessPlan({
+    // Published the way the legacy report publishes its target: as digests, never the raw identity.
+    subject: { id: digest(adapter.targetId), version: digest(adapter.targetVersion), limits: [...new Set(limits)] },
+    plan,
+    results,
+  });
+}
+
+/**
  * Run only the target's claimed roles. SOURCE_DATE_EPOCH fixes run timestamps;
  * observed HTTP exchanges, elapsed durations and deployment state may still vary.
  *
@@ -229,13 +258,28 @@ function isolateAccessorCases(
 export async function runSuite(
   adapter: TargetAdapter,
   cases: readonly ConformanceCase[] = ALL_CASES,
-  options: {
-    readonly reviewEvidence?: ReviewEvidenceInput;
-    readonly createClientTarget?: ClientTargetFactory;
-    readonly selectedCaseId?: string;
-    readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
-  } = {}
+  options: SuiteOptions = {}
 ): Promise<ConformanceReport> {
+  return (await runAssessedSuite(adapter, cases, options, false)).report;
+}
+
+export interface SuiteOptions {
+  readonly createClientTarget?: ClientTargetFactory;
+  readonly reviewEvidence?: ReviewEvidenceInput;
+  readonly selectedCaseId?: string;
+  readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
+}
+
+/**
+ * One run, one setup and one teardown, two reports: the legacy case report and the
+ * four-outcome assessment of the same target. The assessment comes only when asked for.
+ */
+export async function runAssessedSuite(
+  adapter: TargetAdapter,
+  cases: readonly ConformanceCase[],
+  options: SuiteOptions,
+  withAssessment: boolean
+): Promise<{ readonly assessment?: AssessmentReport; readonly report: ConformanceReport }> {
   const roles = [...validateTargetRoles(adapter.roles)];
   const scopedCases = cases.filter((testCase) => roles.includes(assertCaseScope(testCase)));
   const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH;
@@ -262,7 +306,7 @@ export async function runSuite(
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
       : scopedCases;
     const results = await runCases(planned, client ? { ...context, client } : context);
-    return buildReport({
+    const report = buildReport({
       suite: SUITE,
       specVersion: DEFAULT_SPEC_VERSION,
       target,
@@ -277,6 +321,7 @@ export async function runSuite(
       },
       cases: results,
     });
+    return { report, ...(withAssessment && { assessment: await assessFamilies(adapter, roles) }) };
   } catch (error) {
     failed = true;
     throw error;
