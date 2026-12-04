@@ -368,6 +368,13 @@ test("AS-35: an expiry in the past is not a finite expiration", async () => {
   );
 });
 
+test("AS-35: a token response with no expires_in and no introspection shows nothing to judge", async () => {
+  const bare = grant({ tokenResponseBody: { access_token: "access-1", refresh_token: "refresh-1" } });
+  assert.equal(await outcomeOf(expiration, { first: bare }), "not-verified");
+  // An introspection that reports the token inactive says nothing about its expiration either.
+  assert.equal(await outcomeOf(expiration, { first: bare, introspection: () => ({ active: false }) }), "not-verified");
+});
+
 test("AS-35: a refresh token passes; its absence is advisory only where metadata shows what the AS offers", async () => {
   assert.equal(await outcomeOf(family, {}), "pass");
   const bare = grant({ refreshToken: undefined as unknown as string, tokenResponseBody: { access_token: "access-1" } });
