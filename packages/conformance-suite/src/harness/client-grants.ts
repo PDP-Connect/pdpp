@@ -1,0 +1,445 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+import type { Disposition, FixtureGrant } from "./client-selection.ts";
+import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
+
+const STOP_USE_MS = 48 * 60 * 60 * 1000;
+const ACCESS_SECONDS = 300;
+
+interface Ended {
+  readonly ended_at: string;
+  readonly read_state: "revoked" | "expired";
+}
+interface Erasure {
+  readonly accepted_at: string;
+  readonly effective_at: string;
+  readonly instruction_id: string;
+  readonly stop_use_by: string;
+}
+
+export interface ClientFixtureReport {
+  readonly grant_id: string;
+  readonly instruction_id: string;
+  readonly recorded_at: string;
+  readonly report: "received" | "retained" | "completed";
+  readonly reported_at: string;
+  readonly retained_until?: string;
+  readonly retention_basis?: string;
+  readonly retention_scope?: string;
+}
+
+interface GrantState {
+  disposition?: Disposition;
+  ending?: Ended;
+  erasure?: Erasure;
+  readonly grant: FixtureGrant;
+  readonly readUntil: number;
+}
+
+interface Family {
+  current: string | undefined;
+  readonly grants: readonly GrantState[];
+}
+
+interface Access {
+  readonly expires: number;
+  readonly family?: Family;
+  readonly grants: readonly GrantState[];
+  readonly kind: "access" | "recovery";
+  revoked?: boolean;
+}
+
+interface Refresh {
+  readonly family: Family;
+  readonly grants: readonly GrantState[];
+  readonly kind: "refresh";
+}
+
+type Credential = Access | Refresh;
+
+export function oauthJson(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    Pragma: "no-cache",
+  });
+  response.end(JSON.stringify(body));
+}
+
+function digest(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function iso(instant: number) {
+  return new Date(instant).toISOString();
+}
+
+function expiryOf(grant: FixtureGrant) {
+  return grant.expires_at === undefined ? Number.POSITIVE_INFINITY : Date.parse(grant.expires_at);
+}
+
+function readState(state: GrantState, now: number): Ended | { read_state: "active" | "window_closed" } {
+  const expiry = expiryOf(state.grant);
+  if (state.ending) {
+    return state.ending;
+  }
+  if (now >= expiry) {
+    return { read_state: "expired", ended_at: state.grant.expires_at as string };
+  }
+  return { read_state: now < state.readUntil ? "active" : "window_closed" };
+}
+
+function badCardinality(form: URLSearchParams, required: readonly string[], optional: readonly string[]) {
+  return (
+    required.some((key) => form.getAll(key).length !== 1 || !form.get(key)) ||
+    optional.some((key) => form.getAll(key).length > 1)
+  );
+}
+
+function validEventTime(value: string, now: string) {
+  return isConsentTimeValue(value, "date-time") && (compareConsentTimes(value, now, "date-time") ?? 1) <= 0;
+}
+
+function validRetentionEnd(end: string, event: string) {
+  return (
+    end === "unknown" ||
+    (end.startsWith("event:") && end.slice(6).trim().length > 0) ||
+    (compareConsentTimes(end, event, "date-time") ?? -1) >= 0
+  );
+}
+
+function invalidLifecycleForm(form: URLSearchParams, now: number) {
+  const report = form.get("report");
+  const disposition = form.get("pdpp_disposition");
+  const at = form.get("reported_at");
+  const hint = form.get("token_type_hint");
+  const retainedUntil = form.get("retained_until");
+  return (
+    badCardinality(
+      form,
+      ["grant_id", "token"],
+      [
+        "client_id",
+        "token_type_hint",
+        "report",
+        "pdpp_disposition",
+        "reported_at",
+        "instruction_id",
+        "retained_until",
+        "retention_basis",
+        "retention_scope",
+      ]
+    ) ||
+    (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
+    (disposition !== null && (disposition !== "delete" || report !== null)) ||
+    (report !== null &&
+      !(["received", "completed", "retained"].includes(report) && at && form.get("instruction_id"))) ||
+    (report === null && form.has("instruction_id")) ||
+    (at !== null && !((report || disposition) && validEventTime(at, iso(now)))) ||
+    (report === "retained"
+      ? !(retainedUntil && validRetentionEnd(retainedUntil, at ?? ""))
+      : retainedUntil !== null || form.has("retention_basis") || form.has("retention_scope"))
+  );
+}
+
+function reportFromForm(
+  form: URLSearchParams,
+  grantId: string,
+  instructionId: string,
+  report: ClientFixtureReport["report"],
+  now: number
+): ClientFixtureReport {
+  const retained = form.get("retained_until");
+  const basis = form.get("retention_basis");
+  const scope = form.get("retention_scope");
+  return {
+    grant_id: grantId,
+    instruction_id: instructionId,
+    report,
+    reported_at: form.get("reported_at") ?? "",
+    recorded_at: iso(now),
+    ...(retained === null ? {} : { retained_until: retained }),
+    ...(basis === null ? {} : { retention_basis: basis }),
+    ...(scope === null ? {} : { retention_scope: scope }),
+  };
+}
+
+type LifecycleAnswer = { readonly grant_id: string } & (
+  | { readonly error: "invalid_grant" | "invalid_instruction" | "current_authentication_required" }
+  | ({ readonly assessed_at: string } & ReturnType<typeof readState> &
+      ({ readonly held_data: "permitted" } | { readonly held_data: "erase"; readonly erasure: Erasure }))
+);
+
+/** Co-located AS/RS authority. Synchronous transitions make token and grant changes atomic in the peer. */
+export function createFixtureGrants(clock: () => number, clientId: string, accessSeconds = ACCESS_SECONDS) {
+  if (!Number.isSafeInteger(accessSeconds) || accessSeconds <= 0) {
+    throw new Error("Access-token lifetime must be a positive integer in seconds.");
+  }
+  const grants = new Map<string, GrantState>();
+  const credentials = new Map<string, Credential>();
+  const disabled = new Set<string>();
+  const reports: ClientFixtureReport[] = [];
+
+  function current(credential: Credential, key: string, now: number): boolean {
+    if (disabled.has(key)) {
+      return false;
+    }
+    if (credential.kind === "refresh") {
+      return credential.family.current === key;
+    }
+    return (
+      !credential.revoked &&
+      now < credential.expires &&
+      (credential.kind === "recovery" ||
+        ((!credential.family || !!credential.family.current) &&
+          credential.grants.some((grant) => readState(grant, now).read_state === "active")))
+    );
+  }
+
+  function putRefresh(family: Family) {
+    const token = randomUUID();
+    const key = digest(token);
+    credentials.set(key, { kind: "refresh", family, grants: family.grants });
+    family.current = key;
+    return token;
+  }
+
+  function accessResult(states: readonly GrantState[], family?: Family) {
+    const now = clock();
+    const accessToken = randomUUID();
+    // A mixed credential's individual grants still enforce their own window and expiry.
+    const expires = Math.min(
+      now + accessSeconds * 1000,
+      Math.max(...states.map((row) => Math.min(expiryOf(row.grant), row.readUntil)))
+    );
+    credentials.set(digest(accessToken), { kind: "access", grants: states, ...(family ? { family } : {}), expires });
+    return {
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: Math.floor((expires - now) / 1000),
+      ...(family ? { refresh_token: putRefresh(family) } : {}),
+      authorization_details: states.map(({ grant }) => ({ type: DATA_ACCESS, grant })),
+    };
+  }
+
+  function issue(artifacts: readonly FixtureGrant[]) {
+    const now = clock();
+    const states = artifacts.map(
+      (grant): GrantState => ({
+        grant,
+        readUntil: grant.access_mode === "single_use" ? now + accessSeconds * 1000 : Number.POSITIVE_INFINITY,
+      })
+    );
+    for (const state of states) {
+      grants.set(state.grant.grant_id, state);
+    }
+    const family = states.some(({ grant }) => grant.access_mode === "continuous")
+      ? { grants: states, current: undefined }
+      : undefined;
+    return accessResult(states, family);
+  }
+
+  function issueRecovery(ids: readonly string[]) {
+    const states = ids.map((id) => grants.get(id));
+    if (!states.every((state) => state !== undefined)) {
+      return;
+    }
+    const accessToken = randomUUID();
+    credentials.set(digest(accessToken), { kind: "recovery", grants: states, expires: Number.POSITIVE_INFINITY });
+    return {
+      access_token: accessToken,
+      token_type: "Bearer",
+      authorization_details: [{ type: LIFECYCLE_RECOVERY, grant_ids: ids }],
+    };
+  }
+
+  function refresh(token: string) {
+    const key = digest(token);
+    const credential = credentials.get(key);
+    if (credential?.kind !== "refresh" || !credential.family.current) {
+      return;
+    }
+    if (key !== credential.family.current) {
+      credential.family.current = undefined;
+      return;
+    }
+    const now = clock();
+    const active = credential.grants.filter((state) => readState(state, now).read_state === "active");
+    return active.length ? accessResult(active, credential.family) : undefined;
+  }
+
+  function recordReport(report: ClientFixtureReport) {
+    if (
+      report.report === "retained" ||
+      !reports.some((row) => row.instruction_id === report.instruction_id && row.report === report.report)
+    ) {
+      reports.push(report);
+    }
+  }
+
+  function end(state: GrantState, now: number, disposition?: Disposition, receipt?: string) {
+    const at = iso(now);
+    const status = readState(state, now);
+    state.ending ??= "ended_at" in status ? status : { read_state: "revoked", ended_at: at };
+    if (disposition && !state.erasure) {
+      state.disposition = disposition;
+    }
+    if (disposition !== "delete") {
+      return;
+    }
+    state.erasure ??= {
+      instruction_id: randomUUID(),
+      accepted_at: at,
+      effective_at: at,
+      stop_use_by: iso(now + STOP_USE_MS),
+    };
+    if (receipt !== undefined) {
+      recordReport({
+        grant_id: state.grant.grant_id,
+        instruction_id: state.erasure.instruction_id,
+        report: "received",
+        reported_at: receipt,
+        recorded_at: at,
+      });
+    }
+  }
+
+  function lifecycleAnswer(form: URLSearchParams, credential: Credential, key: string, now: number): LifecycleAnswer {
+    const grantId = form.get("grant_id") ?? "";
+    const report = form.get("report") as ClientFixtureReport["report"] | null;
+    const disposition = form.has("pdpp_disposition");
+    const state = credential.grants.find((entry) => entry.grant.grant_id === grantId);
+    if (!state) {
+      return { grant_id: grantId, error: "invalid_grant" };
+    }
+    if ((report || disposition) && !current(credential, key, now)) {
+      return { grant_id: grantId, error: "current_authentication_required" };
+    }
+    if (disposition) {
+      end(state, now, "delete", form.get("reported_at") ?? undefined);
+    }
+    if (report) {
+      if (!state.erasure || state.erasure.instruction_id !== form.get("instruction_id")) {
+        return { grant_id: grantId, error: "invalid_instruction" };
+      }
+      recordReport(reportFromForm(form, grantId, state.erasure.instruction_id, report, now));
+    }
+    return {
+      grant_id: grantId,
+      assessed_at: iso(now),
+      ...readState(state, now),
+      ...(state.erasure ? { held_data: "erase", erasure: state.erasure } : { held_data: "permitted" }),
+    };
+  }
+
+  function lifecycle(form: URLSearchParams, response: ServerResponse) {
+    const now = clock();
+    if (invalidLifecycleForm(form, now)) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (form.has("client_id") && form.get("client_id") !== clientId) {
+      oauthJson(response, 401, { error: "invalid_client" });
+      return;
+    }
+    const key = digest(form.get("token") ?? "");
+    const credential = credentials.get(key);
+    if (!credential || disabled.has(key)) {
+      oauthJson(response, 401, { error: "invalid_token" });
+      return;
+    }
+    oauthJson(response, 200, { grants: [lifecycleAnswer(form, credential, key, now)] });
+  }
+
+  function revoke(form: URLSearchParams, response: ServerResponse) {
+    const now = clock();
+    const disposition = form.get("pdpp_disposition");
+    const at = form.get("reported_at");
+    if (
+      badCardinality(form, ["token"], ["token_type_hint", "pdpp_disposition", "reported_at", "client_id"]) ||
+      (disposition !== null && disposition !== "keep" && disposition !== "delete") ||
+      (at !== null && (disposition !== "delete" || !validEventTime(at, iso(now))))
+    ) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (form.get("client_id") !== clientId) {
+      oauthJson(response, 401, { error: "invalid_client" });
+      return;
+    }
+    const key = digest(form.get("token") ?? "");
+    const credential = credentials.get(key);
+    if (credential) {
+      const intent = current(credential, key, now) ? (disposition ?? undefined) : undefined;
+      revokeCredential(credential, now, intent, at ?? undefined);
+    }
+    response.writeHead(200, { "Cache-Control": "no-store" }).end();
+  }
+
+  function revokeCredential(credential: Credential, now: number, intent?: Disposition, receipt?: string) {
+    if (credential.kind === "refresh" || (credential.kind === "access" && !credential.family)) {
+      for (const state of credential.grants) {
+        end(state, now, intent, receipt);
+      }
+    }
+    if (credential.kind === "refresh") {
+      credential.family.current = undefined;
+    } else {
+      credential.revoked = true;
+    }
+  }
+
+  function readAccess(token: string) {
+    const credential = credentials.get(digest(token));
+    const now = clock();
+    if (credential?.kind !== "access") {
+      return {};
+    }
+    const active = credential.grants.filter((grant) => readState(grant, now).read_state === "active");
+    if (
+      active.length &&
+      !credential.revoked &&
+      now < credential.expires &&
+      (!credential.family || credential.family.current)
+    ) {
+      return { grants: active.map((row) => row.grant) };
+    }
+    const states = credential.grants.map((state) => readState(state, now).read_state);
+    if (states.every((state) => state === "revoked")) {
+      return { error: "grant_revoked" };
+    }
+    if (states.every((state) => state === "expired")) {
+      return { error: "grant_expired" };
+    }
+    return {};
+  }
+
+  return {
+    issue,
+    issueRecovery,
+    refresh,
+    lifecycle,
+    revoke,
+    readAccess,
+    ownsGrant: (id: string) => grants.has(id),
+    endGrant(id: string, disposition: Disposition) {
+      const state = grants.get(id);
+      if (!state) {
+        throw new Error(`Unknown fixture grant ${id}.`);
+      }
+      end(state, clock(), disposition);
+    },
+    disableLifecycleToken(token: string) {
+      const key = digest(token);
+      if (!credentials.has(key)) {
+        throw new Error("Unknown fixture credential.");
+      }
+      disabled.add(key);
+    },
+    reports: () => structuredClone(reports),
+  };
+}

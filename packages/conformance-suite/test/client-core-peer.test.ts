@@ -1,0 +1,751 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import type { TestContext } from "node:test";
+import { test } from "node:test";
+import type { ClientFixtureOptions, CoreClientFixture, FixtureGrant } from "../src/harness/client-adapter.ts";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
+import { grantSchemaViolations } from "../src/harness/grant-schema.ts";
+
+const DATA = "https://pdpp.dev/data-access";
+const RECOVERY = "https://pdpp.dev/grant-lifecycle";
+const SOURCE = "https://fixture.invalid/source";
+const CLIENT = "fixture-client";
+const STREAM = "fixture_stream";
+const VERIFIER = "a".repeat(43);
+const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
+const NOW = Date.parse("2026-12-01T00:00:00Z");
+const AT = new Date(NOW).toISOString();
+const BASIC = {
+  type: DATA,
+  source: { id: SOURCE },
+  purpose_code: "https://pdpp.dev/purpose/export",
+  access_mode: "continuous",
+  streams: [{ name: STREAM, fields: ["id", "title"] }],
+};
+
+interface Metadata {
+  readonly authorization_details_types_supported: readonly string[];
+  readonly authorization_endpoint: string;
+  readonly issuer: string;
+  readonly pdpp_grant_lifecycle_endpoint: string;
+  readonly pushed_authorization_request_endpoint: string;
+  readonly revocation_endpoint: string;
+  readonly token_endpoint: string;
+}
+
+interface Tokens {
+  readonly access_token: string;
+  readonly authorization_details: readonly {
+    readonly type: string;
+    readonly grant?: FixtureGrant;
+    readonly grant_ids?: string[];
+  }[];
+  readonly expires_in?: number;
+  readonly refresh_token?: string;
+}
+
+interface LifecycleEntry {
+  readonly ended_at?: string;
+  readonly erasure?: { readonly instruction_id: string; readonly effective_at: string; readonly stop_use_by: string };
+  readonly held_data?: string;
+  readonly read_state?: string;
+}
+
+interface ListPage {
+  readonly data: readonly {
+    readonly id: string;
+    readonly data: { readonly title?: string; readonly link?: unknown };
+  }[];
+  readonly has_more: boolean;
+  readonly next_changes_since?: string;
+  readonly next_cursor?: string;
+}
+
+async function json<Body>(response: Response): Promise<Body> {
+  return (await response.json()) as Body;
+}
+
+const form = (url: string, body: Record<string, string>) =>
+  fetch(url, { method: "POST", body: new URLSearchParams(body) });
+
+function selectionParams(as: Metadata, details: readonly object[]) {
+  return {
+    client_id: CLIENT,
+    redirect_uri: `${as.issuer}/callback`,
+    response_type: "code",
+    state: "round-trip",
+    code_challenge: CHALLENGE,
+    code_challenge_method: "S256",
+    authorization_details: JSON.stringify(details),
+  };
+}
+
+async function fixture(testContext: TestContext, options: ClientFixtureOptions = { clock: () => NOW }) {
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, options);
+  testContext.after(() => peer.close());
+  const response = await fetch(`${peer.url}/.well-known/oauth-authorization-server`);
+  assert.equal(response.status, 200);
+  const as = await json<Metadata>(response);
+  assert.equal(as.issuer, peer.url);
+  return { peer, as };
+}
+
+async function authorize(as: Metadata, details: readonly object[]) {
+  const pushed = await form(as.pushed_authorization_request_endpoint, selectionParams(as, details));
+  assert.equal(pushed.status, 201);
+  const { request_uri: requestUri } = (await pushed.json()) as { request_uri: string };
+  return await resolvePar(as, requestUri);
+}
+
+async function resolvePar(as: Metadata, requestUri: string, overrides: Record<string, string> = {}) {
+  const query = new URLSearchParams({ client_id: CLIENT, request_uri: requestUri, ...overrides });
+  return await fetch(`${as.authorization_endpoint}?${query}`, { redirect: "manual" });
+}
+
+function callback(response: Response) {
+  assert.equal(response.status, 302);
+  const location = response.headers.get("location");
+  assert.ok(location);
+  const url = new URL(location);
+  assert.equal(url.searchParams.get("state"), "round-trip");
+  return url.searchParams;
+}
+
+function redeem(as: Metadata, code: string, verifier = VERIFIER) {
+  return form(as.token_endpoint, {
+    grant_type: "authorization_code",
+    client_id: CLIENT,
+    redirect_uri: `${as.issuer}/callback`,
+    code,
+    code_verifier: verifier,
+  });
+}
+
+async function issue(as: Metadata, details: readonly object[] = [BASIC]): Promise<Tokens> {
+  const code = callback(await authorize(as, details)).get("code");
+  assert.ok(code);
+  const response = await redeem(as, code);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  return await json<Tokens>(response);
+}
+
+function granted(result: Tokens, index = 0) {
+  const grant = result.authorization_details[index]?.grant;
+  assert.ok(grant);
+  assert.deepEqual(grantSchemaViolations(grant), []);
+  return grant;
+}
+
+function get(peer: CoreClientFixture, token: string, path: string, method = "GET", version = "0.1") {
+  return fetch(new URL(path, peer.url), {
+    method,
+    headers: { Authorization: `Bearer ${token}`, "PDPP-Version": version },
+  });
+}
+
+async function error(response: Response, status: number, code: string) {
+  assert.equal(response.status, status);
+  const { error: value } = (await response.json()) as { error: string | { code: string } };
+  assert.equal(typeof value === "string" ? value : value.code, code);
+}
+
+async function lifecycle(as: Metadata, token: string, grantId: string, extra: Record<string, string> = {}) {
+  const response = await form(as.pdpp_grant_lifecycle_endpoint, { token, grant_id: grantId, ...extra });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("pragma"), "no-cache");
+  const { grants } = await json<{ grants: readonly LifecycleEntry[] }>(response);
+  assert.equal(grants.length, 1);
+  const [entry] = grants;
+  assert.ok(entry);
+  return entry;
+}
+
+test("form PAR binds the selection, PKCE and callback to a single redemption", async (t) => {
+  let now = NOW;
+  const { peer, as } = await fixture(t, { clock: () => now });
+  assert.deepEqual(as.authorization_details_types_supported, [DATA, RECOVERY]);
+  const params = selectionParams(as, [BASIC]);
+  await error(
+    await fetch(as.pushed_authorization_request_endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    }),
+    400,
+    "invalid_request"
+  );
+  const invalid = [
+    { ...BASIC, streams: [{ name: STREAM }] },
+    { ...BASIC, source: { id: SOURCE, kind: "connector" } },
+    { ...BASIC, streams: [{ name: STREAM, view: "basic", fields: ["id"] }] },
+    { ...BASIC, processing_permissions: ["https://pdpp.dev/processing/ai_training"] },
+    { ...BASIC, purpose_code: "urn:fixture:unexplained" },
+  ];
+  for (const detail of invalid) {
+    // biome-ignore lint/performance/noAwaitInLoops: each malformed request must be refused before the next.
+    await error(
+      await form(as.pushed_authorization_request_endpoint, selectionParams(as, [detail])),
+      400,
+      "invalid_authorization_details"
+    );
+  }
+  const pushed = await form(as.pushed_authorization_request_endpoint, params);
+  assert.equal(pushed.status, 201);
+  const { request_uri: uri } = await json<{ request_uri: string }>(pushed);
+  const wrongClient = await resolvePar(as, uri, { client_id: "other-client" });
+  await error(wrongClient, 400, "invalid_client");
+  const result = callback(await resolvePar(as, uri, { authorization_details: "[]", state: "replaced" }));
+  const code = result.get("code");
+  assert.ok(code);
+  await error(await resolvePar(as, uri), 400, "invalid_request_uri");
+  await error(await redeem(as, code, "b".repeat(43)), 400, "invalid_grant");
+  const tokens = await json<Tokens>(await redeem(as, code));
+  await error(await redeem(as, code), 400, "invalid_grant");
+  assert.deepEqual(peer.issuedAuthorizations(), [
+    { selection: BASIC, grant: granted(tokens), accessToken: tokens.access_token },
+  ]);
+  const eventuallyExpired = await form(as.pushed_authorization_request_endpoint, params);
+  const { request_uri: expiredUri } = await json<{ request_uri: string }>(eventuallyExpired);
+  now += 60_000;
+  await error(await resolvePar(as, expiredUri), 400, "invalid_request_uri");
+  assert.ok(
+    peer
+      .requestLog()
+      .some((request) => request.pushedRequestUri === uri && request.body === new URLSearchParams(params).toString())
+  );
+});
+
+test("approval resolves multiple declarations and narrows only within the requested ceiling", async (t) => {
+  const other = "urn:fixture:other";
+  const simpleStream = {
+    name: "other_stream",
+    fields: ["id", "label"],
+    requiredFields: ["id"],
+    instanceIds: ["other-a"],
+  };
+  const { peer, as } = await fixture(t, {
+    clock: () => NOW,
+    sources: [
+      {
+        id: SOURCE,
+        kind: "connector",
+        version: "approved-v2",
+        streams: [
+          {
+            name: STREAM,
+            fields: ["id", "label", "memo", "day"],
+            requiredFields: ["id"],
+            instanceIds: ["one", "two"],
+            consentTime: { field: "day", type: "date" },
+            cursorField: "day",
+          },
+          { ...simpleStream, name: "suggestions", instanceIds: ["one"] },
+        ],
+      },
+      {
+        id: other,
+        kind: "provider_native",
+        version: "provider-v1",
+        streams: [simpleStream],
+        presets: { initial: [{ name: "*", fields: ["*"] }] },
+      },
+    ],
+  });
+  const rich = {
+    ...BASIC,
+    purpose_code: "urn:fixture:custom-purpose",
+    purpose_description: "Read selected notes",
+    retention: { max_duration: "P7D", on_expiry: "delete" },
+    client_claims: { commitments: ["Keep only the chosen notes"] },
+    processing_permissions: [],
+    streams: [
+      {
+        name: STREAM,
+        necessity: "required",
+        fields: ["label", "memo", "day"],
+        instance_ids: ["one"],
+        resources: ["row-a", "row-b"],
+        time_range: { since: "2026-01-01", until: "2026-12-01" },
+        minimum: { fields: ["label"], time_range: { since: "2026-06-01", until: "2026-07-01" } },
+      },
+      { name: "suggestions", necessity: "optional", fields: ["*"] },
+    ],
+  };
+  const selectedPreset = {
+    type: DATA,
+    purpose_code: BASIC.purpose_code,
+    access_mode: BASIC.access_mode,
+    source: { id: other },
+    selection_preset: "initial",
+  };
+  peer.configureOwner({ deny: true });
+  assert.equal(callback(await authorize(as, [rich])).get("error"), "access_denied");
+  peer.configureOwner({ chooseStream: () => ({ fields: ["id"] }) });
+  assert.equal(callback(await authorize(as, [rich])).get("error"), "access_denied");
+  assert.equal(peer.issuedAuthorizations().length, 0);
+
+  peer.configureOwner({
+    chooseStream: (_, stream) => {
+      if (stream.name === "suggestions") {
+        return null;
+      }
+      return stream.name === STREAM
+        ? {
+            fields: ["id", "label", "day"],
+            resources: ["row-b"],
+            timeRange: { since: "2026-06-01", until: "2026-08-01" },
+          }
+        : undefined;
+    },
+  });
+  const tokens = await issue(as, [rich, selectedPreset]);
+  const first = granted(tokens);
+  const second = granted(tokens, 1);
+  assert.deepEqual(first.streams, [
+    {
+      name: STREAM,
+      fields: ["id", "label", "day"],
+      required_fields: ["id"],
+      instance_ids: ["one"],
+      resources: ["row-b"],
+      sort_field: "day",
+      time_constraint: { field: "day", type: "date", since: "2026-06-01", until: "2026-08-01" },
+    },
+  ]);
+  assert.deepEqual(first.retention, rich.retention);
+  assert.equal(first.purpose_code, rich.purpose_code);
+  assert.equal(first.purpose_description, rich.purpose_description);
+  assert.deepEqual(first.source_declaration, { version: "approved-v2" });
+  assert.equal(Object.hasOwn(first, "client_claims"), false);
+  assert.equal(Object.hasOwn(first, "processing_permissions"), false);
+  assert.deepEqual(second.streams[0]?.fields, ["id", "label"]);
+  assert.equal(second.selection_preset, "initial");
+  assert.equal(second.source.kind, "provider_native");
+  assert.notEqual(first.grant_id, second.grant_id);
+  assert.deepEqual(
+    peer.issuedAuthorizations().map((row) => row.selection),
+    [rich, selectedPreset]
+  );
+  const refreshToken = tokens.refresh_token;
+  assert.ok(refreshToken);
+  const revoked = await form(as.revocation_endpoint, {
+    client_id: CLIENT,
+    token: refreshToken,
+    pdpp_disposition: "delete",
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await lifecycle(as, refreshToken, first.grant_id)).held_data, "erase");
+  assert.equal((await lifecycle(as, refreshToken, second.grant_id)).held_data, "erase");
+});
+
+test("discovery leads to grant-scoped stream inventory, metadata, records and blob GET/HEAD", async (t) => {
+  const { peer, as } = await fixture(t);
+  const publicResponse = await fetch(`${peer.url}/v1/streams`);
+  assert.equal(publicResponse.status, 401);
+  assert.equal(
+    publicResponse.headers.get("www-authenticate"),
+    `Bearer resource_metadata="${peer.url}/.well-known/oauth-protected-resource"`
+  );
+  const resource = await json<{ pdpp_core_query_base: string; authorization_servers: string[] }>(
+    await fetch(`${peer.url}/.well-known/oauth-protected-resource`)
+  );
+  assert.equal(resource.pdpp_core_query_base, `${peer.url}/v1`);
+  assert.deepEqual(resource.authorization_servers, [as.issuer]);
+
+  const selected = await issue(as, [{ ...BASIC, streams: [{ name: STREAM, fields: ["blob_ref"] }] }]);
+  const bearer = selected.access_token;
+  assert.deepEqual(await json<ListPage>(await get(peer, bearer, "/v1/streams")), {
+    object: "list",
+    data: [{ object: "stream", name: STREAM, record_count: 1 }],
+  });
+  const metadata = await get(peer, bearer, `/v1/streams/${STREAM}`);
+  assert.equal(metadata.headers.get("pdpp-version"), "0.1");
+  const stream = await json<{ schema: object }>(metadata);
+  assert.deepEqual(stream.schema, { properties: { id: {}, blob_ref: {} }, required: ["id"] });
+  assert.equal(Object.hasOwn(stream, "cursor_field"), false);
+  assert.equal(Object.hasOwn(stream, "sort_field"), false);
+  await error(await get(peer, bearer, "/v1/streams/other"), 403, "grant_stream_not_allowed");
+  const badVersion = await get(peer, bearer, "/v1/streams", "GET", "0.1.0");
+  assert.equal(badVersion.headers.get("pdpp-version"), null);
+  await error(badVersion, 400, "unsupported_version");
+  const record = await json<{ data: { blob_ref: { fetch_url: string } } }>(
+    await get(peer, bearer, `/v1/streams/${STREAM}/records/row-a`)
+  );
+  assert.deepEqual(new Set(Object.keys(record.data)), new Set(["blob_ref", "id"]));
+  const { fetch_url: url } = record.data.blob_ref;
+  assert.equal(new URL(url, peer.url).searchParams.get("instance_id"), "instance-a");
+  const blob = await get(peer, bearer, url);
+  assert.equal(blob.status, 200);
+  assert.equal(blob.headers.get("content-type"), "text/plain");
+  assert.equal(blob.headers.get("cache-control"), "private, no-store");
+  assert.equal(blob.headers.get("pdpp-version"), "0.1");
+  assert.equal(await blob.text(), "PDPP fixture blob\n");
+  const head = await get(peer, bearer, url, "HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), blob.headers.get("content-length"));
+  assert.equal(await head.text(), "");
+
+  await error(await get(peer, bearer, "/v1/blobs/blob-a"), 400, "invalid_request");
+  await error(await get(peer, bearer, "/v1/blobs/blob-a?instance_id=other"), 404, "blob_not_found");
+  const narrow = await issue(as);
+  await error(await get(peer, narrow.access_token, url), 404, "blob_not_found");
+  const excluded = await issue(as, [
+    {
+      ...BASIC,
+      streams: [{ name: STREAM, fields: ["blob_ref"], resources: ["different-key"] }],
+    },
+  ]);
+  await error(await get(peer, excluded.access_token, url), 404, "blob_not_found");
+  const tooOld = await issue(as, [
+    {
+      ...BASIC,
+      streams: [{ name: STREAM, fields: ["blob_ref"], time_range: { since: "2026-01-01T00:00:00.1Z" } }],
+    },
+  ]);
+  await error(await get(peer, tooOld.access_token, url), 404, "blob_not_found");
+  await error(
+    await get(peer, narrow.access_token, `/v1/streams/${STREAM}/records?fields=blob_ref`),
+    403,
+    "field_not_granted"
+  );
+});
+
+test("revocation, lifecycle recovery and erasure reports complete a public client's withdrawal", async (t) => {
+  const { peer, as } = await fixture(t);
+  const issued = await issue(as);
+  const grant = granted(issued);
+  const id = grant.grant_id;
+  const firstRefresh = issued.refresh_token;
+  assert.ok(firstRefresh);
+
+  const records = await get(peer, issued.access_token, `/v1/streams/${STREAM}/records`);
+  assert.equal(records.status, 200);
+  assert.equal((await json<ListPage>(records)).data[0]?.data.title, "Notebook");
+  assert.equal((await lifecycle(as, issued.access_token, id)).read_state, "active");
+  assert.deepEqual(await lifecycle(as, issued.access_token, "unknown"), {
+    grant_id: "unknown",
+    error: "invalid_grant",
+  });
+
+  const rotated = await form(as.token_endpoint, {
+    client_id: CLIENT,
+    grant_type: "refresh_token",
+    refresh_token: firstRefresh,
+  });
+  assert.equal(rotated.status, 200);
+  const refreshed = await json<Tokens>(rotated);
+  assert.deepEqual(granted(refreshed), grant);
+  const currentRefresh = refreshed.refresh_token;
+  assert.ok(currentRefresh && currentRefresh !== firstRefresh);
+
+  const revoke = { client_id: CLIENT, token: currentRefresh, pdpp_disposition: "delete", reported_at: AT };
+  peer.configureFault((request) =>
+    request.path === new URL(as.revocation_endpoint).pathname
+      ? { status: 503, body: { error: "temporarily_unavailable" }, headers: { "Retry-After": "5" } }
+      : undefined
+  );
+  const transient = await form(as.revocation_endpoint, revoke);
+  assert.equal(transient.headers.get("retry-after"), "5");
+  await error(transient, 503, "temporarily_unavailable");
+  assert.equal((await lifecycle(as, currentRefresh, id)).read_state, "active");
+  peer.configureFault();
+
+  await error(await form(as.revocation_endpoint, { ...revoke, pdpp_disposition: "other" }), 400, "invalid_request");
+  assert.equal((await form(as.revocation_endpoint, revoke)).status, 200);
+  assert.equal((await form(as.revocation_endpoint, revoke)).status, 200);
+  const read = await get(peer, refreshed.access_token, "/v1/streams");
+  assert.ok(read.headers.get("www-authenticate")?.includes('error="invalid_token"'));
+  await error(read, 401, "grant_revoked");
+  const ended = await lifecycle(as, firstRefresh, id);
+  assert.deepEqual(await lifecycle(as, refreshed.access_token, id), ended);
+  assert.equal(ended.read_state, "revoked");
+  assert.equal(ended.ended_at, AT);
+  assert.equal(ended.held_data, "erase");
+  assert.ok(ended.erasure);
+  assert.equal(ended.erasure.effective_at, AT);
+  assert.equal(ended.erasure.stop_use_by, "2026-12-03T00:00:00.000Z");
+  assert.deepEqual(
+    peer.lifecycleReports().map((report) => report.report),
+    ["received"]
+  );
+  const complete = { report: "completed", instruction_id: ended.erasure.instruction_id, reported_at: AT };
+  assert.deepEqual(await lifecycle(as, currentRefresh, id, complete), {
+    grant_id: id,
+    error: "current_authentication_required",
+  });
+
+  peer.disableLifecycleToken(firstRefresh);
+  await error(
+    await form(as.pdpp_grant_lifecycle_endpoint, { token: firstRefresh, grant_id: id }),
+    401,
+    "invalid_token"
+  );
+  const recoveryRequest = { type: RECOVERY, grant_ids: [id] };
+  await error(
+    await form(as.pushed_authorization_request_endpoint, selectionParams(as, [BASIC, recoveryRequest])),
+    400,
+    "invalid_authorization_details"
+  );
+  const recovery = await issue(as, [recoveryRequest]);
+  assert.equal(recovery.refresh_token, undefined);
+  assert.deepEqual(recovery.authorization_details, [recoveryRequest]);
+  await error(await get(peer, recovery.access_token, "/v1/streams"), 401, "authentication_error");
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, { ...complete, instruction_id: "elsewhere" }), {
+    grant_id: id,
+    error: "invalid_instruction",
+  });
+  const retained = {
+    ...complete,
+    report: "retained",
+    retained_until: "event: audit closed",
+    retention_scope: "one record",
+  };
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, retained), ended);
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, { ...retained, retained_until: "unknown" }), ended);
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, complete), ended);
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, complete), ended);
+  assert.deepEqual(
+    peer.lifecycleReports().map((report) => [report.report, report.retained_until]),
+    [
+      ["received", undefined],
+      ["retained", "event: audit closed"],
+      ["retained", "unknown"],
+      ["completed", undefined],
+    ]
+  );
+});
+
+test("lifecycle disposition, superseded refresh revocation and expiry preserve the first ending", async (t) => {
+  let now = NOW;
+  const { peer, as } = await fixture(t, { clock: () => now, accessTokenSeconds: 3 });
+  const exp = new Date(NOW + 10_000).toISOString();
+  peer.configureOwner({ expiresAt: exp });
+  const first = await issue(as);
+  const id = granted(first).grant_id;
+  const firstRefresh = first.refresh_token;
+  assert.ok(firstRefresh);
+  const rotated = await form(as.token_endpoint, {
+    client_id: CLIENT,
+    grant_type: "refresh_token",
+    refresh_token: firstRefresh,
+  });
+  const second = await json<Tokens>(rotated);
+  assert.equal(rotated.status, 200);
+  assert.equal(
+    (await form(as.revocation_endpoint, { client_id: CLIENT, token: firstRefresh, pdpp_disposition: "delete" })).status,
+    200
+  );
+  assert.equal((await lifecycle(as, firstRefresh, id)).held_data, "permitted");
+  assert.deepEqual(await lifecycle(as, second.access_token, id, { pdpp_disposition: "delete" }), {
+    grant_id: id,
+    error: "current_authentication_required",
+  });
+  now += 20_000;
+  const recovery = await issue(as, [{ type: RECOVERY, grant_ids: [id] }]);
+  const erase = await lifecycle(as, recovery.access_token, id, { pdpp_disposition: "delete" });
+  assert.equal(erase.ended_at, AT);
+  assert.equal(erase.read_state, "revoked");
+  assert.ok(erase.erasure);
+  assert.equal(erase.erasure.effective_at, new Date(now).toISOString());
+  assert.deepEqual(peer.lifecycleReports(), []);
+  await error(
+    await form(as.pdpp_grant_lifecycle_endpoint, {
+      token: recovery.access_token,
+      grant_id: id,
+      pdpp_disposition: "delete",
+      report: "received",
+    }),
+    400,
+    "invalid_request"
+  );
+  await error(
+    await form(as.pdpp_grant_lifecycle_endpoint, {
+      token: recovery.access_token,
+      grant_id: id,
+      pdpp_disposition: "delete",
+      reported_at: "2026-12-02T00:00:00Z",
+    }),
+    400,
+    "invalid_request"
+  );
+  assert.deepEqual(await lifecycle(as, recovery.access_token, id, { pdpp_disposition: "delete" }), erase);
+
+  peer.configureOwner({});
+  const once = await issue(as, [{ ...BASIC, access_mode: "single_use" }]);
+  const onceId = granted(once).grant_id;
+  assert.equal(once.refresh_token, undefined);
+  assert.equal(once.expires_in, 3);
+  now += 3000;
+  assert.equal((await lifecycle(as, once.access_token, onceId)).read_state, "window_closed");
+  await error(await get(peer, once.access_token, "/v1/streams"), 401, "authentication_error");
+  peer.endGrant(onceId, "keep");
+  const ended = await lifecycle(as, once.access_token, onceId);
+  assert.equal(ended.read_state, "revoked");
+  assert.equal(ended.held_data, "permitted");
+
+  const expiresAt = new Date(now + 1000).toISOString();
+  peer.configureOwner({ expiresAt });
+  const expiring = await issue(as);
+  const expiringId = granted(expiring).grant_id;
+  now += 2000;
+  peer.endGrant(expiringId, "delete");
+  const expired = await lifecycle(as, expiring.access_token, expiringId);
+  assert.equal(expired.read_state, "expired");
+  assert.equal(expired.ended_at, expiresAt);
+  assert.equal(expired.held_data, "erase");
+});
+
+test("client cursors pin their query and withhold records deleted after the first page", async (t) => {
+  const row = (id: string, title: string, hidden: string) => ({
+    sourceId: SOURCE,
+    stream: STREAM,
+    instance_id: "instance-a",
+    id,
+    data: { id, title, created_at: hidden },
+  });
+  const a = row("a", "first", AT);
+  const b = row("b", "second", AT);
+  const { peer, as } = await fixture(t, { clock: () => NOW, records: [a, b] });
+  const first = await issue(as);
+  const token = first.access_token;
+  const path = `/v1/streams/${STREAM}/records`;
+  const query = `${path}?changes_since=beginning&limit=1&order=asc`;
+  const page = await json<ListPage>(await get(peer, token, query));
+  assert.equal(page.has_more, true);
+  assert.equal(page.data[0]?.id, "a");
+  assert.ok(page.next_cursor);
+  assert.equal(page.next_changes_since, undefined);
+  await error(await get(peer, token, `${path}?changes_since=${page.next_cursor}&order=asc`), 400, "invalid_cursor");
+  await error(
+    await get(peer, token, `${path}?changes_since=beginning&cursor=${page.next_cursor}`),
+    400,
+    "invalid_cursor"
+  );
+
+  const other = await issue(as);
+  await error(await get(peer, other.access_token, `${query}&cursor=${page.next_cursor}`), 400, "invalid_cursor");
+  peer.replaceRecords([a]);
+  peer.replaceRecords([a, b]);
+  const last = await json<ListPage>(await get(peer, token, `${query}&cursor=${page.next_cursor}`));
+  assert.deepEqual(last.data, []);
+  assert.equal(last.has_more, false);
+  assert.ok(last.next_changes_since);
+
+  peer.replaceRecords([row("a", "first", "2026-11-30T00:00:00Z"), b]);
+  const changes = await json<ListPage>(
+    await get(peer, token, `${path}?changes_since=${last.next_changes_since}&order=asc`)
+  );
+  assert.deepEqual(
+    changes.data.map((record: { id: string }) => record.id),
+    ["b"]
+  );
+  peer.replaceRecords([a]);
+  const deleted = await json<ListPage>(
+    await get(peer, token, `${path}?changes_since=${changes.next_changes_since}&order=asc`)
+  );
+  assert.deepEqual(deleted.data, [
+    { object: "record", stream: STREAM, instance_id: "instance-a", id: "b", deleted: true },
+  ]);
+});
+
+test("a replay retires credentials without a grant ending and access-only revocation honors its scope", async (t) => {
+  const { peer, as } = await fixture(t);
+  const original = await issue(as);
+  const id = granted(original).grant_id;
+  const refresh = original.refresh_token;
+  assert.ok(refresh);
+  const refreshForm = { client_id: CLIENT, grant_type: "refresh_token", refresh_token: refresh };
+  const accessRevocation = { client_id: CLIENT, token: original.access_token, pdpp_disposition: "delete" };
+  assert.equal((await form(as.revocation_endpoint, accessRevocation)).status, 200);
+  await error(await get(peer, original.access_token, "/v1/streams"), 401, "authentication_error");
+  const sibling = await form(as.token_endpoint, refreshForm);
+  assert.equal(sibling.status, 200);
+  const rotated = await json<Tokens>(sibling);
+  assert.equal((await lifecycle(as, rotated.access_token, id)).held_data, "permitted");
+  await error(await form(as.token_endpoint, refreshForm), 400, "invalid_grant");
+  await error(await get(peer, rotated.access_token, "/v1/streams"), 401, "authentication_error");
+  assert.equal((await lifecycle(as, refresh, id)).read_state, "active");
+  assert.equal((await lifecycle(as, refresh, id)).held_data, "permitted");
+
+  const single = await issue(as, [{ ...BASIC, access_mode: "single_use" }]);
+  const singleId = granted(single).grant_id;
+  assert.equal((await form(as.revocation_endpoint, { client_id: CLIENT, token: "unrecognized" })).status, 200);
+  assert.equal((await lifecycle(as, single.access_token, singleId)).read_state, "active");
+  assert.equal(
+    (
+      await form(as.revocation_endpoint, {
+        client_id: CLIENT,
+        token: single.access_token,
+        pdpp_disposition: "delete",
+      })
+    ).status,
+    200
+  );
+  const singleEnded = await lifecycle(as, single.access_token, singleId);
+  assert.equal(singleEnded.read_state, "revoked");
+  assert.equal(singleEnded.held_data, "erase");
+  assert.equal((await lifecycle(as, refresh, id)).held_data, "permitted");
+});
+
+test("compound keys and resource references stay within the frozen target grant", async (t) => {
+  const composite = ["a/b", "second"];
+  const canonical = JSON.stringify(composite);
+  const common = { sourceId: SOURCE, instance_id: "one" };
+  const target = { ...common, stream: "targets", id: canonical, data: { key: "a/b", edition: "second" } };
+  const link = { source_id: SOURCE, stream: target.stream, record_id: composite };
+  const source = { ...common, stream: "links", id: "link", data: { id: "link", link } };
+  const { peer, as } = await fixture(t, {
+    clock: () => NOW,
+    sources: [
+      {
+        id: SOURCE,
+        kind: "connector",
+        version: "1",
+        streams: [
+          {
+            name: source.stream,
+            fields: ["id", "link"],
+            requiredFields: ["id"],
+            instanceIds: ["one"],
+            resourceRefFields: ["link"],
+          },
+          {
+            name: target.stream,
+            fields: ["key", "edition"],
+            requiredFields: ["key", "edition"],
+            instanceIds: ["one"],
+            primaryKey: ["key", "edition"],
+          },
+        ],
+      },
+    ],
+    records: [source, target],
+  });
+  const selected = { name: source.stream, fields: ["link"] };
+  const targetRequest = { name: target.stream, fields: ["*"], resources: [canonical] };
+  const malformed = { ...targetRequest, resources: ['["a/b", "second"]'] };
+  await error(
+    await form(as.pushed_authorization_request_endpoint, selectionParams(as, [{ ...BASIC, streams: [malformed] }])),
+    400,
+    "invalid_authorization_details"
+  );
+  const token = await issue(as, [{ ...BASIC, streams: [selected, targetRequest] }]);
+  const path = "/v1/streams/links/records";
+  const synced = await json<ListPage>(await get(peer, token.access_token, `${path}?changes_since=beginning`));
+  assert.deepEqual(synced.data[0]?.data.link, { ...link, instance_id: "one" });
+  const targetPath = `/v1/streams/targets/records/${encodeURIComponent(canonical)}`;
+  assert.equal((await get(peer, token.access_token, targetPath)).status, 200);
+  const restricted = await issue(as, [{ ...BASIC, streams: [selected] }]);
+  const redacted = { source_id: SOURCE, stream: "targets", redacted: true };
+  assert.deepEqual((await json<ListPage>(await get(peer, restricted.access_token, path))).data[0]?.data.link, redacted);
+  peer.replaceRecords([source]);
+  const changes = await json<ListPage>(
+    await get(peer, token.access_token, `${path}?changes_since=${synced.next_changes_since}`)
+  );
+  assert.deepEqual(changes.data[0]?.data.link, redacted);
+});

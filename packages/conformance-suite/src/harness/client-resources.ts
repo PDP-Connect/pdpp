@@ -1,0 +1,550 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import { isDeepStrictEqual } from "node:util";
+import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
+import { DEFAULT_SOURCE, object } from "./client-selection.ts";
+import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
+
+export interface ClientFixtureRecord {
+  readonly data: Detail;
+  readonly id: string;
+  readonly instance_id: string;
+  readonly sourceId: string;
+  readonly stream: string;
+}
+
+export interface ClientFixtureBlob {
+  readonly bytes: Uint8Array;
+  readonly contentType: string;
+  readonly id: string;
+  readonly instanceId: string;
+  readonly sourceId: string;
+}
+
+const defaultBytes = Buffer.from("PDPP fixture blob\n");
+const DEFAULT_BLOB = {
+  sourceId: DEFAULT_SOURCE,
+  instanceId: "instance-a",
+  id: "blob-a",
+  contentType: "text/plain",
+  bytes: defaultBytes,
+};
+const DEFAULT_RECORD = {
+  sourceId: DEFAULT_SOURCE,
+  stream: "fixture_stream",
+  instance_id: "instance-a",
+  id: "row-a",
+  data: {
+    id: "row-a",
+    title: "Notebook",
+    created_at: "2026-01-01T00:00:00Z",
+    blob_ref: {
+      blob_id: DEFAULT_BLOB.id,
+      mime_type: DEFAULT_BLOB.contentType,
+      size_bytes: defaultBytes.length,
+      sha256: createHash("sha256").update(defaultBytes).digest("hex"),
+    },
+  },
+};
+
+export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
+
+const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+const POSITIVE_INTEGER = /^[0-9]+$/u;
+const NON_TOP_LEVEL_FIELD = /[.[\]*]/u;
+const ERROR_TYPES = new Map([
+  [401, "authentication_error"],
+  [403, "permission_error"],
+  [404, "not_found_error"],
+  [410, "gone_error"],
+]);
+const RESOURCE_QUERY = {
+  streams: [],
+  stream: [],
+  records: ["limit", "cursor", "order", "fields", "changes_since"],
+  record: ["instance_id"],
+};
+
+export function resourceError(response: ServerResponse, status: number, code: string, param?: string, message = code) {
+  const type = ERROR_TYPES.get(status) ?? "invalid_request_error";
+  resourceJson(response, status, {
+    error: { type, code, message, param, request_id: response.getHeader("Request-Id") },
+  });
+}
+
+export function resourceJson(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "private, no-store" });
+  response.end(JSON.stringify(body));
+}
+
+export function selectResourceVersion(value: string | undefined, response: ServerResponse): boolean {
+  if (value === undefined || value === "0.1") {
+    response.setHeader("PDPP-Version", "0.1");
+    return true;
+  }
+  const valid = HTTP_TOKEN.test(value);
+  resourceError(response, 400, valid ? "unsupported_version" : "invalid_request", "PDPP-Version");
+  return false;
+}
+
+export function rejectBearer(token: string | undefined, origin: string, response: ServerResponse, error?: string) {
+  const challenge = token === undefined ? "" : 'error="invalid_token", ';
+  response.setHeader("WWW-Authenticate", `Bearer ${challenge}resource_metadata="${origin}${RESOURCE_METADATA_PATH}"`);
+  resourceError(response, 401, error ?? "authentication_error");
+}
+
+type ResourcePath =
+  | { readonly kind: "streams" }
+  | { readonly kind: "stream" | "records"; readonly name: string }
+  | { readonly kind: "record"; readonly name: string; readonly id: string }
+  | { readonly kind: "blob"; readonly id: string };
+
+export function resourcePath(base: string, path: string): ResourcePath | undefined {
+  if (!path.startsWith(`${base}/`)) {
+    return;
+  }
+  const [route, name, child, id, ...extra] = path.slice(base.length + 1).split("/");
+  if (route === "blobs" && name && child === undefined) {
+    return { kind: "blob", id: decodeURIComponent(name) };
+  }
+  if (route !== "streams" || extra.length) {
+    return;
+  }
+  if (name === undefined) {
+    return { kind: "streams" };
+  }
+  if (!name) {
+    return;
+  }
+  const decoded = decodeURIComponent(name);
+  if (child === undefined) {
+    return { kind: "stream", name: decoded };
+  }
+  if (child !== "records") {
+    return;
+  }
+  if (id === undefined) {
+    return { kind: "records", name: decoded };
+  }
+  return id ? { kind: "record", name: decoded, id: decodeURIComponent(id) } : undefined;
+}
+
+function matches(row: ClientFixtureRecord, grant: FixtureGrant, stream: FixtureStreamGrant) {
+  if (
+    row.sourceId !== grant.source.id ||
+    row.stream !== stream.name ||
+    !stream.instance_ids.includes(row.instance_id) ||
+    (stream.resources && !stream.resources.includes(row.id))
+  ) {
+    return false;
+  }
+  const time = stream.time_constraint;
+  if (!time) {
+    return true;
+  }
+  const value = row.data[time.field];
+  return (
+    isConsentTimeValue(value, time.type) &&
+    (time.since === undefined || (compareConsentTimes(value, time.since, time.type) ?? -1) >= 0) &&
+    (time.until === undefined || (compareConsentTimes(value, time.until, time.type) ?? 0) < 0)
+  );
+}
+
+function validQuery(query: URLSearchParams, allowed: readonly string[]): boolean {
+  return [...query.keys()].every((key) => allowed.includes(key) && query.getAll(key).length === 1 && query.get(key));
+}
+
+function identity(row: { readonly instance_id: string; readonly id: string }) {
+  return JSON.stringify([row.instance_id, row.id]);
+}
+
+function storageKey(row: ClientFixtureRecord) {
+  return JSON.stringify([row.sourceId, row.stream, row.instance_id, row.id]);
+}
+
+function redactedReference(ref: Detail) {
+  return { source_id: ref.source_id, stream: ref.stream, redacted: true };
+}
+
+interface WireRecord {
+  readonly data: Detail;
+  readonly id: string;
+  readonly instance_id: string;
+  readonly object: "record";
+  readonly stream: string;
+}
+
+function keyOrder(a: ClientFixtureRecord, b: ClientFixtureRecord) {
+  return compareCodePoints(a.instance_id, b.instance_id) || compareCodePoints(a.id, b.id);
+}
+
+interface Projection {
+  readonly references: ReadonlyMap<string, string>;
+  readonly row: ClientFixtureRecord;
+  readonly wire: WireRecord;
+}
+
+interface Horizon {
+  readonly context: string;
+  readonly snapshot: ReadonlyMap<string, Projection>;
+  readonly withheld: ReadonlySet<string>;
+}
+
+type ListItem = Projection | { readonly row: ClientFixtureRecord; readonly tombstone: true };
+
+interface Page {
+  readonly context: string;
+  readonly horizon: Horizon | undefined;
+  readonly items: readonly ListItem[];
+  readonly offset: number;
+  readonly revision: number;
+}
+
+/** Small in-memory RS. Only the grant's frozen terms participate in disclosure. */
+export function createFixtureResources(
+  base: string,
+  sources: readonly ClientFixtureSource[],
+  initialRecords: readonly ClientFixtureRecord[] = [DEFAULT_RECORD],
+  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB]
+) {
+  let records = structuredClone(initialRecords);
+  const blobs = structuredClone(initialBlobs);
+  const changes = new Map<string, Horizon>();
+  const pages = new Map<string, Page>();
+
+  const declarations = structuredClone(sources);
+  const deletions = new Map<string, number>();
+  let revision = 0;
+
+  function resolveReference(
+    row: ClientFixtureRecord,
+    grant: FixtureGrant,
+    ref: Detail
+  ): ClientFixtureRecord | undefined {
+    if (ref.source_id !== row.sourceId) {
+      return;
+    }
+    const stream = grant.streams.find(({ name }) => name === ref.stream);
+    const schema = declarations.find(({ id }) => id === row.sourceId)?.streams.find(({ name }) => name === ref.stream);
+    if (!(stream && schema && (schema.primaryKey ?? ["id"]).every((field) => stream.fields.includes(field)))) {
+      return;
+    }
+    const key = Array.isArray(ref.record_id) ? JSON.stringify(ref.record_id) : ref.record_id;
+    return records.find(
+      (entry) => entry.instance_id === row.instance_id && entry.id === key && matches(entry, grant, stream)
+    );
+  }
+
+  function project(
+    row: ClientFixtureRecord,
+    grant: FixtureGrant,
+    fields: readonly string[],
+    origin: string
+  ): Projection {
+    const data = Object.fromEntries(Object.entries(row.data).filter(([field]) => fields.includes(field)));
+    const blob = object(data.blob_ref);
+    if (blob && typeof blob.blob_id === "string") {
+      const fetch = new URL(`${base}/blobs/${encodeURIComponent(blob.blob_id)}`, origin);
+      fetch.searchParams.set("instance_id", row.instance_id);
+      data.blob_ref = { ...blob, fetch_url: fetch.href };
+    }
+    const declared = declarations
+      .find(({ id }) => id === row.sourceId)
+      ?.streams.find(({ name }) => name === row.stream);
+    const references = new Map<string, string>();
+    for (const field of declared?.resourceRefFields ?? []) {
+      const ref = object(data[field]);
+      if (!ref) {
+        continue;
+      }
+      const target = resolveReference(row, grant, ref);
+      if (target) {
+        references.set(field, storageKey(target));
+        data[field] = {
+          source_id: ref.source_id,
+          stream: ref.stream,
+          record_id: ref.record_id,
+          instance_id: row.instance_id,
+        };
+      } else {
+        data[field] = redactedReference(ref);
+      }
+    }
+    return {
+      row,
+      wire: { object: "record", id: row.id, instance_id: row.instance_id, stream: row.stream, data },
+      references,
+    };
+  }
+
+  function pageData(window: readonly ListItem[], atRevision: number, withheld: Set<string>): readonly Detail[] {
+    return window.flatMap<Detail>((item) => {
+      const { row } = item;
+      if ("tombstone" in item) {
+        return [{ object: "record", id: row.id, instance_id: row.instance_id, stream: row.stream, deleted: true }];
+      }
+      if ((deletions.get(storageKey(row)) ?? 0) > atRevision) {
+        withheld.add(identity(row));
+        return [];
+      }
+      const data = { ...item.wire.data };
+      for (const [field, target] of item.references) {
+        const ref = object(data[field]);
+        if (ref && (deletions.get(target) ?? 0) > atRevision) {
+          data[field] = redactedReference(ref);
+          withheld.add(identity(row));
+        }
+      }
+      return [{ ...item.wire, data }];
+    });
+  }
+
+  function serveBlob(url: URL, id: string, grants: readonly FixtureGrant[], response: ServerResponse) {
+    const instance = url.searchParams.get("instance_id");
+    if (!(instance && validQuery(url.searchParams, ["instance_id"]))) {
+      resourceError(response, 400, "invalid_request", "instance_id");
+      return;
+    }
+    const blob = blobs.find(
+      (entry) =>
+        entry.id === id &&
+        entry.instanceId === instance &&
+        grants.some(
+          (grant) =>
+            grant.source.id === entry.sourceId &&
+            grant.streams.some(
+              (stream) =>
+                stream.fields.includes("blob_ref") &&
+                records.some(
+                  (row) =>
+                    row.instance_id === instance &&
+                    matches(row, grant, stream) &&
+                    object(row.data.blob_ref)?.blob_id === id
+                )
+            )
+        )
+    );
+    if (!blob) {
+      resourceError(response, 404, "blob_not_found");
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": blob.contentType,
+      "Content-Length": blob.bytes.byteLength,
+      "Cache-Control": "private, no-store",
+    });
+    response.end(blob.bytes);
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: query, continuation and terminal cursors share one snapshot.
+  function servePage(
+    url: URL,
+    grant: FixtureGrant,
+    stream: FixtureStreamGrant,
+    fields: readonly string[],
+    rows: readonly ClientFixtureRecord[],
+    response: ServerResponse
+  ) {
+    const { searchParams: query } = url;
+    const askedLimit = query.get("limit") ?? "25";
+    const order = query.get("order") ?? "desc";
+    if (!POSITIVE_INTEGER.test(askedLimit) || Number(askedLimit) === 0 || (order !== "desc" && order !== "asc")) {
+      resourceError(response, 400, "invalid_request");
+      return;
+    }
+    const limit = Math.min(Number(askedLimit), 100);
+    const direction = order === "asc" ? 1 : -1;
+    const since = query.get("changes_since");
+    const cursor = query.get("cursor");
+    const context = JSON.stringify([grant.grant_id, stream.name, [...fields].sort(compareCodePoints), order, "0.1"]);
+    const pageContext = JSON.stringify([context, since]);
+    const page = cursor === null ? undefined : pages.get(cursor);
+    const prior = since === null || since === "beginning" ? undefined : changes.get(since);
+    if (
+      (cursor !== null && page?.context !== pageContext) ||
+      (since !== null && since !== "beginning" && prior?.context !== context)
+    ) {
+      resourceError(response, 400, "invalid_cursor");
+      return;
+    }
+
+    const projections = () =>
+      new Map(rows.map((row) => [identity(row), project(row, grant, stream.fields, url.origin)]));
+    const atRevision = page?.revision ?? revision;
+    const offset = page?.offset ?? 0;
+    const horizon =
+      page?.horizon ?? (since === null ? undefined : { context, snapshot: projections(), withheld: new Set<string>() });
+    const items =
+      page?.items ??
+      newListItems(rows, stream, (row) => project(row, grant, fields, url.origin), prior, horizon, direction);
+    const window = items.slice(offset, offset + limit);
+    const hasMore = offset + limit < items.length;
+    const nextCursor = hasMore ? randomUUID() : undefined;
+    const nextChanges = horizon && !hasMore ? randomUUID() : undefined;
+    const withheld = new Set(horizon?.withheld);
+    const data = pageData(window, atRevision, withheld);
+    const revisedHorizon = horizon ? { ...horizon, withheld } : undefined;
+    if (nextCursor) {
+      pages.set(nextCursor, {
+        context: pageContext,
+        items,
+        offset: offset + limit,
+        horizon: revisedHorizon,
+        revision: atRevision,
+      });
+    }
+    if (nextChanges && revisedHorizon) {
+      changes.set(nextChanges, revisedHorizon);
+    }
+    resourceJson(response, 200, {
+      object: "list",
+      url: url.pathname,
+      has_more: hasMore,
+      data,
+      next_cursor: nextCursor,
+      next_changes_since: nextChanges,
+      ...(Number(askedLimit) > 100
+        ? { meta: { warnings: [{ code: "limit_clamped", message: "The limit was capped at 100." }] } }
+        : {}),
+    });
+  }
+
+  function newListItems(
+    rows: readonly ClientFixtureRecord[],
+    stream: FixtureStreamGrant,
+    projection: (row: ClientFixtureRecord) => Projection,
+    prior: Horizon | undefined,
+    horizon: Horizon | undefined,
+    direction: 1 | -1
+  ): ListItem[] {
+    const sort = horizon ? undefined : stream.sort_field;
+    const visible = rows
+      .filter((row) => {
+        const key = identity(row);
+        return (
+          !prior ||
+          prior.withheld.has(key) ||
+          !isDeepStrictEqual(prior.snapshot.get(key)?.wire, horizon?.snapshot.get(key)?.wire)
+        );
+      })
+      .map(projection);
+    const tombstones = [...(prior?.snapshot ?? [])].flatMap(([key, { row }]) =>
+      horizon?.snapshot.has(key) ? [] : [{ row, tombstone: true as const }]
+    );
+    return [...visible, ...tombstones].sort(
+      (a, b) =>
+        (sort ? compareRecordSortValues(a.row.data[sort], b.row.data[sort], direction) : 0) ||
+        direction * keyOrder(a.row, b.row)
+    );
+  }
+
+  function serveStream(
+    url: URL,
+    path: ResourcePath & { name: string },
+    grant: FixtureGrant,
+    stream: FixtureStreamGrant,
+    response: ServerResponse
+  ) {
+    if (path.kind === "stream") {
+      resourceJson(response, 200, {
+        object: "stream_metadata",
+        name: stream.name,
+        schema: {
+          properties: Object.fromEntries(stream.fields.map((field) => [field, {}])),
+          required: stream.required_fields,
+        },
+        sort_field: stream.sort_field,
+        query: {},
+        views: [],
+        relationships: [],
+      });
+      return;
+    }
+    const rows = records.filter((row) => matches(row, grant, stream));
+    if (path.kind === "record") {
+      const instance = url.searchParams.get("instance_id");
+      if (!instance && stream.instance_ids.length > 1) {
+        resourceError(response, 400, "invalid_request", "instance_id");
+        return;
+      }
+      const row = rows.find((entry) => entry.id === path.id && (!instance || entry.instance_id === instance));
+      if (row) {
+        resourceJson(response, 200, project(row, grant, stream.fields, url.origin).wire);
+      } else {
+        resourceError(response, 404, "not_found");
+      }
+      return;
+    }
+    const requested = url.searchParams.get("fields")?.split(",");
+    if (requested?.some((field) => !field || NON_TOP_LEVEL_FIELD.test(field))) {
+      resourceError(response, 400, "invalid_request", "fields");
+      return;
+    }
+    const outside = requested?.filter((field) => !stream.fields.includes(field)) ?? [];
+    if (outside.length) {
+      resourceError(
+        response,
+        403,
+        "field_not_granted",
+        "fields",
+        `Fields outside the grant: ${[...new Set(outside)].join(", ")}.`
+      );
+      return;
+    }
+    const fields = requested ? [...new Set([...stream.required_fields, ...requested])] : stream.fields;
+    servePage(url, grant, stream, fields, rows, response);
+  }
+
+  function serve(url: URL, path: ResourcePath, grants: readonly FixtureGrant[], response: ServerResponse) {
+    if (path.kind === "blob") {
+      serveBlob(url, path.id, grants, response);
+      return;
+    }
+    if (!validQuery(url.searchParams, RESOURCE_QUERY[path.kind])) {
+      resourceError(response, 400, "invalid_request");
+      return;
+    }
+    const streams = new Map<string, { grant: FixtureGrant; stream: FixtureStreamGrant }>();
+    for (const grant of grants) {
+      for (const stream of grant.streams) {
+        if (!streams.has(stream.name)) {
+          streams.set(stream.name, { grant, stream });
+        }
+      }
+    }
+    if (path.kind === "streams") {
+      const data = [...streams.values()].map(({ grant, stream }) => ({
+        object: "stream",
+        name: stream.name,
+        record_count: records.filter((row) => matches(row, grant, stream)).length,
+      }));
+      resourceJson(response, 200, { object: "list", data });
+      return;
+    }
+    const selected = streams.get(path.name);
+    if (!selected) {
+      resourceError(response, 403, "grant_stream_not_allowed");
+      return;
+    }
+    serveStream(url, path, selected.grant, selected.stream, response);
+  }
+
+  return {
+    serve,
+    replaceRecords: (next: readonly ClientFixtureRecord[]) => {
+      revision += 1;
+      const keys = new Set(next.map(storageKey));
+      for (const row of records) {
+        const key = storageKey(row);
+        if (!keys.has(key)) {
+          deletions.set(key, revision);
+        }
+      }
+      records = structuredClone(next);
+    },
+  };
+}
