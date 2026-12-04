@@ -41,6 +41,7 @@ const PATTERN_MISSING_OR_EMPTY = /missing or empty/u;
 const PATTERN_SECOND_1 = /second=1/u;
 const PATTERN_DIRTY = /DIRTY/u;
 const PATTERN_CLEAN = /CLEAN/u;
+const PATTERN_VENDORED_DIGEST = /^[0-9a-f]{64}$/u;
 const PATTERN_PROBES_2 = /probes=2/u;
 const PATTERN_READY = /ready after.*AS :10001, RS :10002/u;
 const PATTERN_DIRTY_SUFFIX = /\+dirty/u;
@@ -185,7 +186,7 @@ describe("build provenance: a failed or empty rebuild never inherits a stamp or 
     assert.equal(result.status, 0, result.stderr);
     const [stampedHead, digest] = readFileSync(join(root, STAMP), "utf8").trim().split(" ");
     assert.equal(stampedHead, head);
-    assert.match(digest ?? "", /^[0-9a-f]{64}$/u);
+    assert.match(digest ?? "", PATTERN_VENDORED_DIGEST);
     assert.ok(existsSync(join(root, "reference-implementation/vendor/mcp-server/dist/src/server.js")));
   });
 
