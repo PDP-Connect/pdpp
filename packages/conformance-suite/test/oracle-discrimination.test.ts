@@ -350,7 +350,7 @@ it("RS-7 changes ordinary fields and preserves consent time and the cursor", asy
       caseById("RS-7/sync-eligibility-computed-on-the-authorized-projection"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, "pass", result.detail);
+    assert.equal(result.outcome, "pass", result.detail ?? "Expected both projection controls to complete");
     assert.deepEqual(writes, ["notes", "title"]);
   } finally {
     await adapter.teardown();

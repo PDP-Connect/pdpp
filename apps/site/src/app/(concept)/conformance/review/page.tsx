@@ -5,7 +5,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PdppConceptDoc, PdppConceptPage } from "@/components/layout/concept-page.tsx";
 import { Text } from "@/components/typography/text.tsx";
-import data from "@/generated/conformance.json" with { type: "json" };
+import generatedData from "@/generated/conformance.json" with { type: "json" };
+import type { ConformancePageData } from "../data.ts";
 
 export const metadata: Metadata = {
   title: "Review conformance evidence - PDPP",
@@ -27,6 +28,7 @@ const results = [
   ["Advisory", "A result for guidance. Use the linked requirement to determine what is mandatory."],
 ];
 const root = "https://github.com/PDP-Connect/pdpp";
+const data: ConformancePageData = generatedData;
 const suiteGuide = data.runnerArchive
   ? `${data.runnerArchive.path}/REVIEW.md`
   : `${root}/blob/${data.revision}/packages/conformance-suite/REVIEW.md`;
