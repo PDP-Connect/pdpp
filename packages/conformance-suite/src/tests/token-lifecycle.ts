@@ -101,9 +101,11 @@ const window = lifecycleCase(
     }
     const after = object(await fixture.introspect(first.accessToken));
     const read = await fixture.read(first.accessToken);
-    return after.active === false && (read === 401 || read === 403)
+    return after.active === false && read === 401
       ? pass()
-      : fail("At its original deadline the first token did not introspect inactive and receive a read refusal.");
+      : fail(
+          "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
+        );
   }
 );
 
@@ -254,7 +256,7 @@ const upgrade = lifecycleCase(
     const exchange = await fixture.exchangeRefresh(missing.refreshToken);
     if (
       beforeFresh.active !== false ||
-      (read !== 401 && read !== 403) ||
+      read !== 401 ||
       exchange.status !== 400 ||
       object(exchange.tokenResponseBody).error !== "invalid_grant" ||
       exchange.accessToken ||
@@ -267,10 +269,7 @@ const upgrade = lifecycleCase(
     const linkedStatus = object(await fixture.introspect(linked.accessToken));
     const linkedRead = await fixture.read(linked.accessToken);
     if (
-      !(
-        (linkedStatus.active === true && linkedRead === 200) ||
-        (linkedStatus.active === false && [401, 403].includes(linkedRead))
-      )
+      !((linkedStatus.active === true && linkedRead === 200) || (linkedStatus.active === false && linkedRead === 401))
     ) {
       return fail("The linked control's read disagreed with its post-upgrade status.");
     }
@@ -307,7 +306,7 @@ async function checkReaderSurface(
   } else {
     allowed = (await fixture.read(control.accessToken)) === 200;
     const status = await fixture.read(candidate.accessToken);
-    refused = [401, 403].includes(status);
+    refused = status === 401;
     disclosed = status >= 200 && status < 300;
   }
   const controlAfter = await reader.counts(control.grantId, surface);

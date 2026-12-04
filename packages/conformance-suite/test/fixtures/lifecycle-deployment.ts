@@ -1068,7 +1068,7 @@ export function createLifecycleDeployment(
         async read(token) {
           const grant = grantWithToken(token);
           if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
-            return 403;
+            return 401;
           }
           if (defect === "single-use-readable-after-window" && grantWithToken(token)?.accessMode === "single_use") {
             return 200;
@@ -1076,7 +1076,7 @@ export function createLifecycleDeployment(
           if (defect === "recovery-token-reads" && recovered.has(token)) {
             return 200;
           }
-          return active(token) ? 200 : 403;
+          return active(token) ? 200 : 401;
         },
         async readPackageChild(accessToken, grantId) {
           const grant = history.get(grantId);
