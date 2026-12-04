@@ -11,7 +11,7 @@ import { MissingFamilyInput, runFamilyCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import { resolvePlaceholders, vanaTargetFromConfig } from "../src/targets/vana-personal-server.ts";
 import type { VanaFamilyConfig } from "../src/targets/vana-ps-families.ts";
-import { vanaFamilies } from "../src/targets/vana-ps-families.ts";
+import { vanaFamilies, vanaFamiliesWithSetup } from "../src/targets/vana-ps-families.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const placeholder = (name: string) => `$\u007b${name}}`;
@@ -230,4 +230,21 @@ test("the committed target configuration loads as an adapter that supplies the f
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("the resources family uses its own source even when the target config names another", async () => {
+  const sources: string[] = [];
+  const { prepare } = vanaFamiliesWithSetup(config, (url, init) => {
+    const target = String(url);
+    if (target.endsWith("/pdpp/v1/owner/token")) {
+      return Promise.resolve(Response.json({ access_token: "owner" }));
+    }
+    if (target.endsWith("/pdpp/v1/authorize")) {
+      const body = JSON.parse(String(init?.body)) as { authorization_details: { source: { id: string } }[] };
+      sources.push(body.authorization_details[0]?.source.id ?? "");
+    }
+    return Promise.resolve(new Response("{}", { status: 400 }));
+  });
+  await assert.rejects(prepare(), MissingFamilyInput);
+  assert.deepEqual(sources, ["https://registry.pdpp.dev/connectors/conformance-notes"]);
 });

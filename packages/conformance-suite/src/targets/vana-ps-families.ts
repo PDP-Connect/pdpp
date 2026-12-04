@@ -142,7 +142,9 @@ export function vanaFamiliesWithSetup(
   config: VanaFamilyConfig,
   http: Fetch = fetch
 ): { readonly families: Partial<FamilyAdapters>; readonly prepare: () => Promise<void> } {
-  const resources = vanaResources(config, http);
+  // The resources family has its own declared source; the config's source belongs to the other families.
+  const { sourceId: _own, ...rest } = config;
+  const resources = vanaResources(rest, http);
   return {
     families: {
       authorization: authorizationFamily(config, http),
