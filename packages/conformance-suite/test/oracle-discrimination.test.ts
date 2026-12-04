@@ -82,6 +82,8 @@ const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
 const ONLY_204_SUCCESS = /locks the success response to 204/u;
 const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
+const TERMINAL_DELTA_OMITTED_RECORD = /terminal delta omitted the expected record/u;
+const EXACT_COMMITTED_VALUE = /exact committed value/u;
 
 class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
   override issueMultiInstanceGrant() {
@@ -137,8 +139,12 @@ it("RS-1 fan-in uses default descending key order when the temporal sort field i
   }
 });
 
-async function runAgainst(caseId: string, defects: readonly Defect[]): Promise<{ outcome: string; detail?: string }> {
-  const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+async function runAgainst(
+  caseId: string,
+  defects: readonly Defect[],
+  fixtures: typeof DEFAULT_FIXTURES = DEFAULT_FIXTURES
+): Promise<{ outcome: string; detail?: string }> {
+  const adapter = new ReferenceTargetAdapter(fixtures, new Set(defects));
   const { streams } = await adapter.setup();
   // The revocation case waits out the 60-second propagation ceiling before it
   // fails; shorten it so the violating run does not cost a minute.
@@ -284,14 +290,70 @@ describe("projection oracles judge the resolved allowlist, not the request", () 
   // A narrowed request resolved to one extra field, as a schema-required field
   // forces (Core Section 7 "Note on `fields`"). That is conformant, and a hidden
   // write to the extra field legitimately appears in the delta.
+  const [conversation, ...otherStreams] = DEFAULT_FIXTURES;
+  assert.ok(conversation);
+  const [lastField] = conversation.fields.slice(-1);
+  assert.ok(lastField);
+  const fixtures = [
+    {
+      ...conversation,
+      // The last field is added to the grant. Keep a separate writable text field outside it.
+      fields: [...conversation.fields.slice(0, -1), "notes", lastField],
+      fieldTypes: { ...conversation.fieldTypes, notes: "string" },
+      records: conversation.records.map((record) => ({ ...record, notes: "original notes" })),
+    },
+    ...otherStreams,
+  ];
   for (const caseId of [
     "RS-7/sync-eligibility-computed-on-the-authorized-projection",
     "RS-2/field-projection-not-exceeded",
   ]) {
     it(`${caseId} passes an AS that resolves the request wider than it named`, async () => {
-      const result = await runAgainst(caseId, ["resolve-extra-field-into-narrowed-grant"]);
+      const result = await runAgainst(caseId, ["resolve-extra-field-into-narrowed-grant"], fixtures);
       assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
     });
+  }
+});
+
+it("RS-7 changes ordinary fields and preserves consent time and the cursor", async (t) => {
+  const [base, ...otherStreams] = DEFAULT_FIXTURES;
+  assert.ok(base);
+  const fixture = {
+    ...base,
+    fields: ["id", "title", "notes", "source_created_at", "source_updated_at"],
+    fieldTypes: {
+      id: "string",
+      title: "string",
+      notes: "string",
+      source_created_at: "string",
+      source_updated_at: "string",
+    },
+    cursorField: "source_updated_at",
+    records: base.records.map((record) => ({
+      ...record,
+      notes: "original notes",
+      source_updated_at: "2026-03-30T00:00:00Z",
+    })),
+  };
+  const writes: string[] = [];
+  const adapter = new ReferenceTargetAdapter([fixture, ...otherStreams]);
+  const writeRecordField = adapter.writeRecordField.bind(adapter);
+  t.mock.method(adapter, "writeRecordField", (stream: string, recordId: string, field: string, value: unknown) => {
+    writes.push(field);
+    return field === "title" || field === "notes"
+      ? writeRecordField(stream, recordId, field, value)
+      : Promise.resolve(false);
+  });
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(
+      caseById("RS-7/sync-eligibility-computed-on-the-authorized-projection"),
+      makeContext(adapter, streams)
+    );
+    assert.equal(result.outcome, "pass", result.detail);
+    assert.deepEqual(writes, ["notes", "title"]);
+  } finally {
+    await adapter.teardown();
   }
 });
 
@@ -351,10 +413,10 @@ for (const problem of [
     assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
     assert.equal(observed.outcome, "fail", observed.detail ?? "");
     if (problem === "dropped update") {
-      assert.match(observed.detail ?? "", /terminal delta omitted the expected record/u);
+      assert.match(observed.detail ?? "", TERMINAL_DELTA_OMITTED_RECORD);
     }
     if (problem === "stale value") {
-      assert.match(observed.detail ?? "", /exact committed value/u);
+      assert.match(observed.detail ?? "", EXACT_COMMITTED_VALUE);
     }
   });
 }

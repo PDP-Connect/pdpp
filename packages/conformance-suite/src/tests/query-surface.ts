@@ -675,8 +675,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // not an update to the record — it identifies a different one — so using
       // one as the positive control asks the target to do something incoherent
       // and reads the resulting no-op as a missing delta.
-      const writable = stream.fields.filter((f) => !stream.primaryKey.includes(f));
-      const [inProjection] = writable;
+      // Leave sort and consent time unchanged so the write only tests projection.
+      const writable = stream.fields.filter(
+        (field) =>
+          !stream.primaryKey.includes(field) && field !== stream.cursorField && field !== stream.consentTimeField
+      );
+      const metadata = stream.expectedOwnerMetadata;
+      const fieldType = (field: string) => metadata?.schemaFieldTypes?.[field] ?? "string";
+      const inProjection = writable.find((field) => fieldType(field) === "string");
       if (!inProjection || writable.length < 2) {
         return skip(
           `Stream '${stream.name}' declares fewer than two non-primary-key fields, so no grant can both include and exclude one and the clause has nothing to act on.`
@@ -697,10 +703,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           "The resolved field allowlist is not observable (no grant body and no introspection route), so a field outside it cannot be chosen."
         );
       }
-      const outOfProjection = writable.findLast((f) => !allowlist.includes(f));
+      const hidden = writable.filter((field) => !allowlist.includes(field));
+      const outOfProjection =
+        hidden.find((field) => fieldType(field) === "string") ??
+        hidden.find((field) => fieldType(field) === "array" && metadata?.schemaFieldItemTypes?.[field] === "string");
       if (!(outOfProjection && allowlist.includes(inProjection))) {
         return skip(
-          `The authorization server resolved the narrowed request to ${allowlist.join(", ")}, leaving no writable field outside the grant, so a hidden write cannot be arranged.`
+          `The resolved field list (${allowlist.join(", ")}) leaves no suitable writable field pair for the projection controls.`
         );
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -732,11 +741,12 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
 
       // Write a field the grant does NOT cover. Nothing the client is entitled
       // to see has changed, so the record must not appear.
+      const hiddenMarker = `pdpp-conformance-hidden-${Date.now()}`;
       const wroteHidden = await adapter.writeRecordField(
         stream.name,
         subject.id,
         outOfProjection,
-        `pdpp-conformance-hidden-${Date.now()}`
+        fieldType(outOfProjection) === "array" ? [hiddenMarker] : hiddenMarker
       );
       if (!wroteHidden) {
         return skip(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
