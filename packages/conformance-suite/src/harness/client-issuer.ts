@@ -123,7 +123,14 @@ export async function startIssuerFixture(
       oauthJson(response, 200, seedGrant());
       return;
     }
-    const handled = authorization.handle(method, url, body, request.headers["content-type"], response);
+    const handled = authorization.handle(
+      method,
+      url,
+      body,
+      request.headers["content-type"],
+      response,
+      request.headers.authorization
+    );
     if (handled?.pushedRequestUri) {
       requests[index] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
     }

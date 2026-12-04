@@ -9,9 +9,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { ClientFixtureRegistration } from "./client-credentials.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
-import type { ClientFixtureAuthorizationOptions, ClientFixtureRegistration } from "./client-oauth.ts";
+import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
 import { createFixtureAuthorization, FIXTURE_SELECTION } from "./client-oauth.ts";
 import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
@@ -147,7 +148,7 @@ export interface CoreClientFixture extends ClientFixture {
   readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
 }
 
-export type { ClientFixtureRegistration } from "./client-oauth.ts";
+export type { ClientFixtureRegistration } from "./client-credentials.ts";
 export type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 export type {
   ClientFixtureApproval,
@@ -340,6 +341,10 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
     return undefined;
   }
   const text = Buffer.concat(chunks).toString("utf8");
+  const mediaType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
+    return text;
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -492,7 +497,14 @@ async function startFixture(
       return;
     }
 
-    const handled = authorize.handle(captured.method, url, body, request.headers["content-type"], response);
+    const handled = authorize.handle(
+      captured.method,
+      url,
+      body,
+      request.headers["content-type"],
+      response,
+      request.headers.authorization
+    );
     if (handled) {
       if (handled.pushedRequestUri) {
         requests[captureIndex] = { ...captured, pushedRequestUri: handled.pushedRequestUri };

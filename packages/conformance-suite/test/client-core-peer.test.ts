@@ -749,3 +749,76 @@ test("compound keys and resource references stay within the frozen target grant"
   );
   assert.deepEqual(changes.data[0]?.data.link, redacted);
 });
+
+test("a confidential client can query grants in order and report with its current client credentials", async (t) => {
+  const secret = "fixture confidential secret: +";
+  const peer = await startClientFixture(undefined, { clientId: CLIENT, clientSecret: secret }, undefined, undefined, {
+    clock: () => NOW,
+  });
+  t.after(() => peer.close());
+  const as = await json<Metadata>(await fetch(`${peer.url}/.well-known/oauth-authorization-server`));
+  const encoded = Buffer.from(`${CLIENT}:${encodeURIComponent(secret)}`).toString("base64");
+  const post = (endpoint: string, body: URLSearchParams) =>
+    fetch(endpoint, { method: "POST", body, headers: { Authorization: `Basic ${encoded}` } });
+  const params = selectionParams(as, [{ ...BASIC, streams: [{ name: STREAM, view: "basic" }] }, BASIC]);
+  await error(await form(as.pushed_authorization_request_endpoint, params), 401, "invalid_client");
+  const pushed = await post(as.pushed_authorization_request_endpoint, new URLSearchParams(params));
+  assert.equal(pushed.status, 201);
+  const { request_uri: uri } = await json<{ request_uri: string }>(pushed);
+  const code = callback(await resolvePar(as, uri)).get("code");
+  assert.ok(code);
+  await error(await redeem(as, code), 401, "invalid_client");
+  const tokenResponse = await post(
+    as.token_endpoint,
+    new URLSearchParams({
+      grant_type: "authorization_code",
+      redirect_uri: `${as.issuer}/callback`,
+      code,
+      code_verifier: VERIFIER,
+    })
+  );
+  assert.equal(tokenResponse.status, 200);
+  const tokens = await json<Tokens>(tokenResponse);
+  const first = granted(tokens).grant_id;
+  const second = granted(tokens, 1).grant_id;
+  const life = as.pdpp_grant_lifecycle_endpoint;
+  await error(await form(life, { grant_id: first }), 401, "invalid_client");
+  const batch = new URLSearchParams([
+    ["grant_id", second],
+    ["grant_id", "unknown"],
+    ["grant_id", first],
+  ]);
+  const result = await post(life, batch);
+  assert.equal(result.status, 200);
+  const { grants } = await json<{ grants: readonly Record<string, unknown>[] }>(result);
+  assert.deepEqual(
+    grants.map((entry) => entry.grant_id),
+    [second, "unknown", first]
+  );
+  assert.deepEqual(grants[1], { grant_id: "unknown", error: "invalid_grant" });
+
+  batch.set("pdpp_disposition", "delete");
+  await error(await post(life, batch), 400, "invalid_request");
+  const refresh = tokens.refresh_token;
+  assert.ok(refresh);
+  const revoked = await post(
+    as.revocation_endpoint,
+    new URLSearchParams({ token: refresh, pdpp_disposition: "delete" })
+  );
+  assert.equal(revoked.status, 200);
+  const query = await post(life, new URLSearchParams({ grant_id: first }));
+  const after = await json<{ grants: readonly LifecycleEntry[] }>(query);
+  const erasure = after.grants[0]?.erasure;
+  assert.ok(erasure);
+  const report = await post(
+    life,
+    new URLSearchParams({
+      grant_id: first,
+      report: "completed",
+      instruction_id: erasure.instruction_id,
+      reported_at: AT,
+    })
+  );
+  assert.equal(report.status, 200);
+  assert.equal(peer.lifecycleReports()[0]?.report, "completed");
+});

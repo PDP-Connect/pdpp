@@ -3,7 +3,8 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
+import type { clientCredentials } from "./client-credentials.ts";
 import type { Disposition, FixtureGrant } from "./client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 
@@ -70,6 +71,13 @@ export function oauthJson(response: ServerResponse, status: number, body: unknow
   response.end(JSON.stringify(body));
 }
 
+export function invalidClient(response: ServerResponse, header?: string) {
+  if (header?.split(" ")[0]?.toLowerCase() === "basic") {
+    response.setHeader("WWW-Authenticate", 'Basic realm="PDPP fixture"');
+  }
+  oauthJson(response, 401, { error: "invalid_client" });
+}
+
 function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -78,12 +86,17 @@ function iso(instant: number) {
   return new Date(instant).toISOString();
 }
 
-function expiryOf(grant: FixtureGrant) {
-  return grant.expires_at === undefined ? Number.POSITIVE_INFINITY : Date.parse(grant.expires_at);
+export function expiryOf(expiresAt: string | undefined) {
+  const instant = expiresAt === undefined ? undefined : parseRfc3339Instant(expiresAt);
+  if (!instant) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const fractionalMillis = Number(`0.${instant.fraction || "0"}`) * 1000;
+  return instant.unixMillis + fractionalMillis + (instant.leap ? 1000 : 0);
 }
 
 function readState(state: GrantState, now: number): Ended | { read_state: "active" | "window_closed" } {
-  const expiry = expiryOf(state.grant);
+  const expiry = expiryOf(state.grant.expires_at);
   if (state.ending) {
     return state.ending;
   }
@@ -112,28 +125,29 @@ function validRetentionEnd(end: string, event: string) {
   );
 }
 
-function invalidLifecycleForm(form: URLSearchParams, now: number) {
+function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: boolean) {
   const report = form.get("report");
   const disposition = form.get("pdpp_disposition");
   const at = form.get("reported_at");
   const hint = form.get("token_type_hint");
   const retainedUntil = form.get("retained_until");
+  const ids = form.getAll("grant_id");
   return (
-    badCardinality(
-      form,
-      ["grant_id", "token"],
-      [
-        "client_id",
-        "token_type_hint",
-        "report",
-        "pdpp_disposition",
-        "reported_at",
-        "instruction_id",
-        "retained_until",
-        "retention_basis",
-        "retention_scope",
-      ]
-    ) ||
+    !ids.length ||
+    ids.some((id) => !id) ||
+    (ids.length !== 1 && (!confidential || report !== null || disposition !== null)) ||
+    badCardinality(form, confidential ? [] : ["token"], [
+      "client_id",
+      "token_type_hint",
+      "report",
+      "pdpp_disposition",
+      "reported_at",
+      "instruction_id",
+      "retained_until",
+      "retention_basis",
+      "retention_scope",
+    ]) ||
+    (confidential && form.getAll("token").length > 1) ||
     (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
     (disposition !== null && (disposition !== "delete" || report !== null)) ||
     (report !== null &&
@@ -177,7 +191,7 @@ type LifecycleAnswer = { readonly grant_id: string } & (
 /** Co-located AS/RS authority. Synchronous transitions make token and grant changes atomic in the peer. */
 export function createFixtureGrants(
   clock: () => number,
-  clientId: string,
+  client: ReturnType<typeof clientCredentials>,
   accessSeconds = ACCESS_SECONDS,
   mintToken: (kind: "access" | "refresh") => string = () => randomUUID()
 ) {
@@ -221,7 +235,7 @@ export function createFixtureGrants(
     // A mixed credential's individual grants still enforce their own window and expiry.
     const expires = Math.min(
       now + accessSeconds * 1000,
-      Math.max(...states.map((row) => Math.min(expiryOf(row.grant), row.readUntil)))
+      Math.max(...states.map((row) => Math.min(expiryOf(row.grant.expires_at), row.readUntil)))
     );
     credentials.set(digest(accessToken), { kind: "access", grants: states, ...(family ? { family } : {}), expires });
     return {
@@ -315,15 +329,19 @@ export function createFixtureGrants(
     }
   }
 
-  function lifecycleAnswer(form: URLSearchParams, credential: Credential, key: string, now: number): LifecycleAnswer {
-    const grantId = form.get("grant_id") ?? "";
+  function lifecycleAnswer(
+    grantId: string,
+    form: URLSearchParams,
+    state: GrantState | undefined,
+    mayWrite: boolean,
+    now: number
+  ): LifecycleAnswer {
     const report = form.get("report") as ClientFixtureReport["report"] | null;
     const disposition = form.has("pdpp_disposition");
-    const state = credential.grants.find((entry) => entry.grant.grant_id === grantId);
     if (!state) {
       return { grant_id: grantId, error: "invalid_grant" };
     }
-    if ((report || disposition) && !current(credential, key, now)) {
+    if ((report || disposition) && !mayWrite) {
       return { grant_id: grantId, error: "current_authentication_required" };
     }
     if (disposition) {
@@ -343,34 +361,38 @@ export function createFixtureGrants(
     };
   }
 
-  function lifecycle(form: URLSearchParams, response: ServerResponse) {
+  function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
-    if (invalidLifecycleForm(form, now)) {
+    if (invalidLifecycleForm(form, now, client.confidential)) {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (form.has("client_id") && form.get("client_id") !== clientId) {
-      oauthJson(response, 401, { error: "invalid_client" });
+    if (!client.authenticate(form, header, true)) {
+      invalidClient(response, header);
       return;
     }
-    const key = digest(form.get("token") ?? "");
-    const credential = credentials.get(key);
-    if (!credential || disabled.has(key)) {
+    const token = form.get("token");
+    const key = token === null ? undefined : digest(token);
+    const credential = key === undefined ? undefined : credentials.get(key);
+    if (key !== undefined && (!credential || disabled.has(key))) {
       oauthJson(response, 401, { error: "invalid_token" });
       return;
     }
-    const answer = lifecycleAnswer(form, credential, key, now);
-    if (!("error" in answer)) {
-      if (form.has("report")) {
-        acceptedReports += 1;
-      } else if (!form.has("pdpp_disposition")) {
-        answeredQueries += 1;
-      }
+    const mayWrite = client.confidential || !!(credential && key !== undefined && current(credential, key, now));
+    const answers = form.getAll("grant_id").map((id) => {
+      const state = credential ? credential.grants.find((entry) => entry.grant.grant_id === id) : grants.get(id);
+      return lifecycleAnswer(id, form, state, mayWrite, now);
+    });
+    const answered = answers.filter((answer) => !("error" in answer)).length;
+    if (form.has("report")) {
+      acceptedReports += answered;
+    } else if (!form.has("pdpp_disposition")) {
+      answeredQueries += answered;
     }
-    oauthJson(response, 200, { grants: [answer] });
+    oauthJson(response, 200, { grants: answers });
   }
 
-  function revoke(form: URLSearchParams, response: ServerResponse) {
+  function revoke(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
     const disposition = form.get("pdpp_disposition");
     const at = form.get("reported_at");
@@ -382,8 +404,8 @@ export function createFixtureGrants(
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (form.get("client_id") !== clientId) {
-      oauthJson(response, 401, { error: "invalid_client" });
+    if (!client.authenticate(form, header)) {
+      invalidClient(response, header);
       return;
     }
     const key = digest(form.get("token") ?? "");

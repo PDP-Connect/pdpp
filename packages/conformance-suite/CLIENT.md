@@ -78,7 +78,7 @@ Use fresh instances of the peer and app for each case. The default peer has one 
 
 Use `configureFault` to override selected exchanges before the peer applies the request. For example, return HTTP 503 and a `Retry-After` header on a lifecycle query to exercise the app's retry. `requestLog()` captures the exchange, and `issuedAuthorizations()` pairs each unchanged request detail with its exact issued grant. Tokens, code values and cursors are opaque. Inject a clock when the case needs fixed times or expiry without waiting.
 
-The peer is in-memory and uses one registered public client per instance. When a request resolves to several grants with the same stream name, stream and record routes use the first active grant for that name. The peer never combines their field or instance permissions. To exercise each source independently on those routes, arrange distinct stream names or separate authorizations.
+The peer is in-memory and uses one registered client per instance. Register a confidential client by also supplying `clientSecret` and use `client_secret_basic` for PAR, token, revocation, and lifecycle requests. Confidential clients can query several grants in one request and authenticate lifecycle writes with their client credentials. When a request resolves to several grants with the same stream name, stream and record routes use the first active grant for that name. The peer never combines their field or instance permissions. To exercise each source independently on those routes, arrange distinct stream names or separate authorizations.
 
 ### Rehearse erasure of held copies
 

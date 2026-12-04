@@ -3,8 +3,11 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { isConsentTimeValue } from "../source/consent-time.ts";
 import type { ClientFixtureAuthorizationMetadata } from "./client-adapter.ts";
-import { createFixtureGrants, oauthJson } from "./client-grants.ts";
+import type { ClientFixtureRegistration } from "./client-credentials.ts";
+import { clientCredentials } from "./client-credentials.ts";
+import { createFixtureGrants, expiryOf, invalidClient, oauthJson } from "./client-grants.ts";
 import type {
   ClientFixtureApproval,
   ClientFixtureSource,
@@ -44,11 +47,6 @@ const CODE_MS = 60_000;
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
 const FORM = "application/x-www-form-urlencoded";
-
-export interface ClientFixtureRegistration {
-  readonly clientId: string;
-  readonly redirectUri?: string;
-}
 
 export interface ClientFixtureAuthorizationOptions {
   readonly accessTokenSeconds?: number;
@@ -127,7 +125,7 @@ function validateCallback(uri: string | undefined) {
   }
 }
 
-/** The fixture's public, registered authorization-code client and its issued grants. */
+/** The fixture's registered authorization-code client and its issued grants. */
 export function createFixtureAuthorization(
   registration?: ClientFixtureRegistration,
   options: ClientFixtureAuthorizationOptions = {},
@@ -137,11 +135,12 @@ export function createFixtureAuthorization(
   }
 ) {
   validateCallback(registration?.redirectUri);
-  const clientId = registration?.clientId ?? "fixture-client";
+  const client = clientCredentials(registration);
+  const clientId = client.id;
   const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
   const clock = options.clock ?? Date.now;
   const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
-  const grants = createFixtureGrants(clock, clientId, options.accessTokenSeconds, issuerFixture?.mintToken);
+  const grants = createFixtureGrants(clock, client, options.accessTokenSeconds, issuerFixture?.mintToken);
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, PendingCode>();
   const issued: { selection: Detail; grant: FixtureGrant; accessToken: string }[] = [];
@@ -201,7 +200,7 @@ export function createFixtureAuthorization(
     return prepared ? { prepared } : { error: "invalid_authorization_details" };
   }
 
-  function push(params: URLSearchParams, redirectUri: string, response: ServerResponse) {
+  function push(params: URLSearchParams, redirectUri: string, response: ServerResponse, header?: string) {
     if (
       repeats(params) ||
       params.has("request_uri") ||
@@ -211,8 +210,8 @@ export function createFixtureAuthorization(
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (params.get("client_id") !== clientId) {
-      oauthJson(response, 401, { error: "invalid_client" });
+    if (!client.authenticate(params, header)) {
+      invalidClient(response, header);
       return;
     }
     const result = prepareAuthorization(params);
@@ -272,13 +271,13 @@ export function createFixtureAuthorization(
     redirect(response, params, { code });
   }
 
-  function redeem(form: URLSearchParams, response: ServerResponse) {
+  function redeem(form: URLSearchParams, response: ServerResponse, header?: string) {
     if (repeats(form)) {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (form.get("client_id") !== clientId) {
-      oauthJson(response, 401, { error: "invalid_client" });
+    if (!client.authenticate(form, header)) {
+      invalidClient(response, header);
       return;
     }
     const type = form.get("grant_type");
@@ -321,7 +320,7 @@ export function createFixtureAuthorization(
       return;
     }
     const now = clock();
-    if (approval.granted.some(({ expires_at }) => expires_at !== undefined && Date.parse(expires_at) <= now)) {
+    if (approval.granted.some(({ expires_at }) => expiryOf(expires_at) <= now)) {
       oauthJson(response, 400, { error: "invalid_grant" });
       return;
     }
@@ -350,13 +349,20 @@ export function createFixtureAuthorization(
       ...(types === null ? {} : { authorization_details_types_supported: types }),
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
-      token_endpoint_auth_methods_supported: ["none"],
-      revocation_endpoint_auth_methods_supported: ["none"],
+      token_endpoint_auth_methods_supported: [client.method],
+      revocation_endpoint_auth_methods_supported: [client.method],
       code_challenge_methods_supported: ["S256"],
     });
   }
 
-  function handle(method: string, url: URL, body: unknown, contentType: string | undefined, response: ServerResponse) {
+  function handle(
+    method: string,
+    url: URL,
+    body: unknown,
+    contentType: string | undefined,
+    response: ServerResponse,
+    authentication?: string
+  ) {
     const redirectUri = registration?.redirectUri ?? `${url.origin}/callback`;
     if (method === "GET" && url.pathname === FIXTURE_AS_PATHS.metadata) {
       metadata(url.origin, response);
@@ -385,11 +391,11 @@ export function createFixtureAuthorization(
     }
     const form = new URLSearchParams(typeof body === "string" ? body : "");
     if (handler) {
-      handler(form, response);
+      handler(form, response, authentication);
       return {};
     }
     if (endpoint === FIXTURE_AS_PATHS.par) {
-      return { pushedRequestUri: push(form, redirectUri, response) };
+      return { pushedRequestUri: push(form, redirectUri, response, authentication) };
     }
     authorization(form, redirectUri, response);
     return {};
@@ -400,7 +406,7 @@ export function createFixtureAuthorization(
       metadataOverride = override;
     },
     configureOwner: (approval: ClientFixtureApproval) => {
-      if (approval.expiresAt && !Number.isFinite(Date.parse(approval.expiresAt))) {
+      if (approval.expiresAt !== undefined && !isConsentTimeValue(approval.expiresAt, "date-time")) {
         throw new Error("The fixture grant expiry must be a date-time.");
       }
       owner = approval;
