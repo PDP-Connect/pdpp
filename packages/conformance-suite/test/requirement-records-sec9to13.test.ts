@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { SEC9TO13_RECORDS } from "../src/requirements/records/sec9to13.ts";
 import { normalizeSpecText, scanSpecSentences } from "../src/requirements/spec-scan.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
@@ -201,7 +202,8 @@ test("ids are unique, and no id names a different sentence than its existing cas
   );
   for (const { requirements } of TOKEN_LIFECYCLE_CASES) {
     for (const cited of requirements) {
-      const record = SEC9TO13_RECORDS.find((r) => r.id === cited.id);
+      // Token cases may cite records from other sections (e.g. 7.23-34); each must match the inventory.
+      const record = CORE_RECORDS.find((r) => r.id === cited.id);
       assert.equal(record?.text, cited.text, cited.id);
       assert.equal(record?.leadInLine, cited.leadInLine, cited.id);
       assert.equal(record?.coreLine, cited.coreLine, cited.id);
