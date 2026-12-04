@@ -1429,9 +1429,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Coarsening. In a client-token response, the resource server MUST truncate each `last_success_at` value to the granularity that it declares as `pdpp_freshness_granularity_seconds` in its [protected resource metadata](#protected-resource-metadata).",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2195,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "In a client-token response",
     },
   },
   {
@@ -1457,9 +1457,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "The resource server MUST NOT report a truncated value before its interval ends.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2175,
+      coreLine: 2195,
       capability: "freshness-metadata",
-      condition: "The RS attaches freshness metadata",
+      condition: "In a client-token response",
     },
   },
   {

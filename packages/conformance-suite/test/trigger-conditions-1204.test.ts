@@ -65,3 +65,25 @@ test("8.L2187a applies to an operation confined to data outside the freshness sc
   });
   sound("8.L2187a");
 });
+
+test("coarsening and early release bind a client-token response; the 3600-second floor stays feature-scoped", () => {
+  for (const id of ["8.L2195a", "8.10-6"]) {
+    assert.deepEqual(
+      trigger(id),
+      {
+        kind: "optional-capability",
+        coreLine: 2195,
+        capability: "freshness-metadata",
+        condition: "In a client-token response",
+      },
+      id
+    );
+    sound(id);
+  }
+  assert.deepEqual(trigger("8.10-5"), {
+    kind: "optional-capability",
+    coreLine: 2175,
+    capability: "freshness-metadata",
+    condition: "The RS attaches freshness metadata",
+  });
+});
