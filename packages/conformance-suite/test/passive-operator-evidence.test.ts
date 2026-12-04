@@ -40,7 +40,7 @@ import { buildRequirementsReport, readSpecText } from "../src/report/requirement
 import { buildReport } from "../src/report/result.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
+import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const REVOKED = sha("synthetic-token-revoked");
@@ -1691,4 +1691,16 @@ it("skips withheld-record evidence when the session link, scope or lifecycle con
     outcomeOf(await outcomes({ withheldRecord: { reinserted: changedUpsert } }), REINSERTED_CASE),
     "not-verified"
   );
+});
+
+// No evaluator returns problems together with findings: every one returns an
+// empty findings list when the artifact is unusable. So a violation cannot
+// share an evaluation with an artifact problem today. This pins the safe
+// reading for any future evaluator that did: the artifact problem wins.
+it("an artifact problem is never outweighed by a violated finding in the same evaluation", () => {
+  const verdict = evidenceVerdict({
+    problems: ["The artifact has no AS records."],
+    findings: [{ facet: "endpoint", detail: "returned 405", state: "violated" }],
+  });
+  assert.equal(verdict.outcome, "not-verified");
 });
