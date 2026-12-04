@@ -43,3 +43,15 @@ test("AS-20 applies to a token response that covers only Core data-access grants
   assert.match(record("AS-20").text, CONTINUOUS_EXCEPTION);
   sound("AS-20");
 });
+
+test("O9a-1 applies while no supported registered profile can yet supply valid processing authority", () => {
+  assert.deepEqual(trigger("O9a-1"), {
+    kind: "core-condition",
+    coreLine: 2707,
+    condition:
+      "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority",
+  });
+  sound("O9a-1");
+  // O9a-2 is the duty that starts once such a profile exists.
+  assert.equal(trigger("O9a-2").condition, "A supported registered profile can supply valid processing authority");
+});

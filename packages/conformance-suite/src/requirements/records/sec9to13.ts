@@ -4656,7 +4656,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2707,
-      condition: "A supported registered profile can supply valid processing authority",
+      condition:
+        "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority",
     },
     text: "Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed.",
   },
