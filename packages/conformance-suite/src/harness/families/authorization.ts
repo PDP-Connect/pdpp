@@ -24,6 +24,7 @@ export interface AuthorizationReviewTerms extends SelectionReviewTerms {
 export interface AuthorizationReview {
   readonly shown: AuthorizationReviewTerms | null;
   readonly renderedHtml?: string;
+  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
   readonly artifact: AuthorizationReviewTerms | null;
   readonly revision: string;
   /** Only for the authenticated reviewer. */
@@ -34,6 +35,8 @@ export interface AuthorizationReview {
 
 export interface AuthorizationControls extends FamilyControls {
   /** Changes synthetic eligibility without publishing public capabilities. */
+  readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
+  readonly setSecondInstance: () => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
 }
 
@@ -50,7 +53,16 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly id: string;
     readonly redirectUri: string;
   };
+  readonly otherClient?: AuthorizationFamily["client"];
   readonly metadataUrl: string;
+  /** Authenticated RS observation or its co-located equivalent. */
+  readonly introspect?: (token: string) => Promise<unknown>;
+  readonly narrowing?: (grantId: string) => Promise<{
+    readonly keep: string;
+    readonly delete: string;
+    readonly preselected: "keep" | "delete" | null;
+    readonly finish: (disposition: "keep" | "delete") => Promise<void>;
+  } | null>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
   readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
@@ -80,6 +92,21 @@ export const AUTHORIZATION_FAULTS = [
   "AS-55",
   "AS-56",
   "AS-57",
+  "AS-3",
+  "AS-4",
+  "AS-11",
+  "AS-13",
+  "AS-15",
+  "AS-16",
+  "AS-24",
+  "AS-28",
+  "AS-29",
+  "AS-30",
+  "AS-31",
+  "AS-46",
+  "AS-51",
+  "AS-53",
+  "7.2-13",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

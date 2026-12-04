@@ -105,12 +105,21 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     return family.request(new Request(location, { redirect: "manual" }));
   };
   return {
+    refresh: (token: string) =>
+      post(
+        "token_endpoint",
+        new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: client.id,
+          refresh_token: token,
+        })
+      ),
     push: (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
       post("pushed_authorization_request_endpoint", fields(details, changes)),
     direct: (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
       authorize(fields(details, changes)),
     follow: (requestUri: string) => authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri })),
-    redeem: (code: string) =>
+    redeem: (code: string, proof = verifier) =>
       post(
         "token_endpoint",
         new URLSearchParams({
@@ -118,7 +127,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
           client_id: client.id,
           redirect_uri: client.redirectUri,
           code,
-          code_verifier: verifier,
+          code_verifier: proof,
         })
       ),
   };

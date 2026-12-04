@@ -31,6 +31,21 @@ const planned = [
   "AS-55",
   "AS-56",
   "AS-57",
+  "AS-3",
+  "AS-4",
+  "AS-11",
+  "AS-13",
+  "AS-15",
+  "AS-16",
+  "AS-24",
+  "AS-28",
+  "AS-29",
+  "AS-30",
+  "AS-31",
+  "AS-46",
+  "AS-51",
+  "AS-53",
+  "7.2-13",
 ];
 const subject = { id: "In-process Authorization Server", version: "0.1", limits: [AUTHORIZATION_MEMORY_LIMIT] };
 const plan = AUTHORIZATION_CASES.map(({ caseId, requirement }) => ({ caseId, requirement }));

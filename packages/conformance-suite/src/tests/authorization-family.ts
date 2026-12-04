@@ -5,6 +5,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   accepted,
@@ -141,4 +142,5 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     [[selection({ streams: [{ ...resource, instance_ids: ["handle-a", "handle-b"] }] })]]
   ),
   ...AUTHORIZATION_REVIEW_CASES,
+  ...AUTHORIZATION_GRANT_CASES,
 ];

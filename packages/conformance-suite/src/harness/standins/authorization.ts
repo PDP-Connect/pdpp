@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
-import type { ClientFixtureSource, Detail } from "../client-selection.ts";
+import { clientCredentials } from "../client-credentials.ts";
+import { createFixtureGrants } from "../client-grants.ts";
+import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
 import { approveDetail, DATA_ACCESS, LIFECYCLE_RECOVERY, object, validDataAccessDetail } from "../client-selection.ts";
 import type {
   AuthorizationFault,
@@ -12,7 +14,7 @@ import type {
   OwnerEligibility,
 } from "../families/authorization.ts";
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../selection-fixture.ts";
+import { DECLARATION_SELECTION_FIXTURE as SEEDS, SELECTION_FIXTURE as FIXTURE } from "../selection-fixture.ts";
 import { renderReview } from "./authorization-review.ts";
 
 const ORIGIN = "https://as.conformance.invalid";
@@ -50,6 +52,29 @@ const source: ClientFixtureSource = {
       consentTime: { field: FIXTURE.instantField, type: "date-time" },
       cursorField: FIXTURE.instantField,
     },
+    ...[SEEDS.dates, SEEDS.instants].map(({ stream, cursor, consent, format }) => ({
+      name: stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, cursor, consent],
+      instanceIds: ["instance-a"],
+      consentTime: { field: consent, type: format },
+      cursorField: cursor,
+      views: { chronological: [cursor] },
+    })),
+    {
+      name: SEEDS.compound.stream,
+      requiredFields: SEEDS.compound.key,
+      fields: SEEDS.compound.key,
+      instanceIds: ["instance-a"],
+      primaryKey: SEEDS.compound.key,
+    },
+    {
+      name: SEEDS.period.stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, SEEDS.period.field],
+      instanceIds: ["instance-a"],
+      consentTime: { field: SEEDS.period.field, type: "date" },
+    },
   ],
   presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
 };
@@ -85,6 +110,10 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
   if (fault === "AS-5" && streams !== undefined && detail.selection_preset !== undefined) {
     const { selection_preset: _preset, ...remaining } = detail;
     return remaining;
+  }
+  if (fault === "AS-31" && object(detail.retention)?.max_duration === "P1M") {
+    const { retention: _retention, ...ordinary } = detail;
+    return ordinary;
   }
   if (fault === "AS-14") {
     const { processing_permissions: _permissions, ...ordinary } = detail;
@@ -202,11 +231,46 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
   let running = true;
   let fault: AuthorizationFault | undefined;
   let eligibility: OwnerEligibility = "eligible";
+  let currentDeclaration = source;
+  let secondInstance = false;
+  const identifierKey = randomBytes(32);
+  const subject = "fixture-internal-owner";
+  const pairwise = (kind: string, id: string, clientId: string) =>
+    createHmac("sha256", identifierKey)
+      .update(JSON.stringify([kind, clientId, id]))
+      .digest("base64url");
   const interactions = new Map<string, PendingReview>();
   const client = { id: "fixture-client", redirectUri: "https://client.conformance.invalid/callback" };
-  const pushed = new Map<string, { readonly params: URLSearchParams; readonly expiresAt: number }>();
+  const otherClient = { ...client, id: "other-fixture-client" };
+  const clients = [client, otherClient];
+  const grants = new Map(
+    clients.map(({ id }) => [id, createFixtureGrants(() => now, clientCredentials({ clientId: id }))])
+  );
+  const codes = new Map<
+    string,
+    { readonly grant: Omit<FixtureGrant, "issued_at">; readonly challenge: string; readonly expiresAt: number }
+  >();
+  const pushed = new Map<
+    string,
+    { readonly params: URLSearchParams; readonly declaration: ClientFixtureSource; readonly expiresAt: number }
+  >();
+  const activeGrantByTerms = new Map<string, string>();
 
-  function prepareDetails(params: URLSearchParams): Detail | undefined {
+  function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
+    const state = fault === "AS-53" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
+    return ownerDeclaration(declaration, state).map((accepted) => ({
+      ...accepted,
+      streams: accepted.streams.map((stream) => ({
+        ...stream,
+        instanceIds: (secondInstance && stream.name === FIXTURE.stream
+          ? [...stream.instanceIds, "instance-b"]
+          : stream.instanceIds
+        ).map((id) => pairwise("instance", `${accepted.id}:${id}`, clientId)),
+      })),
+    }));
+  }
+
+  function prepareDetails(params: URLSearchParams, declaration = currentDeclaration): Detail | undefined {
     const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
     const detail = object(entries[0]);
     if (
@@ -242,7 +306,10 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     if (fault === "AS-6" && checked.purpose_code !== DECLARED_PURPOSE) {
       return;
     }
-    if (object(checked.source)?.id === source.id && !meetsPublicCapabilities(checked, source, fault === "AS-2")) {
+    if (
+      object(checked.source)?.id === declaration.id &&
+      !meetsPublicCapabilities(checked, declaration, fault === "AS-2")
+    ) {
       return;
     }
     return checked;
@@ -252,6 +319,44 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
     client,
+    otherClient,
+    async introspect(token) {
+      const found = [...grants.values()].find((server) => server.knowsToken(token));
+      const response = found?.introspect(token);
+      if (!response?.active || !("authorization_details" in response)) {
+        return response ?? { active: false };
+      }
+      const authorization_details =
+        fault === "AS-51"
+          ? response.authorization_details.map(({ type, grant }) => ({
+              type,
+              grant: { ...grant, streams: grant.streams.map((stream) => ({ ...stream, required_fields: [] })) },
+            }))
+          : response.authorization_details;
+      return { ...response, subject_id: subject, authorization_details };
+    },
+    async narrowing(grantId) {
+      const server = [...grants.values()].find((candidate) => candidate.ownsGrant(grantId));
+      if (!server) {
+        return null;
+      }
+      return {
+        preselected: null,
+        keep: "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+        delete:
+          fault === "AS-46"
+            ? "The new grant replaces your old grant."
+            : "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
+        async finish(disposition) {
+          server.endGrant(grantId, disposition);
+          for (const [key, id] of activeGrantByTerms) {
+            if (id === grantId) {
+              activeGrantByTerms.delete(key);
+            }
+          }
+        },
+      };
+    },
     metadataUrl: ORIGIN + P.metadata,
     entryPoints,
     async privacyReport() {
@@ -273,23 +378,47 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       if (!pending || interaction.origin !== ORIGIN || interaction.pathname !== interactionPath) {
         return null;
       }
-      const { declaration, detail, params } = pending;
-      const terms = approveDetail(detail, ownerDeclaration(declaration, eligibility), {
+      const { detail, params } = pending;
+      const declaration = fault === "AS-16" ? currentDeclaration : pending.declaration;
+      const clientId = params.get("client_id") ?? "";
+      const ownerSources = eligibleDeclaration(declaration, clientId);
+      const requested =
+        fault === "AS-30" && Array.isArray(detail.streams)
+          ? {
+              ...detail,
+              streams: detail.streams.map((row) => {
+                const { minimum: _minimum, ...stream } = object(row) ?? {};
+                return stream;
+              }),
+            }
+          : detail;
+      const terms = approveDetail(requested, ownerSources, {
         chooseStream: (_request, stream) => choice.streams?.[stream.name],
       });
-      const rendered = terms && renderReview(params, client.id, terms, detail, choice, fault);
-      const artifact = rendered ? structuredClone(rendered.shown) : null;
+      const subjectId = fault === "AS-29" ? subject : pairwise("subject", subject, clientId);
+      const rendered = terms && renderReview(params, clientId, terms, detail, choice, fault);
+      const artifact = rendered ? structuredClone({ ...rendered.shown, subjectId }) : null;
       const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
+      const earlierSteps = choice.streams
+        ? [
+            {
+              label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
+              affectedChoice: true,
+            },
+          ]
+        : [];
       const reviewedEligibility = eligibility;
+      const reviewedInstanceCount = secondInstance;
       let retained: AuthorizationReviewTerms | null = null;
       return {
-        shown: rendered?.shown ?? null,
+        shown: artifact && structuredClone(artifact),
         ...(rendered
           ? { renderedHtml: rendered.renderedHtml }
           : {
               eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
             }),
         artifact: structuredClone(artifact),
+        earlierSteps,
         revision,
         async finish(decision, approvedRevision) {
           if (!interactions.delete(handle)) {
@@ -298,11 +427,53 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
           if (
             decision === "approve" &&
             artifact &&
-            approvedRevision === revision &&
-            reviewedEligibility === eligibility
+            terms &&
+            (approvedRevision === revision || fault === "AS-15") &&
+            reviewedEligibility === eligibility &&
+            reviewedInstanceCount === secondInstance
           ) {
-            retained = structuredClone(artifact);
-            return redirect(params, { code: randomUUID() });
+            const code = randomUUID();
+            const identity = JSON.stringify([clientId, terms.source.id, terms.purpose_code]);
+            const grantId = (fault === "AS-24" ? activeGrantByTerms.get(identity) : undefined) ?? randomUUID();
+            if (fault === "AS-24") {
+              activeGrantByTerms.set(identity, grantId);
+            }
+            const streams = terms.streams.map((stream) => {
+              if (
+                fault === "AS-13" &&
+                Array.isArray(detail.streams) &&
+                detail.streams.some((request) => object(request)?.name === stream.name && object(request)?.view)
+              ) {
+                const { sort_field: _sort, ...withoutSort } = stream;
+                return withoutSort;
+              }
+              if (fault === "AS-4" && Array.isArray(detail.streams) && object(detail.streams[0])?.name === "*") {
+                return { ...stream, name: "*" };
+              }
+              if (fault === "AS-11" && stream.name === SEEDS.compound.stream && stream.resources) {
+                return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
+              }
+              return stream;
+            });
+            const grant = {
+              ...terms,
+              streams,
+              version: "0.1.0" as const,
+              grant_id: grantId,
+              subject: { id: subjectId },
+              client: {
+                client_id: clientId,
+                ...(artifact.clientDisplay ? { client_display: artifact.clientDisplay } : {}),
+              },
+              ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
+              ...(fault === "AS-3" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
+            };
+            retained = structuredClone({
+              ...artifact,
+              earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
+            });
+            codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
+            return redirect(params, { code });
           }
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
@@ -324,6 +495,27 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       fault = requirementId;
     },
     controls: {
+      async publishNextDeclaration() {
+        const addedField = "next_revision_field";
+        const version = "selection-v2";
+        currentDeclaration = {
+          ...source,
+          version,
+          streams: source.streams.map((stream) =>
+            stream.name === FIXTURE.stream
+              ? {
+                  ...stream,
+                  fields: [...stream.fields, addedField],
+                  requiredFields: [...stream.requiredFields, addedField],
+                }
+              : stream
+          ),
+        };
+        return { version, addedField };
+      },
+      async setSecondInstance() {
+        secondInstance = true;
+      },
       async setEligibility(value) {
         eligibility = value;
       },
@@ -358,14 +550,47 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
           pdpp_processing_permissions_supported: [],
         });
       }
+      if (url.pathname === P.token && request.method === "POST") {
+        const params = new URLSearchParams(await request.text());
+        const code = params.get("code") ?? "";
+        const pending = codes.get(code);
+        const clientId = params.get("client_id") ?? "";
+        const server = grants.get(clientId);
+        if (params.get("grant_type") === "refresh_token" && server) {
+          const renewed = server.refresh(params.get("refresh_token") ?? "");
+          return renewed ? json(200, renewed) : json(400, { error: "invalid_grant" });
+        }
+        const verifier = params.get("code_verifier") ?? "";
+        const challenge = createHash("sha256").update(verifier).digest("base64url");
+        if (
+          !(
+            params.get("grant_type") === "authorization_code" &&
+            pending &&
+            pending.expiresAt > now &&
+            pending.grant.client.client_id === clientId &&
+            params.get("redirect_uri") === client.redirectUri &&
+            server &&
+            challenge === pending.challenge
+          )
+        ) {
+          return json(400, { error: "invalid_grant" });
+        }
+        codes.delete(code);
+        return json(200, server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() }));
+      }
       if (url.pathname === P.authorization && request.method === "GET") {
         const incoming = url.searchParams;
-        if (incoming.get("client_id") !== client.id) {
+        if (!clients.some(({ id }) => id === incoming.get("client_id"))) {
           return json(400, { error: "invalid_client" });
         }
         const requestUri = incoming.get("request_uri");
         const pushedRequest = requestUri === null ? undefined : pushed.get(requestUri);
-        if (requestUri !== null && (!pushedRequest || pushedRequest.expiresAt <= now)) {
+        if (
+          requestUri !== null &&
+          (!pushedRequest ||
+            pushedRequest.expiresAt <= now ||
+            pushedRequest.params.get("client_id") !== incoming.get("client_id"))
+        ) {
           return json(400, { error: "invalid_request_uri" });
         }
         const params = pushedRequest?.params ?? incoming;
@@ -381,7 +606,8 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         if (params.get("response_type") !== "code") {
           return redirect(params, { error: "unsupported_response_type" });
         }
-        const detail = prepareDetails(params);
+        const declaration = pushedRequest?.declaration ?? currentDeclaration;
+        const detail = prepareDetails(params, declaration);
         if (!detail) {
           return redirect(params, { error: "invalid_authorization_details" });
         }
@@ -394,7 +620,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
           });
         }
         const handle = randomUUID();
-        interactions.set(handle, { params, detail, declaration: source });
+        interactions.set(handle, { params, detail, declaration });
         return new Response(null, {
           status: 302,
           headers: { Location: `${ORIGIN}${interactionPath}?request=${handle}`, "Cache-Control": "no-store" },
@@ -414,7 +640,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       ) {
         return json(400, { error: "invalid_request" });
       }
-      if (params.get("client_id") !== client.id) {
+      if (!clients.some(({ id }) => id === params.get("client_id"))) {
         return json(401, { error: "invalid_client" });
       }
       if (params.get("response_type") !== "code") {
@@ -424,7 +650,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         return json(400, { error: "invalid_authorization_details" });
       }
       const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
-      pushed.set(handle, { params, expiresAt: now + PAR_LIFETIME * 1000 });
+      pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
       return json(201, { request_uri: handle, expires_in: PAR_LIFETIME });
     },
   };

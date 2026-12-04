@@ -5,6 +5,7 @@ import { parse } from "bcp-47";
 import type { Detail, FixtureStreamGrant } from "../client-selection.ts";
 import { object } from "../client-selection.ts";
 import type { AuthorizationFault, AuthorizationReviewTerms } from "../families/authorization.ts";
+import { DECLARATION_SELECTION_FIXTURE as SEEDS, SELECTION_FIXTURE as FIXTURE } from "../selection-fixture.ts";
 import type { DeclarationLabel, DisclosureStatement } from "../selection-fixture.ts";
 
 const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliothèque de test" } as const;
@@ -162,6 +163,30 @@ export function renderReview(
     fault === "AS-34" ? "" : `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`
   );
   const statements = disclosure(terms.retention, fault);
+  const timeExplanation = terms.streams
+    .flatMap(({ name, time_constraint: range }) => {
+      if (!range) {
+        return [];
+      }
+      const meaning =
+        name === SEEDS.period.stream
+          ? SEEDS.period.meaning
+          : range.field === FIXTURE.instantField
+            ? "The instant the source recorded the event."
+            : `The source's ${range.field} value.`;
+      return [
+        meaning,
+        ...(range.since ? [`Since ${range.since} (inclusive).`] : []),
+        ...(range.until ? [`Until ${range.until} (exclusive).`] : []),
+        ...(name === SEEDS.period.stream
+          ? ["Matching records can contain data from outside the selected window."]
+          : []),
+        ...(terms.access_mode === "continuous" && fault !== "AS-28"
+          ? ["The app can see records leave this window."]
+          : []),
+      ];
+    })
+    .join(" ");
   const shown: AuthorizationReviewTerms = {
     accessMode: terms.access_mode,
     clientId,
@@ -175,6 +200,7 @@ export function renderReview(
     declarationLabel: shownLabel,
     earlierDeclarationLabels: [],
     disclosureStatements: statements,
+    ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
     ...(claim === undefined
       ? {}
       : {
@@ -197,6 +223,7 @@ export function renderReview(
     `<p data-kind="purpose" dir="auto">${literal(terms.purpose_description ?? terms.purpose_code)}</p>`,
     `<pre data-kind="access">${escapeHtml(JSON.stringify(terms.streams))}</pre>`,
     ...normalized.map((text) => `<p data-kind="claim" dir="auto">${literal(requester)} says: ${literal(text)}</p>`),
+    ...(timeExplanation ? [`<p>${escapeHtml(timeExplanation)}</p>`] : []),
     ...statements.map(({ text }) => `<p>${escapeHtml(text)}</p>`),
   ].join("\n");
   return { shown, renderedHtml };
