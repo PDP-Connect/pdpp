@@ -178,7 +178,7 @@ function json(status: number, value: unknown): Response {
 }
 
 const privateVariants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
-const entryPoints = ["direct", "pushed", "noninteractive"] as const;
+const allEntryPoints = ["direct", "pushed", "noninteractive"] as const;
 const interactionPath = "/owner/review";
 
 function ownerDeclaration(
@@ -234,7 +234,18 @@ function redirect(params: URLSearchParams, fields: Record<string, string>, heade
   });
 }
 
-export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00:00:00Z")): AuthorizationStandIn {
+export interface AuthorizationStandInOptions {
+  /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
+  readonly pushedRequests?: boolean;
+}
+
+export function createAuthorizationStandIn(
+  startTime = Date.parse("2026-12-01T00:00:00Z"),
+  options: AuthorizationStandInOptions = {}
+): AuthorizationStandIn {
+  // The S10-grant-integrity-2 fault is the same absence: the server offers no pushed requests.
+  const offersPushedRequests = () => (options.pushedRequests ?? true) && fault !== "S10-grant-integrity-2";
+  const supportedEntryPoints = () => allEntryPoints.filter((entry) => offersPushedRequests() || entry !== "pushed");
   let now = startTime;
   let running = true;
   let stateReadable = true;
@@ -467,6 +478,17 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
     return json(201, { request_uri: handle, expires_in: PAR_LIFETIME });
   }
 
+  function metadata() {
+    return {
+      issuer: ORIGIN,
+      ...(offersPushedRequests() ? { pushed_authorization_request_endpoint: ORIGIN + P.par } : {}),
+      authorization_endpoint: ORIGIN + P.authorization,
+      token_endpoint: ORIGIN + P.token,
+      authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
+      pdpp_processing_permissions_supported: [],
+    };
+  }
+
   return {
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
@@ -516,19 +538,22 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
       };
     },
     metadataUrl: ORIGIN + P.metadata,
-    entryPoints,
+    get entryPoints() {
+      return supportedEntryPoints();
+    },
     async privacyReport() {
-      return entryPoints.map((entryPoint) => {
-        const variants = [...(interactionVariants.get(entryPoint) ?? [])];
-        return {
-          entryPoint,
-          variants,
-          timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
-          observationLimits:
-            "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
-          status: variants.length === privateVariants.length ? "exercised" : "unverified",
-        };
-      });
+      return supportedEntryPoints()
+        .map((entryPoint) => {
+          const variants = [...(interactionVariants.get(entryPoint) ?? [])];
+          return {
+            entryPoint,
+            variants,
+            timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
+            observationLimits:
+              "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
+            status: variants.length === privateVariants.length ? "exercised" : "unverified",
+          };
+        });
     },
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
     async review(location, choice = {}) {
@@ -797,14 +822,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         return json(503, { error: "temporarily_unavailable" });
       }
       if (url.pathname === P.metadata && request.method === "GET") {
-        return json(200, {
-          issuer: ORIGIN,
-          pushed_authorization_request_endpoint: ORIGIN + P.par,
-          authorization_endpoint: ORIGIN + P.authorization,
-          token_endpoint: ORIGIN + P.token,
-          authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
-          pdpp_processing_permissions_supported: [],
-        });
+        return json(200, metadata());
       }
       if (url.pathname === P.authorization && request.method === "GET") {
         return authorize(url.searchParams);
@@ -813,7 +831,7 @@ export function createAuthorizationStandIn(startTime = Date.parse("2026-12-01T00
         return json(404, { error: "invalid_request" });
       }
       const form = new URLSearchParams(await request.text());
-      if (url.pathname === P.par) {
+      if (url.pathname === P.par && offersPushedRequests()) {
         return push(form);
       }
       if (url.pathname === P.token) {

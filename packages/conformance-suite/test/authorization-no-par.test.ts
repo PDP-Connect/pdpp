@@ -1,0 +1,66 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
+import { AUTHORIZATION_FAULTS } from "../src/harness/families/authorization.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+
+// Core Section 10 makes PAR a SHOULD. A server without it still owes every MUST, and the suite
+// must reach them through the authorization endpoint.
+const PAR_RECOMMENDATION = "S10-grant-integrity-2";
+const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
+  requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
+);
+const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
+  testCase.requirements.some(({ id }) => id === fault);
+
+function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
+  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  authorization.fault(fault);
+  return runFamilyCase(testCase, { families: { authorization } });
+}
+
+test("a server with no pushed endpoint publishes none, and the stand-in refuses the route", async () => {
+  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const metadata = (await (await authorization.request(new Request(authorization.metadataUrl))).json()) as Record<
+    string,
+    unknown
+  >;
+  assert.equal("pushed_authorization_request_endpoint" in metadata, false);
+  assert.ok(!authorization.entryPoints?.includes("pushed"));
+});
+
+test("every authorization MUST case passes on the clean stand-in without PAR", async () => {
+  const results = await Promise.all(mustCases.map((testCase) => run(testCase)));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("the PAR recommendation fails without PAR and passes with it", async () => {
+  const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+  assert.ok(recommendation);
+  assert.equal((await run(recommendation)).outcome, "fail");
+  const withPar = createAuthorizationStandIn();
+  assert.equal((await runFamilyCase(recommendation, { families: { authorization: withPar } })).outcome, "pass");
+});
+
+for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
+  test(`without PAR the ${fault} fault fails exactly the cases that cite it`, async () => {
+    const results = await Promise.all(mustCases.map((testCase) => run(testCase, fault)));
+    for (const [index, result] of results.entries()) {
+      const testCase = mustCases[index];
+      assert.ok(testCase);
+      assert.equal(
+        result.outcome,
+        cites(testCase, fault) ? "fail" : "pass",
+        `${testCase.caseId}: ${JSON.stringify(result)}`
+      );
+    }
+  });
+}

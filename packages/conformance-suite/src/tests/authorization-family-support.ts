@@ -80,6 +80,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       authorization_details: JSON.stringify(details),
       ...changes,
     });
+  const advertisesPar = typeof metadata.pushed_authorization_request_endpoint === "string";
   const post = (name: string, body: URLSearchParams) =>
     family.request(
       new Request(endpoint(name), {
@@ -93,7 +94,33 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
     location.search = query.toString();
     return family.request(new Request(location, { redirect: "manual" }));
   };
+  const push = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
+    post("pushed_authorization_request_endpoint", fields(details, changes));
+  const direct = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
+    authorize(fields(details, changes));
+  const follow = (requestUri: string) =>
+    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }));
+  /**
+   * Starts an authorization request the way the target advertises. Core makes PAR a SHOULD
+   * (Section 10, "Grant integrity"), so a target without a pushed endpoint is started through
+   * its authorization endpoint (RFC 6749 Section 3.1 with RFC 9396 `authorization_details`).
+   * `response` has the pushed-request shape either way (201 with a request URI when the request
+   * is accepted, 400 `{ error }` when it is refused), so one set of decision checks reads both.
+   */
+  const stage = async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) => {
+    if (advertisesPar) {
+      const response = await push(details, changes);
+      const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
+      return { response, open: () => follow(input(uri, "PAR request URI")) };
+    }
+    const response = await direct(details, changes);
+    return { response: pushedShape(response, client), open: async () => response };
+  };
   return {
+    pushedRequests: advertisesPar,
+    stage,
+    submit: async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
+      (await stage(details, changes)).response,
     refresh: (token: string) =>
       post(
         "token_endpoint",
@@ -103,11 +130,9 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
           refresh_token: token,
         })
       ),
-    push: (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
-      post("pushed_authorization_request_endpoint", fields(details, changes)),
-    direct: (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
-      authorize(fields(details, changes)),
-    follow: (requestUri: string) => authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri })),
+    push,
+    direct,
+    follow,
     redeem: (code: string, proof = verifier) =>
       post(
         "token_endpoint",
@@ -120,6 +145,24 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
         })
       ),
   };
+}
+
+/** Express a direct authorization response in the shape of a pushed-request response. */
+function pushedShape(response: Response, client: AuthorizationFamily["client"]): Response {
+  const location = response.headers.get("location");
+  if (response.status !== 302 || !location) {
+    return response;
+  }
+  const url = new URL(location, client.redirectUri);
+  const expected = new URL(client.redirectUri);
+  const error = url.origin === expected.origin && url.pathname === expected.pathname && url.searchParams.get("error");
+  if (error) {
+    return Response.json(
+      { error, ...(url.searchParams.has("code") ? { code: url.searchParams.get("code") } : {}) },
+      { status: 400 }
+    );
+  }
+  return Response.json({ request_uri: "direct-authorization-request", expires_in: 1 }, { status: 201 });
 }
 
 export function input<T>(value: T | null | undefined | false, name: string): T {
@@ -179,8 +222,8 @@ export function shapeCase(
 ) {
   return defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const positive = await Promise.all(controls.map(async (value) => accepted(await client.push(value))));
-    const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.push(value))));
+    const positive = await Promise.all(controls.map(async (value) => accepted(await client.submit(value))));
+    const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.submit(value))));
     return observed(
       "OAuth pushed authorization requests",
       positive.every(Boolean) && negative.every(Boolean),

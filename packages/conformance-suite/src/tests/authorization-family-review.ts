@@ -226,10 +226,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
   }),
 
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
-    const trial = await comparison(family, "eligible", "pushed");
-    const ineligible = await comparison(family, "no-instance", "pushed");
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const client = await oauth(family);
+    // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
+    const entry = client.pushedRequests ? "pushed" : "direct";
+    const trial = await comparison(family, "eligible", entry);
+    const ineligible = await comparison(family, "no-instance", entry);
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
       await setEligibility(eligibility);
       const response = await client.direct([matchDetail], {
@@ -256,8 +258,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return observed(
       "PAR, callback validation and noninteractive authorization",
       trial.pre.prior.status === 302 &&
-        trial.pre.receipt?.status === 201 &&
-        trial.pre.consumed?.status === 400 &&
+        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
         isDeepStrictEqual(trial.pre, ineligible.pre) &&
         !!ineligible.ownerExplanation &&
         [missing, absent, hinted].every(({ interaction }) => interaction) &&
@@ -310,7 +311,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;
-    for (const entryPoint of ["direct", "pushed"] as const) {
+    const entryPoints = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    for (const entryPoint of entryPoints) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
       const decline = await comparison(family, "eligible", entryPoint);
       for (const variant of variants) {

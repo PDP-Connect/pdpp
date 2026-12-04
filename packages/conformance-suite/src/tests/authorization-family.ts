@@ -9,6 +9,7 @@ import type { AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   accepted,
@@ -65,11 +66,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
     const client = await oauth(family);
     const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-    const allowed = await accepted(await client.push(complete));
+    const allowed = await accepted(await client.submit(complete));
     const review = allowed ? await reviewFrom(family, await client.direct(complete)) : undefined;
-    const missing = await publicRefusal(await client.push([selection({ purpose_code: externalPurpose })]));
+    const missing = await publicRefusal(await client.submit([selection({ purpose_code: externalPurpose })]));
     const blank = await publicRefusal(
-      await client.push([
+      await client.submit([
         selection({
           purpose_code: externalPurpose,
           purpose_description: " ",
@@ -87,7 +88,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     const metadata = await discovery(family);
     const supported = metadata.pdpp_processing_permissions_supported;
     const client = await oauth(family);
-    const control = await accepted(await client.push([selection({ processing_permissions: [] })]));
+    const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
     const refused = await Promise.all(
       [
         [processing],
@@ -97,7 +98,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         [55],
         processing,
         null,
-      ].map(async (processing_permissions) => publicRefusal(await client.push([selection({ processing_permissions })])))
+      ].map(async (processing_permissions) =>
+        publicRefusal(await client.submit([selection({ processing_permissions })]))
+      )
     );
     return observed(
       "RFC 8414 metadata and pushed requests",
@@ -123,12 +126,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   defineAuthorizationCase(["AS-33"], "detail-metadata", async (family) => {
     const { authorization_details_types_supported: types } = await discovery(family);
     const client = await oauth(family);
-    const recovery = await accepted(await client.push([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }]));
+    const recovery = await accepted(
+      await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
+    );
     const unknown = await publicRefusal(
-      await client.push([{ type: "https://client.conformance.invalid/unregistered" }])
+      await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
     );
     const extra = await publicRefusal(
-      await client.push([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
+      await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
     );
     return observed(
       "RFC 8414 metadata and pushed requests",
@@ -159,6 +164,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     [[selection({ streams: [{ ...resource, instance_ids: ["handle-a", "handle-b"] }] })]]
   ),
   ...AUTHORIZATION_REVIEW_CASES,
+  ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
 ];
