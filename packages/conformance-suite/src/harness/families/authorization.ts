@@ -150,6 +150,7 @@ export const AUTHORIZATION_FAULTS = [
   "5.10-8",
   "7.4-4",
   "7.4-5",
+  "S10-grant-integrity-2",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

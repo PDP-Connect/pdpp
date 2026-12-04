@@ -154,7 +154,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
     const bad = await Promise.all(
       [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
-        async (key) => publicRefusal(await client.push([withResource(key)]))
+        async (key) => publicRefusal(await client.submit([withResource(key)]))
       )
     );
     return observed(
@@ -237,11 +237,10 @@ export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["AS-16a", "AS-16b"], "retained-declaration-through-issuance", async (family) => {
     const client = await oauth(family);
     const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
-    const pushed = await client.push([detail]);
-    const uri = input(text(record(await pushed.json()).request_uri), "Pushed request URI for declaration replacement");
+    const staged = await client.stage([detail]);
     const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
     const next = await publish();
-    const pending = await client.follow(uri);
+    const pending = await staged.open();
     const oldReview = await reviewFrom(family, pending);
     const result = await oldReview.finish("approve", oldReview.revision);
     const previous = callback(result, family.client)?.get("code");
@@ -253,7 +252,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const refreshed = refresh ? grantFrom(record(await (await client.refresh(refresh)).json())) : {};
     const currentFields = stream(newGrant).fields;
     return observed(
-      "PAR-retained declaration, later declaration, and the grant after refresh",
+      "Request-time declaration, later declaration, and the grant after refresh",
       record(oldGrant.source_declaration).version === FIXTURE.revision &&
         record(newGrant.source_declaration).version === next.version &&
         !JSON.stringify(oldGrant).includes(next.addedField) &&
@@ -271,7 +270,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
-    const both = await client.push([selection(), selection({ streams: [optional] })]);
+    const both = await client.submit([selection(), selection({ streams: [optional] })]);
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
     return observed(
@@ -400,7 +399,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["AS-31a", "AS-31b", "AS-31c"], "request-commitments-and-retention-shape", async (family) => {
     const client = await oauth(family);
     const control = await issue(family, selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION }));
-    const invalid = await client.push([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+    const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
     return observed(
       "Owner review, consent evidence, grant and malformed retention request",
       (await publicRefusal(invalid)) &&
@@ -487,7 +486,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });
-    const control = await accepted(await client.push([detail]));
+    const control = await accepted(await client.submit([detail]));
     await setEligibility("optional-ineligible");
     const retained = await issue(family, detail);
     const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
@@ -501,7 +500,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       { time_range: { since: MINIMUM_RANGE.since } },
     ];
     const invalid = await Promise.all(
-      bad.map(async (minimum) => publicRefusal(await client.push([selection({ streams: [{ ...required, minimum }] })])))
+      bad.map(async (minimum) =>
+        publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
+      )
     );
     return observed(
       "Public minimum syntax and private optional/required eligibility",
