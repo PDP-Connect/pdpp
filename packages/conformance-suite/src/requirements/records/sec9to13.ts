@@ -5112,7 +5112,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2777,
-      condition: "A client revokes an access token",
+      condition: "A client revokes an access token and no refresh-token family covers the token's grants",
       capability: "client-initiated revocation",
     },
     text: "The AS MUST also end the token's grants, but only when no refresh-token family covers them.",

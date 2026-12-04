@@ -102,3 +102,13 @@ test("each signed-URL expiry bound applies under its own Core condition", () => 
     sound(id);
   }
 });
+
+test("S10-revocation-6 applies when a client revokes an access token that no refresh-token family covers", () => {
+  assert.deepEqual(trigger("S10-revocation-6"), {
+    kind: "optional-capability",
+    coreLine: 2777,
+    capability: "client-initiated revocation",
+    condition: "A client revokes an access token and no refresh-token family covers the token's grants",
+  });
+  sound("S10-revocation-6");
+});
