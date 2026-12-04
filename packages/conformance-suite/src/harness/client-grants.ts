@@ -103,6 +103,8 @@ export function expiryOf(expiresAt: string | undefined) {
   return instant.unixMillis + fractionalMillis + (instant.leap ? 1000 : 0);
 }
 
+const FORGET_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+
 function readState(state: GrantState, now: number): Ended | { read_state: "active" | "window_closed" } {
   const expiry = expiryOf(state.grant.expires_at);
   if (state.ending) {
@@ -300,7 +302,7 @@ export function createFixtureGrants(
       return;
     }
     const { family } = credential;
-    if (readState(family.state, clock()).read_state !== "active") {
+    if (!faultEnabled("AS-44c") && readState(family.state, clock()).read_state !== "active") {
       return;
     }
     const { authorization_details, ...tokens } = accessResult(family.state, family);
@@ -378,7 +380,14 @@ export function createFixtureGrants(
     };
   }
 
+  /** The faulty AS drops an ended grant's bindings a month after the ending, whatever is still owed. */
   function lifecycleGrant(id: string, credential: Credential | undefined): GrantState | undefined {
+    const state = boundGrant(id, credential);
+    const forgotten = state?.ending && clock() - Date.parse(state.ending.ended_at) > FORGET_AFTER_MS;
+    return faultEnabled("AS-44i") && forgotten ? undefined : state;
+  }
+
+  function boundGrant(id: string, credential: Credential | undefined): GrantState | undefined {
     if (!credential) {
       return grants.get(id);
     }

@@ -15,10 +15,9 @@ import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 const now = Date.parse("2026-12-01T00:00:00Z");
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
-  const registration =
-    testCase.requirements[0].id === "AS-25"
-      ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
-      : undefined;
+  const registration = ["AS-25", "AS-44i"].includes(testCase.requirements[0].id)
+    ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
+    : undefined;
   const peer = await startClientFixture(undefined, registration, undefined, undefined, {
     clock: () => now,
     pushedRequests: false,

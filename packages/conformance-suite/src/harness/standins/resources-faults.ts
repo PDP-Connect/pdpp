@@ -77,6 +77,7 @@ const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status,
 
 const isRecordsList = (path: string) => /^\/v1\/streams\/[^/]+\/records$/u.test(path);
 const isRecordsRead = (path: string) => /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u.test(path);
+const SINGLE_RECORD = /^\/v1\/streams\/[^/]+\/records\/[^/]+$/u;
 const FILTER = /^filter\[(?<field>[^\]]+)\]/u;
 const DECLARED_FIELDS = new Set(["id", "title", "body", "created_at", "blob_ref", "folder", "name", "label"]);
 
@@ -369,6 +370,14 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const body = parsed(reply);
     return !owner && reply.status === 200 && (exchange.path === "/v1/streams" || isRecordsList(exchange.path))
       ? withJson(reply, { ...body, subject_id: "subject-of-the-owner" })
+      : undefined;
+  },
+
+  // The internal subject identifier is disclosed to a client in a single-record read and in its refusal.
+  "8.3-2b": ({ exchange, owner, reply }) => {
+    const single = SINGLE_RECORD.test(exchange.path);
+    return !owner && single && (reply.status === 200 || reply.status === 404)
+      ? withJson(reply, { ...parsed(reply), subject_id: "subject-of-the-owner" })
       : undefined;
   },
 

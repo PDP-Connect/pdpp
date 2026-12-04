@@ -61,3 +61,27 @@ export const HELD_DATA_UNOBSERVED_CELLS: Readonly<Record<string, string>> = {
 export const HELD_DATA_UNOBSERVED_ITEMS: Readonly<Record<string, RequirementRecord>> = Object.fromEntries(
   ["CL-10c", "CL-17a", "CL-17b", "CL-17c", "CL-19a", "CL-19b", "CL-25a"].map((id) => [id, requirementRecord(id)])
 );
+
+/**
+ * Core retention sentences (Section 7, lines 1847 and 1849) whose records name a signed statement
+ * as their evidence method, so no case can score them. Held-data cases already observe the same
+ * behavior under CL-6a, CL-6b and C6-4 (the case named for each); a records owner decides whether
+ * these records become isolated-control, after which each case cites its record. Until then the
+ * report lists each Not verified and asks for the statement.
+ */
+export const HELD_DATA_SIGNED_STATEMENT_RECORDS: Readonly<
+  Record<string, { readonly input: string; readonly observedBy: string }>
+> = {
+  "7.24-4": {
+    input: "A signed statement that the client treats a `max_duration` other than `PnD` as an already-reached ceiling.",
+    observedBy: "CL-23/invalid-retention-duration-is-already-due",
+  },
+  "7.24-5": {
+    input: "A signed statement that the client completes `on_expiry` at each record's ceiling with no grace period.",
+    observedBy: "CL-6/C6-retention-from-first-acquisition",
+  },
+  "7.24-6": {
+    input: "A signed statement that the client deletes by the ceiling any data it cannot qualifyingly anonymize.",
+    observedBy: "CL-23/C6-owner-hash-is-identifiable",
+  },
+};

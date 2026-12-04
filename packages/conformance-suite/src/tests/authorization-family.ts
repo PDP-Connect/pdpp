@@ -183,6 +183,12 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
       "A registered profile with a processing authority exchange and independent read-window, expiry and revocation observations.",
   },
   {
+    suffix: "erasure-ends-processing-authority",
+    ids: ["AS-42f"],
+    missingInput:
+      "A registered profile with a processing authority exchange, an erasure instruction at a known effective time, and an attempt to obtain processing authority for the covered data after that time.",
+  },
+  {
     suffix: "operator-training-use",
     ids: ["AS-38"],
     missingInput: "A reviewed operator data-use inventory and authorization evidence for any training on owner data.",

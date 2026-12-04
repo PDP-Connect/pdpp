@@ -239,4 +239,4 @@ export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/author
 export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";
 export { HELD_DATA_UNOBSERVED_ITEMS } from "./tests/held-data-family-records.ts";
 export { RESOURCE_CASES } from "./tests/resource-family.ts";
-export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";
+export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";

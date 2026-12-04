@@ -7,7 +7,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import { TOKEN_LIFECYCLE_FAULTS, TOKEN_LIFECYCLE_MEMORY_LIMIT } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { familyPlanItems, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
@@ -18,23 +18,35 @@ const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
 
+const CONFIDENTIAL = new Set(["AS-25", "AS-44i"]);
+
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
-  const registration =
-    testCase.requirements[0].id === "AS-25"
-      ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
-      : undefined;
+  const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
+    ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
+    : undefined;
   const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
   try {
     peer.tokenLifecycle.fault(fault);
-    return await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+    return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
   } finally {
     await peer.close();
   }
 }
 
+const cites = (testCase: FamilyCase<"tokens">, fault: string) => testCase.requirements.some(({ id }) => id === fault);
+
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
-  assert.deepEqual(new Set(plan.map(({ requirement }) => requirement.id)), new Set(TOKEN_LIFECYCLE_FAULTS));
-  const clean = await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)));
+  const planned = new Set(plan.map(({ requirement }) => requirement.id));
+  for (const fault of TOKEN_LIFECYCLE_FAULTS) {
+    assert.ok(planned.has(fault), fault);
+  }
+  for (const testCase of TOKEN_LIFECYCLE_CASES) {
+    assert.ok(
+      testCase.requirements.some(({ id }) => (TOKEN_LIFECYCLE_FAULTS as readonly string[]).includes(id)),
+      testCase.caseId
+    );
+  }
+  const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
@@ -47,12 +59,15 @@ test("each token and lifecycle case passes clean and contributes to a complete s
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
   test(`the ${fault} fault fails only its own token or lifecycle cases`, async () => {
-    const results = await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)));
+    const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
     assert.deepEqual(
-      failures.map(({ caseId }) => caseId),
-      plan.filter(({ requirement }) => requirement.id === fault).map(({ caseId }) => caseId),
+      failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
+      TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
+        .flatMap(familyPlanItems)
+        .map(({ caseId }) => caseId)
+        .sort((a, b) => a.localeCompare(b)),
       JSON.stringify(results)
     );
     for (const result of results) {
@@ -79,7 +94,8 @@ test("the report keeps evidenced inapplicability, empty slots and statements vis
   assert.ok(first && second);
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === first.caseId);
   assert.ok(testCase);
-  const passed = await run(testCase);
+  const [passed] = await run(testCase);
+  assert.ok(passed);
   assert.equal(passed.outcome, "pass");
 
   const { trigger } = second.requirement;
@@ -152,4 +168,21 @@ test("revocation reaches introspection on every authorization server, whoever st
 test("every authorization server is assessed on single-use grants", () => {
   const singleUse = plan.find(({ requirement }) => requirement.id === "AS-10");
   assert.equal(singleUse?.requirement.trigger.kind, "unconditional");
+});
+
+test("a target that supplies no owner approval control reads Not verified where the owner must choose", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === "AS-44c/token-family-expiry-yields-no-token");
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  try {
+    const { approve: _approve, ...withoutApproval } = peer.tokenLifecycle;
+    const result = await runFamilyCase(testCase, { families: { tokens: { ...withoutApproval } } });
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(
+      result.outcome === "not-verified" && result.missingInput,
+      "Owner approval control that sets a grant expiry"
+    );
+  } finally {
+    await peer.close();
+  }
 });

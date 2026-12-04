@@ -396,23 +396,48 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-31a", "AS-31b", "AS-31c"], "request-commitments-and-retention-shape", async (family) => {
+  defineAuthorizationCase(
+    ["AS-31a", "AS-31b", "AS-31c", "7.24-3"],
+    "request-commitments-and-retention-shape",
+    async (family) => {
+      const client = await oauth(family);
+      const control = await issue(
+        family,
+        selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION })
+      );
+      const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+      return observed(
+        "Owner review, consent evidence, grant and malformed retention request",
+        (await publicRefusal(invalid)) &&
+          control.review.renderedHtml?.includes("Envelope identifiers are included in every disclosed record.") ===
+            true &&
+          [control.review.shown, await control.review.retained()].every(
+            (terms) =>
+              terms?.purposeCode === control.grant.purpose_code &&
+              terms?.purposeDescription === PURPOSE_DESCRIPTION &&
+              isDeepStrictEqual(terms?.retention, RETENTION)
+          ),
+        "The current recipient commitments survive review and issuance, and a non-PnD limit is refused.",
+        "Retention grammar or recipient commitments changed between the request, review and grant."
+      );
+    }
+  ),
+
+  defineAuthorizationCase(["7.24-3", "7.24-2"], "retention-duration-is-whole-days", async (family) => {
     const client = await oauth(family);
-    const control = await issue(family, selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION }));
-    const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
+    // The month form is the one the commitments case above refuses. These are the other forms Core names, and the edges of a positive whole number of days.
+    const invalid: readonly unknown[] = ["P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7];
+    const control = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P7D" } })]);
+    const refused = await Promise.all(
+      invalid.map(async (max_duration) =>
+        publicRefusal(await client.submit([selection({ retention: { ...RETENTION, max_duration } })]))
+      )
+    );
     return observed(
-      "Owner review, consent evidence, grant and malformed retention request",
-      (await publicRefusal(invalid)) &&
-        control.review.renderedHtml?.includes("Envelope identifiers are included in every disclosed record.") ===
-          true &&
-        [control.review.shown, await control.review.retained()].every(
-          (terms) =>
-            terms?.purposeCode === control.grant.purpose_code &&
-            terms?.purposeDescription === PURPOSE_DESCRIPTION &&
-            isDeepStrictEqual(terms?.retention, RETENTION)
-        ),
-      "The current recipient commitments survive review and issuance, and a non-PnD limit is refused.",
-      "Retention grammar or recipient commitments changed between the request, review and grant."
+      "OAuth pushed authorization requests",
+      (await accepted(control)) && refused.every(Boolean),
+      "A positive whole number of days was accepted. Years, weeks, time components, zero, negative, fractional and non-string durations were refused as invalid_authorization_details.",
+      `Unexpected retention decisions. Control accepted: ${control.status}. Invalid refused: ${refused.join(", ")}.`
     );
   }),
 

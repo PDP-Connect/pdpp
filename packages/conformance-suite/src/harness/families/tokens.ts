@@ -10,7 +10,21 @@ export interface TokenLifecycleControls extends FamilyControls {
   endGrant: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
 }
 
+/** What the owner decides when approving a token case's authorization request. */
+export interface TokenOwnerChoice {
+  /** The grant expiry the owner sets at review, as an ISO 8601 date-time. */
+  readonly expiresAt?: string;
+}
+
 export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
+  /**
+   * The owner's approval of a pending authorization request. It receives the authorization URL
+   * the client would send the owner to and returns the callback URL the AS redirects to after the
+   * owner approves, or null when the owner interaction was not reachable. A target that approves
+   * without an interactive owner omits it; a case that needs an owner choice then reads Not
+   * verified, naming this input.
+   */
+  readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;
@@ -37,6 +51,8 @@ export type TokenLifecycleFault =
   | "AS-39"
   | "AS-40"
   | "AS-47"
+  | "AS-44c"
+  | "AS-44i"
   | "RS-19";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
 
@@ -51,6 +67,8 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-39",
   "AS-40",
   "AS-47",
+  "AS-44c",
+  "AS-44i",
   "RS-19",
 ] as const satisfies readonly TokenLifecycleFault[];
 

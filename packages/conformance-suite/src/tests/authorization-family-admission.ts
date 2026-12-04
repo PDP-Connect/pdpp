@@ -223,7 +223,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-36d"], "no-implicit-processing-authority", async (family) => {
+  defineAuthorizationCase(["AS-36d", "6.8-24b"], "no-implicit-processing-authority", async (family) => {
     const legacy = await issue(
       family,
       selection({

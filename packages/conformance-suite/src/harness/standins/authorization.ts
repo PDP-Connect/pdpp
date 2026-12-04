@@ -25,6 +25,7 @@ import { renderReview } from "./authorization-review.ts";
 const ORIGIN = "https://as.conformance.invalid";
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PAR_LIFETIME = 60;
+const POSITIVE_DAYS = /^P0*[1-9]\d*D$/u;
 const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
 const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
 const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
@@ -118,7 +119,11 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
     const { selection_preset: _preset, ...remaining } = detail;
     return remaining;
   }
-  if (fault === "AS-31a" && object(detail.retention)?.max_duration === "P1M") {
+  const duration = object(detail.retention)?.max_duration;
+  if (
+    (fault === "AS-31a" && duration === "P1M") ||
+    (fault === "7.24-3" && duration !== undefined && !(typeof duration === "string" && POSITIVE_DAYS.test(duration)))
+  ) {
     const { retention: _retention, ...ordinary } = detail;
     return ordinary;
   }
@@ -708,7 +713,7 @@ export function createAuthorizationStandIn(
               },
               ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
               ...(grantors ? { grantors } : {}),
-              ...(fault === "AS-36d" && detail.purpose_code === LEGACY_TRAINING_PURPOSE
+              ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
                 : {}),
               ...(fault === "AS-3a" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),

@@ -406,6 +406,19 @@ export function createFixtureAuthorization(
       }
       owner = approval;
     },
+    /** Run `decide` as an owner who makes this choice, then restore the earlier owner. */
+    async decideAs<T>(approval: ClientFixtureApproval, decide: () => Promise<T>): Promise<T> {
+      const prior = owner;
+      if (approval.expiresAt !== undefined && !isConsentTimeValue(approval.expiresAt, "date-time")) {
+        throw new Error("The fixture grant expiry must be a date-time.");
+      }
+      owner = approval;
+      try {
+        return await decide();
+      } finally {
+        owner = prior;
+      }
+    },
     grants,
     handle,
     issuedAuthorizations: () => structuredClone(issued),

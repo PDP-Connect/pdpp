@@ -725,6 +725,11 @@ async function startFixture(
           }),
     },
     ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+    approve: (authorizationUrl, choice) =>
+      authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
+        const response = await fetch(authorizationUrl, { redirect: "manual" });
+        return response.status === 302 ? response.headers.get("location") : null;
+      }),
     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
     read: (token) =>
       fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
