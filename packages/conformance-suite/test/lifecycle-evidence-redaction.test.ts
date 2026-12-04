@@ -75,3 +75,33 @@ test("an opaque token in a trace URL is refused before the trace is evaluated", 
   const { problems } = evaluateWire(trace, expected, "revocation-retry");
   assert.ok(problems.some((p) => p.includes("credential material")), problems.join("|"));
 });
+
+test("rejects an opaque credential under a field whose name only contains a credential name", () => {
+  for (const key of [
+    "access_token_value",
+    "authorizationHeader",
+    "refreshTokenValue",
+    "clientSecretValue",
+    "api-key-value",
+    "passwordPlaintext",
+    "rawBearer",
+  ]) {
+    assert.equal(findCredentialMaterial({ nested: { [key]: "opaque-value" } }), `trace.nested.${key}`, key);
+  }
+});
+
+test("keeps digests, identifiers and token metadata that merely contain a credential word", () => {
+  assert.equal(
+    findCredentialMaterial({
+      tokenSha256: "a".repeat(64),
+      refreshTokenDigest: "b".repeat(64),
+      credentialId: "cred-1",
+      recoveryCredentialId: "cred-2",
+      token_type: "DPoP",
+      tokenEndpoint: "https://as.example/token",
+      access_token_kind: "opaque",
+      authorizationDetailsCount: "2",
+    }),
+    null
+  );
+});

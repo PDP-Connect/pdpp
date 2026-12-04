@@ -307,9 +307,56 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
     return parentPath;
   }
   const field = key.toLowerCase().replaceAll(/[-_]/gu, "");
-  return FORBIDDEN_KEYS.has(field) || (typeof value === "string" && STRUCTURED_EVIDENCE_KEYS.has(field))
+  return FORBIDDEN_KEYS.has(field) ||
+    (typeof value === "string" && (STRUCTURED_EVIDENCE_KEYS.has(field) || namesCredentialComponent(key)))
     ? memberPath
     : null;
+}
+
+const CREDENTIAL_NAME_COMPONENTS = new Set([
+  "assertion",
+  "authorization",
+  "bearer",
+  "credential",
+  "dpop",
+  "password",
+  "secret",
+  "token",
+]);
+/** A last component that says the member describes a credential rather than holding one. */
+const DESCRIPTOR_COMPONENTS = new Set([
+  "alg",
+  "algorithm",
+  "count",
+  "digest",
+  "endpoint",
+  "hash",
+  "hint",
+  "id",
+  "ids",
+  "kind",
+  "length",
+  "present",
+  "sha",
+  "sha256",
+  "status",
+  "type",
+  "uri",
+  "url",
+]);
+const DIGITS = /^\d+$/u;
+const NAME_COMPONENT = /[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/gu;
+
+/**
+ * A string-valued field whose name has a credential word as one of its
+ * components (`access_token_value`, `authorizationHeader`) carries a credential,
+ * unless its last component marks it as a digest, identifier or other descriptor.
+ */
+function namesCredentialComponent(key: string): boolean {
+  const components = (key.match(NAME_COMPONENT) ?? []).map((part) => part.toLowerCase());
+  const last = components.findLast((part) => !DIGITS.test(part)) ?? "";
+  const apiKey = components.some((part, index) => part === "api" && components[index + 1] === "key");
+  return (apiKey || components.some((part) => CREDENTIAL_NAME_COMPONENTS.has(part))) && !DESCRIPTOR_COMPONENTS.has(last);
 }
 
 function safeDecode(text: string): string {
