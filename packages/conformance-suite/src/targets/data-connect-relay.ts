@@ -34,6 +34,8 @@ export interface AliasRelay {
    * added to a request that carries this bearer and lacks them. The cases know no such parameters.
    */
   setOwnerDefaults: (bearer: string, params: Readonly<Record<string, string>>) => void;
+  /** Forget every alias and owner default, so no request is routed by a case that has ended. */
+  reset: () => void;
   stop: () => Promise<void>;
 }
 
@@ -44,7 +46,10 @@ function replaceAll(text: string, pairs: readonly (readonly [string, string])[])
 export async function startAliasRelay(
   target: string,
   send: typeof fetch = fetch,
-  /** Runs before each request is forwarded, so aliases and owner scope are current. */
+  /**
+   * Runs before each request is forwarded, so aliases and owner scope are current. If it throws, the
+   * request is not forwarded: the relay answers 502 rather than route by stale state.
+   */
   before: () => Promise<void> = () => Promise.resolve()
 ): Promise<AliasRelay> {
   let toReal: [string, string][] = [];
@@ -102,7 +107,7 @@ export async function startAliasRelay(
         outgoing.end(payload);
       } catch (error) {
         outgoing.writeHead(502, { "content-type": "text/plain" });
-        outgoing.end(`relay could not reach the product: ${error instanceof Error ? error.message : String(error)}`);
+        outgoing.end(`relay did not forward the request: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
   });
@@ -113,6 +118,12 @@ export async function startAliasRelay(
     setOwnerDefaults(bearer, params) {
       ownerBearer = bearer;
       ownerParams = Object.entries(params);
+    },
+    reset() {
+      toReal = [];
+      toAlias = [];
+      ownerBearer = "";
+      ownerParams = [];
     },
     setAliases(aliases) {
       const entries = Object.entries(aliases);

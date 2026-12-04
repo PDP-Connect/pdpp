@@ -447,6 +447,8 @@ export class DataConnectFamilies {
     this.caseNumber += 1;
     this.resourceFixture = null;
     this.lastArrangementError = null;
+    // The last case's aliases and owner scope must not route this case's requests while its source builds.
+    this.relay?.reset();
   }
 
   private connectorKey(): string {
@@ -604,7 +606,8 @@ export class DataConnectFamilies {
   async start(): Promise<Partial<FamilyAdapters>> {
     this.relay = await startAliasRelay(this.config.rsUrl, this.send, async () => {
       // A request from a case builds that case's source first, so a read never meets the last case's.
-      await this.ensureResourceFixture().catch(() => undefined);
+      // If the build fails the relay forwards nothing; the failure is on `lastArrangementError`.
+      await this.ensureResourceFixture();
     });
     const asMetadata = `${this.config.asUrl}/.well-known/oauth-authorization-server`;
     const relay = this.relay;
