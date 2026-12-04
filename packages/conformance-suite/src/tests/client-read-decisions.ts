@@ -226,10 +226,16 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     run: ({ client }) =>
       withEvidence(client, async (session, { known, unbound, unknownType }) => {
-        if (unbound && !sameBindingContext(known, unbound)) {
+        if (!unbound) {
+          return unverified(
+            "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
+          );
+        }
+        if (!sameBindingContext(known, unbound)) {
           return unverified("The supplied unbound vector changes more than the binding.");
         }
-        for (const item of [unknownType, ...(unbound ? [unbound] : [])]) {
+        // The unknown-type item stays as a separate control beside the recognized-type vector.
+        for (const item of [unknownType, unbound]) {
           // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
           const observed = await readRow(session, {
             ...ROW,
