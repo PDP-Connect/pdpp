@@ -126,6 +126,9 @@ export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
+export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
+export { renderAssessmentText } from "./report/assessment-text.ts";
+export { assessmentView } from "./report/assessment-view.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type {
   ClauseCaseEntry,
@@ -177,5 +180,6 @@ export {
   requirementsForRole,
   SPEC_SOURCE,
 } from "./requirements/catalog.ts";
+export { requirementRecordProblems } from "./requirements/record-check.ts";
 export { ALL_CASES, coveredRequirementIds, runSuite, SUITE } from "./suite.ts";
 export { TOKEN_LIFECYCLE_CASES } from "./tests/token-family.ts";

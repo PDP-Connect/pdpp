@@ -138,8 +138,9 @@ const revocationStatus = defineCase(
   "token-family-immediate-introspection-revocation",
   {
     coreLine: 2521,
+    leadInLine: 2512,
     text: "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: { kind: "core-condition", coreLine: 2777, condition: "The owner revokes a grant." },
     evidenceMethod: "isolated-control",
   },
@@ -163,8 +164,9 @@ const binding = defineCase(
   "token-family-one-grant-token-binding",
   {
     coreLine: 2522,
+    leadInLine: 2512,
     text: "For Core `data-access` details, issues access tokens bound to specific grants. Access tokens include the PDPP introspection extension fields. Binds each Core client token to exactly one grant. Without a companion credential binding, rejects more than one Core data-access detail with `invalid_authorization_details`.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: { kind: "unconditional" },
     evidenceMethod: "exchange",
   },
@@ -193,8 +195,9 @@ const singleUseWindow = defineCase(
   "token-family-first-single-use-window",
   {
     coreLine: 2523,
+    leadInLine: 2512,
     text: "For `single_use` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has `expires_at`, no later than `expires_at`; that expiry ends the grant's one read window. Lets a later token in the same refresh-token family carry the grant only inside the window, reports the grant inactive for reads after it, and otherwise rejects access-token issuance against the consumed grant.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: { kind: "core-condition", coreLine: 1483, condition: "The AS issues a single_use grant." },
     evidenceMethod: "isolated-control",
   },
@@ -234,8 +237,9 @@ const refreshEligibility = defineCase(
   "token-family-no-single-use-refresh-token",
   {
     coreLine: 2536,
+    leadInLine: 2512,
     text: "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2536,
@@ -261,8 +265,9 @@ const confidentialDisposition = defineCase(
   "token-family-retired-refresh-disposition-after-interruption",
   {
     coreLine: 2541,
+    leadInLine: 2512,
     text: "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth binding, implements it as RFC 7009 token revocation and advertises `revocation_endpoint` in RFC 8414 metadata. Accepts `pdpp_disposition` on that request and records it only when the request carries current client authentication.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
@@ -321,8 +326,9 @@ const refreshResult = defineCase(
   "token-family-refresh-returns-frozen-grant",
   {
     coreLine: 2548,
+    leadInLine: 2512,
     text: "Returns one `{ type, grant }` element per covered grant in every token response that issues a client access token, including refresh responses, as [Client-visible authorization result](#authorization-result) defines. Returns the same element shape in introspection.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2548,
@@ -373,8 +379,9 @@ const historicalQuery = defineCase(
   "token-family-retired-public-query-only",
   {
     coreLine: 2555,
+    leadInLine: 2512,
     text: "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as [Grant lifecycle operation](#grant-lifecycle) defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for writes. Returns indistinguishable `invalid_grant` entries for unknown, foreign, and uncovered grants. Stores token digests, not tokens, and can disable any token it issued for lifecycle use. Admits at least one query per grant per retry interval from each client. Records a client-conveyed `delete` as that client's `received` report only when the request reports the client's first receipt time.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 1713,
@@ -405,8 +412,9 @@ const orderedAssessment = defineCase(
   "token-family-acknowledged-erasure-blocks-positive-assessment",
   {
     coreLine: 2556,
+    leadInLine: 2512,
     text: "Returns a positive assessment only when no erasure instruction applies to the grant, whatever its read state, and only from state ordered after every terminal event it has acknowledged.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2556,
@@ -442,8 +450,9 @@ const recovery = defineCase(
   "token-family-recovery-is-lifecycle-only",
   {
     coreLine: 2563,
+    leadInLine: 2512,
     text: "Supports [lifecycle recovery](#lifecycle-recovery), and gives a recovery token no read access and no refresh token.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: { kind: "unconditional" },
     evidenceMethod: "isolated-control",
   },
@@ -478,8 +487,9 @@ const inactiveBearer = defineCase(
   "token-family-rejects-unknown-bearer",
   {
     coreLine: 2598,
+    leadInLine: 2577,
     text: "Returns 401 with `WWW-Authenticate: Bearer error=\"invalid_token\"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.",
-    level: "section9-item",
+    level: "normative-statement",
     trigger: { kind: "core-condition", coreLine: 2036, condition: "The RS receives an unrecognized bearer token." },
     evidenceMethod: "exchange",
   },
