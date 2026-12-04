@@ -15,6 +15,7 @@ import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "../src/requirements/exclusions.ts";
 import type { ClauseEntry } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import * as completeness from "../src/requirements/spec-completeness.ts";
 import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import {
   everyKeywordQuoted,
@@ -294,4 +295,34 @@ test("each Core recommendation is accounted for in its own section, including mi
     missing.map((s) => [s.line, s.text]),
     []
   );
+});
+
+test("assessment inventory keeps non-keyword duties without runnable cases and retired history", () => {
+  const build = (completeness as Record<string, unknown>).buildAssessmentInventory;
+  assert.equal(typeof build, "function", "assessment inventory is a separate projection");
+  const only = REQUIREMENTS.filter(({ id }) => ["CL-28", "AS-13", "AS-17"].includes(id));
+  const selected = CLAUSE_MATRIX.filter(({ requirementIds }) => requirementIds.some((id) => id === "CL-28" || id === "AS-13"));
+  assert.ok(only.some(({ id, statement }) => id === "CL-28" && !hasKeywordFamily(statement, "must")));
+  assert.ok(selected.some(({ requirementIds, text }) => requirementIds.includes("AS-13") && !hasKeywordFamily(text, "must")));
+  const fixture = selected.map((clause) => ({ ...clause, caseIds: [] }));
+  const make = build as (clauses: readonly ClauseEntry[], requirements: typeof only) => {
+    duties: readonly { role: string; clauseId?: string; requirementIds: readonly string[]; caseIds: readonly string[] }[];
+    retired: readonly { id: string; role: string }[];
+  };
+  const inventory = make(fixture, only);
+  assert.ok(inventory.duties.some((item) => item.role === "client" && item.requirementIds.includes("CL-28") && item.caseIds.length === 0));
+  const authored = fixture.filter(({ requirementIds }) => requirementIds.includes("AS-13"));
+  assert.ok(authored.length > 1, "fixture must distinguish cited portions");
+  for (const clause of authored) {
+    assert.ok(inventory.duties.some((item) => item.role === "authorization-server" && item.clauseId === clause.clauseId && item.requirementIds.includes("AS-13")));
+  }
+  assert.deepEqual(inventory.retired.map(({ id, role }) => ({ id, role })), [{ id: "AS-17", role: "authorization-server" }]);
+  assert.ok(!inventory.duties.some((item) => item.requirementIds.includes("AS-17")));
+  const synthetic = [
+    { ...fixture[0]!, clauseId: "9.99-1", role: ["client", "authorization-server"] as const, requirementIds: ["CL-28"] },
+    { ...fixture[0]!, clauseId: "9.99-2", role: ["client"] as const, requirementIds: ["CL-28"] },
+  ];
+  assert.deepEqual(make(synthetic, only).duties.map(({ role, clauseId }) => [role, clauseId]), [
+    ["client", "9.99-1"], ["authorization-server", "9.99-1"], ["client", "9.99-2"], ["authorization-server", undefined],
+  ]);
 });

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { REQUIREMENTS, type Requirement } from "./catalog.ts";
 import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
@@ -68,4 +69,56 @@ export function checkNormativeCompleteness(
       must: familyCoverage(section, clauses, blocks, "must", locate),
       should: familyCoverage(section, clauses, blocks, "should", locate),
     }));
+}
+
+export interface AssessmentDuty {
+  readonly role: ClauseEntry["role"][number];
+  readonly clauseId?: string;
+  readonly requirementIds: readonly string[];
+  readonly level: Requirement["level"];
+  readonly applicability: ClauseEntry["applicability"];
+  readonly text: string;
+  readonly specAnchor: string;
+  readonly caseIds: readonly string[];
+}
+
+export interface AssessmentInventory {
+  readonly duties: readonly AssessmentDuty[];
+  readonly retired: readonly Requirement[];
+}
+
+/**
+ * Project authored obligations before case discovery, preserving each matrix
+ * occurrence per actor. A numbered item with no authored clause still has an
+ * inventory row; retired numbers remain history, not assessed duties.
+ * Candidate case IDs are annotations, never a criterion for inclusion.
+ */
+export function buildAssessmentInventory(
+  clauses: readonly ClauseEntry[],
+  requirements: readonly Requirement[] = REQUIREMENTS
+): AssessmentInventory {
+  const live = requirements.filter(({ retired }) => !retired);
+  const byId = new Map(live.map((requirement) => [requirement.id, requirement]));
+  const represented = new Set<string>();
+  const duties: AssessmentDuty[] = [];
+  for (const clause of clauses) {
+    for (const role of new Set(clause.role)) {
+      const requirementIds = clause.requirementIds.filter((id) => byId.get(id)?.role === role);
+      for (const id of requirementIds) represented.add(id);
+      duties.push({
+        role, clauseId: clause.clauseId, requirementIds, level: clause.level,
+        applicability: clause.applicability, text: clause.text, specAnchor: clause.specAnchor,
+        caseIds: [...clause.caseIds],
+      });
+    }
+  }
+  for (const requirement of live) {
+    if (represented.has(requirement.id)) continue;
+    duties.push({
+      role: requirement.role, requirementIds: [requirement.id], level: requirement.level,
+      applicability: requirement.appliesWhen ?? requirement.applicability,
+      text: requirement.statement, specAnchor: requirement.specAnchor, caseIds: [],
+    });
+  }
+  return { duties, retired: requirements.filter(({ retired }) => retired) };
 }
