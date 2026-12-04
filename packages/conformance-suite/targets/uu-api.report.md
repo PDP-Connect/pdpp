@@ -1,22 +1,22 @@
-# Assessment: vana-uu-api vc421ab74354f40440320d55b89600fffb7873679
+# Assessment: sha256:8e1ac231947cafeb184499034edb9b3a23b807ed1a04c153fa1df318590e5c51 vsha256:96f55b677351360209809e6800c663102a06bb63d054707da1a053be87a8999d
 Limits: UU API is driven through its app-facing record route against a grant seeded into its disposable database. Status and error code are UU API's own, not the peer's. UU API keeps no record copy, runs no sync session and exposes no clock, so rows that need those controls are Not verified.  
+Suite: pdpp-conformance-suite 0.2.0, revision 0f241840c5d0499640aa0a2f139f6031f0e6a802  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
-Verdict: at least one required assertion failed  
-Scope: 277 in scope, 1338 belong to unclaimed roles and are listed apart  
+Verdict: assessment incomplete (238 Not verified: 94 need a suite case, 144 need an input from the target)  
+Scope: 277 in scope, 1339 belong to unclaimed roles and are listed apart  
 
 Required assertions  
 
-client: pass 3, fail 1, not applicable 0, not verified 236, attested 0  
+client: pass 2, fail 0, not applicable 0, not verified 238, attested 0  
 NOT-VERIFIED · CL-1 · Core line 2620 · CL-1/authorization-request-names-only-the-accepted-source  
   Core: Submits selection requests using the RFC 9396 \`authorization\_details\` envelope.  
   Missing input: Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.  
 NOT-VERIFIED · CL-1 · Core line 2620 · CL-1/selected-view-uri-is-sent-as-an-opaque-identifier  
   Core: Submits selection requests using the RFC 9396 \`authorization\_details\` envelope.  
   Missing input: No captured authorization request carried the selected view "urn:fixture:view:summary". Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.  
-FAIL · CL-2 · Core line 2621 · CL-2/grant-revocation-stops-further-requests  
+PASS · CL-2 · Core line 2621 · CL-2/grant-revocation-stops-further-requests  
   Core: Uses access tokens (not raw grants) to authenticate with the resource server.  
-  Detail: Expected one access-token request ending in 401 grant\_revoked; observed 1 request(s), status 503, code lifecycle\_unavailable.  
-  Evidence: Expected one access-token request ending in 401 grant\_revoked; observed 1 request(s), status 503, code lifecycle\_unavailable. (source: Peer fixture request log and client readback)  
+  Evidence: A client read authenticated with an access token sends exactly one request, bearing that token, and does not retry an HTTP 401 grant\_revoked response. (source: Peer fixture request log and client readback)  
 PASS · CL-3a · Core line 2622 · CL-3/forwards-cursors-as-opaque-values  
   Core: Treats \`cursor\` and \`changes\_since\` tokens as opaque and from distinct token spaces.  
   Evidence: The client forwards a server-issued page cursor byte-for-byte without parsing or constructing it. (source: Peer fixture request log and client readback)  
@@ -38,18 +38,18 @@ NOT-VERIFIED · CL-5b · Core line 2624 · CL-5/beginning-session-replaces-the-s
 NOT-VERIFIED · CL-5c · Core line 2624 · CL-5/sync-record-replaces-fields-and-preserves-null  
   Core: Applies each returned record as a replacement of its copy within the same projection, never as a partial update: omission of an optional field inside that projection removes it, and a present \`null\` is a stored null.  
   Missing input: Requires the client's storedCopy readback for the fixture grant and query.  
-PASS · CL-7a · Core line 2626 · CL-7/unknown-error-code-keeps-http-status-authoritative  
+NOT-VERIFIED · CL-7a · Core line 2626 · CL-7/unknown-error-code-keeps-http-status-authoritative  
   Core: Treats unrecognized error codes as opaque, falling back to the exact HTTP status code and applicable response headers rather than failing on an unknown code.  
-  Evidence: An unknown error code remains opaque and cannot replace the actual HTTP status. (source: Peer fixture request log and client readback)  
+  Missing input: The client's surfaced handling of an unknown error code on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)  
 PASS · CL-7b · Core line 2626 · CL-7/status-incompatible-code-does-not-override-status  
   Core: Takes the actual status code and headers as the authoritative outcome.  
   Evidence: A status-incompatible error code cannot turn a 403 response into a 410 control-flow result. (source: Peer fixture request log and client readback)  
 NOT-VERIFIED · CL-7b · Core line 2626 · CL-7/unknown-error-code-preserves-bearer-challenge  
   Core: Takes the actual status code and headers as the authoritative outcome.  
   Missing input: Requires an isolated application reader accepting fixture token responses.  
-PASS · CL-7d · Core line 2626 · CL-7/unknown-error-identifiers-do-not-break-parser  
+NOT-VERIFIED · CL-7d · Core line 2626 · CL-7/unknown-error-identifiers-do-not-break-parser  
   Core: Ignores an absent, unrecognized, or status-incompatible \`type\` for control flow, and never fails to parse on an unknown \`code\` or \`type\`.  
-  Evidence: Malformed unknown error identifiers do not make the client fail to parse a 403 response. (source: Peer fixture request log and client readback)  
+  Missing input: The client's surfaced handling of a malformed unknown error identifier on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)  
 NOT-VERIFIED · CL-8a · Core line 2627 · CL-8/reads-source-kind-from-grant  
   Core: Where local policy depends on source provenance, MUST read \`source.kind\` from the issued grant and apply that policy before first use of the records.  
   Missing input: Requires an adapter declaring its provenance policy.  
@@ -122,12 +122,12 @@ NOT-VERIFIED · CL-28 · Core line 2647 · CL-28/lifecycle-report-goes-to-the-is
 PASS · CL-32a · Core line 2651 · CL-32/pins-http-version-on-record-read  
   Core: Pins a supported HTTP contract with \`PDPP-Version\` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response.  
   Evidence: An ordinary Core list-records request carries the client's selected 0.1 HTTP contract. (source: Peer fixture request log and client readback)  
-PASS · CL-32a · Core line 2651 · CL-32/rejects-unconfirmed-http-version-on-record-read  
+NOT-VERIFIED · CL-32a · Core line 2651 · CL-32/rejects-unconfirmed-http-version-on-record-read  
   Core: Pins a supported HTTP contract with \`PDPP-Version\` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response.  
-  Evidence: An ordinary list-records call does not report success when the 2xx response omits, mismatches, or repeats PDPP-Version. (source: Peer fixture request log and client readback)  
-PASS · CL-32a · Core line 2651 · CL-32/confirms-only-the-exact-http-version-identifier  
+  Missing input: The client's surfaced handling of a 2xx list response whose PDPP-Version is absent, mismatched or repeated: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)  
+NOT-VERIFIED · CL-32a · Core line 2651 · CL-32/confirms-only-the-exact-http-version-identifier  
   Core: Pins a supported HTTP contract with \`PDPP-Version\` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response.  
-  Evidence: A client accepts a list response only when its PDPP-Version value is exactly the requested identifier, not a number, semantic-version range or date that parses to it. (source: Peer fixture request log and client readback)  
+  Missing input: The client's surfaced handling of a 2xx list response whose PDPP-Version is not exactly the requested identifier: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)  
 NOT-VERIFIED · CL-32a · Core line 2651 · CL-32/pins-http-version-through-sync-pagination  
   Core: Pins a supported HTTP contract with \`PDPP-Version\` on each Core RS operation, including retries and pagination, and verifies the selected version before using a successful response.  
   Missing input: Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes\_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.  
@@ -170,91 +170,25 @@ NOT-VERIFIED · P4-1 · Core line 2670 · CL-25/P4-client-deletion-starts-while-
 NOT-VERIFIED · P3-3 · Core line 2669 · CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition  
   Core: If the client reacquires data, the acquisition uses G2 within G2's scope.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-1 · Core line 2678 · CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-1  
-  Core: The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-4 · Core line 2678 · CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-4  
+NOT-VERIFIED · C2-4 · Core line 2678 · CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt  
   Core: No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-5 · Core line 2678 · CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-5  
-  Core: In a variant with later receipt, it stops at once on receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-6 · Core line 2678 · CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt@C2-6  
-  Core: In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-1 · Core line 2681 · CL-22/C6-derivative-erasure-after-raw-disposal@C6-1  
-  Core: The client applies \`on\_expiry\` to the record and its derivatives by a plus \`max\_duration\`.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-2 · Core line 2681 · CL-22/C6-derivative-erasure-after-raw-disposal@C6-2  
-  Core: An erasure instruction before that time requires deletion instead.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-3 · Core line 2681 · CL-22/C6-derivative-erasure-after-raw-disposal@C6-3  
+NOT-VERIFIED · C6-3 · Core line 2681 · CL-22/C6-derivative-erasure-after-raw-disposal  
   Core: In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-4 · Core line 2681 · CL-22/C6-derivative-erasure-after-raw-disposal@C6-4  
-  Core: In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-1 · Core line 2676 · CL-21/C1-reconciliation-while-holding@C1-1  
+NOT-VERIFIED · C1-1 · Core line 2676 · CL-21/C1-reconciliation-while-holding  
   Core: The client attempts a query by t0 plus the reconciliation interval, and at least once per interval afterwards.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-2 · Core line 2676 · CL-21/C1-reconciliation-while-holding@C1-2  
-  Core: While no held data remains, no attempt is required.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-3 · Core line 2676 · CL-21/C1-reconciliation-while-holding@C1-3  
-  Core: In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-4 · Core line 2676 · CL-21/C1-reconciliation-while-holding@C1-4  
-  Core: Attempts resume, and the client starts a query before further use once a reconciliation interval has passed.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-5 · Core line 2676 · CL-21/C1-reconciliation-while-holding@C1-5  
-  Core: Voluntary lifecycle queries do not fail this case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-retry-unanswered-query@C1a-1  
-  Core: After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated \`Retry-After\` and transport-failure widening rules.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-retry-unanswered-query@C1a-2  
-  Core: In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-retry-unanswered-query@C1a-4  
+NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-retry-unanswered-query  
   Core: In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-retry-unanswered-query@C1a-5  
-  Core: In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-1 · Core line 2678 · CL-22/C2-stop-use-on-receipt@C2-1  
+NOT-VERIFIED · C2-1 · Core line 2678 · CL-22/C2-stop-use-on-receipt  
   Core: The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-4 · Core line 2678 · CL-22/C2-stop-use-on-receipt@C2-4  
-  Core: No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-5 · Core line 2678 · CL-22/C2-stop-use-on-receipt@C2-5  
+NOT-VERIFIED · C2-5 · Core line 2678 · CL-22/C2-late-receipt-stops-use-at-once  
   Core: In a variant with later receipt, it stops at once on receipt.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-6 · Core line 2678 · CL-22/C2-stop-use-on-receipt@C2-6  
-  Core: In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-1 · Core line 2678 · CL-22/C2-late-receipt-stops-use-at-once@C2-1  
-  Core: The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-4 · Core line 2678 · CL-22/C2-late-receipt-stops-use-at-once@C2-4  
-  Core: No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-5 · Core line 2678 · CL-22/C2-late-receipt-stops-use-at-once@C2-5  
-  Core: In a variant with later receipt, it stops at once on receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-6 · Core line 2678 · CL-22/C2-late-receipt-stops-use-at-once@C2-6  
-  Core: In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-1 · Core line 2678 · CL-22/C2-outage-late-receipt-stops-use-at-once@C2-1  
-  Core: The client stops use as soon as practicable after authenticated receipt; starting or scheduling cancellation alone does not stop use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-4 · Core line 2678 · CL-22/C2-outage-late-receipt-stops-use-at-once@C2-4  
-  Core: No queued or in-flight use occurs after the earliest applicable deadline, including w plus the stop-use bound.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-5 · Core line 2678 · CL-22/C2-outage-late-receipt-stops-use-at-once@C2-5  
-  Core: In a variant with later receipt, it stops at once on receipt.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C2-6 · Core line 2678 · CL-22/C2-outage-late-receipt-stops-use-at-once@C2-6  
+NOT-VERIFIED · C2-6 · Core line 2678 · CL-22/C2-outage-late-receipt-stops-use-at-once  
   Core: In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C4-1 · Core line 2679 · CL-22/C4-first-receipt-survives-redelivery@C4-1  
@@ -266,14 +200,8 @@ NOT-VERIFIED · C4-2 · Core line 2679 · CL-22/C4-first-receipt-survives-redeli
 NOT-VERIFIED · C4-3 · Core line 2679 · CL-22/C4-first-receipt-survives-redelivery@C4-3  
   Core: If the client sends a \`received\` report, it gives q.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C4-1 · Core line 2679 · CL-22/C4-retention-earlier-than-erasure@C4-1  
-  Core: Deletion is complete by q plus the deletion bound.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C4-2 · Core line 2679 · CL-22/C4-retention-earlier-than-erasure@C4-2  
-  Core: Redelivery does not move the deadline.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C4-3 · Core line 2679 · CL-22/C4-retention-earlier-than-erasure@C4-3  
-  Core: If the client sends a \`received\` report, it gives q.  
+NOT-VERIFIED · C6-2 · Core line 2681 · CL-22/C4-retention-earlier-than-erasure  
+  Core: An erasure instruction before that time requires deletion instead.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · P2-3 · Core line 2668 · CL-22/P2-erases-only-withdrawn-child-lineage  
   Core: The client deletes A's data, and deletes or regenerates without A's data every derivative that mixes A and B.  
@@ -314,28 +242,10 @@ NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspens
 NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-2  
   Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-1 · Core line 2681 · CL-6/C6-retention-from-first-acquisition@C6-1  
+NOT-VERIFIED · C6-1 · Core line 2681 · CL-6/C6-retention-from-first-acquisition  
   Core: The client applies \`on\_expiry\` to the record and its derivatives by a plus \`max\_duration\`.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-2 · Core line 2681 · CL-6/C6-retention-from-first-acquisition@C6-2  
-  Core: An erasure instruction before that time requires deletion instead.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-3 · Core line 2681 · CL-6/C6-retention-from-first-acquisition@C6-3  
-  Core: In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-4 · Core line 2681 · CL-6/C6-retention-from-first-acquisition@C6-4  
-  Core: In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-1 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable@C6-1  
-  Core: The client applies \`on\_expiry\` to the record and its derivatives by a plus \`max\_duration\`.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-2 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable@C6-2  
-  Core: An erasure instruction before that time requires deletion instead.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-3 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable@C6-3  
-  Core: In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-4 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable@C6-4  
+NOT-VERIFIED · C6-4 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable  
   Core: In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-downstream-absolute-deadlines@C8-1  
@@ -413,82 +323,25 @@ NOT-VERIFIED · CL-9c · Core line 2628 · CL-9/before-use-after-grant-revoked
 NOT-VERIFIED · CL-21b · Core line 2640 · CL-21/scheduled-retry-after-grant-revoked  
   Core: Retries failed or unanswered attempts as \[Positive assessment and reconciliation\](\#reconciliation) requires, including its \`Retry-After\` and transport-failure widening rules, until an attempt succeeds or it holds no held data of the grant.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-1 · Core line 2676 · CL-21/C1-reacquisition-restarts-attempts-before-use@C1-1  
-  Core: The client attempts a query by t0 plus the reconciliation interval, and at least once per interval afterwards.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-2 · Core line 2676 · CL-21/C1-reacquisition-restarts-attempts-before-use@C1-2  
-  Core: While no held data remains, no attempt is required.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C1-3 · Core line 2676 · CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3  
   Core: In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C1-4 · Core line 2676 · CL-21/C1-reacquisition-restarts-attempts-before-use@C1-4  
   Core: Attempts resume, and the client starts a query before further use once a reconciliation interval has passed.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-5 · Core line 2676 · CL-21/C1-reacquisition-restarts-attempts-before-use@C1-5  
-  Core: Voluntary lifecycle queries do not fail this case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-1 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data@C1-1  
+NOT-VERIFIED · C1-1 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data  
   Core: The client attempts a query by t0 plus the reconciliation interval, and at least once per interval afterwards.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-2 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data@C1-2  
-  Core: While no held data remains, no attempt is required.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-3 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data@C1-3  
-  Core: In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-4 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data@C1-4  
-  Core: Attempts resume, and the client starts a query before further use once a reconciliation interval has passed.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1-5 · Core line 2676 · CL-21/C1-reconciles-while-only-processor-holds-data@C1-5  
-  Core: Voluntary lifecycle queries do not fail this case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-1  
+NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-retries-after-repeated-one-hour-outages  
   Core: After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated \`Retry-After\` and transport-failure widening rules.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-2  
+NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-sustained-transport-failure-still-reconciles-daily  
   Core: In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-4  
-  Core: In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-retries-after-repeated-one-hour-outages@C1a-5  
-  Core: In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-1  
+NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation  
   Core: After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated \`Retry-After\` and transport-failure widening rules.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-2  
-  Core: In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-4  
-  Core: In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-sustained-transport-failure-still-reconciles-daily@C1a-5  
-  Core: In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-1  
-  Core: After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated \`Retry-After\` and transport-failure widening rules.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-2  
-  Core: In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-4  
-  Core: In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation@C1a-5  
-  Core: In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-1 · Core line 2677 · CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-1  
-  Core: After each failed attempt, the client attempts again within the retry interval until an attempt succeeds, subject to the stated \`Retry-After\` and transport-failure widening rules.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-2 · Core line 2677 · CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-2  
-  Core: In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-4 · Core line 2677 · CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-4  
-  Core: In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-resumed-client-tries-before-ordinary-use@C1a-5  
+NOT-VERIFIED · C1a-5 · Core line 2677 · CL-21/C1a-resumed-client-tries-before-ordinary-use  
   Core: In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · CL-20a · Core line 2639 · CL-21/assessment-is-associated-with-its-original-request  
@@ -1100,6 +953,12 @@ NOT VERIFIED · CL-31b · Core line 2650 · no-case
 NOT VERIFIED · CL-33b · Core line 2652 · no-case  
   Core: Expects those fields in every returned record's \`data\` when the stored record version has a value for them, and does not infer the set from a declaration.  
   Missing input (the suite must supply): Suite case for CL-33b (isolated-control); no case asserts this record yet  
+NOT VERIFIED · C1-2 · Core line 2676 · no-case  
+  Core: While no held data remains, no attempt is required.  
+  Missing input (the suite must supply): Suite case for C1-2 (isolated-control); no case asserts this record yet  
+NOT VERIFIED · C1-5 · Core line 2676 · no-case  
+  Core: Voluntary lifecycle queries do not fail this case.  
+  Missing input (the suite must supply): Suite case for C1-5 (isolated-control); no case asserts this record yet  
 NOT VERIFIED · S10-revocation-21 · Core line 2787 · no-case  
   Core: On a 401 response with Bearer error \`invalid\_token\`, the client MUST stop using that access token.  
   Missing input (the suite must supply): Suite case for S10-revocation-21 (isolated-control); no case asserts this record yet  

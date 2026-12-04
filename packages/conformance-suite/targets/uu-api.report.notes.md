@@ -2,35 +2,42 @@
 
 Report: `uu-api.report.json` and `uu-api.report.md`, one run of `scripts/uu-api-target.sh` against UU API
 `c421ab74354f40440320d55b89600fffb7873679` (Node 24.22.1, `test-sandbox --net none --pg 18`, synthetic data,
-fake auth, no hosted secrets). Counts: in scope 277; pass 3 (CL-3a, CL-7a, CL-7d). Assertions of CL-7b and CL-32a also
-passed, but a record takes the worst outcome of its cases and a sibling case of each is Not verified; fail 1 (CL-2); not applicable 0; not verified 273
-(target 160, suite 113).
+fake auth, no hosted secrets), by suite revision `0f241840c5d0499640aa0a2f139f6031f0e6a802` (the report names it in its
+`suite` field). Counts: in scope 277; pass 2 (CL-2, CL-3a); fail 0; not applicable 0; not verified 275
+(target 160, suite 115).
 
-## CL-2 is not a trustworthy Fail
+## CL-2 passes now: the earlier Fail was an artefact
 
-The case read a peer 401 `grant_revoked` and expected UU API's own HTTP result to be 401 `grant_revoked`. Two things
-make the Fail an artefact, not a finding about UU API:
+The earlier report showed CL-2 as a Fail. That was an artefact of the harness, and it is fixed. The adapter now seeds
+the peer-issued token, and CL-2 is judged from the peer's wire log (one request, access token, no retry), not from
+UU API's own envelope. It is a Pass on the same UU API commit as before.
 
-1. The adapter reads UU API's app-facing answer (its own envelope), not the peer's wire status. UU API answered 503
-   `lifecycle_unavailable`. The case's request-log checks held: one request, access token, no retry.
-2. The seeded grant carries the peer's plain access token, which the peer's lifecycle endpoint does not recognise
-   (the service log shows `lifecycle query failed ... 401 invalid_token`). UU API asks the AS after a 401, got no
-   answer, and reported the grant `unknown`. A grant delivered through a real flow would let the AS answer.
+## Records that moved since the previous report
 
-Resolve both before treating CL-2 as a product result. The suite oracle (`src/tests/client.ts`, CL-2) judges the
-surfaced status; Core line 2621 says only that the client "Uses access tokens (not raw grants) to authenticate"
-and 10.8-14 (line 2787) concerns stopping use after the grant has ended.
+- CL-2: Fail to Pass (above).
+- CL-7a, CL-7d: Pass to Not verified (cause target). Their cases now need the client's surfaced outcome of a peer 403,
+  and UU API's action results are its own envelope, so the suite cannot read it (the adapter would have to declare
+  `surfacesPeerOutcome`). The earlier Pass read the envelope as if it were the peer's status.
+- CL-32a: still Not verified; it now also names the surfaced outcome of a 2xx response with a wrong `PDPP-Version`.
+- C1-2 and C1-5: Not verified (target) to Not verified (suite): no case asserts them any more.
+- Other held-data records (C1, C1a, C2, C4, C6): still Not verified (target); each record now names only the cases that
+  assert it.
 
 ## Not verified, by named input
 
-- 52 records: a declared held-data deployment (operation, storage and failure-domain probes). UU API stores no record
-  payload, so it has nothing to declare; it does keep grant, token and erasure-deadline state.
-- 14: an isolated reader accepting fixture token responses (`openRecordReader` and `openIssuerBoundClient`). Both need a
-  grant delivered through UU API's own authorization path.
-- 5 plus: an authorization path UU API can take from the suite peer (it requires a Vana Account PAR and signed handoff).
-- 4 plus: a Stream Sync client (UU API has no sync session).
+Counts are by the first input each record names (160 records, cause `target`).
+
+- 75: a signed statement for the record (the suite has no attested statement for UU API).
+- 50: a declared held-data deployment (operation, storage and failure-domain probes). UU API stores no record payload,
+  so it has nothing to declare; it does keep grant, token and erasure-deadline state.
+- 14: an isolated reader accepting fixture token responses. It needs a grant delivered through UU API's own
+  authorization path.
+- 5: an authorization path UU API can take from the suite peer (it requires a Vana Account PAR and signed handoff).
 - 4: read-back of what the client holds (`storedCopy`).
 - 3: an application that discovers its query base from resource metadata (discovery runs only inside UU API's
   callback redemption).
+- 3: a Stream Sync client (UU API has no sync session).
+- 3: the client's surfaced outcome of a peer response (CL-7a, CL-7d, CL-32a); UU API answers in its own envelope.
 - 2: a declared provenance policy.
-- 113 records: the suite has no case yet (cause `suite`).
+- 1: an application that keeps issued grants in its own storage.
+- 115 records: the suite has no case yet (cause `suite`).
