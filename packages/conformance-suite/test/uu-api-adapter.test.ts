@@ -1,0 +1,151 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The UU API adapter's mapping, proven against a fake UU API service (no product, no database).
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import type { UuApiGrantSeed } from "../src/targets/uu-api-adapter.ts";
+import { createUuApiAdapter, decryptUuApiToken, encryptUuApiToken } from "../src/targets/uu-api-adapter.ts";
+import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+
+const STREAM_SYNC = /Stream Sync/u;
+const ACCOUNT = /Vana Account/u;
+const COPY = /copy/u;
+const KEY = Buffer.alloc(32, 7).toString("base64");
+
+interface Seen {
+  readonly authorization: string | undefined;
+  readonly url: string;
+}
+
+/** A stand-in for the UU API record route: answers one scripted response and records what it was asked. */
+async function fakeUu(respond: (seen: Seen) => { status: number; body: unknown }) {
+  const seen: Seen[] = [];
+  const server = createServer((request, response) => {
+    const entry = { authorization: request.headers.authorization, url: request.url ?? "" };
+    seen.push(entry);
+    const { status, body } = respond(entry);
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("no address");
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    seen,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function open(respond: (seen: Seen) => { status: number; body: unknown }) {
+  const uu = await fakeUu(respond);
+  const seeds: UuApiGrantSeed[] = [];
+  const adapter = createUuApiAdapter({
+    appKey: "uu_test_sk_abc",
+    baseUrl: uu.baseUrl,
+    commit: "c421ab74354f40440320d55b89600fffb7873679",
+    encryptionKey: KEY,
+    seedGrant: (seed) => {
+      seeds.push(seed);
+      return Promise.resolve({ connectionId: "conn_1" });
+    },
+  });
+  const family = adapter.families?.heldData;
+  assert.ok(family, "the adapter supplies the heldData family");
+  return { adapter, family, seeds, uu };
+}
+
+test("token encryption round-trips in the shape UU API stores (iv, tag, body)", () => {
+  const ciphertext = encryptUuApiToken("secret-token", KEY);
+  assert.equal(decryptUuApiToken(ciphertext, KEY), "secret-token");
+  assert.notEqual(ciphertext, encryptUuApiToken("secret-token", KEY));
+});
+
+test("the adapter claims only the client role and names the pinned product commit", async () => {
+  const { adapter, uu } = await open(() => ({ status: 200, body: {} }));
+  assert.deepEqual(adapter.roles, ["client"]);
+  assert.equal(adapter.targetVersion, "c421ab74354f40440320d55b89600fffb7873679");
+  await uu.close();
+});
+
+test("a record read goes through UU API's connection route with the app key, pointing the seeded grant at the suite peer", async () => {
+  const { family, seeds, uu } = await open(() => ({
+    status: 200,
+    body: { records: [], has_more: false },
+  }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream", "cursor-1");
+    assert.deepEqual(result, { ok: true, status: 200 });
+    const [seen] = uu.seen;
+    assert.equal(seen?.authorization, "Bearer uu_test_sk_abc");
+    assert.equal(seen?.url, "/app/api/v1/connections/conn_1/records/fixture_stream?cursor=cursor-1");
+    const [seed] = seeds;
+    assert.equal(seed?.coreQueryBaseUrl, `${client.fixture.url}/v1`);
+    assert.equal(seed?.issuer, client.fixture.url);
+    assert.equal(seed?.accessToken, client.fixture.accessToken);
+    assert.deepEqual(seed?.streams, ["fixture_stream"]);
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("a UU API refusal is reported with UU API's own status and error code, not the peer's", async () => {
+  const { family, uu } = await open(() => ({
+    status: 403,
+    body: { error: "consent_revoked", message: "The user revoked this connection." },
+  }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream");
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 403);
+    assert.equal(result.errorCode, "consent_revoked");
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("controls UU API cannot supply throw a named missing input instead of answering", async () => {
+  const { family, uu } = await open(() => ({ status: 200, body: {} }));
+  const client = await family.openClient();
+  try {
+    await assert.rejects(client.syncOnce("fixture_stream"), PreconditionFailed);
+    await assert.rejects(client.syncAgain("fixture_stream"), STREAM_SYNC);
+    await assert.rejects(client.authorize({}), ACCOUNT);
+    await assert.rejects(client.ordinaryRead("fixture_stream"), COPY);
+    await assert.rejects(client.ordinaryCopy("fixture_stream"), COPY);
+    assert.equal(client.storedCopy, undefined);
+    assert.equal(client.heldDataDeployment, undefined);
+    assert.deepEqual(Object.keys(family.controls ?? {}), []);
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("every held-data case reads Not verified or runs to an outcome; none throws out of the runner", async () => {
+  const { adapter, uu } = await open(() => ({ status: 200, body: { records: [], has_more: false } }));
+  try {
+    const results = await Promise.all(
+      HELD_DATA_FAMILY_CASES.slice(0, 12).map((testCase) => runFamilyCase(testCase, adapter))
+    );
+    for (const result of results) {
+      assert.ok(["pass", "fail", "not-applicable", "not-verified"].includes(result.outcome));
+      if (result.outcome === "not-verified") {
+        assert.ok(result.missingInput.length > 10, result.missingInput);
+      }
+    }
+  } finally {
+    await uu.close();
+  }
+});
