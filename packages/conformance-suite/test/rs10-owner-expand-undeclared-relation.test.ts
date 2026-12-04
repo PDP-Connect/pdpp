@@ -73,7 +73,7 @@ describe("RS-10/owner-expand-undeclared-relation-rejected", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(theCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", `expected skip, got ${result.outcome}`);
+      assert.equal(result.outcome, "not-verified", `expected skip, got ${result.outcome}`);
     } finally {
       await adapter.teardown();
     }

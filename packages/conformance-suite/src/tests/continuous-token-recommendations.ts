@@ -4,7 +4,7 @@
 // Core §9 AS item 35 and clause 7.8-5: for a `continuous` grant the AS SHOULD give every client
 // access token a finite expiration and SHOULD issue it from a refresh-token family.
 //
-// Both halves are SHOULDs, so these cases return only `pass`, `advisory` or `skip`. They never
+// Both halves are SHOULDs, so these cases return only `pass`, `advisory` or Not verified. They never
 // fail: a deployment that follows neither recommendation still meets every MUST. The MUSTs
 // around the same tokens (finite first token for `single_use`, family linkage, rotation, replay,
 // refresh only when a covered grant is `continuous`) have their own cases and are not judged here.

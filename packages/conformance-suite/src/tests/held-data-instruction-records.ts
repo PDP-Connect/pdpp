@@ -15,7 +15,7 @@
 import type { HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
 import type { InstructionRecord } from "../harness/instruction-record.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import {
   coversRecord,
   DAY,
@@ -175,7 +175,7 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
         );
       }
       if (processorAbsent && expected.relayed.length > 0) {
-        return unsupported("The client declared no processors but the fixture observed a relay.");
+        return unverified("The client declared no processors but the fixture observed a relay.");
       }
       if (processor && !expected.relayed.includes(processor.holder)) {
         return unverified("The fixture observed no relay to the processor holding a copy.");

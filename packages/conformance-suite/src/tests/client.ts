@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
@@ -53,6 +53,9 @@ function sameCopy(actual: readonly SyncRecord[], expected: readonly SyncRecord[]
   );
 }
 
+/** A throw from the client's own parser is the client's failure, not the harness's. */
+const clientThrew = (error: unknown) => ({ threw: error instanceof Error ? error.message : String(error) });
+
 export const CLIENT_CASES: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
@@ -65,7 +68,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({
         challenge: 'Bearer error="invalid_token"',
@@ -99,7 +102,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
@@ -121,7 +124,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
@@ -151,7 +154,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
       const before = client.fixture.requestLog().length;
@@ -179,7 +182,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ expiredCursor: CHANGES_SINCE, kind: "expired-cursor" });
       const before = client.fixture.requestLog().length;
@@ -209,7 +212,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     assertion: "A completed beginning session replaces the earlier synchronized copy within the same context.",
     async run({ client }) {
       if (!client?.storedCopy) {
-        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+        return unverified("Requires the client's storedCopy readback for the fixture grant and query.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
       const first = await client.syncOnce(STREAM);
@@ -230,7 +233,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "An incremental record replaces its data within the same projection, removing omitted fields and storing explicit nulls.",
     async run({ client }) {
       if (!client?.storedCopy) {
-        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+        return unverified("Requires the client's storedCopy readback for the fixture grant and query.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
       const first = await client.syncOnce(STREAM);
@@ -255,7 +258,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "A tombstone for an unheld instance and record pair leaves a same-ID record in another instance untouched.",
     async run({ client }) {
       if (!client?.storedCopy) {
-        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+        return unverified("Requires the client's storedCopy readback for the fixture grant and query.");
       }
       client.fixture.configure({
         kind: "page",
@@ -292,7 +295,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     assertion: "Unknown members on a response list and record do not disrupt sync or change its stored data.",
     async run({ client }) {
       if (!client?.storedCopy) {
-        return skip("Requires the client's storedCopy readback for the fixture grant and query.");
+        return unverified("Requires the client's storedCopy readback for the fixture grant and query.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
       const initial = await client.syncOnce(STREAM);
@@ -322,7 +325,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     assertion: "An ordinary Core list-records request carries the client's selected 0.1 HTTP contract.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ kind: "page" });
       const before = client.fixture.requestLog().length;
@@ -342,7 +345,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "An ordinary list-records call does not report success when the 2xx response omits, mismatches, or repeats PDPP-Version.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
       const before = client.fixture.requestLog().length;
@@ -370,7 +373,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "A client accepts a list response only when its PDPP-Version value is exactly the requested identifier, not a number, semantic-version range or date that parses to it.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
       const before = client.fixture.requestLog().length;
@@ -397,7 +400,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "Every request in a list-records synchronization session, including its continuation, pins HTTP contract 0.1.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
@@ -418,7 +421,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       "A successful response with absent, mismatched, or duplicate HTTP version confirmation is a protocol failure and its records are not used.",
     async run({ client }) {
       if (!client?.storedCopy) {
-        return skip("Requires the client's storedCopy readback to observe whether unconfirmed data was used.");
+        return unverified("Requires the client's storedCopy readback to observe whether unconfirmed data was used.");
       }
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
       const first = await client.syncOnce(STREAM);
@@ -455,17 +458,17 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!client.fixture.issuedAuthorizations) {
-        return skip("Requires the selection bound to a redeemed fixture authorization code.");
+        return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
       const before = client.fixture.requestLog().length;
       const issued = client.fixture.issuedAuthorizations().length;
       const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
       const requests = requestAfter(client, before).filter(({ path }) => path === "/authorize" || path === "/par");
       if (requests.length === 0) {
-        return skip("The client sent no authorization request to the fixture.");
+        return unverified("The client sent no authorization request to the fixture.");
       }
       const offences = requests.flatMap((request) => {
         const params =
@@ -494,7 +497,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       }
       return authorized.ok && client.fixture.issuedAuthorizations().length > issued
         ? pass()
-        : skip("The peer did not observe a completed supported fixture authorization.");
+        : unverified("The peer did not observe a completed supported fixture authorization.");
     },
   },
 
@@ -506,10 +509,10 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!client.fixture.issuedAuthorizations) {
-        return skip("Requires the selection bound to a redeemed fixture authorization code.");
+        return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
       const before = client.fixture.requestLog().length;
       const issued = client.fixture.issuedAuthorizations().length;
@@ -522,7 +525,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return fail("The captured selection included a prohibited client-authored field.");
       }
       if (!(issuedGrant && authorized.ok)) {
-        return skip("The peer did not observe a completed supported fixture authorization.");
+        return unverified("The peer did not observe a completed supported fixture authorization.");
       }
       return pass();
     },
@@ -536,7 +539,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       const opaqueCursor = "eyJjdXJzb3IiOiLihJzihJ3ihJ4ifQ";
       client.fixture.configure({ kind: "page", nextCursor: opaqueCursor, nextChangesSince: CHANGES_SINCE });
@@ -557,10 +560,13 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: "future_error_code", kind: "error", status: 403, type: "future_error_type" });
-      const result = await client.readPage(STREAM);
+      const result = await client.readPage(STREAM).catch(clientThrew);
+      if ("threw" in result) {
+        return fail(`The client threw on an unknown error code instead of keeping the 403: ${result.threw}`);
+      }
       return !result.ok && result.status === 403 && result.errorCode === "future_error_code"
         ? pass()
         : fail(`Expected an opaque 403 future_error_code result; observed ${JSON.stringify(result)}.`);
@@ -575,7 +581,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: "cursor_expired", kind: "error", status: 403, type: "gone_error" });
       const result = await client.readPage(STREAM);
@@ -593,11 +599,14 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       client.fixture.configure({ code: { future: true }, kind: "error", status: 403, type: ["future_error"] });
       const before = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM);
+      const result = await client.readPage(STREAM).catch(clientThrew);
+      if ("threw" in result) {
+        return fail(`The client threw on a malformed unknown error identifier: ${result.threw}`);
+      }
       return !result.ok && result.status === 403 && recordReadsAfter(client, before).length > 0
         ? pass()
         : fail(`Expected a parsed 403 from a fixture read; observed ${JSON.stringify(result)}.`);
@@ -613,19 +622,19 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const { client } = context;
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (client.declaresProvenancePolicy === undefined) {
-        return skip("Requires an adapter declaring its provenance policy.");
+        return unverified("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return unsupported(
+        return unverified(
           "The client does not declare a provenance-dependent policy. Section 9 client item 8 binds only a client whose local policy depends on source provenance; one with no such policy has nothing to check."
         );
       }
       const before = client.fixture.requestLog().length;
       if (!client.fixture.issuedAuthorizations) {
-        return skip("Requires the selection bound to a redeemed fixture authorization code.");
+        return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
       const issued = client.fixture.issuedAuthorizations().length;
       const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
@@ -639,7 +648,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return fail("The captured selection included a prohibited client-authored field.");
       }
       if (!(issuedGrant && authorized.ok)) {
-        return skip("The peer did not observe a completed supported fixture authorization.");
+        return unverified("The peer did not observe a completed supported fixture authorization.");
       }
       const beforeRead = client.fixture.requestLog().length;
       const result = await client.readPage(STREAM);
@@ -658,12 +667,12 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
     assertion: "A client requesting an unregistered purpose sends a nonempty description for the owner.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a captured client authorization request.");
+        return unverified("Requires a captured client authorization request.");
       }
       const code = "urn:fixture:purpose:catalogue";
       const start = client.fixture.requestLog().length;
       if (!client.fixture.issuedAuthorizations) {
-        return skip("Requires a fixture authorization receipt.");
+        return unverified("Requires a fixture authorization receipt.");
       }
       const issued = client.fixture.issuedAuthorizations().length;
       const authorization = await client.authorize({
@@ -673,7 +682,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       });
       const selected = selectionAttempts(client, start).find((d) => d.purpose_code === code);
       if (!selected) {
-        return skip("The client did not send this custom purpose.");
+        return unverified("The client did not send this custom purpose.");
       }
       if (typeof selected.purpose_description !== "string" || !selected.purpose_description.trim()) {
         return fail("The custom-purpose request had no nonempty description.");
@@ -684,7 +693,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           .slice(issued)
           .some((d) => d.selection.purpose_code === code)
         ? pass()
-        : skip("The peer did not redeem a supported fixture request for the custom purpose.");
+        : unverified("The peer did not redeem a supported fixture request for the custom purpose.");
     },
   },
   ...CLIENT_RECORD_CASES,

@@ -20,7 +20,7 @@ type Family = "page" | "sync";
 type Behavior =
   | "bound"
   | "unbound"
-  | "unsupported"
+  | "not-verified"
   | "ignored"
   | "wrong-refusal"
   | "unusable"
@@ -60,7 +60,7 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
     const sync = since !== null || previous?.sync === true;
     const reply = (status: number, body: unknown, version = "0.1") =>
       Response.json(body, { headers: { "PDPP-Version": version }, status });
-    if (filter !== null && behavior === "unsupported") {
+    if (filter !== null && behavior === "not-verified") {
       return reply(400, INVALID_REQUEST);
     }
     if (filter !== null && behavior === "wrong-refusal") {
@@ -195,16 +195,16 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
 for (const family of ["page", "sync"] as const) {
   for (const [behavior, outcome, detail] of [
     ["unbound", "fail", /exact filter.*returned 200/u],
-    ["unsupported", "unsupported", /refuses this optional/u],
-    ["wrong-refusal", "skip", /exact-filter opening returned an unusable page/u],
-    ["ignored", "skip", /exact-filter opening.*unexpected record/u],
-    ["unusable", "skip", /exact-filter opening.*(?:unusable page|did not resume)/u],
-    ["missing-fixture", "skip", /recordOperatorFixture/u],
-    ["unscoped", "skip", /empty scoped owner opening/u],
-    ["truncated", "skip", /unfiltered opening ended before returning 1 expected/u],
-    ["unavailable-control", "skip", /exact-filter opening returned an unusable page \(HTTP 503\)/u],
-    ["missing-replay-token", "skip", /unfiltered opening did not issue a fresh token/u],
-    ["foreign-control", "skip", /control returned a record outside/u],
+    ["not-verified", "not-verified", /refuses this optional/u],
+    ["wrong-refusal", "not-verified", /exact-filter opening returned an unusable page/u],
+    ["ignored", "not-verified", /exact-filter opening.*unexpected record/u],
+    ["unusable", "not-verified", /exact-filter opening.*(?:unusable page|did not resume)/u],
+    ["missing-fixture", "not-verified", /recordOperatorFixture/u],
+    ["unscoped", "not-verified", /empty scoped owner opening/u],
+    ["truncated", "not-verified", /unfiltered opening ended before returning 1 expected/u],
+    ["unavailable-control", "not-verified", /exact-filter opening returned an unusable page \(HTTP 503\)/u],
+    ["missing-replay-token", "not-verified", /unfiltered opening did not issue a fresh token/u],
+    ["foreign-control", "not-verified", /control returned a record outside/u],
   ] as const) {
     it(`owner ${family} distinguishes ${behavior} filter evidence`, async (t) => {
       const { calls, comparisons, result } = await observe(t, family, behavior);
@@ -217,10 +217,10 @@ for (const family of ["page", "sync"] as const) {
       } else {
         const evidence = result.evidence ?? [];
         assert.equal(evidence.length, calls - (behavior === "foreign-control" ? 2 : 1));
-        if (behavior === "unsupported" || behavior === "unavailable-control" || behavior === "missing-replay-token") {
+        if (behavior === "not-verified" || behavior === "unavailable-control" || behavior === "missing-replay-token") {
           assert.deepEqual(
             JSON.parse(evidence.at(-1)?.response.body ?? "{}"),
-            behavior === "unsupported" ? INVALID_REQUEST : UNAVAILABLE
+            behavior === "not-verified" ? INVALID_REQUEST : UNAVAILABLE
           );
         }
       }
@@ -231,10 +231,10 @@ for (const family of ["page", "sync"] as const) {
     ["wrong-replay-code", "fail", /returned 400 invalid_request /u, 400],
     ["wrong-replay-type", "fail", /returned 400 invalid_cursor api_error/u, 400],
     ["wrong-replay-status", "fail", /returned 404 invalid_cursor /u, 404],
-    ["unavailable-replay", "skip", /HTTP 503/u, 503],
-    ["expired-replay", "skip", /HTTP 410 cursor_expired/u, 410],
-    ["rate-limited-replay", "skip", /HTTP 429/u, 429],
-    ["interrupted-replay", "skip", /could not finish the HTTP exchange/u, undefined],
+    ["unavailable-replay", "not-verified", /HTTP 503/u, 503],
+    ["expired-replay", "not-verified", /HTTP 410 cursor_expired/u, 410],
+    ["rate-limited-replay", "not-verified", /HTTP 429/u, 429],
+    ["interrupted-replay", "not-verified", /could not finish the HTTP exchange/u, undefined],
     ["foreign-replay", "fail", /comparison returned a record outside/u, undefined],
   ] as const) {
     it(`owner ${family} distinguishes ${behavior} during the changed-filter replay`, async (t) => {
@@ -263,9 +263,9 @@ for (const family of ["page", "sync"] as const) {
 }
 
 for (const [behavior, outcome, detail] of [
-  ["wrong-continuation", "skip", /exact-filter opening with pagination.*unexpected record/u],
-  ["wrong-value", "skip", /exact-filter opening with pagination.*incorrect filter field value/u],
-  ["wrong-contract", "skip", /Core HTTP 0.1 was not confirmed/u],
+  ["wrong-continuation", "not-verified", /exact-filter opening with pagination.*unexpected record/u],
+  ["wrong-value", "not-verified", /exact-filter opening with pagination.*incorrect filter field value/u],
+  ["wrong-contract", "not-verified", /Core HTTP 0.1 was not confirmed/u],
 ] as const) {
   it(`owner page skips the comparison after ${behavior} in the filtered control`, async (t) => {
     const { comparisons, result } = await observe(t, "page", behavior);

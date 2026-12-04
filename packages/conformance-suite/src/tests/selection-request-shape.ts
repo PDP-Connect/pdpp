@@ -3,7 +3,7 @@
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { SelectionFixture } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
@@ -88,7 +88,7 @@ function requestShape(
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
       if (!fixture) {
-        return skip(
+        return unverified(
           "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
         );
       }
@@ -96,7 +96,7 @@ function requestShape(
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         const staged = await fixture.submit(valid);
         if (staged === null) {
-          return skip("No target observation for the valid control.");
+          return unverified("No target observation for the valid control.");
         }
         if (!atOwnerReview(staged)) {
           return fail("The valid synthetic selection did not reach owner review.");
@@ -106,7 +106,7 @@ function requestShape(
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
         const rejected = await fixture.submit(withChange);
         if (!rejected) {
-          return skip(`No target observation for ${label}.`);
+          return unverified(`No target observation for ${label}.`);
         }
         if (rejected.choose || !denied(rejected.outcome, "invalid_authorization_details")) {
           return fail(`${label} did not receive invalid_authorization_details before owner review.`);

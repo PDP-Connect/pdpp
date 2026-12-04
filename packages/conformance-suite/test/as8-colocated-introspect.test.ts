@@ -219,7 +219,7 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -250,7 +250,7 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS8_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }

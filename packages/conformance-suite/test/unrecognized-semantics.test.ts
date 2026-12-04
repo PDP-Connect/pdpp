@@ -138,7 +138,7 @@ describe("4.2-4 unrecognized stream semantics", () => {
 
   it("does not credit a rewrite it cannot classify", async () => {
     const result = await run({ unrecognized: "ignore-rewrite" });
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.ok((result.detail ?? "").includes("neither known behavior nor an explicit refusal"), result.detail ?? "");
   });
 
@@ -146,7 +146,7 @@ describe("4.2-4 unrecognized stream semantics", () => {
     for (const control of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
       const result = await run({ [control]: "ignore-rewrite" });
-      assert.equal(result.outcome, "skip", `${control}: ${result.detail ?? ""}`);
+      assert.equal(result.outcome, "not-verified", `${control}: ${result.detail ?? ""}`);
       assert.ok((result.detail ?? "").includes("controls did not show"), result.detail ?? "");
     }
   });
@@ -155,7 +155,7 @@ describe("4.2-4 unrecognized stream semantics", () => {
     for (const semantics of ["append_only", "mutable_state", ""]) {
       // biome-ignore lint/performance/noAwaitInLoops: each value needs a fresh loopback RS.
       const result = await run({}, { semantics });
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
       assert.ok((result.detail ?? "").includes("empty or one that Core recognizes"), result.detail ?? "");
     }
   });
@@ -165,7 +165,7 @@ describe("4.2-4 unrecognized stream semantics", () => {
     const [testCase] = UNRECOGNIZED_SEMANTICS_CASES;
     assert.ok(testCase);
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.ok((result.detail ?? "").includes("unrecognizedSemanticsFixture"), result.detail ?? "");
   });
 });

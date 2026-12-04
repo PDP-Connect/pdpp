@@ -169,7 +169,7 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
       const adapter = stubAdapter(stub.url);
       await adapter.setup();
       const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-      assert.equal(result.outcome, "skip", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
+      assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
       assert.match(result.detail ?? "", REVOKE_STEP);
       assert.match(result.detail ?? "", STATUS_401);
       assert.match(result.detail ?? "", BODY_EXCERPT);
@@ -188,7 +188,7 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     // The stub serves one record whatever the grant says, so a case that issued
     // an unconstrained grant and went on would report "overbroad access".
     const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "skip", `got ${result.outcome}: ${result.detail ?? ""}`);
+    assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${result.detail ?? ""}`);
     assert.match(result.detail ?? "", TIME_CONSTRAINT_STEP);
   });
 });
@@ -204,18 +204,18 @@ for (const caseId of windowCases) {
   assert.ok(conformanceCase);
   const variants = [
     { label: "actual active introspection", scope: undefined, expected: "pass", noIntrospection: false },
-    { label: "no observed grant or introspection", scope: undefined, expected: "skip", noIntrospection: true },
+    { label: "no observed grant or introspection", scope: undefined, expected: "not-verified", noIntrospection: true },
     { label: "matching returned grant", scope: frozenScope, expected: "pass" },
-    { label: "missing frozen constraint", scope: () => undefined, expected: "skip" },
+    { label: "missing frozen constraint", scope: () => undefined, expected: "not-verified" },
     {
       label: "different field",
       scope: (window: Parameters<typeof frozenScope>[0]) => ({ ...frozenScope(window), field: "title" }),
-      expected: "skip",
+      expected: "not-verified",
     },
     {
       label: "different type",
       scope: (window: Parameters<typeof frozenScope>[0]) => ({ ...frozenScope(window), type: "date" }),
-      expected: "skip",
+      expected: "not-verified",
     },
     {
       label: "different literal bound",
@@ -223,7 +223,7 @@ for (const caseId of windowCases) {
         const { since, until, ...scope } = frozenScope(window);
         return { ...scope, since: since?.replace("Z", "+00:00"), until: until?.replace("Z", "+00:00") };
       },
-      expected: "skip",
+      expected: "not-verified",
     },
     {
       label: "unexpected other bound",
@@ -232,7 +232,7 @@ for (const caseId of windowCases) {
         since: window.from ?? "1970-01-01T00:00:00Z",
         until: window.to ?? "2080-01-01T00:00:00Z",
       }),
-      expected: "skip",
+      expected: "not-verified",
     },
   ];
   for (const { label, scope, expected, noIntrospection } of variants) {
@@ -259,7 +259,7 @@ for (const caseId of windowCases) {
         };
         const result = await runCase(conformanceCase, makeContext(adapter, streams));
         assert.equal(result.outcome, expected, result.detail ?? "");
-        if (expected === "skip") {
+        if (expected === "not-verified") {
           assert.match(result.detail ?? "", WINDOW_NOT_CONFIRMED);
         }
       } finally {
@@ -289,19 +289,19 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
 
   const result = await runCase(broken, context);
   assert.equal(result.caseId, broken.caseId);
-  assert.equal(result.outcome, "skip");
+  assert.equal(result.outcome, "not-verified");
   assert.match(result.detail ?? "", PROBE_UNAVAILABLE_DETAIL);
 
   const results = await runCases([broken, next], context);
   assert.deepEqual(
     results.map(({ caseId, outcome }) => [caseId, outcome]),
     [
-      [broken.caseId, "skip"],
+      [broken.caseId, "not-verified"],
       [next.caseId, "pass"],
     ]
   );
   const unsupported = await runCase({ ...broken, appliesWhen: () => false }, context);
-  assert.equal(unsupported.outcome, "unsupported");
+  assert.equal(unsupported.outcome, "not-verified");
 });
 
 const PDPP_VERSION = /PDPP-Version/u;
@@ -345,7 +345,7 @@ describe("a wrong HTTP version fails the version assertion and blocks what depen
       assert.ok(version && dependent);
       const [probe, read] = await runCases([version, dependent], makeContext(adapter, streams));
       assert.equal(probe?.outcome, "fail", probe?.detail ?? "");
-      assert.equal(read?.outcome, "skip", read?.detail ?? "");
+      assert.equal(read?.outcome, "not-verified", read?.detail ?? "");
       assert.equal(read?.blockedBy, VERSION_CASE);
       assert.equal(read?.cause, "target");
       assert.match(read?.detail ?? "", PDPP_VERSION);
@@ -369,7 +369,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       throwing(new Error("boom")),
       makeContext(stubAdapter("http://example.test"), [STREAM])
     );
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "suite");
     assert.match(result.detail ?? "", HARNESS_ERROR);
   });
@@ -379,7 +379,7 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
       throwing(new PreconditionFailed("fixture missing")),
       makeContext(stubAdapter("http://example.test"), [STREAM])
     );
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "target");
   });
 

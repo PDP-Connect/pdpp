@@ -37,7 +37,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -122,10 +122,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       "A valid URL-hosted client identity document from a trusted host is resolved and the client admitted, rather than refused for not being preregistered.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       if (!trustsLoopback(adapter)) {
-        return skip(
+        return unverified(
           `This deployment fetches client identity documents only from ${JSON.stringify(adapter.urlHostedClientHosts ?? [])}, none of which the suite can serve from. A document served from an untrusted host is refused by the SSRF gate every conforming AS has — a local-policy denial under clause 6.1-3, not evidence about this clause.`
         );
       }
@@ -140,14 +140,14 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
         }
         const evidence = [outcomeEvidence("offer: valid URL-hosted client identity", outcome)];
 
         // A local-policy denial is expressly permitted (6.1-3) and is NOT a
         // finding. It is only a violation when the identity itself was refused.
         if (outcome.policyDenied) {
-          return skip(
+          return unverified(
             "The AS resolved the identity and then denied authorization under local policy, which clause 6.1-3 expressly permits. That is not evidence either way about whether a valid identity is accepted."
           );
         }
@@ -176,10 +176,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       if (!trustsLoopback(adapter)) {
-        return skip(
+        return unverified(
           "This deployment fetches client identity documents only from hosts the suite cannot serve from, so a refusal could not be attributed to the document's content."
         );
       }
@@ -196,10 +196,10 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!control) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
         }
         if (!control.accepted) {
-          return skip(
+          return unverified(
             `The positive control was refused (${control.status ?? "no status"}, ${control.errorCode ?? "no error code"}): this target does not accept a valid URL-hosted identity from this host at all, so a refusal of a malformed one proves nothing about document validation.`
           );
         }
@@ -220,7 +220,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
         }
         const evidence = [
           outcomeEvidence("offer: valid document (control)", control),

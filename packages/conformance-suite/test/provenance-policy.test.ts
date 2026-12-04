@@ -136,11 +136,11 @@ describe("6.7-3 against a deployment with a configured known-provenance rule", (
 
   it("uses the separately supplied policy digest when the operator provides one", async () => {
     assert.equal((await run("as-unknown", { pins: { provenancePolicySha256: sha256(POLICY) } })).outcome, "pass");
-    assert.equal((await run("as-unknown", { pins: {} })).outcome, "skip");
-    assert.equal((await run("as-unknown", { unknownStatus: 503 })).outcome, "skip");
-    assert.equal((await run("refuse", { unknownStatus: 503 })).outcome, "skip");
+    assert.equal((await run("as-unknown", { pins: {} })).outcome, "not-verified");
+    assert.equal((await run("as-unknown", { unknownStatus: 503 })).outcome, "not-verified");
+    assert.equal((await run("refuse", { unknownStatus: 503 })).outcome, "not-verified");
     const mismatched = await run("as-known", { pins: { provenancePolicySha256: sha256(Buffer.from("other")) } });
-    assert.equal(mismatched.outcome, "skip");
+    assert.equal(mismatched.outcome, "not-verified");
     detailHas(mismatched.detail, "separately supplied digest");
   });
 });
@@ -148,7 +148,7 @@ describe("6.7-3 against a deployment with a configured known-provenance rule", (
 describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   const skipped = async (treatment: Treatment, options: Options, expected: string) => {
     const result = await run(treatment, options);
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     detailHas(result.detail, expected);
   };
 

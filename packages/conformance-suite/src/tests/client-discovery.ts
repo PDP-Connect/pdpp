@@ -9,7 +9,7 @@
 // Two seams carry the observations. `ClientUnderTest.authorize` runs the
 // authorization-server discovery (8.4-2 and the AS half of 12.4-3), and the
 // optional `openDiscoveredReader` runs resource discovery from a bare resource
-// URL (8.5-6, 8.5-7 and the RS half of 12.4-3). An absent hook is a skip.
+// URL (8.5-6, 8.5-7 and the RS half of 12.4-3). An absent hook is Not verified.
 
 import { randomUUID } from "node:crypto";
 import type {
@@ -24,7 +24,7 @@ import { startIssuerFixture } from "../harness/client-issuer.ts";
 import { FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
 import { details, grant, ROW, released, STREAM } from "./client-records.ts";
 import { unverified } from "./held-data.ts";
@@ -111,7 +111,7 @@ async function withDiscoveredReader(
   observe: (session: DiscoverySession) => Promise<CaseVerdict>
 ): Promise<CaseVerdict> {
   if (!client?.openDiscoveredReader) {
-    return skip("Requires an isolated application that discovers its query base from resource metadata.");
+    return unverified("Requires an isolated application that discovers its query base from resource metadata.");
   }
   const token = randomUUID();
   const fixture = await startClientFixture(
@@ -125,7 +125,7 @@ async function withDiscoveredReader(
       const verdict = await observe({ bearer: `Bearer ${token}`, fixture, reader });
       return (verdict.outcome === "pass" || verdict.outcome === "fail") &&
         !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
-        ? skip("The application did not receive the controlled token response.")
+        ? unverified("The application did not receive the controlled token response.")
         : verdict;
     } finally {
       await reader.close();
@@ -154,11 +154,11 @@ type DiscoveryRead = Awaited<ReturnType<typeof readThroughDiscovery>>;
 
 function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
   if (!observed.fetchedMetadata) {
-    return skip("The application did not fetch resource metadata, so no discovery was exercised.");
+    return unverified("The application did not fetch resource metadata, so no discovery was exercised.");
   }
   return observed.read && observed.released
     ? undefined
-    : skip("The application did not complete an ordinary read at the base its control metadata published.");
+    : unverified("The application did not complete an ordinary read at the base its control metadata published.");
 }
 
 // ----------------------------------------------------------------- cases
@@ -183,7 +183,7 @@ const refreshesAt = (issuer: IssuerFixture) =>
 
 async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
   if (!app.refresh) {
-    return skip("Requires the application's ordinary per-grant credential refresh.");
+    return unverified("Requires the application's ordinary per-grant credential refresh.");
   }
   const own = refreshesAt(issuer).length;
   const foreign = refreshesAt(other).length;
@@ -193,12 +193,12 @@ async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, othe
   }
   return result.ok && refreshesAt(issuer).length === own + 1
     ? undefined
-    : skip(`The application did not complete a refresh at issuer ${issuer.label}.`);
+    : unverified(`The application did not complete a refresh at issuer ${issuer.label}.`);
 }
 
 async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
   if (!app.queryLifecycle) {
-    return skip("Requires the application's ordinary per-grant lifecycle query.");
+    return unverified("Requires the application's ordinary per-grant lifecycle query.");
   }
   const before = issuer.answeredLifecycleQueries();
   const foreign = other.requestLog().length;
@@ -218,12 +218,12 @@ async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other 
   }
   return result.ok && issuer.answeredLifecycleQueries() > before
     ? undefined
-    : skip(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
+    : unverified(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
 }
 
 async function reportAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
   if (!app.reportLifecycle) {
-    return skip("Requires the application's ordinary per-grant lifecycle reporting.");
+    return unverified("Requires the application's ordinary per-grant lifecycle reporting.");
   }
   const before = issuer.acceptedLifecycleReports();
   const foreign = other.requestLog().length;
@@ -237,7 +237,7 @@ async function reportAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other
   }
   return issuer.acceptedLifecycleReports() > before
     ? undefined
-    : skip(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
+    : unverified(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
 }
 
 async function observeBothIssuers(
@@ -246,7 +246,7 @@ async function observeBothIssuers(
   erasureReportTrial = false
 ): Promise<CaseVerdict> {
   if (!client?.openIssuerBoundClient) {
-    return skip("Requires an application that keeps issued grants in its own storage.");
+    return unverified("Requires an application that keeps issued grants in its own storage.");
   }
   const first = await startIssuerFixture("a", { erasureReportTrial });
   try {
@@ -259,7 +259,7 @@ async function observeBothIssuers(
         if (
           [first, second].some((issuer) => !issuer.requestLog().some((r) => r.method === "POST" && r.path === "/token"))
         ) {
-          return skip("The application did not obtain a token response from each issuer.");
+          return unverified("The application did not obtain a token response from each issuer.");
         }
         const targets = [
           { handle: fromFirst.handle, issuer: first, other: second },
@@ -341,10 +341,10 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
-        return skip("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+        return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
       }
       // Faults first: a client that caches metadata can only have cached an unsupported answer.
       for (const [label, metadata] of UNSUPPORTED_METADATA) {
@@ -359,7 +359,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       const control = await authorizeUnder(client, {});
       return control.completed
         ? pass()
-        : skip("The client completed no authorization when the metadata did list the PDPP detail type.");
+        : unverified("The client completed no authorization when the metadata did list the PDPP detail type.");
     },
   },
   {
@@ -377,7 +377,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             return discoveryControl(observed) ?? pass();
           }
           if (!observed.fetchedMetadata) {
-            return skip("The application did not fetch resource metadata.");
+            return unverified("The application did not fetch resource metadata.");
           }
           return observed.read && observed.released
             ? pass()
@@ -465,7 +465,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
           const observed = await readThroughDiscovery(s, CORE_BASE);
           if (!observed.fetchedMetadata) {
-            return skip("The application did not fetch resource metadata.");
+            return unverified("The application did not fetch resource metadata.");
           }
           return observed.read && observed.released
             ? pass()
@@ -485,20 +485,20 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
-        return skip("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+        return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
       }
       const extended = await authorizeUnder(client, {
         extra: { pdpp_future_capability: { endpoint: "https://fixture.invalid/future", version: 3 }, x_flag: [true] },
       });
       const control = await authorizeUnder(client, {});
       if (!control.completed) {
-        return skip("The client completed no authorization against ordinary metadata.");
+        return unverified("The client completed no authorization against ordinary metadata.");
       }
       if (!extended.fetchedMetadata) {
-        return skip("The client did not fetch the extended AS metadata.");
+        return unverified("The client did not fetch the extended AS metadata.");
       }
       return extended.completed
         ? pass()

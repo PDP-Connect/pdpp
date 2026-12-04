@@ -11,7 +11,7 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, unsupported } from "../harness/runner.ts";
+import { fail } from "../harness/runner.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -38,7 +38,7 @@ export function capabilityAbsent(
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   return claim?.supported === false && claim.source.trim()
-    ? unsupported(`The adapter declares ${name} absent (${claim.source}).`)
+    ? unverified(`The adapter declares ${name} absent (${claim.source}).`)
     : undefined;
 }
 

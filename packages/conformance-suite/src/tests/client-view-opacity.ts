@@ -18,7 +18,7 @@
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { selectionAttempts } from "./client-observation.ts";
 
 const STREAM = "fixture_stream";
@@ -62,10 +62,10 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       "An application's selected view identifier crosses the client's authorization path as exactly the string it selected, however much the string looks like a URI.",
     async run({ client }) {
       if (!client) {
-        return skip("Requires a ClientUnderTest adapter with a fixture request log.");
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       if (!client.fixture.issuedAuthorizations) {
-        return skip("Requires the selection bound to a redeemed fixture authorization code.");
+        return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
       for (const [index, view] of VIEW_IDENTIFIERS.entries()) {
         const before = client.fixture.requestLog().length;
@@ -83,11 +83,11 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
         }
         if (sent.length === 0) {
           const reason = `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.`;
-          return index === 0 ? unsupported(reason) : skip(reason);
+          return index === 0 ? unverified(reason) : unverified(reason);
         }
         const redeemed = redeemedViews(client, issued);
         if (!(authorized.ok && redeemed.length > 0)) {
-          return skip(
+          return unverified(
             `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`
           );
         }

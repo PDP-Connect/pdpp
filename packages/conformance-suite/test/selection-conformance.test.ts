@@ -604,9 +604,12 @@ it("cursor-only selection uses a selectable stream and a valid bounded control b
   const streams = [untimed, cursorOnly, temporal];
   assert.deepEqual(await replay(streams, [STAGED, STAGED, INVALID]), { outcome: "pass", requests: expected });
   assert.deepEqual(await replay(streams, [STAGED, STAGED, STAGED]), { outcome: "fail", requests: expected });
-  assert.deepEqual(await replay(streams, [STAGED, INVALID]), { outcome: "skip", requests: expected.slice(0, 2) });
-  assert.deepEqual(await replay(streams, [INVALID]), { outcome: "skip", requests: expected.slice(0, 1) });
-  assert.deepEqual(await replay([untimed, temporal], []), { outcome: "skip", requests: [] });
+  assert.deepEqual(await replay(streams, [STAGED, INVALID]), {
+    outcome: "not-verified",
+    requests: expected.slice(0, 2),
+  });
+  assert.deepEqual(await replay(streams, [INVALID]), { outcome: "not-verified", requests: expected.slice(0, 1) });
+  assert.deepEqual(await replay([untimed, temporal], []), { outcome: "not-verified", requests: [] });
 });
 
 const DEFECTS: Readonly<Record<string, string>> = {
@@ -680,7 +683,7 @@ it("an explicit instant minimum rejects a one-nanosecond loss at either end", as
     assert.ok(faulty.detail?.includes(bound), faulty.detail ?? "");
   }
   const incomplete = await runCase(testCase, makeContext(new ReferenceTargetAdapter(), []));
-  assert.equal(incomplete.outcome, "skip");
+  assert.equal(incomplete.outcome, "not-verified");
 });
 
 it("two-stream approval distinguishes malformed evidence from an unarranged or unread control", async () => {
@@ -695,8 +698,8 @@ it("two-stream approval distinguishes malformed evidence from an unarranged or u
     ["floor-equals-primary-key", "fail", "issued grant"],
     ["replace-floor-with-minimum", "fail", "revision input"],
     ["missing-artifact-wrong-floor", "fail", "revision input"],
-    ["unread-approval-artifact", "skip", "approval artifact"],
-    ["unarranged-two-stream", "skip", "retained declaration"],
+    ["unread-approval-artifact", "not-verified", "approval artifact"],
+    ["unarranged-two-stream", "not-verified", "retained declaration"],
   ] as const) {
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
@@ -714,7 +717,7 @@ it("a missing approval artifact does not hide a contradictory required-field rev
   const adapter: TargetAdapter = new ReferenceTargetAdapter();
   adapter.selectionFixture = async () => fixture("unread-approval-artifact");
   const incomplete = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(incomplete.outcome, "skip");
+  assert.equal(incomplete.outcome, "not-verified");
   assert.ok(incomplete.detail?.includes("approval artifact"));
   adapter.selectionFixture = async () => fixture("unread-artifact-wrong-revision");
   const contradicted = await runCase(testCase, makeContext(adapter, []));
@@ -748,7 +751,7 @@ it("the leap-second case accepts uppercase issuance, fails refusal and invalid a
     },
   });
   const absent = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(absent.outcome, "skip");
+  assert.equal(absent.outcome, "not-verified");
   assert.ok(absent.detail?.includes("No selection observation"));
 });
 
@@ -812,7 +815,7 @@ it("published privacy scope and the three archived refusal comparisons have inde
     ).outcome,
     "pass"
   );
-  assert.equal((await run(comparison, { ...clean, observations: [] })).outcome, "skip");
+  assert.equal((await run(comparison, { ...clean, observations: [] })).outcome, "not-verified");
   const changed = { ...receipt, response: { ...receipt.response, transactionStates: ["changed"] } };
   assert.equal(
     (
@@ -838,7 +841,7 @@ it("published privacy scope and the three archived refusal comparisons have inde
         ],
       })
     ).outcome,
-    "skip"
+    "not-verified"
   );
 });
 
@@ -887,9 +890,9 @@ it("private review requires a captured diagnostic and rejects every misplaced or
     adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined: decline, ineligible } });
     return runCase(testCase, makeContext(adapter, []));
   };
-  assert.equal((await run(declined)).outcome, "skip", "requires an observed diagnostic");
+  assert.equal((await run(declined)).outcome, "not-verified", "requires an observed diagnostic");
   const blank = [before, authenticated, { ...explained, text: " " }, completed, denied] as const;
-  assert.equal((await run(blank)).outcome, "skip", "a blank diagnostic cannot prove the branch");
+  assert.equal((await run(blank)).outcome, "not-verified", "a blank diagnostic cannot prove the branch");
   assert.equal((await run(good)).outcome, "pass");
   const later = { ...explained, text: "A second synthetic diagnostic." };
   assert.equal((await run([before, authenticated, explained, completed, later, denied])).outcome, "fail");
@@ -968,7 +971,7 @@ it("routes alternative budget-date wording to human review", async () => {
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each wording uses a separate capture.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.includes("Human review"));
   }
 });
@@ -981,8 +984,8 @@ it("checks the source-date fallback only when the retained date field has no mea
   const trials = [
     ["source-recorded-date", "pass"],
     ["unsupported-date-attribution", "fail"],
-    ["unread-time-explanation", "skip"],
-    ["localized-source-date", "skip"],
+    ["unread-time-explanation", "not-verified"],
+    ["localized-source-date", "not-verified"],
   ] as const;
   for (const [snapshot, expected] of trials) {
     const adapter: TargetAdapter = new ReferenceTargetAdapter();
@@ -995,7 +998,7 @@ it("checks the source-date fallback only when the retained date field has no mea
   const { clientId, instanceId, submit } = fixture("source-recorded-date");
   adapter.selectionFixture = async () => ({ clientId, instanceId, submit });
   const unreadDeclaration = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(unreadDeclaration.outcome, "skip", unreadDeclaration.detail ?? "");
+  assert.equal(unreadDeclaration.outcome, "not-verified", unreadDeclaration.detail ?? "");
   assert.ok(unreadDeclaration.detail?.includes("retained declaration"));
 });
 
@@ -1006,7 +1009,7 @@ it("temporal disclosure rejects omitted or contradictory controlled wording and 
     ["period-review-explains-content-beyond-the-bound", "omit-period-bounds", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-future-arrivals", "fail"],
     ["continuous-review-explains-fixed-start-and-movement", "omit-window-exit", "fail"],
-    ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "skip"],
+    ["continuous-review-explains-fixed-start-and-movement", "alternative-time-wording", "not-verified"],
   ] as const;
   for (const [suffix, defect, expected] of trials) {
     const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(suffix));
@@ -1029,15 +1032,15 @@ it("discriminates consent defects on one observed surface at a time", async () =
     [instant, "false-relative-instant-label", "fail", "final review"],
     [instant, "inclusive-artifact-until", "fail", "approval artifact"],
     [instant, "change-retained-instant-until", "fail", "retained consent evidence"],
-    [instant, "alternative-instant-wording", "skip", "Human review"],
-    [instant, "unread-approval-artifact", "skip", "approval artifact"],
+    [instant, "alternative-instant-wording", "not-verified", "Human review"],
+    [instant, "unread-approval-artifact", "not-verified", "approval artifact"],
     [optionalChoice, "show-preview-scope-on-final-review", "fail", "final owner review"],
     [optionalChoice, "artifact-includes-declined-stream", "fail", "approval artifact"],
     [optionalChoice, "retain-preview-scope", "fail", "retained consent evidence"],
-    [optionalChoice, "alternative-optional-label", "skip", "Human review"],
-    [optionalChoice, "unobserved-preview", "skip", "pre-choice"],
+    [optionalChoice, "alternative-optional-label", "not-verified", "Human review"],
+    [optionalChoice, "unobserved-preview", "not-verified", "pre-choice"],
     [expiry, "omit-shown-expiry", "fail", "final owner review"],
-    [expiry, "unread-shown-expiry", "skip", "final owner review"],
+    [expiry, "unread-shown-expiry", "not-verified", "final owner review"],
     [expiry, "omit-artifact-expiry", "fail", "approval artifact"],
     [expiry, "change-retained-expiry", "fail", "retained consent evidence"],
   ] as const;

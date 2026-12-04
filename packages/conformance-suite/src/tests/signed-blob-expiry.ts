@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
 import { requestBytes, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 function fixtureUrl(value: string | null, fixture: SignedBlobExpiryFixture): URL | undefined {
@@ -89,22 +89,22 @@ async function checkStorageLifetime(
     );
   }
   if (!(await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(deadline)))) {
-    return skip("The fixture clock did not reach the selected deadline.");
+    return unverified("The fixture clock did not reach the selected deadline.");
   }
   const atDeadline = await arrange("read back the adapter-owned clock", fixture.timing);
   if (atDeadline?.now !== deadline) {
-    return skip("The independent clock readback did not match the selected deadline.");
+    return unverified("The independent clock readback did not match the selected deadline.");
   }
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
   const fresh = fixtureUrl(await arrange("mint a valid independent loopback control", fixture.controlUrl), fixture);
   if (!fresh || fresh.href === signed.href) {
-    return skip("The adapter did not supply a distinct control from the configured storage authority.");
+    return unverified("The adapter did not supply a distinct control from the configured storage authority.");
   }
   const control = await readSignature(fresh, fixture.sha256);
   evidence.push(control.evidence);
   if (!control.matches) {
-    return skip("The independent signed storage control did not serve fixture bytes at the deadline.");
+    return unverified("The independent signed storage control did not serve fixture bytes at the deadline.");
   }
   return [401, 403, 404, 410].includes(expired.status)
     ? pass(evidence)
@@ -125,7 +125,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   async run({ adapter, path }) {
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
-      return skip(
+      return unverified(
         "Requires signedBlobExpiryFixture with a controlled clock and an independently configured loopback storage authority."
       );
     }
@@ -136,19 +136,19 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     const { location: _location, ...safeHeaders } = response.evidence.response.headers;
     const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
     if (response.status === 200) {
-      return unsupported("The fixture blob used direct delivery.");
+      return unverified("The fixture blob used direct delivery.");
     }
     if (response.status !== 302) {
       return fail(`Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`, evidence);
     }
     const signed = fixtureUrl(response.headers.get("location"), fixture);
     if (!signed) {
-      return skip("The redirect did not point to the exact adapter-owned loopback authority and storage path.");
+      return unverified("The redirect did not point to the exact adapter-owned loopback authority and storage path.");
     }
     const timing = await arrange("read the original deadline observations", fixture.timing);
     const deadline = timing ? deadlineValue(timing, kind) : undefined;
     if (deadline === undefined) {
-      return skip("The fixture did not independently establish the selected deadline as the earliest bound.");
+      return unverified("The fixture did not independently establish the selected deadline as the earliest bound.");
     }
     return await checkStorageLifetime(fixture, signed, deadline, evidence);
   },

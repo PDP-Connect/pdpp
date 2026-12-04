@@ -173,7 +173,7 @@ const CAPABILITIES: TargetCapabilities = {
   // Views ARE implemented: the `summary` view on `conversations`, resolved at
   // issuance and frozen into the grant. This is what makes the Section 5 view
   // clauses reachable at all; every target declaring `views: false` reports
-  // them `skip` naming the missing capability, which is where they sat before.
+  // them Not verified naming the missing capability, which is where they sat before.
   views: true,
   singleUseGrants: false,
   refreshTokens: false,
@@ -844,7 +844,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /**
    * The headers this target's token endpoint returned for a successful,
    * token-bearing response, lower-cased. Null on any transport failure, which
-   * reports the 10.2-4 case `skip` rather than reading a failed fetch as a
+   * reports the 10.2-4 case Not verified rather than reading a failed fetch as a
    * missing header.
    */
   private async fetchTokenResponse(
@@ -905,9 +905,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // Clause 7.2-4 places `client_claims` outside the resolved grant, and the
     // case checking that needs to see the grant to confirm their absence. But
     // this target deliberately publishes no Section 7 grant otherwise: AS-3
-    // reports `skip` against it, and the suite's own tests assert that skip as
+    // reports Not verified against it, and the suite's own tests assert that Not verified result as
     // the honest report of missing evidence. Publishing a hand-built artifact
-    // unconditionally would silently convert that `skip` into a claim about a
+    // unconditionally would silently convert that Not verified into a claim about a
     // grant body this target does not really produce. So the artifact appears
     // exactly where the 7.2-4 oracle needs it and nowhere else.
     //

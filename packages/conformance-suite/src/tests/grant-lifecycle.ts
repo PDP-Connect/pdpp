@@ -23,7 +23,7 @@
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 /**
  * How long resource-server reads may keep serving a revoked grant before the
@@ -106,13 +106,13 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       const grant = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
       });
       if (!grant) {
-        return skip("The target could not issue a grant for a seeded stream.");
+        return unverified("The target could not issue a grant for a seeded stream.");
       }
 
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -123,7 +123,7 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
       });
       if (before.status !== 200) {
-        return skip(
+        return unverified(
           `The grant did not permit a read before revocation (${before.status}), so revocation cannot be isolated.`
         );
       }
@@ -141,13 +141,13 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
           streams: [{ name: stream.name, fields: [...stream.fields] }],
         });
         if (!independent || independent.grantId === grant.grantId || independent.accessToken === grant.accessToken) {
-          return skip("The adapter could not arrange an independently active grant for the same stream.");
+          return unverified("The adapter could not arrange an independently active grant for the same stream.");
         }
         const active = await requestCore(adapter.baseUrl, recordsPath, { token: independent.accessToken });
         const evidence = [before.evidence, after.evidence, active.evidence];
         if (active.status !== 200) {
           return {
-            ...skip("The independent active grant did not read after revocation, so the denial is ambiguous."),
+            ...unverified("The independent active grant did not read after revocation, so the denial is ambiguous."),
             evidence,
           };
         }
@@ -169,25 +169,25 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       if (!adapter.expiredGrantToken) {
-        return skip(
+        return unverified(
           "The adapter cannot produce a token bound to an expired grant, so expiry enforcement is not demonstrable."
         );
       }
       const active = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!active) {
-        return skip("The target could not arrange an active control for the expired grant's stream.");
+        return unverified("The target could not arrange an active control for the expired grant's stream.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: active.accessToken });
       if (control.status !== 200) {
-        return skip("The active control could not read the same stream.");
+        return unverified("The active control could not read the same stream.");
       }
       const token = await adapter.expiredGrantToken(stream.name);
       if (!token || token === active.accessToken) {
-        return skip("The adapter did not arrange a separate expired-grant token covering the same stream.");
+        return unverified("The adapter did not arrange a separate expired-grant token covering the same stream.");
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token });
       const evidence = [control.evidence, response.evidence];
@@ -206,33 +206,36 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [stream] = streams;
       if (!stream) {
-        return skip("The adapter seeded no streams.");
+        return unverified("The adapter seeded no streams.");
       }
       if (!adapter.reissueAgainstConsumedGrant) {
-        return skip("The adapter has no reissueAgainstConsumedGrant hook for the same consumed grant.");
+        return unverified("The adapter has no reissueAgainstConsumedGrant hook for the same consumed grant.");
       }
       const first = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],
         accessMode: "single_use",
       });
       if (!first) {
-        return skip("The target could not arrange the first token issuance for a single-use grant.");
+        return unverified("The target could not arrange the first token issuance for a single-use grant.");
       }
 
       const attempt = await adapter.reissueAgainstConsumedGrant(first.grantId);
       const evidence = attempt.evidence ? [attempt.evidence] : [];
       if (!evidence.length || attempt.kind === "inconclusive") {
         const detail = attempt.kind === "inconclusive" ? attempt.detail : "The issuance decision carried no evidence.";
-        return { ...skip(detail), evidence };
+        return { ...unverified(detail), evidence };
       }
       if (attempt.grantId !== first.grantId) {
-        return { ...skip("The issuance decision did not concern the same consumed grant."), evidence };
+        return { ...unverified("The issuance decision did not concern the same consumed grant."), evidence };
       }
       if (attempt.kind === "refused") {
         return pass(evidence);
       }
       if (attempt.accessToken === first.accessToken) {
-        return { ...skip("The target returned the original token; a second issuance was not observed."), evidence };
+        return {
+          ...unverified("The target returned the original token; a second issuance was not observed."),
+          evidence,
+        };
       }
       return fail("The AS issued another access token for the same consumed single-use grant.", evidence);
     },

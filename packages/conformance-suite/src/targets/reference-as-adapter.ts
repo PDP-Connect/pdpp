@@ -6,7 +6,7 @@
 // This is the adapter that makes the grant-enforcement oracles executable. The
 // HTTP adapter can only reuse grants an operator minted by hand, so every case
 // needing a *specific* grant shape — a narrowed field projection, a stream held
-// out, a grant to revoke mid-run — reports `skip` against it. Those are the
+// out, a grant to revoke mid-run — reports Not verified against it. Those are the
 // cases that decide whether enforcement is real, so skipping them leaves the
 // most important half of the suite unexercised.
 //
@@ -80,7 +80,7 @@ export interface ReferenceAsConfig {
 /**
  * One HTTP step of an arrangement. A refusal or an unreachable server throws
  * `PreconditionFailed` naming the step, status and body excerpt: the runner
- * reports the case as `skip`, so a step that did not happen can never be read
+ * reports the case as Not verified, so a step that did not happen can never be read
  * as a verdict on the target.
  */
 async function step(name: string, send: () => Promise<Response>): Promise<Response> {
@@ -677,7 +677,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * PAR stages the selection request, the owner approves it, and the AS returns
    * the resolved grant with a bound token. Every refusal, and every requested
    * term the journey cannot carry or the AS did not resolve, throws
-   * `PreconditionFailed`: the case then reports `skip` naming the step, and a
+   * `PreconditionFailed`: the case then reports Not verified naming the step, and a
    * grant of a different shape never becomes a silent pass or fail.
    */
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
@@ -763,7 +763,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * reports that route's token response. It is evidence about the token
    * endpoint's behavior for this request shape, not about this grant's own
    * token; the grant it creates is discarded. Any step that does not complete
-   * yields nothing, and the cases then `skip` rather than judge.
+   * yields nothing, and the cases then Not verified rather than judge.
    */
   private async tokenEndpointObservation(
     wanted: GrantRequest
@@ -828,7 +828,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
   /**
    * Change one field of one record: read the record with the owner token, then
    * upsert it with that field replaced. Returns false when the target will not
-   * take the write, so the dependent cases `skip`.
+   * take the write, so the dependent cases Not verified.
    */
   async writeRecordField(stream: string, recordId: string, field: string, value: unknown): Promise<boolean> {
     try {
@@ -1083,7 +1083,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * What the manifest language cannot express is not simulated: a
    * `provider_native` source (the manifest has no source kind) and per-field
    * blob `mime_type` values (the manifest declares no media type) return null,
-   * so the cases that need them report `skip` naming this hook.
+   * so the cases that need them report Not verified naming this hook.
    */
   async submitDeclaration(declaration: SourceDeclarationSubmission): Promise<DeclarationOutcome | null> {
     if (declaration.source.kind !== "connector") {
@@ -1184,7 +1184,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
 
   /**
    * Revoke with an owner bearer (the route accepts the owner, or the client
-   * whose grant it is). A refused revoke throws, so the revocation cases skip
+   * whose grant it is). A refused revoke throws, so the revocation cases read Not verified
    * instead of judging a grant that was never revoked.
    */
   async revokeGrant(grantId: string): Promise<void> {

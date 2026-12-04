@@ -868,8 +868,8 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
     [204, "pass"],
     [405, "fail"],
     [501, "fail"],
-    [401, "skip"],
-    [404, "skip"],
+    [401, "not-verified"],
+    [404, "not-verified"],
   ] as const;
   await Promise.all(
     scenarios.map(async ([status, expected]) => {
@@ -908,7 +908,7 @@ it("leaves an archived 405 unverified when route, instance, delete authority or 
   await Promise.all(
     unusable.map(async (ownerDelete) => {
       const result = await outcomes({ ownerDelete } as PassiveOperatorEvidence);
-      assert.equal(outcomeOf(result, OWNER_DELETE_CASE), "skip", JSON.stringify(ownerDelete));
+      assert.equal(outcomeOf(result, OWNER_DELETE_CASE), "not-verified", JSON.stringify(ownerDelete));
     })
   );
 });
@@ -1027,7 +1027,7 @@ it("leaves sync refusals unverified without comparable working controls", async 
     })
   );
   for (const result of results) {
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.startsWith("UNVERIFIED"));
   }
 });
@@ -1052,7 +1052,7 @@ it("requires sync validation at the resource server named by the target", async 
   for (const trace of [foreign, wrongBase, wrongParam, denied, unavailable]) {
     // biome-ignore lint/performance/noAwaitInLoops: replay each isolated capture.
     const result = await syncOutcome(trace);
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   }
 });
 
@@ -1154,8 +1154,8 @@ it("keeps the mandatory detail finding partial or failed when owner expansion is
   trace.owner.expanded.response = { status: 400, body: JSON.stringify(INVALID_EXPAND), version: "0.1" };
   trace.owner.expandedList.response = { ...trace.owner.expanded.response };
   const refused = await detailReport(trace);
-  assert.equal(refused.client.result, "partial");
-  assert.equal(refused.owner?.outcome, "skip");
+  assert.equal(refused.client.result, "not-verified");
+  assert.equal(refused.owner?.outcome, "not-verified");
   assert.equal(refused.client.applicableByRole[0]?.evidenceProcedureId, "client-record-detail-expansion-refusal");
 
   trace.client.expanded.response.body = JSON.stringify(INVALID_EXPAND);
@@ -1166,25 +1166,25 @@ it("keeps the mandatory detail finding partial or failed when owner expansion is
   const accepted = await detailReport(trace);
   assert.equal(accepted.client.result, "fail");
   assert.deepEqual(accepted.report.summary.failedMustClauses, ["8.13-7"]);
-  assert.equal(accepted.owner?.outcome, "skip");
+  assert.equal(accepted.owner?.outcome, "not-verified");
 });
 
 it("keeps owner observations separate from client detail attribution", async () => {
   const trace = detailExpansionTranscript();
   const ownerOnly = await detailReport({ owner: trace.owner });
   assert.equal(ownerOnly.owner?.outcome, "pass");
-  assert.equal(ownerOnly.client.result, "skip");
+  assert.equal(ownerOnly.client.result, "not-verified");
 
   trace.owner.expanded.response = { ...trace.owner.plain.response };
   const ignored = await detailReport(trace);
   assert.equal(ignored.owner?.outcome, "fail");
-  assert.equal(ignored.client.result, "partial");
+  assert.equal(ignored.client.result, "not-verified");
   assert.deepEqual(ignored.report.summary.failedMustClauses, []);
 
   trace.owner.expandedList.request.credentialAlias = "other-owner";
   const unrelatedList = await detailReport(trace);
-  assert.equal(unrelatedList.owner?.outcome, "skip");
-  assert.equal(unrelatedList.client.result, "partial");
+  assert.equal(unrelatedList.owner?.outcome, "not-verified");
+  assert.equal(unrelatedList.client.result, "not-verified");
 });
 
 it("only grades detail expansion at the configured resource endpoint", async () => {
@@ -1195,8 +1195,8 @@ it("only grades detail expansion at the configured resource endpoint", async () 
     }
     // biome-ignore lint/performance/noAwaitInLoops: each trial uses a different archived endpoint.
     const result = await outcomes({ detailExpansion: trace });
-    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "skip");
-    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "skip");
+    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "not-verified");
+    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "not-verified");
   }
 });
 
@@ -1207,8 +1207,8 @@ it("leaves detail expansion open when authentication or service availability int
       trial.response = { status, version: "0.1", body: "" };
     }
     const result = await outcomes({ detailExpansion: trace });
-    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "skip");
-    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "skip");
+    assert.equal(outcomeOf(result, CLIENT_DETAIL_CASE), "not-verified");
+    assert.equal(outcomeOf(result, OWNER_DETAIL_CASE), "not-verified");
   });
   await Promise.all(checks);
 });
@@ -1217,12 +1217,12 @@ it("leaves client refusal open when its ordinary control or its request comparis
   const trace = detailExpansionTranscript();
   trace.client.plain.response.body = JSON.stringify({ ...PARENT, id: "wrong-record" });
   const wrongParent = await detailReport({ client: trace.client });
-  assert.equal(wrongParent.client.result, "skip");
+  assert.equal(wrongParent.client.result, "not-verified");
 
   trace.client.plain.response.body = JSON.stringify(PARENT);
   trace.client.expanded.request.credentialAlias = "other-client";
   const wrongCredential = await detailReport({ client: trace.client });
-  assert.equal(wrongCredential.client.result, "skip");
+  assert.equal(wrongCredential.client.result, "not-verified");
 });
 
 it("passes each registered case on complete records and skips on none", async () => {
@@ -1243,7 +1243,7 @@ it("passes each registered case on complete records and skips on none", async ()
   const missing = await Promise.all(([null, "absent", {}] as const).map((none) => outcomes(none)));
   for (const results of missing) {
     for (const [caseId, { outcome, detail }] of Object.entries(results)) {
-      assert.equal(outcome, "skip", caseId);
+      assert.equal(outcome, "not-verified", caseId);
       assert.ok(detail.startsWith("UNVERIFIED"), caseId);
     }
   }
@@ -1272,7 +1272,7 @@ it("judges the next sent owner sync request independently of the working server 
 
 it("leaves the owner view restart unverified without a linked refusal, next request and working controls", async () => {
   const serverOnly = await outcomes({ ownerViewSync: ownerViewSync() });
-  assert.equal(outcomeOf(serverOnly, OWNER_VIEW_RESTART_CASE), "skip");
+  assert.equal(outcomeOf(serverOnly, OWNER_VIEW_RESTART_CASE), "not-verified");
   const gaps: Record<string, (draft: Loose) => void> = {
     missingDeliveryTime: (draft) => {
       draft.capture.rejected.deliveredAt = undefined;
@@ -1318,12 +1318,12 @@ it("leaves the owner view restart unverified without a linked refusal, next requ
     const evidence = edited<Loose>(ownerViewSyncClient(), mutate);
     // biome-ignore lint/performance/noAwaitInLoops: Each mutation runs the same inert registered cases.
     const results = await outcomes({ ownerViewSyncClient: evidence });
-    assert.equal(outcomeOf(results, OWNER_VIEW_RESTART_CASE), "skip", name);
+    assert.equal(outcomeOf(results, OWNER_VIEW_RESTART_CASE), "not-verified", name);
   }
   const wrongEndpoint = await outcomes({
     ownerViewSyncClient: ownerViewSyncClient("/elsewhere/streams/items/records"),
   });
-  assert.equal(outcomeOf(wrongEndpoint, OWNER_VIEW_RESTART_CASE), "skip");
+  assert.equal(outcomeOf(wrongEndpoint, OWNER_VIEW_RESTART_CASE), "not-verified");
 });
 
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
@@ -1353,7 +1353,7 @@ it("leaves an owner view replay unverified when it reports history expiry before
   for (const artifact of [expired, noHistory]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each archive must independently be inconclusive.
     const results = await outcomes({ ownerViewSync: artifact });
-    assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "skip");
+    assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "not-verified");
   }
 });
 
@@ -1365,7 +1365,7 @@ it("leaves owner view evidence unverified if its original checkpoint is beginnin
     draft.originalResume.request.query.changesSinceSha256 = beginning;
     draft.replay.request.query.changesSinceSha256 = beginning;
   });
-  assert.equal(outcomeOf(await outcomes({ ownerViewSync: artifact }), OWNER_VIEW_CASE), "skip");
+  assert.equal(outcomeOf(await outcomes({ ownerViewSync: artifact }), OWNER_VIEW_CASE), "not-verified");
 });
 
 it("leaves owner view rejection unverified when a capture or its controls do not establish the comparison", async () => {
@@ -1443,7 +1443,7 @@ it("leaves owner view rejection unverified when a capture or its controls do not
     Object.entries(gaps).map(async ([name, change]) => {
       const artifact = edited(ownerViewSync(), change);
       const results = await outcomes({ ownerViewSync: artifact });
-      assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "skip", name);
+      assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "not-verified", name);
     })
   );
 });
@@ -1457,7 +1457,7 @@ it("fails or skips each registered case on the matching departure, and only that
   });
   assert.equal(outcomeOf(wrongAs, AS_CASE), "fail");
   // The AS log now contradicts the RS's recorded resolution, so the RS is unverified. It is never failed for the AS's fault.
-  assert.equal(outcomeOf(wrongAs, RS_CASE), "skip");
+  assert.equal(outcomeOf(wrongAs, RS_CASE), "not-verified");
   const wrongRs = await outcomes({
     signedTokenStatus: edit((d) => {
       mustAsRs(d).rs.reads[1].status = 200;
@@ -1476,8 +1476,8 @@ it("fails or skips each registered case on the matching departure, and only that
       Object.assign(mustAsRs(d).rs.reads[0], { token: "x" });
     }),
   });
-  assert.equal(outcomeOf(unusable, AS_CASE), "skip");
-  assert.equal(outcomeOf(unusable, RS_CASE), "skip");
+  assert.equal(outcomeOf(unusable, AS_CASE), "not-verified");
+  assert.equal(outcomeOf(unusable, RS_CASE), "not-verified");
 });
 
 it("scores each grant-integrity role from its own decisions", async () => {
@@ -1492,7 +1492,7 @@ it("scores each grant-integrity role from its own decisions", async () => {
   assert.equal(outcomeOf(rsServes, AS_INTEGRITY_CASE), "pass");
   assert.equal(outcomeOf(rsServes, RS_INTEGRITY_CASE), "fail");
   const noControl = await outcomes({ grantIntegrity: grant((d) => d.rs.decisions.splice(2, 1)) });
-  assert.equal(outcomeOf(noControl, RS_INTEGRITY_CASE), "skip");
+  assert.equal(outcomeOf(noControl, RS_INTEGRITY_CASE), "not-verified");
 });
 
 const DELETED_CASE = "RS-7/next-owner-session-returns-withheld-tombstone";
@@ -1606,13 +1606,16 @@ for (const [name, endpoint] of [
       { ownerViewSync: ownerViewSync(), withheldRecord: { deleted: withheldCapture(false) } },
       endpoint
     );
-    assert.deepEqual([outcomeOf(results, OWNER_VIEW_CASE), outcomeOf(results, DELETED_CASE)], ["skip", "skip"]);
+    assert.deepEqual(
+      [outcomeOf(results, OWNER_VIEW_CASE), outcomeOf(results, DELETED_CASE)],
+      ["not-verified", "not-verified"]
+    );
   });
 }
 
 it("requires the archived stream name to identify one resource in the configured route", async () => {
   const result = await outcomes({ withheldRecord: { deleted: withheldCapture(false, ".") } });
-  assert.equal(outcomeOf(result, DELETED_CASE), "skip");
+  assert.equal(outcomeOf(result, DELETED_CASE), "not-verified");
 });
 
 for (const [name, token] of [
@@ -1627,7 +1630,7 @@ for (const [name, token] of [
     terminal.nextCheckpointSha256 = token;
     resume.checkpointSha256 = token;
     const results = await outcomes({ withheldRecord: { reinserted: capture } });
-    assert.equal(outcomeOf(results, REINSERTED_CASE), "skip");
+    assert.equal(outcomeOf(results, REINSERTED_CASE), "not-verified");
   });
 }
 
@@ -1635,8 +1638,8 @@ it("skips withheld-record evidence when the session link, scope or lifecycle con
   const deleted = withheldCapture(false);
   const reinserted = withheldCapture(true);
   const noTrial = await outcomes({ withheldRecord: {} });
-  assert.equal(outcomeOf(noTrial, DELETED_CASE), "skip");
-  assert.equal(outcomeOf(noTrial, REINSERTED_CASE), "skip");
+  assert.equal(outcomeOf(noTrial, DELETED_CASE), "not-verified");
+  assert.equal(outcomeOf(noTrial, REINSERTED_CASE), "not-verified");
 
   const wrongCheckpoint = edited(deleted, (draft) =>
     Object.assign(draft.next[0] ?? {}, { checkpointSha256: sha("checkpoint issued at 20") })
@@ -1657,12 +1660,18 @@ it("skips withheld-record evidence when the session link, scope or lifecycle con
   for (const capture of [wrongCheckpoint, wrongScope, wrongEndpoint, missingEndpoint, wrongSource, missingStable]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each variant must independently be inconclusive.
     const result = await outcomes({ withheldRecord: { deleted: capture } });
-    assert.equal(outcomeOf(result, DELETED_CASE), "skip");
+    assert.equal(outcomeOf(result, DELETED_CASE), "not-verified");
   }
   const missingUpsert = { ...reinserted, mutations: deleted.mutations };
-  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: missingUpsert } }), REINSERTED_CASE), "skip");
+  assert.equal(
+    outcomeOf(await outcomes({ withheldRecord: { reinserted: missingUpsert } }), REINSERTED_CASE),
+    "not-verified"
+  );
   const changedUpsert = edited(reinserted, (draft) =>
     Object.assign(draft.mutations.entries[1] ?? {}, { dataSha256: sha("different projection") })
   );
-  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: changedUpsert } }), REINSERTED_CASE), "skip");
+  assert.equal(
+    outcomeOf(await outcomes({ withheldRecord: { reinserted: changedUpsert } }), REINSERTED_CASE),
+    "not-verified"
+  );
 });

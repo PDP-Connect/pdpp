@@ -17,7 +17,7 @@ import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapte
 import { PreconditionFailed } from "../harness/adapter.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
@@ -132,18 +132,18 @@ function issueStreamGrant(adapter: TargetAdapter, stream: SeededStream) {
   return adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
 }
 
-/** Obtain a grant over the first seeded stream, or a reason the case must skip. */
+/** Obtain a grant over the first seeded stream, or a reason the case must read Not verified. */
 async function grantForFirstStream(
   adapter: Parameters<ConformanceCase["run"]>[0]["adapter"],
   streams: Parameters<ConformanceCase["run"]>[0]["streams"]
 ) {
   const [stream] = streams;
   if (!stream) {
-    return { skip: "The adapter seeded no streams." as const };
+    return { unverified: "The adapter seeded no streams." as const };
   }
   const grant = await issueStreamGrant(adapter, stream);
   if (!grant) {
-    return { skip: "The target could not issue a grant for a seeded stream." as const };
+    return { unverified: "The target could not issue a grant for a seeded stream." as const };
   }
   return { grant, stream };
 }
@@ -213,7 +213,7 @@ async function checkStreamBeginningSync(
   obligation: "checkpoint-placement" | "record-enumeration"
 ): Promise<CaseVerdict> {
   const evidence: Evidence[] = [];
-  const incomplete = (detail: string): CaseVerdict => ({ outcome: "skip", detail, evidence });
+  const incomplete = (detail: string): CaseVerdict => ({ outcome: "not-verified", detail, evidence });
   const { beginningSyncInventory, accessToken: token } = grant;
   const inventory = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
   const missing = new Set(
@@ -249,7 +249,9 @@ async function checkStreamBeginningSync(
 
 async function checkCheckpointPlacement(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   const first = await grantForFirstStream(context.adapter, context.streams);
-  return "skip" in first ? skip(first.skip) : checkStreamBeginningSync(context, first, "checkpoint-placement");
+  return "unverified" in first
+    ? unverified(first.unverified)
+    : checkStreamBeginningSync(context, first, "checkpoint-placement");
 }
 
 async function checkStreamEnumeration(
@@ -260,10 +262,10 @@ async function checkStreamEnumeration(
     const grant = await issueStreamGrant(context.adapter, stream);
     return grant
       ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
-      : skip("The target could not issue a grant for this stream.");
+      : unverified("The target could not issue a grant for this stream.");
   } catch (error) {
     if (error instanceof PreconditionFailed) {
-      return skip(error.message);
+      return unverified(error.message);
     }
     throw error;
   }
@@ -271,7 +273,7 @@ async function checkStreamEnumeration(
 
 async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   if (!context.streams.length) {
-    return skip("The adapter seeded no streams.");
+    return unverified("The adapter seeded no streams.");
   }
   const evidence: Evidence[] = [];
   let failure: string | undefined;
@@ -282,14 +284,14 @@ async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]
     evidence.push(...(result.evidence ?? []));
     if (result.outcome === "fail") {
       failure ??= `Stream "${stream.name}": ${result.detail}`;
-    } else if (result.outcome === "skip") {
+    } else if (result.outcome === "not-verified") {
       incomplete ??= `Stream "${stream.name}": ${result.detail}`;
     }
   }
   if (failure) {
     return fail(failure, evidence);
   }
-  return incomplete ? { outcome: "skip", detail: incomplete, evidence } : pass(evidence);
+  return incomplete ? { outcome: "not-verified", detail: incomplete, evidence } : pass(evidence);
 }
 
 /**
@@ -304,7 +306,7 @@ function hasMutableStateStream(streams: Parameters<ConformanceCase["run"]>[0]["s
 
 /**
  * Obtain a grant over a `mutable_state` stream specifically, or a reason the
- * case must skip. Expiry fixtures advance the horizon by writing an existing
+ * case must read Not verified. Expiry fixtures advance the horizon by writing an existing
  * record, which requires a mutable_state stream.
  */
 async function grantForMutableStream(
@@ -313,13 +315,13 @@ async function grantForMutableStream(
 ) {
   const stream = streams.find((s) => s.semantics === "mutable_state");
   if (!stream) {
-    return { skip: "The adapter seeded no mutable_state stream." as const };
+    return { unverified: "The adapter seeded no mutable_state stream." as const };
   }
   const grant = await adapter.issueGrant({
     streams: [{ name: stream.name, fields: [...stream.fields] }],
   });
   if (!grant) {
-    return { skip: "The target could not issue a grant for the mutable_state stream." as const };
+    return { unverified: "The target could not issue a grant for the mutable_state stream." as const };
   }
   return { grant, stream };
 }
@@ -347,7 +349,7 @@ function judgeOwnerDelete(
       evidence
     );
   }
-  return skip(
+  return unverified(
     `Deleting ${what} returned ${response.status}, so this deployment gave this case no working owner delete to observe.`
   );
 }
@@ -371,7 +373,7 @@ interface ArmedTombstone {
  *
  * Extracted from RS-7/deletion-surfaces-as-a-tombstone so the sparse-`fields`
  * case reuses the same round trip rather than inventing a second arrangement.
- * A returned verdict means the arrangement itself decided the case (a skip, or
+ * A returned verdict means the arrangement itself decided the case (a Not verified result, or
  * a failure to open the session at all).
  */
 async function armTombstone(
@@ -382,14 +384,14 @@ async function armTombstone(
   // as the same principal so the two cursors share a scope.
   const owner = await adapter.ownerToken();
   if (!owner) {
-    return skip("The target issues no owner token, so no record can be deleted to observe.");
+    return unverified("The target issues no owner token, so no record can be deleted to observe.");
   }
   // Only a record the adapter itself declared disposable may be deleted:
   // visibility to the owner token says nothing about who else depends on a record.
   // Prefer a later stream so deletions do not disturb the other cases' controls.
   const stream = streams.findLast((entry) => entry.recordCount > 0 && (entry.disposableOwnerRecords?.length ?? 0) > 0);
   if (!stream?.disposableOwnerRecords) {
-    return skip(
+    return unverified(
       "No seeded stream declares disposableOwnerRecords, and a record is never deleted just because the owner token can see it."
     );
   }
@@ -397,7 +399,7 @@ async function armTombstone(
   const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
   const narrow = stream.fields.find((field) => !stream.primaryKey.includes(field));
   if (sparseFields && !narrow) {
-    return skip("The stream has no non-key field for an owner sparse projection.");
+    return unverified("The stream has no non-key field for an owner sparse projection.");
   }
   const syncQuery = { ...ownerQuery, ...(sparseFields && narrow ? { fields: narrow } : {}) };
   const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
@@ -415,13 +417,13 @@ async function armTombstone(
   }
   const openedBody = asList(opened.json);
   if (openedBody?.has_more === true) {
-    return skip(
+    return unverified(
       "The first sync page was not terminal, and this case does not page to the end; the resume token is only defined on the terminal page."
     );
   }
   const resumeToken = openedBody?.next_changes_since;
   if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-    return skip(
+    return unverified(
       "The terminal page carried no next_changes_since, so there is no cursor to resume from. RS-8 covers that requirement directly."
     );
   }
@@ -431,7 +433,9 @@ async function armTombstone(
       disposableOwnerRecords.some((entry) => entry.id === record.id && entry.instanceId === record.instance_id)
   );
   if (!(victim?.id && victim.instance_id)) {
-    return skip("The sync session returned no live record matching a declared disposableOwnerRecords id and instance.");
+    return unverified(
+      "The sync session returned no live record matching a declared disposableOwnerRecords id and instance."
+    );
   }
 
   // 2. Delete exactly that record in exactly that instance.
@@ -490,7 +494,7 @@ function inspectHiddenWriteDelta(
 ): CaseVerdict | undefined {
   const hiddenBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(hiddenBody?.data)) {
-    return skip("The hidden-write delta did not provide a successful list to inspect.");
+    return unverified("The hidden-write delta did not provide a successful list to inspect.");
   }
   const extra = outsideGrantFields(hiddenBody.data, allowlist);
   if (extra.length > 0) {
@@ -503,7 +507,7 @@ function inspectHiddenWriteDelta(
     );
   }
   if (hiddenBody.has_more !== false) {
-    return skip("The hidden-write delta was not terminal.");
+    return unverified("The hidden-write delta was not terminal.");
   }
   return undefined;
 }
@@ -518,7 +522,7 @@ function verifyResumedProjection(
 ): CaseVerdict {
   const visibleBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(visibleBody?.data)) {
-    return skip("The visible-write delta did not provide a successful records list to inspect.");
+    return unverified("The visible-write delta did not provide a successful records list to inspect.");
   }
   const extra = outsideGrantFields(visibleBody.data, allowlist);
   if (extra.length > 0) {
@@ -528,7 +532,7 @@ function verifyResumedProjection(
   if (!updated) {
     return visibleBody.has_more === false
       ? fail(`The terminal delta omitted the expected record after an authorized write to '${changedField}'.`, evidence)
-      : skip("The visible-write delta was not terminal.");
+      : unverified("The visible-write delta was not terminal.");
   }
   const projection = object(updated.data);
   if (duplicates.length > 0 || !projection || updated.deleted === true) {
@@ -537,7 +541,7 @@ function verifyResumedProjection(
   if (projection[changedField] !== expectedValue) {
     return fail("The resumed record did not contain the exact committed value of the granted field.", evidence);
   }
-  return visibleBody.has_more === false ? pass(evidence) : skip("The visible-write delta was not terminal.");
+  return visibleBody.has_more === false ? pass(evidence) : unverified("The visible-write delta was not terminal.");
 }
 
 export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
@@ -554,8 +558,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "A limit above the maximum returns a bounded page with a limit_clamped warning, not an error and not a silent truncation.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const response = await requestCore(
         adapter.baseUrl,
@@ -601,8 +605,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     assertion: "A malformed pagination cursor is rejected with 400 invalid_cursor.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const response = await requestCore(
         adapter.baseUrl,
@@ -660,10 +664,10 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.semantics === "mutable_state");
       if (!stream) {
-        return skip("The adapter seeded no mutable_state stream.");
+        return unverified("The adapter seeded no mutable_state stream.");
       }
       if (!adapter.writeRecordField) {
-        return skip(
+        return unverified(
           "The adapter has no writeRecordField hook, so no change can be confined to a single field and the projection/unprojected distinction this clause turns on cannot be constructed."
         );
       }
@@ -684,13 +688,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const fieldType = (field: string) => metadata?.schemaFieldTypes?.[field] ?? "string";
       const inProjection = writable.find((field) => fieldType(field) === "string");
       if (!inProjection || writable.length < 2) {
-        return skip(
+        return unverified(
           `Stream '${stream.name}' declares fewer than two non-primary-key fields, so no grant can both include and exclude one and the clause has nothing to act on.`
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [inProjection] }] });
       if (!grant) {
-        return skip(`The target issued no narrowed grant over '${stream.name}'.`);
+        return unverified(`The target issued no narrowed grant over '${stream.name}'.`);
       }
       // The hidden field comes from the complement of the RESOLVED allowlist,
       // not of the request. Schema-required fields are added to every resolved
@@ -699,7 +703,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // delta and would be reported as a leak.
       const allowlist = await resolvedFieldAllowlist(adapter, grant, stream.name);
       if (!allowlist) {
-        return skip(
+        return unverified(
           "The resolved field allowlist is not observable (no grant body and no introspection route), so a field outside it cannot be chosen."
         );
       }
@@ -708,7 +712,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         hidden.find((field) => fieldType(field) === "string") ??
         hidden.find((field) => fieldType(field) === "array" && metadata?.schemaFieldItemTypes?.[field] === "string");
       if (!(outOfProjection && allowlist.includes(inProjection))) {
-        return skip(
+        return unverified(
           `The resolved field list (${allowlist.join(", ")}) leaves no suitable writable field pair for the projection controls.`
         );
       }
@@ -725,15 +729,17 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const openedBody = asList(opened.json);
       if (openedBody?.has_more !== false || !Array.isArray(openedBody.data)) {
-        return skip("Requires a complete, terminal opening sync page to select an unambiguous writable record.");
+        return unverified("Requires a complete, terminal opening sync page to select an unambiguous writable record.");
       }
       const resumeToken = openedBody.next_changes_since;
       if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-        return skip("The terminal page carried no next_changes_since, so no delta can be taken. RS-8 covers that.");
+        return unverified(
+          "The terminal page carried no next_changes_since, so no delta can be taken. RS-8 covers that."
+        );
       }
       const subject = findUnambiguousWritableRecord(openedBody.data);
       if (!subject?.id) {
-        return skip(
+        return unverified(
           "The opening sync session returned no live record with an observed instance and unique writable ID."
         );
       }
@@ -749,7 +755,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         fieldType(outOfProjection) === "array" ? [hiddenMarker] : hiddenMarker
       );
       if (!wroteHidden) {
-        return skip(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
+        return unverified(`The target could not write field '${outOfProjection}' of record '${subject.id}'.`);
       }
       const afterHidden = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
@@ -775,7 +781,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const visibleValue = `pdpp-conformance-visible-${Date.now()}`;
       const wroteVisible = await adapter.writeRecordField(stream.name, subject.id, inProjection, visibleValue);
       if (!wroteVisible) {
-        return skip(`The target could not write field '${inProjection}', so there is no positive control.`);
+        return unverified(`The target could not write field '${inProjection}', so there is no positive control.`);
       }
       const afterVisible = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
@@ -807,26 +813,26 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.semantics === "mutable_state");
       if (!stream) {
-        return skip("The adapter seeded no mutable_state stream.");
+        return unverified("The adapter seeded no mutable_state stream.");
       }
       if (!adapter.writeRecordField) {
-        return skip(
+        return unverified(
           "The adapter has no writeRecordField hook, so no write can be made to arrive mid-session and the anchoring rule has nothing to act on."
         );
       }
       if (stream.recordCount < 2) {
-        return skip(
+        return unverified(
           `Stream '${stream.name}' seeds ${stream.recordCount} record(s); a session must paginate for this clause to bind, which needs at least two.`
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return skip(`The target issued no grant over '${stream.name}'.`);
+        return unverified(`The target issued no grant over '${stream.name}'.`);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const field = stream.fields.find((f) => f !== "id") ?? stream.fields[0];
       if (!field) {
-        return skip(`Stream '${stream.name}' declares no writable field.`);
+        return unverified(`Stream '${stream.name}' declares no writable field.`);
       }
 
       // Page 1 of a sync session, deliberately short so the session paginates.
@@ -840,7 +846,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const page1Body = asList(page1.json);
       const nextCursor = page1Body?.next_cursor;
       if (page1Body?.has_more !== true || typeof nextCursor !== "string" || nextCursor.length === 0) {
-        return skip(
+        return unverified(
           "The opening sync page was already terminal, so this session never paginates and the anchoring rule does not bind it."
         );
       }
@@ -864,7 +870,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // can appear again within this session is a re-read clock.
       const [writtenRecordId] = [...onPage1];
       if (writtenRecordId === undefined) {
-        return skip("The opening sync page returned no identifiable record to write to.");
+        return unverified("The opening sync page returned no identifiable record to write to.");
       }
       const wrote = await adapter.writeRecordField(
         stream.name,
@@ -873,7 +879,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         `pdpp-conformance-midsession-${Date.now()}`
       );
       if (!wrote) {
-        return skip(`The target could not write field '${field}' of record '${writtenRecordId}'.`);
+        return unverified(`The target could not write field '${field}' of record '${writtenRecordId}'.`);
       }
 
       const evidence = [page1.evidence];
@@ -896,7 +902,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const { terminalToken } = drained;
       if (typeof terminalToken !== "string" || terminalToken.length === 0) {
-        return skip("The session's terminal page carried no next_changes_since, so the next session cannot be opened.");
+        return unverified(
+          "The session's terminal page carried no next_changes_since, so the next session cannot be opened."
+        );
       }
 
       // The other half: the write must be delivered by the NEXT session. A
@@ -933,13 +941,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.primaryKey.length > 1);
       if (!stream) {
-        return skip(
+        return unverified(
           "No seeded stream declares a compound primary key, so the array encoding this clause governs has nothing to act on."
         );
       }
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
-        return skip(`The target issued no grant over '${stream.name}'.`);
+        return unverified(`The target issued no grant over '${stream.name}'.`);
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
@@ -950,7 +958,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const records = asList(response.json)?.data ?? [];
       const [record] = records;
       if (!record?.data) {
-        return skip(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
+        return unverified(`The read of '${stream.name}' returned no record carrying data to derive a key from.`);
       }
 
       const components = stream.primaryKey.map((field) => record.data?.[field]);
@@ -1003,11 +1011,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "An expired changes_since cursor is answered with 410 cursor_expired, while a live cursor from the same session still resumes.",
     async run({ adapter, streams, path }) {
       const got = await grantForMutableStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       if (!adapter.expireSyncCursor) {
-        return skip(
+        return unverified(
           "The adapter has no expireSyncCursor hook, so no cursor can be aged. Sleeping out a real retention period is not a test, and faking the clock tests the fake — so the target has to be asked to retire a token it issued."
         );
       }
@@ -1024,11 +1032,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       // valid next_changes_since returned 410".
       //
       // Writing first moves the position, so the token opened below is this
-      // case's alone. A target that cannot write reports skip rather than
+      // case's alone. A target that cannot write reads Not verified rather than
       // damaging the rest of the run.
       const writable = got.stream.fields.find((f) => !got.stream.primaryKey.includes(f));
       if (!(adapter.writeRecordField && writable)) {
-        return skip(
+        return unverified(
           "This case needs writeRecordField and a non-primary-key field, so it can open a sync session at a position no other case shares. Without that, expiring its cursor would retire the identical token a later case obtains, and this case would corrupt the run rather than test it."
         );
       }
@@ -1038,7 +1046,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
-        return skip("The opening sync session returned no record to advance the stream with.");
+        return unverified("The opening sync session returned no record to advance the stream with.");
       }
       const advanced = await adapter.writeRecordField(
         got.stream.name,
@@ -1047,7 +1055,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         `pdpp-conformance-expiry-${Date.now()}`
       );
       if (!advanced) {
-        return skip(`The target could not write field '${writable}', so this case cannot isolate its own cursor.`);
+        return unverified(
+          `The target could not write field '${writable}', so this case cannot isolate its own cursor.`
+        );
       }
 
       const opened = await requestCore(adapter.baseUrl, recordsPath, {
@@ -1059,11 +1069,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const openedBody = asList(opened.json);
       if (openedBody?.has_more === true) {
-        return skip("The opening sync page was not terminal, and this case does not page to the end.");
+        return unverified("The opening sync page was not terminal, and this case does not page to the end.");
       }
       const resumeToken = openedBody?.next_changes_since;
       if (typeof resumeToken !== "string" || resumeToken.length === 0) {
-        return skip(
+        return unverified(
           "The terminal page carried no next_changes_since, so there is no cursor to expire. RS-8 covers that."
         );
       }
@@ -1076,14 +1086,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: resumeToken },
       });
       if (live.status !== 200) {
-        return skip(
+        return unverified(
           `Resuming with a freshly issued cursor returned ${live.status}, so this target does not resume sessions at all and a later refusal could not be attributed to expiry.`
         );
       }
 
       const expired = await adapter.expireSyncCursor(got.stream.name, resumeToken);
       if (!expired) {
-        return skip(
+        return unverified(
           "This deployment does not expire sync cursors. Core makes expiry a MAY, so declining to retire historical version data is conforming and there is no obligation to observe."
         );
       }
@@ -1138,8 +1148,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "The terminal page of a changes_since response carries next_changes_since so the next session can resume.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const token = got.grant.accessToken;
@@ -1216,8 +1226,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "A valid page cursor replayed with the opposite order value is rejected with 400 invalid_cursor, while the same cursor under its original order still pages.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1233,7 +1243,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const cursor = asList(first.json)?.next_cursor;
       if (typeof cursor !== "string" || cursor.length === 0) {
-        return skip(
+        return unverified(
           "The seeded stream is too short to produce a page cursor, so there is no valid cursor to replay under the opposite order."
         );
       }
@@ -1293,8 +1303,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "A page cursor presented as changes_since is rejected rather than silently accepted (distinct token spaces).",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1305,7 +1315,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const pageCursor = asList(first.json)?.next_cursor;
       if (typeof pageCursor !== "string" || pageCursor.length === 0) {
-        return skip(
+        return unverified(
           "The seeded stream is too short to produce a page cursor, so the two token spaces cannot be confused in this run."
         );
       }
@@ -1335,8 +1345,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       "GET /streams/{stream}/records/{id} returns the record a list response advertised, and 404 for an unknown id.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const base = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
 
@@ -1346,7 +1356,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const [record] = asList(list.json)?.data ?? [];
       if (!record?.id) {
-        return skip("The seeded stream returned no record to fetch by id.");
+        return unverified("The seeded stream returned no record to fetch by id.");
       }
 
       if (typeof record.instance_id !== "string" || record.instance_id.length === 0) {
@@ -1409,13 +1419,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const field = stream?.consentTimeField;
       const format = stream?.consentTimeFieldFormat;
       if (!(stream && field && format)) {
-        return skip("No seeded stream declares a consent_time_field with a known temporal format.");
+        return unverified("No seeded stream declares a consent_time_field with a known temporal format.");
       }
       const bound = format === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
       const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const control = await adapter.issueGrant(requested);
       if (!control) {
-        return skip("No comparable unrestricted grant could be arranged.");
+        return unverified("No comparable unrestricted grant could be arranged.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: control.accessToken });
@@ -1427,16 +1437,16 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           return order !== undefined && order >= 0;
         })
       ) {
-        return skip("The unrestricted read showed no record at or after the exclusive time bound.");
+        return unverified("The unrestricted read showed no record at or after the exclusive time bound.");
       }
 
       const timeConstraint = { field, to: bound };
       const grant = await adapter.issueGrant({ ...requested, timeConstraint });
       if (!grant) {
-        return skip("The target could not issue a grant with the requested frozen time constraint.");
+        return unverified("The target could not issue a grant with the requested frozen time constraint.");
       }
       if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
-        return skip(
+        return unverified(
           "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
         );
       }
@@ -1583,7 +1593,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const owner = await adapter.ownerToken();
       if (!owner) {
-        return skip("The target issues no owner token.");
+        return unverified("The target issues no owner token.");
       }
       const stream = streams.find((s) => {
         const required = s.expectedOwnerMetadata?.schemaRequired ?? [];
@@ -1591,7 +1601,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const required = stream?.expectedOwnerMetadata?.schemaRequired;
       if (!(stream && required)) {
-        return skip(
+        return unverified(
           "No seeded stream declares schemaRequired alongside a non-required field and a record, so there is nothing a sparse read could wrongly drop."
         );
       }
@@ -1616,7 +1626,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       );
       const carried = required.filter((field) => control?.data && field in control.data);
       if (!control || carried.length === 0) {
-        return skip("The unrestricted owner read returned no record carrying a schema-required field.");
+        return unverified("The unrestricted owner read returned no record carrying a schema-required field.");
       }
       if (!sameRecord?.data) {
         return fail(`The sparse read did not return record "${control.id}" with data.`, evidence);
@@ -1646,8 +1656,8 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     assertion: "A limit that is not an integer (abc, -1, 1.5, 1junk) is rejected with 400, not coerced.",
     async run({ adapter, streams, path }) {
       const got = await grantForFirstStream(adapter, streams);
-      if ("skip" in got) {
-        return skip(got.skip);
+      if ("unverified" in got) {
+        return unverified(got.unverified);
       }
       const recordsPath = path(`/streams/${encodeURIComponent(got.stream.name)}/records`);
       const evidence: Evidence[] = [];
@@ -1747,7 +1757,7 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const owner = await adapter.ownerToken();
       const disposable = stream?.disposableOwnerRecords;
       if (!(stream && field && format && owner && disposable)) {
-        return skip(
+        return unverified(
           "Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format."
         );
       }
@@ -1758,14 +1768,14 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, limit: "100" },
       });
       if (inventory.status !== 200 || object(inventory.json)?.has_more !== false) {
-        return skip("The owner control could not read the complete disposable stream on one page.");
+        return unverified("The owner control could not read the complete disposable stream on one page.");
       }
       const seededRows = rows(inventory.json)?.filter((row) =>
         disposable.some((record) => row.id === record.id && row.instance_id === record.instanceId)
       );
       const pair = recordsStraddlingWindow(seededRows ?? [], field, format);
       if (!pair) {
-        return skip("Requires two records in one instance with different valid consent-time values.");
+        return unverified("Requires two records in one instance with different valid consent-time values.");
       }
       const { outside, inside } = pair;
       const timeConstraint = { field, from: inside.value };
@@ -1774,10 +1784,12 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
         timeConstraint,
       });
       if (!grant) {
-        return skip("The adapter could not issue a disposable grant starting between the two seeded record times.");
+        return unverified(
+          "The adapter could not issue a disposable grant starting between the two seeded record times."
+        );
       }
       if (!(await observedFrozenWindow(adapter, grant, stream.name, format, timeConstraint))) {
-        return skip(
+        return unverified(
           "Issued grant or active introspection did not confirm the requested frozen field, type and time bounds."
         );
       }
@@ -1791,12 +1803,12 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const baseline = object(opened.json);
       const checkpoint = baseline?.next_changes_since;
       if (opened.status !== 200 || baseline?.has_more !== false || typeof checkpoint !== "string") {
-        return skip("The opening client session did not produce a terminal checkpoint.");
+        return unverified("The opening client session did not produce a terminal checkpoint.");
       }
       const initial = rows(opened.json) ?? [];
       const visible = initial.find((row) => row.id === inside.id && row.deleted !== true);
       if (!visible || typeof visible.instance_id !== "string") {
-        return skip("The time-bounded grant did not expose the in-window control record.");
+        return unverified("The time-bounded grant did not expose the in-window control record.");
       }
       if (initial.some((row) => row.id === outside.id)) {
         return fail("The exclusive outside record was already disclosed before deletion.", evidence);

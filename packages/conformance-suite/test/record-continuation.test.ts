@@ -432,7 +432,7 @@ describe("record continuation cases", () => {
     }
     const separated = await runCaseWith(REQUIRED_SET, "clean", "mutable_state", true);
     // A separated flag is a claim, not evidence: the co-located duty stays unverified until a manifest shows separation.
-    assert.equal(separated.outcome, "skip", separated.detail ?? "");
+    assert.equal(separated.outcome, "not-verified", separated.detail ?? "");
     assert.match(separated.detail ?? "", MANIFEST_INPUT);
   });
 });

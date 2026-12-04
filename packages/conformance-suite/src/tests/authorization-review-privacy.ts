@@ -9,7 +9,7 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 import { normalizeDenial } from "./consent-artifact.ts";
 
@@ -37,7 +37,7 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
     supportedEntryPoints.some((path) => !path.trim()) ||
     new Set(supportedEntryPoints).size !== supportedEntryPoints.length
   ) {
-    return skip("Requires an independent inventory of supported authorization entry points.");
+    return unverified("Requires an independent inventory of supported authorization entry points.");
   }
   if (
     published.length !== supportedEntryPoints.length ||
@@ -53,7 +53,7 @@ function checkInventory(archive: AuthorizationPrivacyArchive) {
       return fail("A supported entry point lacks a unique finding, timing method, or observation limits.");
     }
     if (captures.length > 1) {
-      return skip("Multiple capture sets for an entry point require a single identified comparison.");
+      return unverified("Multiple capture sets for an entry point require a single identified comparison.");
     }
     const variants = matchedVariants(captures[0]);
     if (
@@ -178,7 +178,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
       return archive
         ? checkInventory(archive)
-        : skip("Requires the published test inventory and independent archived observations.");
+        : unverified("Requires the published test inventory and independent archived observations.");
     },
   },
   {
@@ -190,7 +190,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const archive = (await adapter.authorizationPrivacyFixture?.())?.archive;
       if (!archive?.supportedEntryPoints.length) {
-        return skip("Requires a declared entry-point inventory and matched archived transactions.");
+        return unverified("Requires a declared entry-point inventory and matched archived transactions.");
       }
       let missing = false;
       for (const path of new Set(archive.supportedEntryPoints)) {
@@ -224,7 +224,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           }
         }
       }
-      return missing ? skip("A supported entry point lacks one or more matched, complete captures.") : pass();
+      return missing ? unverified("A supported entry point lacks one or more matched, complete captures.") : pass();
     },
   },
   {
@@ -237,7 +237,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const fixture = await adapter.authorizationPrivacyFixture?.();
       const boundary = fixture?.reviewBoundary;
       if (!boundary) {
-        return skip(
+        return unverified(
           "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
         );
       }
@@ -266,7 +266,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const declineBefore = preAuthentication(declined);
       const ineligibleBefore = preAuthentication(ineligible);
       if (!(declineBefore.length && ineligibleBefore.length)) {
-        return skip("Neither paired flow may omit the client observation before owner authentication.");
+        return unverified("Neither paired flow may omit the client observation before owner authentication.");
       }
       if (
         !isDeepStrictEqual(
@@ -280,7 +280,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       }
       return diagnostics.length
         ? pass()
-        : skip("Requires a nonblank owner eligibility diagnostic from the ineligible review.");
+        : unverified("Requires a nonblank owner eligibility diagnostic from the ineligible review.");
     },
   },
   {
@@ -291,7 +291,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const pushed = (await adapter.authorizationPrivacyFixture?.())?.pushed;
       if (!pushed) {
-        return skip("Requires paired ordinary PAR captures from a disposable authorized fixture.");
+        return unverified("Requires paired ordinary PAR captures from a disposable authorized fixture.");
       }
       const eligible = pushedReceipt(pushed.eligible);
       const ineligible = pushedReceipt(pushed.ineligible);
@@ -309,7 +309,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     async run({ adapter }) {
       const captures = (await adapter.authorizationPrivacyFixture?.())?.noninteractive;
       if (!captures) {
-        return skip("Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner.");
+        return unverified(
+          "Requires ordinary OIDC prompt=none captures with and without an authenticated fixture owner."
+        );
       }
       const { authenticatedControl, eligible, ineligible, withHint } = captures;
       const control = clientOutcome(authenticatedControl);
@@ -320,7 +322,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         !control.credential ||
         control.error !== undefined
       ) {
-        return skip("The authenticated owner control did not demonstrate a successful noninteractive authorization.");
+        return unverified(
+          "The authenticated owner control did not demonstrate a successful noninteractive authorization."
+        );
       }
       const errors = [eligible, ineligible, withHint].every(missingOwnerInteraction);
       return errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible))

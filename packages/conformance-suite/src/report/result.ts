@@ -7,11 +7,11 @@
 // Three separate mechanisms enforce that, because any one alone can be defeated
 // by a reader skimming a summary line.
 //
-//  1. Five outcomes, not two. `pass`/`fail` are the only judgments; `skip`,
-//     `unsupported` and `not-tested` record an ABSENCE of evidence. They are
-//     never folded into a numerator.
+//  1. Four outcomes plus `advisory`. `pass`/`fail` are the only judgments; Not verified
+//     records an ABSENCE of evidence and Not applicable an absent trigger, shown by
+//     evidence. Neither is ever folded into a numerator.
 //  2. The denominator is the requirement catalogue, not the executed tests. A
-//     requirement with no case at all appears as `not-tested`. Coverage is
+//     requirement with no case at all appears as `not-verified`. Coverage is
 //     stated as tested/applicable, so a suite that exercises six of sixteen RS
 //     requirements reports 37.5% coverage rather than "all tests passed".
 //  3. No `certified` field exists, at any level. The report states what was
@@ -37,7 +37,7 @@ import { assessGovernanceReview } from "./governance-review.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { profileClaimReceipt } from "./profile-scope.ts";
 import type { ClauseResult } from "./requirements.ts";
-import { assessClause } from "./requirements.ts";
+import { assessClause, caseRole } from "./requirements.ts";
 import type { ReviewEvidence, ReviewEvidenceInput } from "./review-evidence.ts";
 import { readTargetReviewIdentity, validateReviewEvidence } from "./review-evidence.ts";
 import type {
@@ -59,15 +59,14 @@ import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-sc
  *   conforming implementation as non-conformant — while collapsing it into
  *   `pass` discards a real observation. RFC 2119 separates the two levels, and
  *   so does this report.
- * - `unsupported`: the target declares the underlying optional capability
- *   absent, so the requirement does not apply. Not a defect, not a pass.
- * - `skip`: the case could not run for an environmental reason (a precondition
- *   could not be arranged). Evidence of nothing; distinct from `unsupported`
- *   because it signals an incomplete run rather than a target choice.
- * - `not-tested`: no case exists in this suite version for the requirement.
- *   Generated from the catalogue, never written by a test.
+ * - `not-applicable`: the Core condition that triggers the duty is absent, shown by
+ *   evidence (a role manifest or verified metadata). A flag or a missing capability
+ *   declaration never produces it.
+ * - `not-verified`: the case could not be judged. It names the missing input and
+ *   whether the suite or the target must supply it. This also covers a requirement
+ *   no case asserts yet, which is a suite gap.
  */
-export type Outcome = "pass" | "fail" | "advisory" | "unsupported" | "skip" | "not-tested";
+export type Outcome = "pass" | "fail" | "advisory" | "not-applicable" | "not-verified";
 
 /**
  * A captured HTTP exchange backing a result where the case observed a wire response.
@@ -453,7 +452,7 @@ export type CaseResult = CaseScope & {
   readonly outcome: Outcome;
   /** What the case asserted, in one line. */
   readonly assertion: string;
-  /** Why the outcome is what it is. Required for fail/skip/unsupported. */
+  /** Why the outcome is what it is. Required for everything but a pass. */
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
   /** The shareable projection retains HTTP statuses without retaining any HTTP text. */
@@ -493,18 +492,19 @@ export interface RequirementResult {
 export interface RoleCoverage {
   /** Requirements whose MUSTs passed but that carry a SHOULD-level observation. */
   readonly advisory: number;
-  /** Requirements that apply to this target (total minus `unsupported`). */
+  /** Requirements that apply to this target (total minus `notApplicable`). */
   readonly applicable: number;
   readonly failed: number;
-  readonly notTested: number;
+  /** Requirements whose Core condition is absent, with evidence. */
+  readonly notApplicable: number;
+  /** Requirements no case could judge: a missing input or a missing case. */
+  readonly notVerified: number;
   readonly passed: number;
   readonly role: Role;
-  readonly skipped: number;
   /** Applicable requirements rolled up to pass, advisory, or fail. */
   readonly tested: number;
   /** Requirements defined for the role in the catalogue. */
   readonly total: number;
-  readonly unsupported: number;
 }
 
 /**
@@ -577,16 +577,19 @@ export interface ConformanceReport {
     readonly failedShouldRequirements: readonly string[];
     /** Requirements conformant on every MUST but carrying a SHOULD observation. */
     readonly advisoryRequirements: readonly string[];
-    /** Requirement IDs with a skip or not-tested outcome. Per-role counts distinguish the two. */
-    readonly notTestedRequirements: readonly string[];
+    /** Requirement IDs no case could judge. */
+    readonly notVerifiedRequirements: readonly string[];
     /** True only when every applicable Section 9 MUST and MUST clause passed executable cases. */
     readonly allApplicableMustsTestedAndPassed: boolean;
     /** MUST clauses with observed failures, including those absent from Section 9. */
     readonly failedMustClauses: readonly string[];
     /** Known gaps in executable proof. Review evidence is reported separately. */
     readonly incompleteMustClauses: readonly { readonly clauseId: string; readonly result: ClauseResult }[];
-    /** Applicable MUST clauses no black-box run can execute (review-only). */
-    readonly untestableMustClauses: readonly string[];
+    /**
+     * Registered cases the run did not report that no requirement result lists, such as cases
+     * under a standalone clause. A listed id is never dropped for lack of a matching requirement.
+     */
+    readonly unattributedMissingCaseIds: readonly string[];
   };
   readonly target: {
     readonly id: string;
@@ -618,21 +621,20 @@ export interface RoleEvidenceReadiness {
 
 export const EVIDENCE_BODY_LIMIT = 4096;
 
-/** A failure dominates incomplete evidence. Every absence of evidence dominates a pass. */
+/** A failure dominates incomplete evidence. Absent evidence dominates a pass. All-N/A rolls up to N/A. */
 const OUTCOME_SEVERITY: Record<Outcome, number> = {
   fail: 6,
-  "not-tested": 5,
-  skip: 4,
-  unsupported: 3,
-  advisory: 2,
-  pass: 1,
+  "not-verified": 5,
+  advisory: 3,
+  pass: 2,
+  "not-applicable": 1,
 };
 
 export function rollUpOutcome(cases: readonly CaseResult[], hasMissingCases = false): Outcome {
   if (cases.length === 0) {
-    return "not-tested";
+    return "not-verified";
   }
-  let worst: Outcome = hasMissingCases ? "not-tested" : "pass";
+  let worst: Outcome = hasMissingCases ? "not-verified" : "not-applicable";
   for (const c of cases) {
     if (OUTCOME_SEVERITY[c.outcome] > OUTCOME_SEVERITY[worst]) {
       worst = c.outcome;
@@ -644,23 +646,21 @@ export function rollUpOutcome(cases: readonly CaseResult[], hasMissingCases = fa
 function coverageForRole(role: Role, results: readonly RequirementResult[]): RoleCoverage {
   const forRole = results.filter((r) => r.requirement.role === role);
   const count = (o: Outcome) => forRole.filter((r) => r.outcome === o).length;
-  const unsupported = count("unsupported");
-  const notTested = count("not-tested");
-  const skipped = count("skip");
-  const applicable = forRole.length - unsupported;
+  const notApplicable = count("not-applicable");
+  const notVerified = count("not-verified");
+  const applicable = forRole.length - notApplicable;
   return {
     role,
     total: forRole.length,
     applicable,
-    tested: applicable - notTested - skipped,
+    tested: applicable - notVerified,
     // An advisory requirement met its MUSTs, so it counts as passed for
     // conformance purposes and is additionally surfaced under `advisory`.
     passed: count("pass") + count("advisory"),
     failed: count("fail"),
     advisory: count("advisory"),
-    skipped,
-    unsupported,
-    notTested,
+    notApplicable,
+    notVerified,
   };
 }
 
@@ -676,7 +676,7 @@ function clauseEvidenceOutcome(
     return "tested";
   }
   const reviewOnly = method === "deployment-review" || method === "specification-review";
-  if (review === "pass" && (reviewOnly || (method === "mixed-evidence" && result === "partial"))) {
+  if (review === "pass" && reviewOnly) {
     return "reviewed";
   }
   if (result === "not-applicable" || (review === "not-applicable" && reviewOnly)) {
@@ -688,7 +688,7 @@ function clauseEvidenceOutcome(
 /**
  * Build the report from the cases a run produced.
  *
- * Requirements absent from `cases` are materialised as `not-tested` here rather
+ * Requirements absent from `cases` are materialised as `not-verified` here rather
  * than omitted: that is mechanism (2) above, and it is why the denominator
  * cannot drift when someone deletes a test.
  */
@@ -741,14 +741,22 @@ export function buildReport(input: {
 
   const clausesInForce = CLAUSE_MATRIX;
   const mustClauses = clausesInForce.filter((c) => c.level === "must");
-  const assessments = mustClauses.map((clause) => ({ clause, ...assessClause(clause, casesById, scopedRoles) }));
+  const reviewByScope = new Map(
+    reviewEvidence
+      .filter((packet) => packet.clauseId !== undefined)
+      .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome])
+  );
+  const assessments = mustClauses.map((clause) => ({
+    clause,
+    ...assessClause(clause, casesById, scopedRoles, reviewByScope),
+  }));
   const mustById = new Map(assessments.map((assessment) => [assessment.clause.clauseId, assessment]));
   const missingRegistered = (input.registeredCases ?? []).filter(({ caseId }) => !casesById.has(caseId));
   const requirements: RequirementResult[] = REQUIREMENTS.filter((r) => scopedRoles.has(r.role)).map((requirement) => {
     const cases = byRequirement.get(requirement.id) ?? [];
     const clauses = clausesForRequirement(requirement.id);
     const missingCaseIds = missingRegistered
-      .filter(({ caseId }) => caseId.startsWith(`${requirement.id}/`))
+      .filter(({ caseId }) => registeredScope(caseId) === requirement.id)
       .map(({ caseId }) => caseId);
     const caseOutcome = rollUpOutcome(cases, missingCaseIds.length > 0);
     const mustResults = clauses.flatMap(({ clauseId }) => {
@@ -783,8 +791,15 @@ export function buildReport(input: {
   const coverage = [...scopedRoles].map((role) => coverageForRole(role, requirements));
 
   const failed = requirements.filter((r) => r.outcome === "fail");
-  const notTested = requirements.filter((r) => r.outcome === "not-tested" || r.outcome === "skip");
-  const applicableMusts = requirements.filter((r) => r.requirement.level === "must" && r.outcome !== "unsupported");
+  const notVerified = requirements.filter((r) => r.outcome === "not-verified");
+  const applicableMusts = requirements.filter((r) => r.requirement.level === "must" && r.outcome !== "not-applicable");
+  const attributed = new Set(requirements.flatMap((r) => r.missingCaseIds));
+  const unattributedMissingCaseIds = missingRegistered
+    .filter(({ caseId }) => {
+      const role = caseRole(caseId);
+      return !attributed.has(caseId) && (role === undefined || scopedRoles.has(role));
+    })
+    .map(({ caseId }) => caseId);
   // Keep an advisory visible when the numbered item also has an incomplete case or MUST clause.
   const advisoryCases = [...casesById.values()].filter((c) => c.outcome === "advisory");
 
@@ -798,18 +813,8 @@ export function buildReport(input: {
   const mustClausesPassed = assessments.filter(({ result }) => result === "pass").length;
   const failedMustClauses = assessments.filter(({ result }) => result === "fail").map(({ clause }) => clause.clauseId);
   const incompleteMustClauses = assessments
-    .filter(
-      ({ result }) => result === "partial" || result === "skip" || result === "not-tested" || result === "untestable"
-    )
+    .filter(({ result }) => result === "not-verified")
     .map(({ clause, result }) => ({ clauseId: clause.clauseId, result }));
-  const untestableMustClauses = assessments
-    .filter(({ applicableByRole }) => applicableByRole.some(({ result }) => result === "untestable"))
-    .map(({ clause }) => clause.clauseId);
-  const reviewByScope = new Map(
-    reviewEvidence
-      .filter((packet) => packet.clauseId !== undefined)
-      .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome])
-  );
   const reviewedClauses = new Set<string>();
   const evidenceReadiness = [...scopedRoles].map((role) => {
     const counts = { role, tested: 0, reviewed: 0, notApplicable: 0, pending: 0, failed: 0 };
@@ -875,7 +880,7 @@ export function buildReport(input: {
       failedRequirements: failed.filter((r) => r.requirement.level === "must").map((r) => r.requirement.id),
       failedShouldRequirements: failed.filter((r) => r.requirement.level === "should").map((r) => r.requirement.id),
       advisoryRequirements: [...new Set(advisoryCases.flatMap((c) => c.requirementId ?? []))],
-      notTestedRequirements: notTested.map((r) => r.requirement.id),
+      notVerifiedRequirements: notVerified.map((r) => r.requirement.id),
       allApplicableMustsTestedAndPassed:
         !input.run.selectedCaseId &&
         registeredIds !== undefined &&
@@ -889,7 +894,7 @@ export function buildReport(input: {
         ),
       failedMustClauses,
       incompleteMustClauses,
-      untestableMustClauses,
+      unattributedMissingCaseIds,
     },
   };
 }
@@ -945,19 +950,19 @@ function requirementOutcome(
   mustResults: readonly ClauseResult[]
 ): Outcome {
   if (requirement.retired) {
-    return "unsupported";
+    return "not-applicable";
   }
   if (caseOutcome === "fail" || mustResults.includes("fail")) {
     return "fail";
   }
-  if (caseOutcome === "not-tested" || mustResults.includes("not-tested")) {
-    return "not-tested";
-  }
-  if (caseOutcome === "unsupported" || mustResults.some((result) => result !== "pass" && result !== "not-applicable")) {
-    return "skip";
+  if (caseOutcome === "not-verified" || mustResults.includes("not-verified")) {
+    return "not-verified";
   }
   return caseOutcome;
 }
+
+/** The numbered item or standalone clause a registered case id is filed under. */
+const registeredScope = (caseId: string): string => caseId.split("/", 1)[0] ?? "";
 
 /** Look up the requirement a case names, failing loudly on a typo'd ID. */
 function assertRequirementExists(requirementId: string): Requirement {

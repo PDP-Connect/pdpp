@@ -118,7 +118,7 @@ export type {
   ConformanceCase,
   FamilyCase,
 } from "./harness/runner.ts";
-export { fail, MissingFamilyInput, pass, runFamilyCase, skip, unsupported } from "./harness/runner.ts";
+export { fail, MissingFamilyInput, notApplicable, pass, runFamilyCase, unverified } from "./harness/runner.ts";
 export type { SelectionFixture } from "./harness/selection-fixture.ts";
 export { SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";

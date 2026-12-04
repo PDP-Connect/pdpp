@@ -8,7 +8,7 @@
 // fold. All five outcomes get distinct markers and a legend explaining that
 // three of them are absence of evidence, not a pass. Failures are split by
 // normative level because a failed MUST and a failed SHOULD are different
-// claims. Not-tested requirements are listed by ID so a gap in the run is
+// claims. Not-verified requirements are listed by ID so a gap in the run is
 // visible rather than implied by omission. This module holds no opinion on
 // conformance status: it states what a `ConformanceReport` already recorded.
 
@@ -20,9 +20,8 @@ const OUTCOME_MARKER: Record<Outcome, string> = {
   advisory: "ADVISORY",
   pass: "PASS",
   fail: "FAIL",
-  unsupported: "UNSUPPORTED",
-  skip: "SKIP",
-  "not-tested": "NOT TESTED",
+  "not-applicable": "NOT APPLICABLE",
+  "not-verified": "NOT VERIFIED",
 };
 
 const DISCLAIMER =
@@ -119,9 +118,8 @@ function renderLegend(): string {
     "| `PASS` | The target demonstrated the required behaviour. |",
     "| `ADVISORY` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure; see Advisories below. |",
     "| `FAIL` | The target demonstrated a violation. |",
-    "| `UNSUPPORTED` | A case requires a capability the target has not made available. At the requirement level this marks a retired item. |",
-    "| `SKIP` | An applicable item has incomplete evidence, such as a blocked case or a partly tested MUST clause. |",
-    "| `NOT TESTED` | A registered case did not run, the item has no cases, or a mapped MUST clause is untested. |",
+    "| `NOT APPLICABLE` | The Core condition that triggers the duty is absent, shown by evidence such as a role manifest or verified metadata. A capability declaration alone never produces it. |",
+    "| `NOT VERIFIED` | The duty could not be judged: an input is missing, a registered case did not run, the item has no case, or the clause has an open evidence slot. The detail names the input and who must supply it. |",
   ];
   return lines.join("\n");
 }
@@ -130,12 +128,12 @@ function renderCoverageTable(coverage: readonly RoleCoverage[]): string {
   const lines = [
     "## Coverage by role",
     "",
-    "| Role | Total | Applicable | Tested | Passed | Failed | Skipped | Unsupported | Not tested |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Role | Total | Applicable | Tested | Passed | Failed | Not applicable | Not verified |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   for (const c of coverage) {
     lines.push(
-      `| ${c.role} | ${c.total} | ${c.applicable} | ${c.tested} | ${c.passed} | ${c.failed} | ${c.skipped} | ${c.unsupported} | ${c.notTested} |`
+      `| ${c.role} | ${c.total} | ${c.applicable} | ${c.tested} | ${c.passed} | ${c.failed} | ${c.notApplicable} | ${c.notVerified} |`
     );
   }
   return lines.join("\n");
@@ -237,15 +235,20 @@ function renderAdvisories(requirements: readonly RequirementResult[]): string {
   return lines.join("\n");
 }
 
-function renderNotTested(requirements: readonly RequirementResult[]): string {
-  const notTested = requirements.filter((r) => r.outcome === "not-tested");
-  const lines = ["## Not tested", "", "These requirements have missing case or clause evidence.", ""];
-  if (notTested.length === 0) {
-    lines.push("No requirements were marked not tested.");
+function renderNotVerified(requirements: readonly RequirementResult[]): string {
+  const notVerified = requirements.filter((r) => r.outcome === "not-verified");
+  const lines = [
+    "## Not verified",
+    "",
+    "These requirements have missing case or clause evidence, or a missing input.",
+    "",
+  ];
+  if (notVerified.length === 0) {
+    lines.push("No requirements were marked not verified.");
     return lines.join("\n");
   }
   lines.push("| Requirement | Role | Level | Spec anchor |", "| --- | --- | --- | --- |");
-  for (const r of notTested) {
+  for (const r of notVerified) {
     lines.push(
       `| ${r.requirement.id} | ${r.requirement.role} | ${r.requirement.level} | ${r.requirement.specAnchor} |`
     );
@@ -440,7 +443,7 @@ export function renderMarkdown(report: ReportView): string {
     renderCoverageTable(report.coverage),
     renderFailures(report),
     renderAdvisories(report.requirements),
-    renderNotTested(report.requirements),
+    renderNotVerified(report.requirements),
     renderAllResults(report.requirements),
     renderClauseInventory(report),
     renderReviewEvidence(report),

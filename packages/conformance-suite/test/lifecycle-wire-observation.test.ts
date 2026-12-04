@@ -1052,7 +1052,7 @@ it("reports a truncated export as unusable in every lifecycle wire case", async 
     return truncated as LifecycleWireTrace;
   });
   for (const [caseId, { outcome, detail }] of Object.entries(results)) {
-    assert.equal(outcome, "skip", `${caseId}: ${detail}`);
+    assert.equal(outcome, "not-verified", `${caseId}: ${detail}`);
     assert.ok(detail.includes("Unusable observation") && detail.includes("provenance"), caseId);
   }
 });
@@ -1090,11 +1090,11 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
   });
   for (const results of [synthetic, absent]) {
     for (const [caseId, { outcome, detail }] of Object.entries(results)) {
-      assert.equal(outcome, "skip", `${caseId}: ${detail}`);
+      assert.equal(outcome, "not-verified", `${caseId}: ${detail}`);
       assert.ok(detail.startsWith("UNVERIFIED"), caseId);
     }
   }
-  assert.ok(noReader.every((outcome) => outcome === "skip"));
+  assert.ok(noReader.every((outcome) => outcome === "not-verified"));
 });
 
 it("fails each case when the operator's own records show the departure the case guards", async () => {

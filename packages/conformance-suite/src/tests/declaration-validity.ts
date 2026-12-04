@@ -39,7 +39,7 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -133,22 +133,22 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return skip(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
+        return unverified(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
       }
       const version = `key-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // Identical to the control except that cursor_field names a field the
@@ -160,7 +160,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, cursorField: "field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
@@ -190,22 +190,22 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return skip(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
+        return unverified(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
       }
       const version = `consent-time-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitDeclaration?.({
@@ -214,7 +214,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, consentTimeField: "consent_field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
@@ -232,7 +232,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: schemaFor(seeded.fields) }],
       });
       if (!ineligible) {
-        return skip("The adapter did not observe a declaration with an ineligible consent_time_field format.");
+        return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
       evidence.push(outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
       if (ineligible.accepted) {
@@ -258,18 +258,18 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const version = `embedded-schema-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // The schema is otherwise identical and still declares the right dialect;
@@ -299,7 +299,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: remoteRefSchema }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),

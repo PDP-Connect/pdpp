@@ -256,7 +256,7 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
     for (const caseId of caseIds) {
       // biome-ignore lint/performance/noAwaitInLoops: each case needs its own loopback server.
       const result = await run(caseId, options);
-      assert.equal(result.outcome, "skip", `${caseId}: ${result.detail ?? ""}`);
+      assert.equal(result.outcome, "not-verified", `${caseId}: ${result.detail ?? ""}`);
       detailHas(result.detail, expected);
     }
   };

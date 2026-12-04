@@ -6,14 +6,15 @@
 //
 // A case is a value, not a function call with side effects, so the suite can
 // enumerate what it WOULD run without running it. That is what makes the
-// `not-tested` denominator honest: `listCases()` answers "which requirements
+// `not-verified` denominator honest: `listCases()` answers "which requirements
 // does this suite version cover" without a target present.
 //
 // Outcome discipline is enforced here rather than trusted to each case:
-//   - a case that throws is `fail` with the error as detail, never a silent pass
-//   - a case whose `appliesWhen` predicate is false is `unsupported`, and the
+//   - a case that throws is `not-verified` (a harness error, the suite's to fix), never a
+//     silent pass and never a verdict on the target
+//   - a case whose `appliesWhen` predicate is false is `not-verified`, and the
 //     body never runs, so it cannot accidentally report success
-//   - a case that cannot arrange its precondition returns `skip` explicitly
+//   - a case that cannot arrange its precondition is `not-verified`, naming the input
 
 import type {
   AssertionOutcome,
@@ -60,7 +61,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
 /**
  * A case that threw did not judge the target. A named missing input is the target's to supply; a
  * wrong HTTP version blocks the case until the version assertion is settled; any other exception is
- * a harness error, the suite's to fix. None of them is a pass, a fail or a skip.
+ * a harness error, the suite's to fix. None of them is a pass or a fail.
  */
 function unjudged(caseId: string, error: unknown): AssertionResult {
   if (error instanceof MissingFamilyInput) {
@@ -117,7 +118,7 @@ export interface CaseContext {
 /**
  * The verdict a case body returns.
  *
- * `skip` and `unsupported` both require a reason: an absence of evidence that
+ * `not-verified` and `not-applicable` both require a reason: an absence of evidence that
  * does not say why is indistinguishable from a bug in the suite.
  */
 export type CaseVerdict = { readonly observation?: CaseObservation } & (
@@ -133,25 +134,28 @@ export type CaseVerdict = { readonly observation?: CaseObservation } & (
       readonly evidence?: readonly Evidence[];
     }
   | {
-      readonly outcome: "skip";
+      readonly outcome: "not-verified";
+      /** The input whose absence stopped the case from being judged. */
       readonly detail: string;
       readonly evidence?: readonly Evidence[];
       readonly blockedBy?: string;
       readonly cause?: NotVerifiedCause;
     }
   | {
-      readonly outcome: "unsupported";
+      readonly outcome: "not-applicable";
       readonly detail: string;
       readonly evidence?: readonly Evidence[];
-      readonly applicability?: CaseApplicability;
+      /** The Core condition and the evidence that it is absent. A flag alone is not evidence. */
+      readonly applicability: CaseApplicability;
     }
 );
 
 export type ConformanceCase = CaseScope & {
   /**
    * Gate on declared capability, seeded stream inventory, or both. When false
-   * the case is `unsupported` and the body does not run. Absent means the case
-   * always applies.
+   * the body does not run and the case is `not-verified`: a declaration cannot remove a
+   * duty, only a role manifest or verified metadata can (use `topology` for that).
+   * Absent means the case always applies.
    *
    * `streams` is the second argument, not a merged capability flag, because a
    * requirement's real applicability can depend on what data the target
@@ -164,7 +168,7 @@ export type ConformanceCase = CaseScope & {
   readonly assertion: string;
   /**
    * The deployment topology this duty is conditioned on. A flag cannot remove the duty: without a role
-   * manifest or verified metadata the case is `skip` naming that input, never `unsupported`.
+   * manifest or verified metadata the case is `not-verified` naming that input, never `not-applicable`.
    */
   readonly topology?: TopologyCondition;
   /** Stable identifier, conventionally "<requirementId>/<slug>". */
@@ -190,15 +194,29 @@ export const fail = (detail: string, evidence?: readonly Evidence[]): CaseVerdic
 export const advisory = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "advisory", detail, evidence } : { outcome: "advisory", detail };
 
-export const skip = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
-  evidence ? { outcome: "skip", detail, evidence } : { outcome: "skip", detail };
+/** The case could not be judged. Say which input is missing and, if known, who must supply it. */
+export const unverified = (
+  detail: string,
+  evidence?: readonly Evidence[],
+  options?: { readonly blockedBy?: string; readonly cause?: NotVerifiedCause }
+): CaseVerdict => ({
+  outcome: "not-verified",
+  detail,
+  ...(evidence && { evidence }),
+  ...(options?.blockedBy && { blockedBy: options.blockedBy }),
+  ...(options?.cause && { cause: options.cause }),
+});
 
-export const unsupported = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
-  evidence ? { outcome: "unsupported", detail, evidence } : { outcome: "unsupported", detail };
+/** The duty's trigger is absent. Needs the Core condition and the evidence that it is absent. */
+export const notApplicable = (
+  detail: string,
+  applicability: CaseApplicability,
+  evidence?: readonly Evidence[]
+): CaseVerdict => ({ outcome: "not-applicable", detail, applicability, ...(evidence && { evidence }) });
 
 /**
  * The verdict a topology-conditioned duty gets when it does not apply, or undefined when it runs.
- * Not applicable carries the Core condition and the evidence for it; anything less is `skip` naming
+ * Not applicable carries the Core condition and the evidence for it; anything less is `not-verified` naming
  * the evidence that would settle it.
  */
 export function topologyGate(adapter: TargetAdapter, condition: TopologyCondition): CaseVerdict | undefined {
@@ -211,12 +229,12 @@ function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
       return;
     case "not-applicable":
       return {
-        outcome: "unsupported",
+        outcome: "not-applicable",
         detail: `Core line ${decision.condition.coreLine}: ${decision.condition.condition}. Not applicable on this evidence.`,
         applicability: { condition: decision.condition, evidence: decision.evidence },
       };
     case "not-verified":
-      return { outcome: "skip", detail: `Missing input: ${decision.missingInput}` };
+      return { outcome: "not-verified", detail: `Missing input: ${decision.missingInput}`, cause: "target" };
     default:
       throw new Error("Unknown applicability decision.");
   }
@@ -227,7 +245,7 @@ function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
  * revoke a grant, seed a fixture). They are not the oracle: a case judges what
  * the target does in answer to the request it sends, not whether the harness
  * could set the scene. A transport or decoding error thrown from one of these
- * means the precondition did not exist, so it must read as `skip`, not `fail`.
+ * means the precondition did not exist, so it must read as `not-verified`, not `fail`.
  *
  * Hooks that report the target's own decision (`submitSelection`,
  * `submitDeclaration`, `reissueAgainstConsumedGrant`, `grantWithSchemaVersion`,
@@ -274,7 +292,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
  * reading a prerequisite introspection). A non-`PreconditionFailed` throw means
- * the precondition did not exist, so it becomes one and the case reads `skip`.
+ * the precondition did not exist, so it becomes one and the case reads `not-verified`.
  *
  * Use this for methods on objects an arrangement hook RETURNS (the hook proxy
  * below cannot see those) and for prerequisite oracle-adjacent reads. Never wrap
@@ -354,8 +372,10 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     if (!caseApplies(conformanceCase, context)) {
       return {
         ...base,
-        outcome: "unsupported",
-        detail: "The target does not declare the capability this requirement is conditional on.",
+        outcome: "not-verified",
+        detail:
+          "Missing input: a role manifest or verified metadata showing the capability this requirement is conditional on. A capability declaration alone does not remove the duty.",
+        cause: "target",
         durationMs: Date.now() - startedAt,
       };
     }
@@ -366,20 +386,20 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     // not a verdict on the target.
     if (error instanceof CoreContractUnavailable) {
       verdict = {
-        outcome: "skip",
+        outcome: "not-verified",
         detail: error.message,
         evidence: [error.evidence],
         blockedBy: error.blockedBy,
         cause: "target",
       };
     } else if (error instanceof PreconditionFailed) {
-      verdict = { outcome: "skip", detail: `Precondition not arranged: ${error.message}`, cause: "target" };
+      verdict = { outcome: "not-verified", detail: `Precondition not arranged: ${error.message}`, cause: "target" };
     } else {
       // Any other thrown error is a harness error. It says nothing about the target, so it is neither
       // a failure nor a pass: Not verified, and the suite's to fix. An explicit `fail()` the case
       // returns is the only way a case blames the target.
       verdict = {
-        outcome: "skip",
+        outcome: "not-verified",
         detail: `Harness error: ${error instanceof Error ? error.message : String(error)}`,
         cause: "suite",
       };

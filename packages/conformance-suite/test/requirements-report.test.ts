@@ -8,7 +8,13 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import type { ClauseCaseOutcome, ClauseResult } from "../src/report/requirements.ts";
-import { assessClause, buildRequirementsReport, readSpecText, rollUpClauseResult } from "../src/report/requirements.ts";
+import {
+  assessClause,
+  buildRequirementsReport,
+  caseRole,
+  readSpecText,
+  rollUpClauseResult,
+} from "../src/report/requirements.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport, exitCodeFor } from "../src/report/result.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
@@ -24,13 +30,12 @@ const MISSING_CITATION = /not found in the spec/u;
 const roll = (
   caseOutcomes: readonly ClauseCaseOutcome[],
   observable: Observable = "black-box-http",
-  gapNote?: string,
-  partial = false
-) => rollUpClauseResult({ caseOutcomes, observable, ...(gapNote ? { gapNote } : {}), ...(partial ? { partial } : {}) });
+  gapNote?: string
+) => rollUpClauseResult({ caseOutcomes, observable, ...(gapNote ? { gapNote } : {}) });
 
 test("roll-up: a failing case fails the clause, even when others pass or the clause is review-only", () => {
   assert.equal(roll(["pass", "fail"]).result, "fail");
-  assert.equal(roll(["fail", "skip", "unsupported"]).result, "fail");
+  assert.equal(roll(["fail", "not-verified", "not-verified"]).result, "fail");
   assert.equal(roll(["fail"], "review-only").result, "fail");
 });
 
@@ -40,47 +45,125 @@ test("roll-up: all passing, including advisory, is a pass", () => {
   assert.equal(roll(["advisory"]).result, "pass");
 });
 
-test("roll-up: a partial clause never reaches pass, but can still fail", () => {
-  assert.deepEqual(roll(["pass"], "black-box-http", "the expiry half is untested", true), {
-    result: "partial",
-    reason: "the expiry half is untested",
-  });
-  assert.equal(roll(["pass", "advisory"], "black-box-http", undefined, true).result, "partial");
-  assert.equal(roll(["pass", "skip"], "black-box-http", "gap", true).result, "skip");
-  assert.equal(roll(["pass", "fail"], "black-box-http", "gap", true).result, "fail");
+/** Every case of the clause reports the given outcome for its own role. */
+const resultsFor = (clause: (typeof CLAUSE_MATRIX)[number], outcome: CaseResult["outcome"] = "pass") =>
+  new Map(clause.caseIds.map((caseId) => [caseId, { outcome }] as const));
+
+const clauseWith = (predicate: (c: (typeof CLAUSE_MATRIX)[number]) => boolean) => {
+  const clause = CLAUSE_MATRIX.find(predicate);
+  assert.ok(clause, "the matrix has no clause of the shape this test needs");
+  return clause;
+};
+
+const asRoles = (clause: (typeof CLAUSE_MATRIX)[number]) =>
+  new Set(clause.role.filter((r) => r === "authorization-server" || r === "resource-server" || r === "client"));
+
+test("a partial clause with passing cases stays Not verified and names its open slot, but can still fail", () => {
+  const clause = clauseWith(
+    (c) =>
+      c.level === "must" &&
+      c.partial === true &&
+      c.caseIds.length > 0 &&
+      c.observable !== "review-only" &&
+      EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes(c.clauseId))?.method === "executable-coverage"
+  );
+  const [entry] = assessClause(clause, resultsFor(clause), asRoles(clause)).applicableByRole;
+  assert.equal(entry?.result, "not-verified");
+  assert.ok(entry?.reason);
+  const failing = assessClause(clause, resultsFor(clause, "fail"), asRoles(clause));
+  assert.equal(failing.result, "fail");
+});
+
+test("a mixed-evidence clause passes once its executable slot and its scoped review both pass", () => {
+  const clause = clauseWith((c) => c.clauseId === "6.10-1");
+  const roles = asRoles(clause);
+  const [role] = roles;
+  assert.ok(role);
+  const pass = resultsFor(clause);
+  assert.equal(assessClause(clause, pass, roles).result, "not-verified", "no review: the review slot is open");
+  assert.equal(assessClause(clause, pass, roles, new Map([[`${clause.clauseId}/${role}`, "pass"]])).result, "pass");
+  assert.equal(assessClause(clause, pass, roles, new Map([[`${clause.clauseId}/${role}`, "fail"]])).result, "fail");
   assert.equal(
-    rollUpClauseResult({
-      caseOutcomes: ["unsupported"],
-      observable: "black-box-http",
-      partial: true,
-    }).result,
-    "skip"
+    assessClause(clause, resultsFor(clause, "not-verified"), roles, new Map([[`${clause.clauseId}/${role}`, "pass"]]))
+      .result,
+    "not-verified",
+    "a review cannot close an open executable slot"
   );
 });
 
+test("an evidenced absent condition is Not applicable; a mix with passing cases passes; a failure is kept", () => {
+  assert.equal(roll(["not-applicable"]).result, "not-applicable");
+  assert.equal(roll(["not-applicable", "not-applicable"]).result, "not-applicable");
+  assert.equal(roll(["pass", "not-applicable"]).result, "pass");
+  assert.equal(roll(["not-applicable", "not-verified"]).result, "not-verified");
+  assert.equal(roll(["fail", "not-applicable"]).result, "fail");
+  assert.equal(roll(["not-applicable", "not-run"]).result, "not-applicable");
+});
+
+test("one role's Not applicable case never decides another role's result for the same clause", () => {
+  const multiRole = clauseWith((c) => {
+    const roles = new Set(c.caseIds.map((id) => caseRole(id)));
+    const method = EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes(c.clauseId))?.method;
+    return (
+      c.level === "must" &&
+      roles.size >= 2 &&
+      roles.has("client") &&
+      !roles.has(undefined) &&
+      method !== "mixed-evidence" &&
+      c.observable !== "review-only"
+    );
+  });
+  // Without the partial flag the result shows only what each role's own cases say.
+  const clause = { ...multiRole, partial: false };
+  const results = new Map(
+    clause.caseIds.map(
+      (caseId) => [caseId, { outcome: caseRole(caseId) === "client" ? "not-applicable" : "pass" }] as const
+    )
+  );
+  const assessed = assessClause(
+    clause,
+    results as never,
+    new Set(["authorization-server", "resource-server", "client"])
+  );
+  for (const { role, result } of assessed.applicableByRole) {
+    const own = clause.caseIds.filter((id) => caseRole(id) === role);
+    if (own.length === 0) {
+      continue;
+    }
+    assert.equal(result, role === "client" ? "not-applicable" : "pass", role);
+  }
+});
+
+test("roll-up: a gap note describes what the evidence does not establish and never lowers a pass", () => {
+  assert.equal(roll(["pass"], "black-box-http", "the expiry half is untested").result, "pass");
+});
+
 test("roll-up: review-only without a failure is untestable and carries its gap note", () => {
-  assert.deepEqual(roll([], "review-only", "internal ordering"), { result: "untestable", reason: "internal ordering" });
-  assert.equal(roll(["pass"], "review-only").result, "untestable");
+  assert.deepEqual(roll([], "review-only", "internal ordering"), {
+    result: "not-verified",
+    reason: "internal ordering",
+  });
+  assert.equal(roll(["pass"], "review-only").result, "not-verified");
 });
 
 test("roll-up: no case is not-tested and carries its gap note", () => {
   assert.deepEqual(roll([], "black-box-http", "needs a blob fixture"), {
-    result: "not-tested",
+    result: "not-verified",
     reason: "needs a blob fixture",
   });
-  assert.equal(roll([], "client-capture").result, "not-tested");
+  assert.equal(roll([], "client-capture").result, "not-verified");
 });
 
 test("roll-up exempts a fully covered conditional clause when its condition is absent", () => {
-  assert.equal(roll(["unsupported"]).result, "skip");
-  assert.equal(roll(["not-run"]).result, "not-tested");
+  assert.equal(roll(["not-verified"]).result, "not-verified");
+  assert.equal(roll(["not-run"]).result, "not-verified");
 });
 
 test("roll-up leaves missing, skipped, or unsupported alternate proofs incomplete", () => {
-  assert.equal(roll(["pass", "skip"]).result, "skip");
-  assert.equal(roll(["skip"]).result, "skip");
-  assert.equal(roll(["pass", "not-tested"]).result, "not-tested");
-  assert.equal(roll(["pass", "unsupported"]).result, "skip");
+  assert.equal(roll(["pass", "not-verified"]).result, "not-verified");
+  assert.equal(roll(["not-verified"]).result, "not-verified");
+  assert.equal(roll(["pass", "not-verified"]).result, "not-verified");
+  assert.equal(roll(["pass", "not-verified"]).result, "not-verified");
   assert.equal(roll(["pass", "not-run"]).result, "pass");
 });
 
@@ -91,16 +174,23 @@ test("an advisory remains visible for a SHOULD clause", () => {
   );
 });
 
-test("roll-up: blank notes cannot hide the default partial reason", () => {
-  assert.deepEqual(roll(["pass"], "black-box-http", "   ", true), {
-    result: "partial",
-    reason: "The cases exercise only part of this clause.",
-  });
+test("roll-up: a clause with no procedure and no note still names the default open slot", () => {
+  const clause = {
+    ...clauseWith((c) => c.partial === true && c.caseIds.length > 0),
+    clauseId: "99.9-9",
+  } as never as (typeof CLAUSE_MATRIX)[number];
+  const { applicableByRole } = assessClause(
+    { ...clause, gapNote: "   ", partial: true },
+    resultsFor(clause),
+    asRoles(clause)
+  );
+  assert.equal(applicableByRole[0]?.result, "not-verified");
+  assert.equal(applicableByRole[0]?.reason, "The cases exercise only part of this clause.");
 });
 
-test("roll-up: environmental skip does not report the partial coverage gap as its cause", () => {
-  assert.deepEqual(roll(["unsupported", "advisory", "skip"], "client-capture", "missing evidence by design", true), {
-    result: "skip",
+test("roll-up: an unverified case does not carry the gap note as its reason", () => {
+  assert.deepEqual(roll(["not-verified", "advisory", "not-verified"], "client-capture", "missing evidence by design"), {
+    result: "not-verified",
   });
 });
 
@@ -138,13 +228,13 @@ function reportWith(
 
 test("the owner DELETE endpoint verdict belongs to RS-1 without failing the §8.14 behavior clauses", () => {
   const endpoint = "RS-1/recorded-owner-delete-endpoint";
-  const report = reportWith((id) => (id === endpoint ? "fail" : "skip"));
+  const report = reportWith((id) => (id === endpoint ? "fail" : "not-verified"));
   const rs1 = report.requirements.find(({ requirement }) => requirement.id === "RS-1");
   assert.equal(rs1?.caseOutcome, "fail");
   const clauses = buildRequirementsReport(report, SPEC).must.filter(({ clauseId }) => clauseId.startsWith("8.14-"));
   assert.equal(clauses.length, 3);
   for (const clause of clauses) {
-    assert.equal(clause.result, "skip", clause.clauseId);
+    assert.equal(clause.result, "not-verified", clause.clauseId);
     assert.ok(
       clause.cases.every(({ caseId }) => caseId !== endpoint),
       clause.clauseId
@@ -154,7 +244,7 @@ test("the owner DELETE endpoint verdict belongs to RS-1 without failing the §8.
 
 test("headline: every case passing still exits 2 while a MUST clause is partial, skipped or untested", () => {
   const report = reportWith(() => "pass");
-  assert.ok(report.requirements.every((r) => r.caseOutcome === "pass" || r.caseOutcome === "not-tested"));
+  assert.ok(report.requirements.every((r) => r.caseOutcome === "pass" || r.caseOutcome === "not-verified"));
   const incomplete = report.summary.incompleteMustClauses.map((c) => c.clauseId);
   assert.ok(incomplete.includes("8.15-5"), "8.15-5 is acknowledged-partial and must block completion");
   assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
@@ -172,7 +262,7 @@ test("numbered result stays incomplete when passing and advisory cases have an u
       {
         requirementId: "AS-10",
         caseId: "AS-10/fixture-unsupported",
-        outcome: "unsupported",
+        outcome: "not-verified",
         assertion: "Requires an unavailable fixture.",
       },
       {
@@ -184,13 +274,13 @@ test("numbered result stays incomplete when passing and advisory cases have an u
     ]
   );
   const result = report.requirements.find(({ requirement }) => requirement.id === "AS-10");
-  assert.equal(result?.caseOutcome, "unsupported");
-  assert.equal(result?.outcome, "skip");
+  assert.equal(result?.caseOutcome, "not-verified");
+  assert.equal(result?.outcome, "not-verified");
   assert.deepEqual(
     result.cases.map(({ caseId, outcome }) => [caseId, outcome]),
     [
       ...REGISTERED_SINGLE_USE_CASES,
-      ["AS-10/fixture-unsupported", "unsupported"],
+      ["AS-10/fixture-unsupported", "not-verified"],
       ["AS-10/fixture-advisory", "advisory"],
     ]
   );
@@ -200,8 +290,8 @@ test("numbered result shows a registered case omitted from a passing run", () =>
   const caseId = "AS-10/fixture-omitted";
   const report = reportWith(() => "pass", [], [{ caseId }]);
   const result = report.requirements.find(({ requirement }) => requirement.id === "AS-10");
-  assert.equal(result?.caseOutcome, "not-tested");
-  assert.equal(result?.outcome, "not-tested");
+  assert.equal(result?.caseOutcome, "not-verified");
+  assert.equal(result?.outcome, "not-verified");
   assert.deepEqual(result.missingCaseIds, [caseId]);
   assert.deepEqual(
     result.cases.map(({ caseId: id, outcome }) => [id, outcome]),
@@ -221,9 +311,12 @@ test("numbered result requires complete in-role MUST evidence even when all its 
   const report = reportWith(() => "pass");
   const result = report.requirements.find(({ requirement }) => requirement.id === "AS-4");
   assert.equal(result?.caseOutcome, "pass");
-  assert.equal(result?.outcome, "skip");
+  assert.equal(result?.outcome, "not-verified");
   assert.ok(result.clauseIds.includes("7.2-6"));
-  assert.equal(report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "7.2-6")?.result, "partial");
+  assert.equal(
+    report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "7.2-6")?.result,
+    "not-verified"
+  );
 });
 
 test("a failed case dominates an omitted registered sibling in a numbered result", () => {
@@ -400,25 +493,25 @@ test("an uncovered, observable clause is not-tested and a review-only clause is 
   const report = buildReport({ suite: SUITE, target, run, cases: [] });
   const out = buildRequirementsReport(report, SPEC);
   const byId = new Map(out.must.map((e) => [e.clauseId, e]));
-  assert.equal(byId.get("12.4-3")?.result, "not-tested");
+  assert.equal(byId.get("12.4-3")?.result, "not-verified");
   assert.equal(byId.get("2.2-2")?.observable, "adapter-observed");
-  assert.equal(byId.get("2.2-2")?.result, "not-tested");
-  assert.equal(byId.get("10.3-1")?.result, "not-tested");
-  assert.equal(byId.get("6.12-30")?.result, "untestable");
+  assert.equal(byId.get("2.2-2")?.result, "not-verified");
+  assert.equal(byId.get("10.3-1")?.result, "not-verified");
+  assert.equal(byId.get("6.12-30")?.result, "not-verified");
 
   const separated = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "8.3-8");
   assert.ok(separated);
   const capturedCases = new Map(separated.caseIds.map((caseId) => [caseId, { outcome: "pass" as const }]));
   assert.equal(
     assessClause(separated, capturedCases, new Set(["authorization-server", "resource-server"])).result,
-    "partial"
+    "not-verified"
   );
 });
 
 test("single-instance reads remain required when the caller omits the optional selector", () => {
   const owner = "RS-23/owner-single-instance-read-allows-omitted-selector";
   const client = "RS-23/client-single-instance-read-allows-omitted-selector";
-  for (const outcome of ["skip", "fail"] as const) {
+  for (const outcome of ["not-verified", "fail"] as const) {
     const report = reportWith((id) => (id === client ? outcome : "pass"));
     const read = buildRequirementsReport(report, SPEC).must.find((row) => row.clauseId === "8.13-4");
     assert.equal(read?.cases.filter((c) => c.caseId === owner || c.caseId === client).length, 2);
@@ -430,7 +523,7 @@ test("mixed-derivative cases leave retained-example storage unverified", () => {
   const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === "7.18-3");
   assert.ok(clause);
   const outcomes = new Map(clause.caseIds.map((id) => [id, { outcome: "pass" as const }]));
-  assert.equal(assessClause(clause, outcomes, new Set(["client"])).result, "partial");
+  assert.equal(assessClause(clause, outcomes, new Set(["client"])).result, "not-verified");
 });
 
 test("existing list and sync cases leave the unobserved §8.12 variants incomplete", () => {
@@ -452,7 +545,7 @@ test("existing list and sync cases leave the unobserved §8.12 variants incomple
     "8.12-31",
     "8.12-32",
   ]) {
-    assert.equal(byId.get(id)?.result, "partial", id);
+    assert.equal(byId.get(id)?.result, "not-verified", id);
   }
   assert.equal(byId.get("8.12-27")?.result, "pass");
   assert.deepEqual(
@@ -473,8 +566,8 @@ test("owner view checkpoint rejection gives no credit to the client restart clau
   const clientCase = "8.12-26/recorded-owner-view-sync-restart";
   assert.deepEqual(client.caseIds, [clientCase]);
   const restart = assessClause(client, outcomes, roles);
-  assert.equal(restart.result, "not-tested");
-  assert.deepEqual(restart.cases, [{ caseId: clientCase, outcome: "not-tested" }]);
+  assert.equal(restart.result, "not-verified");
+  assert.deepEqual(restart.cases, [{ caseId: clientCase, outcome: "not-verified" }]);
   outcomes.set(clientCase, { outcome: "pass" });
   assert.equal(assessClause(client, outcomes, roles).result, "pass");
   assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "not-applicable");
@@ -487,13 +580,16 @@ test("detail expansion reports the client obligation independently of the owner 
   assert.equal(client?.text, "client-token requests reject it in v0.1 before declaration lookup.");
   assert.equal(client?.specAnchor, "#get-a-single-record");
   assert.deepEqual(client?.role, ["resource-server"]);
-  assert.equal(client?.result, "partial");
+  assert.equal(client?.result, "not-verified");
   assert.ok(client?.gapNote?.includes("lookup order"));
   assert.equal(
     out.must.some(({ clauseId }) => clauseId === "8.13-7a"),
     false
   );
-  assert.equal(report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "8.13-7")?.result, "partial");
+  assert.equal(
+    report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "8.13-7")?.result,
+    "not-verified"
+  );
 });
 
 test("per-clause results distinguish an unclaimed role from missing proof within a claimed role", () => {
@@ -503,8 +599,8 @@ test("per-clause results distinguish an unclaimed role from missing proof within
   const missing = clauses.must.find((entry) => entry.clauseId === "4.4-11");
   assert.equal(unclaimed?.result, "not-applicable");
   assert.deepEqual(unclaimed?.applicableByRole, []);
-  assert.equal(missing?.result, "not-tested");
-  assert.ok(missing?.cases.some((entry) => entry.outcome === "not-tested"));
+  assert.equal(missing?.result, "not-verified");
+  assert.ok(missing?.cases.some((entry) => entry.outcome === "not-verified"));
 });
 
 test("a passing AS case cannot satisfy a different claimed role on the same clause", () => {
@@ -517,13 +613,13 @@ test("a passing AS case cannot satisfy a different claimed role on the same clau
   const omitted = roleResults(reportWith(() => "pass", [], [], new Set([clientCase])));
   const as = omitted?.find(({ role }) => role === "authorization-server");
   const client = omitted?.find(({ role }) => role === "client");
-  assert.equal(as?.result, "partial");
-  assert.equal(client?.result, "not-tested");
+  assert.equal(as?.result, "not-verified");
+  assert.equal(client?.result, "not-verified");
   assert.equal(client?.evidenceProcedureId, "views-and-declaration-evolution");
 
   // Control: the client's own case is what moves the client role off not-tested.
   const present = roleResults(reportWith(() => "pass"))?.find(({ role }) => role === "client");
-  assert.equal(present?.result, "partial");
+  assert.equal(present?.result, "not-verified");
 });
 
 // A missing binding or empty input would otherwise leave an unresolved clause
@@ -572,7 +668,6 @@ test("the procedure audit rejects mismatched observability and eligible mixed-ev
   assert.throws(() => validateEvidenceProcedures([mixed], [{ ...mixedPlan, method: "deployment-review" }]), {
     message: "Deployment review cannot replace the executable cases for MUST clause 6.10-1.",
   });
-  assert.equal(roll(["pass"], "client-capture", undefined, true).result, "partial");
 });
 
 test("unresolved role results reference a concrete procedure and the locked clause as the oracle", () => {

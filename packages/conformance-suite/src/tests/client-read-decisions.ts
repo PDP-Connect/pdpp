@@ -5,12 +5,12 @@
 // which streams it asks for (7.3-6, 7.3-7), and what it concludes from
 // delivered evidence (4.7-9, 4.7-10, 4.7-12). Each case uses the isolated
 // reader hook, serves controlled synthetic responses and compares ordinary
-// application actions with a control. An absent hook or control is a skip.
+// application actions with a control. An absent hook or control is Not verified.
 
 import { isDeepStrictEqual } from "node:util";
 import type { ClientEvidenceItem } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { ReadSession } from "./client-records.ts";
 import {
   controlOutcome,
@@ -76,7 +76,7 @@ async function narrowerGrantControl(client: Parameters<typeof withReader>[0], to
       const requested = await requestBothStreams(session);
       return requested.streams.has(STREAM) && requested.streams.has(OTHER_STREAM)
         ? pass()
-        : skip("The application did not read both streams under a grant covering both.");
+        : unverified("The application did not read both streams under a grant covering both.");
     },
     token === undefined ? {} : { token }
   );
@@ -94,7 +94,7 @@ async function narrowerGrantObservation(
     async (session) => {
       const requested = await requestBothStreams(session);
       if (!requested.streams.has(STREAM)) {
-        return skip("The application did not read the stream the narrower grant covers.");
+        return unverified("The application did not read the stream the narrower grant covers.");
       }
       if (requested.beforeToken) {
         return fail("The application requested records before ingesting the token response and its grant.");
@@ -124,11 +124,11 @@ async function withEvidence(
 ) {
   return await withReader(client, details(grant()), {}, async (session) => {
     if (!session.reader.evidenceExamples) {
-      return skip("Requires a trusted profile fixture, valid proofs and an application evidence decision.");
+      return unverified("Requires a trusted profile fixture, valid proofs and an application evidence decision.");
     }
     const absent = await readRow(session, ROW);
     if (!(absent.read && absent.result.verifiedEvidenceIds !== undefined)) {
-      return skip("The application did not expose its evidence decision for a record with no evidence.");
+      return unverified("The application did not expose its evidence decision for a record with no evidence.");
     }
     const examples = await session.reader.evidenceExamples(ROW);
     const trusted = await readRow(session, { ...ROW, evidence: [examples.known] });
@@ -139,7 +139,7 @@ async function withEvidence(
         isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [examples.known.id])
       )
     ) {
-      return skip("The recognized profile and role did not produce the control claim.");
+      return unverified("The recognized profile and role did not produce the control claim.");
     }
     return await observe(session, examples);
   });
@@ -197,17 +197,19 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           !isDeepStrictEqual(absent.result.provenanceEvidenceIds, []) ||
           !isDeepStrictEqual(trusted.result.provenanceEvidenceIds, [known.id])
         ) {
-          return skip("The application did not expose provenance conclusions for the absent and verified controls.");
+          return unverified(
+            "The application did not expose provenance conclusions for the absent and verified controls."
+          );
         }
         const variants = [unknownType, ...(unbound ? [unbound] : [])];
         if (unbound && !sameBindingContext(known, unbound)) {
-          return skip("The supplied unbound vector changes more than the binding.");
+          return unverified("The supplied unbound vector changes more than the binding.");
         }
         for (const item of variants) {
           // biome-ignore lint/performance/noAwaitInLoops: one unverifiable item per ordinary read.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.provenanceEvidenceIds === undefined) {
-            return skip("The application did not expose its provenance conclusion for the controlled response.");
+            return unverified("The application did not expose its provenance conclusion for the controlled response.");
           }
           if (observed.result.provenanceEvidenceIds.length > 0) {
             return fail("The application inferred where the record came from from evidence it could not verify.");
@@ -225,7 +227,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
     run: ({ client }) =>
       withEvidence(client, async (session, { known, unbound, unknownType }) => {
         if (unbound && !sameBindingContext(known, unbound)) {
-          return skip("The supplied unbound vector changes more than the binding.");
+          return unverified("The supplied unbound vector changes more than the binding.");
         }
         for (const item of [unknownType, ...(unbound ? [unbound] : [])]) {
           // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
@@ -234,7 +236,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
             evidence: [{ ...item, verified: true } as ClientEvidenceItem],
           });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            return skip("The application did not expose its evidence decision for the controlled response.");
+            return unverified("The application did not expose its evidence decision for the controlled response.");
           }
           if (observed.result.verifiedEvidenceIds.length > 0) {
             return fail("The application treated delivery of an item, with a self-asserted member, as verification.");
@@ -255,7 +257,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
         const observed = await readRow(session, { ...ROW, evidence: [{ ...unknownType, refs: [uri] }] });
         const delivered = observed.requests.some((r) => r.method === "GET" && r.path.endsWith(`/${STREAM}/records`));
         if (!(delivered && controlOutcome(observed, ROW).outcome === "pass")) {
-          return skip("The record carrying the URI reference did not reach the caller.");
+          return unverified("The record carrying the URI reference did not reach the caller.");
         }
         const retrieved = session.fixture.requestLog().some((r) => r.path.startsWith(EVIDENCE_PATH_PREFIX));
         return retrieved

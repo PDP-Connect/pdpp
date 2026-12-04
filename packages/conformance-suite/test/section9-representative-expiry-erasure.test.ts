@@ -108,7 +108,7 @@ test("AS-23: a correct two-grantor approval passes every observation case", asyn
 const approvalDefects: readonly {
   readonly slug: string;
   readonly change: (trace: RepresentativeApprovalTrace) => RepresentativeApprovalTrace;
-  readonly expected?: "fail" | "skip";
+  readonly expected?: "fail" | "not-verified";
   readonly name: string;
 }[] = [
   {
@@ -154,7 +154,7 @@ const approvalDefects: readonly {
   {
     name: "the order of authority verification is not captured",
     slug: "authority-is-verified-before-subject-information-and-approval",
-    expected: "skip",
+    expected: "not-verified",
     change: (t) => ({ ...t, approvals: t.approvals.map((a) => ({ ...a, authorityVerifiedAt: null })) }),
   },
   {
@@ -173,7 +173,7 @@ const approvalDefects: readonly {
   {
     name: "the approval surface is not captured",
     slug: "approval-surface-states-the-subject-and-capacity",
-    expected: "skip",
+    expected: "not-verified",
     change: (t) => ({ ...t, approvals: t.approvals.map(({ surface: _surface, ...rest }) => rest) }),
   },
   {
@@ -187,7 +187,7 @@ const approvalDefects: readonly {
   {
     name: "alternative wording needs review",
     slug: "approval-surface-states-the-subject-and-capacity",
-    expected: "skip",
+    expected: "not-verified",
     change: (t) => ({
       ...t,
       approvals: t.approvals.map((a) => ({ ...a, surface: { ...SURFACE, text: "Please confirm this request." } })),
@@ -206,7 +206,7 @@ const approvalDefects: readonly {
   {
     name: "the grant lists no grantors",
     slug: "grantor-identity-never-becomes-the-subject",
-    expected: "skip",
+    expected: "not-verified",
     change: (t) => ({ ...t, grant: { ...t.grant, grantors: undefined } }),
   },
 ];
@@ -232,9 +232,9 @@ test("AS-23: an unauthorized grantor must see nothing, be refused and cause no g
   assert.equal(await outcome({ approvalAccepted: true }), "fail");
   assert.equal(await outcome({ grantIssued: true }), "fail");
   // The control must authenticate and be refused by authority verification, and the markers must be seeded.
-  assert.equal(await outcome({ authenticated: false }), "skip");
-  assert.equal(await outcome({ authorityVerified: true }), "skip");
-  assert.equal(await outcome({ canaries: [] }), "skip");
+  assert.equal(await outcome({ authenticated: false }), "not-verified");
+  assert.equal(await outcome({ authorityVerified: true }), "not-verified");
+  assert.equal(await outcome({ canaries: [] }), "not-verified");
 });
 
 test("AS-23: without the hook or a trace every case skips and none passes", async () => {
@@ -246,7 +246,7 @@ test("AS-23: without the hook or a trace every case skips and none passes", asyn
       asAdapter({ representativeRefusal: async () => null }),
     ]) {
       const result = await run(conformanceCase, adapter);
-      assert.equal(result.outcome, "skip", conformanceCase.caseId);
+      assert.equal(result.outcome, "not-verified", conformanceCase.caseId);
     }
   }
 });
@@ -350,9 +350,9 @@ test("AS-35: a missing or non-finite expiration is advisory, never a failure", a
 });
 
 test("AS-35: no expiration field to read, or no continuous exchange, leaves the case unverified", async () => {
-  assert.equal(await outcomeOf(expiration, { first: grant({ tokenResponseBody: undefined }) }), "skip");
-  assert.equal(await outcomeOf(expiration, { first: null }), "skip");
-  assert.equal(await outcomeOf(family, { first: null }), "skip");
+  assert.equal(await outcomeOf(expiration, { first: grant({ tokenResponseBody: undefined }) }), "not-verified");
+  assert.equal(await outcomeOf(expiration, { first: null }), "not-verified");
+  assert.equal(await outcomeOf(family, { first: null }), "not-verified");
 });
 
 test("AS-35: a refresh token passes; its absence is advisory only where metadata shows what the AS offers", async () => {
@@ -360,7 +360,7 @@ test("AS-35: a refresh token passes; its absence is advisory only where metadata
   const bare = grant({ refreshToken: undefined as unknown as string, tokenResponseBody: { access_token: "access-1" } });
   assert.equal(await outcomeOf(family, { first: bare, types: ["authorization_code"] }), "advisory");
   assert.equal(await outcomeOf(family, { first: bare, types: ["authorization_code", "refresh_token"] }), "advisory");
-  assert.equal(await outcomeOf(family, { first: bare }), "skip");
+  assert.equal(await outcomeOf(family, { first: bare }), "not-verified");
   // The token response alone, without the adapter's extracted field, still shows a refresh token.
   assert.equal(
     await outcomeOf(family, {
@@ -540,7 +540,7 @@ for (const [relayFor, evidence] of [
 ] as const) {
   test(`CL-26: ${evidence} leaves the record unverified`, async () => {
     const result = await run(instructionRecord, heldDataAdapter({ relayFor }));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.match(result.detail ?? "", UNVERIFIED);
   });
 }
@@ -552,7 +552,7 @@ test("CL-26: missing or ambiguous disposal evidence for the processor copy leave
       rows.flatMap((row) => (row.holder === "processor" ? [row, { ...row, at: row.at + 1 }] : [row])),
   ]) {
     const result = await run(instructionRecord, heldDataAdapter({ disposals }));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.match(result.detail ?? "", UNVERIFIED);
   }
 });
@@ -604,7 +604,7 @@ test("CL-26: a party recorded as informed when the client declares no processors
 
 test("CL-26: without a record probe the case is unverified, not passed", async () => {
   const result = await run(instructionRecord, heldDataAdapter({ withoutProbe: true }));
-  assert.equal(result.outcome, "skip");
+  assert.equal(result.outcome, "not-verified");
   assert.ok(result.detail?.includes("UNVERIFIED"));
 });
 
@@ -647,7 +647,7 @@ test("CL-26: the processing continuation assertion binds the profile and fails e
     ORACLE_ONLY,
     probe((_t, o) => ({ ...o, useEvents: [] }))
   );
-  assert.equal(dead.outcome, "skip");
+  assert.equal(dead.outcome, "not-verified");
 });
 
 // ---------------------------------------------------------------- AS-38 ---

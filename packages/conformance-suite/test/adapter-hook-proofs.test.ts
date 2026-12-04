@@ -137,7 +137,7 @@ describe("localized approval oracles use render and retained evidence independen
       assert.ok(conformanceCase);
       const adapter = new ReferenceTargetAdapter() as TargetAdapter;
       const context = makeContext(adapter, []);
-      assert.equal((await runCase(conformanceCase, context)).outcome, "skip");
+      assert.equal((await runCase(conformanceCase, context)).outcome, "not-verified");
       adapter.renderLocalizedConsent = async (input) => consentObservation(input);
       const clean = await runCase(conformanceCase, makeContext(adapter, []));
       assert.equal(clean.outcome, "pass", clean.detail ?? "");
@@ -336,7 +336,7 @@ it("the wildcard review and OAuth delivery detect independently omitted fields",
 
     const unverifiedStreams = streams.map(({ expectedUnnarrowedWildcardFields: _expected, ...stream }) => stream);
     const noControl = await runCase(conformanceCase, makeContext(adapter, unverifiedStreams));
-    assert.equal(noControl.outcome, "skip", noControl.detail ?? "");
+    assert.equal(noControl.outcome, "not-verified", noControl.detail ?? "");
   } finally {
     await adapter.teardown();
   }
@@ -365,7 +365,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
     readonly issuanceBinding?: StagedApproval["issuanceBinding"];
     readonly rawGrant?: unknown;
     readonly tokenResponseBody?: unknown;
-    readonly outcomes?: Partial<Record<(typeof verifiedCases)[number], "fail" | "skip">>;
+    readonly outcomes?: Partial<Record<(typeof verifiedCases)[number], "fail" | "not-verified">>;
     readonly failedClauses?: readonly string[];
   }[] = [
     {
@@ -378,7 +378,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       review: "incomplete",
       rawGrant: complete,
       tokenResponseBody: oauth(complete),
-      outcomes: { [reviewCase]: "fail", [tokenCase]: "skip" },
+      outcomes: { [reviewCase]: "fail", [tokenCase]: "not-verified" },
       failedClauses: ["6.13-1"],
     },
     {
@@ -392,72 +392,82 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       name: "only approval grant omits a field",
       rawGrant: incomplete,
       tokenResponseBody: oauth(complete),
-      outcomes: { [approvalCase]: "fail", [tokenCase]: "skip" },
+      outcomes: { [approvalCase]: "fail", [tokenCase]: "not-verified" },
     },
     {
       name: "OAuth delivers the same incomplete grant issued at approval",
       rawGrant: incomplete,
       tokenResponseBody: oauth(incomplete),
-      outcomes: { [approvalCase]: "fail", [tokenCase]: "skip" },
+      outcomes: { [approvalCase]: "fail", [tokenCase]: "not-verified" },
     },
     {
       name: "duplicate stream in the OAuth grant",
       rawGrant: complete,
       tokenResponseBody: oauth(duplicate),
-      outcomes: { [tokenCase]: "skip", [uniquenessCase]: "fail" },
+      outcomes: { [tokenCase]: "not-verified", [uniquenessCase]: "fail" },
       failedClauses: ["7.2-18"],
     },
     {
       name: "duplicate stream in the approval grant",
       rawGrant: duplicate,
       tokenResponseBody: oauth(complete),
-      outcomes: { [approvalCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "fail" },
+      outcomes: { [approvalCase]: "not-verified", [tokenCase]: "not-verified", [uniquenessCase]: "fail" },
       failedClauses: ["7.2-18"],
     },
     {
       name: "approval artifact belongs to a different grant",
       rawGrant: { ...complete, grant_id: "other-grant" },
       tokenResponseBody: oauth(complete),
-      outcomes: { [approvalCase]: "skip" },
+      outcomes: { [approvalCase]: "not-verified" },
     },
     {
       name: "duplicate streams in an unrelated approval artifact are not attributed",
       rawGrant: { ...duplicate, grant_id: "other-grant" },
-      outcomes: { [approvalCase]: "skip", [countCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "skip" },
+      outcomes: {
+        [approvalCase]: "not-verified",
+        [countCase]: "not-verified",
+        [tokenCase]: "not-verified",
+        [uniquenessCase]: "not-verified",
+      },
     },
     {
       name: "OAuth approval grant without a token response capture",
       issuanceBinding: "oauth-rar",
       rawGrant: complete,
-      outcomes: { [countCase]: "skip", [tokenCase]: "skip" },
+      outcomes: { [countCase]: "not-verified", [tokenCase]: "not-verified" },
     },
     {
       name: "non-OAuth approval grant without a token response",
       issuanceBinding: "non-oauth",
       rawGrant: complete,
-      outcomes: { [countCase]: "skip", [tokenCase]: "skip" },
+      outcomes: { [countCase]: "not-verified", [tokenCase]: "not-verified" },
     },
     {
       name: "OAuth token grant without an independent issuance capture",
       tokenResponseBody: oauth(complete),
-      outcomes: { [approvalCase]: "skip" },
+      outcomes: { [approvalCase]: "not-verified" },
     },
     {
       name: "approval and token response both unobserved",
-      outcomes: { [approvalCase]: "skip", [countCase]: "skip", [tokenCase]: "skip", [uniquenessCase]: "skip" },
+      outcomes: {
+        [approvalCase]: "not-verified",
+        [countCase]: "not-verified",
+        [tokenCase]: "not-verified",
+        [uniquenessCase]: "not-verified",
+      },
     },
     {
       name: "review unobserved",
       review: "unobserved",
       rawGrant: complete,
       tokenResponseBody: oauth(complete),
-      outcomes: { [reviewCase]: "skip", [tokenCase]: "skip" },
+      outcomes: { [reviewCase]: "not-verified", [tokenCase]: "not-verified" },
     },
     {
       name: "OAuth response with no authorization details",
       rawGrant: complete,
       tokenResponseBody: {},
-      outcomes: { [countCase]: "fail", [tokenCase]: "skip" },
+      outcomes: { [countCase]: "fail", [tokenCase]: "not-verified" },
       failedClauses: ["7.3-1"],
     },
     {
@@ -518,7 +528,8 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       const as4 = report.requirements.find(({ requirement }) => requirement.id === "AS-4");
       const reviewOutcome = outcomes?.[reviewCase];
       const as4CaseOutcomes = [reviewOutcome, outcomes?.[approvalCase]];
-      const as4Outcome = (["fail", "skip"] as const).find((outcome) => as4CaseOutcomes.includes(outcome)) ?? "pass";
+      const as4Outcome =
+        (["fail", "not-verified"] as const).find((outcome) => as4CaseOutcomes.includes(outcome)) ?? "pass";
       assert.equal(as4?.caseOutcome, as4Outcome);
 
       const caseIds = new Set(cases.map(({ caseId }) => caseId));
@@ -528,8 +539,11 @@ describe("wildcard field checks attribute each defect to the observed surface", 
         must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
         failedClauses ?? []
       );
-      assert.equal(must.find(({ clauseId }) => clauseId === "6.13-1")?.result, reviewOutcome ?? "partial");
-      assert.equal(must.find(({ clauseId }) => clauseId === "7.2-18")?.result, outcomes?.[uniquenessCase] ?? "partial");
+      assert.equal(must.find(({ clauseId }) => clauseId === "6.13-1")?.result, reviewOutcome ?? "not-verified");
+      assert.equal(
+        must.find(({ clauseId }) => clauseId === "7.2-18")?.result,
+        outcomes?.[uniquenessCase] ?? "not-verified"
+      );
       for (const clauseId of ["7.3-1", "7.3-2"]) {
         const clause = must.find((entry) => entry.clauseId === clauseId);
         const id = clauseId === "7.3-1" ? countCase : tokenCase;
@@ -661,8 +675,8 @@ describe("wildcard field checks attribute each defect to the observed surface", 
         failure ? [failure] : []
       );
       const countOutcome = failure === "7.3-1" ? "fail" : "pass";
-      assert.equal(cases[0]?.outcome, body === undefined ? "skip" : countOutcome);
-      assert.equal(cases[1]?.outcome, failure === "7.3-2" ? "fail" : "skip");
+      assert.equal(cases[0]?.outcome, body === undefined ? "not-verified" : countOutcome);
+      assert.equal(cases[1]?.outcome, failure === "7.3-2" ? "fail" : "not-verified");
       const tokenCalls = fetchMock.mock.calls.filter(
         ({ arguments: [input] }) => new URL(String(input)).pathname === "/oauth/token"
       );
@@ -710,12 +724,12 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
 
   it("skips, not passes, a replay answered 500", async () => {
     const result = await runWithReplay(() => ({ refused: true, status: 500 }));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("skips, not fails, a replay answered 404 (the token route is unavailable)", async () => {
     const result = await runWithReplay(() => ({ refused: true, status: 404 }));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("passes a resource server that lags family revocation inside the 60-second ceiling", async () => {
@@ -733,6 +747,6 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
 
   it("skips a replay refusal that carries no status or code", async () => {
     const result = await runWithReplay(() => null);
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 });

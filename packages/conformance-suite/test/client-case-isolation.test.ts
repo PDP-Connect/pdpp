@@ -80,7 +80,7 @@ it("a client that retires a rejected bearer can complete a paginated baseline in
     await shared.teardown();
   }
   const missing = await runSuite(make(), [nextRead]);
-  assert.equal(missing.requirements.flatMap((r) => r.cases)[0]?.outcome, "skip");
+  assert.equal(missing.requirements.flatMap((r) => r.cases)[0]?.outcome, "not-verified");
 });
 
 it("a fresh accessor fixture must use the pinned client deployment and adapter configuration", async () => {
@@ -94,8 +94,8 @@ it("a fresh accessor fixture must use the pinned client deployment and adapter c
     runSuite(make(), [selection], { createClientTarget: () => example() }),
   ]);
   assert.equal(matching.clauseCases[0]?.outcome, "pass");
-  assert.equal(mismatched.clauseCases[0]?.outcome, "skip");
-  assert.equal(unpinned.clauseCases[0]?.outcome, "skip");
+  assert.equal(mismatched.clauseCases[0]?.outcome, "not-verified");
+  assert.equal(unpinned.clauseCases[0]?.outcome, "not-verified");
 });
 
 it("an empty detail and a mismatched fixture selection cannot earn a pass", async () => {
@@ -123,7 +123,7 @@ it("an empty detail and a mismatched fixture selection cannot earn a pass", asyn
     }));
     // biome-ignore lint/performance/noAwaitInLoops: each mutation must use its own target and credential.
     const report = await runSuite(example(), [selection], { createClientTarget: factory });
-    assert.equal(report.clauseCases[0]?.outcome, "skip");
+    assert.equal(report.clauseCases[0]?.outcome, "not-verified");
   }
 });
 

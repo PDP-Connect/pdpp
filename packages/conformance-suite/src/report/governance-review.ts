@@ -51,15 +51,18 @@ export function assessGovernanceReview(
     );
     const reviewedNumberedMusts = numberedMusts
       .filter(
-        ({ requirement, clauseIds, caseOutcome }) =>
+        ({ requirement, clauseIds, cases }) =>
           requirement.reviewClauseId !== undefined &&
           clauseIds.includes(requirement.reviewClauseId) &&
-          caseOutcome === "not-tested" &&
+          cases.length === 0 &&
           reviewedClauses.has(`${requirement.reviewClauseId}/${role}`)
       )
       .map(({ requirement }) => requirement.id);
     const pendingNumberedMusts = numberedMusts
-      .filter(({ outcome, caseOutcome }) => outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "advisory")
+      .filter(
+        ({ outcome, caseOutcome }) =>
+          outcome !== "fail" && caseOutcome !== "pass" && caseOutcome !== "advisory" && caseOutcome !== "not-applicable"
+      )
       .map(({ requirement }) => requirement.id)
       .filter((id) => !reviewedNumberedMusts.includes(id));
     const missingRegisteredCases =

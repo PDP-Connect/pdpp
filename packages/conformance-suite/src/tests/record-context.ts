@@ -13,7 +13,7 @@
 //
 // A changed context that fails either control, or that the target cannot construct (a missing hook, a stream
 // too short to page, a second grant that was not issued), is recorded as NOT observed. A case whose observed
-// contexts all pass but whose list is shorter than the full set reports `skip` and names the missing
+// contexts all pass but whose list is shorter than the full set reports Not verified and names the missing
 // contexts; it never passes on the contexts it happened to reach.
 //
 // Read only fixture streams with a complete disposable record inventory. Check returned rows against that
@@ -26,7 +26,7 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip, unsupported } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { sample } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
@@ -238,7 +238,7 @@ async function walkFamily(
 
 /**
  * The verdict: any refusal that was not given fails; otherwise the case passes only when every named context was
- * observed. A shorter list is `skip`, with what was observed and what was not.
+ * observed. A shorter list is Not verified, with what was observed and what was not.
  */
 function verdict(walk: Walk, notConstructed: readonly string[], subject: string): CaseVerdict {
   const missing = [...walk.missing, ...notConstructed];
@@ -250,7 +250,7 @@ function verdict(walk: Walk, notConstructed: readonly string[], subject: string)
     return pass(walk.evidence);
   }
   return {
-    outcome: "skip",
+    outcome: "not-verified",
     detail: `${subject}: observed ${walk.observed.length > 0 ? walk.observed.join("; ") : "no changed context"}. Not observed: ${missing.join("; ") || "every context"}.`,
     evidence: walk.evidence,
   };
@@ -263,10 +263,10 @@ async function judged(subject: string, run: (walk: Walk) => Promise<readonly str
     return verdict(walk, await run(walk), subject);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return skip(`${subject}: a read returned a record outside the caller's disposable fixture inventory.`);
+      return unverified(`${subject}: a read returned a record outside the caller's disposable fixture inventory.`);
     }
     if (error instanceof CoreContractUnavailable) {
-      return skip(error.message);
+      return unverified(error.message);
     }
     throw error;
   }
@@ -286,7 +286,7 @@ async function clientContexts(context: CaseContext, family: Family) {
   const primary = streams.find((stream) => fits(stream) && disposableStream(stream) && stream.fields.length > 1);
   if (!primary) {
     return {
-      skip:
+      unverified:
         family === "page"
           ? "Requires a disposable stream with at least two records and two selectable fields."
           : "Requires a disposable stream with up to 100 records and two selectable fields.",
@@ -297,7 +297,7 @@ async function clientContexts(context: CaseContext, family: Family) {
   const notConstructed: string[] = [];
   const original = await adapter.issueGrant(shape);
   if (!original) {
-    return { skip: "The target could not issue a grant over the stream." } as const;
+    return { unverified: "The target could not issue a grant over the stream." } as const;
   }
   const other = await adapter.issueGrant(shape);
   // Any other readable stream will do: the stream is the only part of the context that changes.
@@ -356,8 +356,8 @@ async function clientContexts(context: CaseContext, family: Family) {
 async function clientContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
   const subject = family === "page" ? "Client page cursor" : "Client changes_since token";
   const plan = await clientContexts(context, family);
-  if ("skip" in plan) {
-    return skip(plan.skip);
+  if ("unverified" in plan) {
+    return unverified(plan.unverified);
   }
   return await judged(subject, async (walk) => {
     await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
@@ -412,7 +412,7 @@ function strictOwnerView(
 async function ownerContexts(context: CaseContext, family: Family) {
   const { adapter, streams } = context;
   if (!adapter.capabilities.ownerTokens) {
-    return { skip: "The target declares no owner tokens." } as const;
+    return { unverified: "The target declares no owner tokens." } as const;
   }
   const token = await adapter.ownerToken();
   const fits = (stream: SeededStream) =>
@@ -420,7 +420,8 @@ async function ownerContexts(context: CaseContext, family: Family) {
   const primary = streams.find((stream) => fits(stream) && disposableStream(stream) && stream.fields.length > 1);
   if (!(token && primary)) {
     return {
-      skip: "Requires an owner token and a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page.",
+      unverified:
+        "Requires an owner token and a stream whose every record is declared in disposableOwnerRecords, with two selectable fields and enough records to page.",
     } as const;
   }
   const readParams = adapter.ownerReadParams ?? {};
@@ -480,8 +481,8 @@ async function ownerContexts(context: CaseContext, family: Family) {
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
   const subject = family === "page" ? "Owner page cursor" : "Owner changes_since token";
   const plan = await ownerContexts(context, family);
-  if ("skip" in plan) {
-    return skip(plan.skip);
+  if ("unverified" in plan) {
+    return unverified(plan.unverified);
   }
   return await judged(subject, async (walk) => {
     await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
@@ -549,7 +550,7 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
   const fixture = await adapter.recordOperatorFixture?.("mutable_state");
   const query = fixture?.ownerQuery ?? {};
   if (!fixture || Object.keys(query).some((key) => key.startsWith("filter[")) || query.cursor || query.changes_since) {
-    return skip("Requires a fresh mutable recordOperatorFixture with an unfiltered owner query.");
+    return unverified("Requires a fresh mutable recordOperatorFixture with an unfiltered owner query.");
   }
   const value = "filter-match";
   const inputs = ["filter-first", "filter-second", "filter-other"].map((id) => {
@@ -578,12 +579,12 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
       query: { ...query, ...exactFilterStart(family, 100) },
     });
     if (empty.status !== 200 || object(empty.json)?.has_more !== false || rows(empty.json)?.length !== 0) {
-      return skip("The operator fixture did not establish an empty scoped owner opening.");
+      return unverified("The operator fixture did not establish an empty scoped owner opening.");
     }
     for (const input of inputs) {
       // biome-ignore lint/performance/noAwaitInLoops: commit each fixture record before opening either control.
       if ((await arrange("insert a disposable owner record", () => fixture.write(input))) !== "accepted") {
-        return skip("The operator fixture did not accept all three disposable owner records.");
+        return unverified("The operator fixture did not accept all three disposable owner records.");
       }
     }
     for (const [caller, expected] of [
@@ -605,15 +606,18 @@ async function ownerExactFilterContext(context: CaseContext, family: Family): Pr
     // A fresh token keeps a refusal of an already consumed token from satisfying the binding check.
     const issued = await issueExactFilterReplay(readFor(origin), family, all);
     if (!issued) {
-      return skip("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
+      return unverified("The unfiltered opening did not issue a fresh token with the expected records.", walk.evidence);
     }
     return await checkExactFilterReplay(readFor(filtered), family, issued, walk.evidence);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return skip("An owner filter control returned a record outside the scoped disposable inventory.", walk.evidence);
+      return unverified(
+        "An owner filter control returned a record outside the scoped disposable inventory.",
+        walk.evidence
+      );
     }
     if (error instanceof PreconditionFailed) {
-      return skip(error.message, walk.evidence);
+      return unverified(error.message, walk.evidence);
     }
     throw error;
   }
@@ -634,23 +638,23 @@ async function checkExactFilterControl(
   const first = await readPage(exactFilterStart(family, 100));
   const error = errorBody(first);
   if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
-    return unsupported("The target refuses this optional owner exact filter.", evidence);
+    return unverified("The target refuses this optional owner exact filter.", evidence);
   }
   const opened = await exactFilterOpening(readPage, first, expected, family, 100);
   if (typeof opened === "string") {
-    return skip(`${label} ${opened}.`, evidence);
+    return unverified(`${label} ${opened}.`, evidence);
   }
   if (family === "sync") {
     const resumed = await readPage({ changes_since: opened.checkpoint, limit: "100" });
     if (!terminalToken(resumed) || rows(resumed.json)?.length !== 0) {
-      return skip(`${label} did not resume to an empty terminal sync page (HTTP ${resumed.status}).`, evidence);
+      return unverified(`${label} did not resume to an empty terminal sync page (HTTP ${resumed.status}).`, evidence);
     }
     return undefined;
   }
   const paged = await readPage(exactFilterStart(family, 1));
   const result = await exactFilterOpening(readPage, paged, expected, family, 1);
   if (typeof result === "string") {
-    return skip(`${label} with pagination ${result}.`, evidence);
+    return unverified(`${label} with pagination ${result}.`, evidence);
   }
   return undefined;
 }
@@ -680,10 +684,10 @@ async function checkExactFilterReplay(
     const replay = await readPage(issued);
     const { status } = replay;
     if (status === 429 || status >= 500) {
-      return skip(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
+      return unverified(`The owner exact filter replay was unavailable (HTTP ${status}).`, evidence);
     }
     if (status === 410 && errorBody(replay)?.code === "cursor_expired") {
-      return skip("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
+      return unverified("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
     }
     const fault = refusalFault(
       replay,
@@ -782,7 +786,7 @@ async function ownerSyncEligibility(context: CaseContext): Promise<CaseVerdict> 
   const write = adapter.writeRecordField?.bind(adapter);
   const token = adapter.capabilities.ownerTokens ? await adapter.ownerToken() : null;
   if (!(token && write)) {
-    return skip(
+    return unverified(
       "Requires owner tokens and the writeRecordField hook, so a change can be confined to one field of a disposable owner record."
     );
   }
@@ -794,7 +798,7 @@ async function ownerSyncEligibility(context: CaseContext): Promise<CaseVerdict> 
       entry.expectedOwnerMetadata?.schemaRequired
   );
   if (!stream) {
-    return skip(
+    return unverified(
       "Requires a mutable_state stream whose every record is declared disposable and whose required fields the adapter states."
     );
   }

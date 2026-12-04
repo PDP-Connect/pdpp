@@ -9,7 +9,7 @@ import type {
   StampResult,
 } from "../harness/provider-action.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 
 const DENIED = { status: "denied" };
 const MISSING = "Requires a disposable provider-action binding with independent permission, row and effect evidence.";
@@ -40,7 +40,7 @@ function providerCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const open = adapter.openProviderAction?.bind(adapter);
-      return open ? await check(open) : skip(MISSING);
+      return open ? await check(open) : unverified(MISSING);
     },
   };
 }
@@ -68,7 +68,7 @@ function checkActionResult(
       : fail(`The ${mode} stamp executed or disclosed a result without both permissions.`);
   }
   if (!ids.length && equal(body, DENIED)) {
-    return skip(`The authorized ${mode} operation did not produce its positive control.`);
+    return unverified(`The authorized ${mode} operation did not produce its positive control.`);
   }
   const data = mode === "record" ? { record: { title } } : { title_length: title.length };
   return id && equal(body, { ...receipt, ...data })
@@ -79,7 +79,7 @@ function checkActionResult(
 async function checkPair(open: OpenProviderAction, rights: StampPermissions) {
   const fixture = await prepared(open, rights);
   if (!fixture) {
-    return skip(MISSING);
+    return unverified(MISSING);
   }
   const projected = { title: fixture.row.title };
   const read = rights.data ? projected : DENIED;
@@ -121,11 +121,11 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
     async (open) => {
       const fixture = await prepared(open, { action: true, data: false });
       if (!fixture) {
-        return skip(MISSING);
+        return unverified(MISSING);
       }
       const denied = await prepared(open, { action: false, data: true });
       if (!denied) {
-        return skip(MISSING);
+        return unverified(MISSING);
       }
       const refused = await exercise(denied, "receipt");
       if (refused.ids.length || !equal(refused.body, DENIED)) {
@@ -133,7 +133,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
       }
       const first = await exercise(fixture, "receipt");
       if (!first.ids.length && equal(first.body, DENIED)) {
-        return skip("The provider did not return a receipt under action permission alone.");
+        return unverified("The provider did not return a receipt under action permission alone.");
       }
       const second = await exercise(fixture, "receipt");
       for (const { id, receipt, body } of [first, second]) {
@@ -156,7 +156,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
     async (open) => {
       const fixture = await prepared(open, { action: true, data: true });
       if (!fixture) {
-        return skip(MISSING);
+        return unverified(MISSING);
       }
       const predictable = await exercise(fixture, "private-note");
       if (equal(predictable.body, DENIED)) {
@@ -177,7 +177,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
       }
       const unexpected = await exercise(fixture, "post-effect-failure");
       if (!unexpected.events.some((e) => e.kind === "post-effect-failure")) {
-        return skip("The post-effect response fault was not observed.");
+        return unverified("The post-effect response fault was not observed.");
       }
       if (
         !(
@@ -188,7 +188,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
           )
         )
       ) {
-        return skip(
+        return unverified(
           "The failure injector did not observe the required post-append boundary for this fixture protocol."
         );
       }

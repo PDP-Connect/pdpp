@@ -185,8 +185,8 @@ it("lifecycle issuer binding requires a real query and can be observed without r
   const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
   const run = (behavior: string) =>
     runCase(testCase, { ...context, client: { ...client, openIssuerBoundClient: openIssuerApp(behavior) } });
-  assert.equal((await run("no-lifecycle-hook")).outcome, "skip");
-  assert.equal((await run("lifecycle-reports-ok-without-wire")).outcome, "skip");
+  assert.equal((await run("no-lifecycle-hook")).outcome, "not-verified");
+  assert.equal((await run("lifecycle-reports-ok-without-wire")).outcome, "not-verified");
   const onlyLifecycle = await runCase(testCase, {
     ...context,
     client: {
@@ -207,9 +207,9 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
   t.after(() => client.fixture.close());
   const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
   for (const [behavior, expected] of [
-    ["no-report-hook", "skip"],
-    ["lifecycle-report-query-only", "skip"],
-    ["report-with-retired-token", "skip"],
+    ["no-report-hook", "not-verified"],
+    ["lifecycle-report-query-only", "not-verified"],
+    ["report-with-retired-token", "not-verified"],
     ["report-completed", "pass"],
     ["report-retained", "pass"],
     ["no-restart-hook", "pass"],
@@ -292,7 +292,7 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
     const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
-      assert.equal(missing.outcome, "skip", missing.detail ?? "");
+      assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
       const run = (defect?: string) =>
         runCase(c, {
           ...context,
@@ -341,7 +341,7 @@ it("a reader that never fetches resource metadata cannot pass by reading the def
     for (const c of CLIENT_DISCOVERY_CASES.filter((candidate) => candidate.caseId.startsWith("8.5-"))) {
       // biome-ignore lint/performance/noAwaitInLoops: independent cases sharing one disposable client.
       const result = await runCase(c, { ...context, client: { ...client, openDiscoveredReader: hardcoded } });
-      assert.equal(result.outcome, "skip", `${c.caseId}: ${result.detail ?? result.outcome}`);
+      assert.equal(result.outcome, "not-verified", `${c.caseId}: ${result.detail ?? result.outcome}`);
     }
   } finally {
     await client.fixture.close();

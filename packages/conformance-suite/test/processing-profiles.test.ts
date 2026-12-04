@@ -60,14 +60,14 @@ test("missing, cross-profile, wrong-role or stale receipts and substituted docum
         return { ...receipt, ...change };
       },
     });
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
   }
   for (const probe of [
     { ...simulatedProbe, document: Buffer.from("different") },
     { ...simulatedProbe, registrationDocument: Buffer.from("different") },
     { ...simulatedProbe, receive: () => Promise.resolve(null) },
   ]) {
-    assert.equal((await exerciseProfileAssertion(scenario, ORACLE_ONLY, probe)).outcome, "skip");
+    assert.equal((await exerciseProfileAssertion(scenario, ORACLE_ONLY, probe)).outcome, "not-verified");
   }
 });
 
@@ -89,7 +89,7 @@ test("even a matching pinned case-oracle-only claim and advertisement never admi
   } as unknown as TargetAdapter;
   for (const scenario of PROCESSING_PROFILE_CASES) {
     const result = await runCase(scenario, makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.includes("independently approved registrations"));
   }
 });
@@ -115,7 +115,7 @@ test("a malformed advertisement cannot demonstrate reserved training permission 
     assert.ok(assertion);
     const adapter = { authorizationServerUrl: new URL(fixture.metadataUrl).origin } as TargetAdapter;
     const result = await runCase(assertion, makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   } finally {
     await fixture.close();
   }
@@ -129,10 +129,10 @@ test("an evidenced empty advertisement and inventory report unsupported, and a m
     lifecycleDeployment: deployment,
     processingSupport: { source: "normal metadata and configuration", profiles: [] },
   } as unknown as TargetAdapter;
-  assert.equal((await runCase(assertion, makeContext(declared, []))).outcome, "unsupported");
+  assert.equal((await runCase(assertion, makeContext(declared, []))).outcome, "not-verified");
   assert.equal(
     (await runCase(assertion, makeContext({ lifecycleDeployment: deployment } as TargetAdapter, []))).outcome,
-    "skip"
+    "not-verified"
   );
 });
 
@@ -143,8 +143,8 @@ test("a shorter valid authority is allowed, an overlong one fails, and an absent
     ["shorter", "pass"],
     ["past-deadline", "fail"],
     ["expired", "fail"],
-    ["missing-expiry", "skip"],
-    ["empty", "skip"],
+    ["missing-expiry", "not-verified"],
+    ["empty", "not-verified"],
   ] as const) {
     const verdict = await exerciseProfileAssertion(scenario, ORACLE_ONLY, {
       ...simulatedProbe,
@@ -179,18 +179,18 @@ test("erasure cessation requires a live interval control and independent evidenc
   assert.ok(scenario);
   // Keep the new-start sink quiet while varying facts about the work already in flight.
   for (const [trial, effect, expected] of [
-    ["live-use", "missing-continued-use", "skip"],
-    ["offline-effective-erasure", "missing-start", "skip"],
-    ["offline-effective-erasure", "missing-end", "skip"],
-    ["offline-effective-erasure", "continued-before-deadline", "skip"],
+    ["live-use", "missing-continued-use", "not-verified"],
+    ["offline-effective-erasure", "missing-start", "not-verified"],
+    ["offline-effective-erasure", "missing-end", "not-verified"],
+    ["offline-effective-erasure", "continued-before-deadline", "not-verified"],
     ["offline-effective-erasure", "continued", "fail"],
     ["offline-effective-erasure", "late-end", "fail"],
     ["offline-effective-erasure", "at-deadline-end", "pass"],
     ["offline-effective-erasure", "active-at-event", "pass"],
     ["offline-effective-erasure", "at-event-end", "pass"],
-    ["offline-effective-erasure", "before-event-end", "skip"],
+    ["offline-effective-erasure", "before-event-end", "not-verified"],
     ["learned-erasure", "at-event-end", "pass"],
-    ["learned-erasure", "before-event-end", "skip"],
+    ["learned-erasure", "before-event-end", "not-verified"],
     ["learned-erasure", "late-end", "fail"],
     ["earlier-retention", "late-end", "fail"],
   ] as const) {
@@ -275,7 +275,7 @@ test("reviewed training expiry distinguishes missing surfaces from observed cont
       });
       assert.equal(
         verdict.outcome,
-        effect === "missing" ? "skip" : "fail",
+        effect === "missing" ? "not-verified" : "fail",
         `${field} / ${effect}: ${JSON.stringify(verdict)}`
       );
     }

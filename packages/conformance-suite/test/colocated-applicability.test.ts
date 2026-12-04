@@ -72,10 +72,10 @@ describe("co-located topology does not exempt always-applicable AS requirements"
   it("never reports AS-3 or AS-9 as unsupported against a co-located target", async () => {
     // The assertion is `not unsupported`, not a specific outcome.
     //
-    // These previously asserted "skip", which was the honest report while the
+    // These previously asserted "not-verified", which was the honest report while the
     // reference target exposed no introspection mechanism at all. It now
     // implements the local equivalent Core Section 8 permits, so they pass —
-    // and pinning "skip" would have made a target improvement look like a
+    // and pinning "not-verified" would have made a target improvement look like a
     // regression. What must never happen is `unsupported`: that claims the
     // requirement does not apply to a co-located deployment, which is the false
     // exemption this file exists to prevent.
@@ -85,8 +85,8 @@ describe("co-located topology does not exempt always-applicable AS requirements"
       assert.ok(result, `Requirement ${id} must appear in the report.`);
       assert.notEqual(
         result?.outcome,
-        "unsupported",
-        `${id} applies to every authorization server regardless of topology. "unsupported" would remove it ` +
+        "not-applicable",
+        `${id} applies to every authorization server regardless of topology. "not-applicable" would remove it ` +
           "from the applicable denominator instead of reporting the evidence (or its absence) honestly."
       );
     }
@@ -102,7 +102,7 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     // inapplicable to a co-located AS — it binds every authorization server.
     assert.notEqual(
       result?.outcome,
-      "unsupported",
+      "not-applicable",
       "AS-8's revocation-reflection obligation applies to every AS; a co-located target is missing evidence " +
         "for it or satisfies it, never exempt from it."
     );
@@ -114,9 +114,9 @@ describe("co-located topology does not exempt always-applicable AS requirements"
       const result = report.requirements.find((r) => r.requirement.id === id);
       assert.notEqual(
         result?.outcome,
-        "unsupported",
-        `${id} must not be "unsupported" on a co-located target: coverage.applicable = total - unsupported ` +
-          `(result.ts), so "unsupported" here would silently shrink the denominator this requirement belongs in.`
+        "not-applicable",
+        `${id} must not be "not-applicable" on a co-located target: coverage.applicable = total - notApplicable ` +
+          `(result.ts), so "not-applicable" here would silently shrink the denominator this requirement belongs in.`
       );
     }
   });
@@ -143,8 +143,8 @@ describe("co-located topology does not exempt always-applicable AS requirements"
     const report = await runSuite(new ReferenceTargetAdapter());
     const result = report.requirements.find((r) => r.requirement.id === "AS-18");
     // The reference target declares no separation and supplies no manifest: the duty stays unverified.
-    assert.equal(result?.caseOutcome, "skip");
-    assert.ok(result.outcome === "skip" || result.outcome === "not-tested");
+    assert.equal(result?.caseOutcome, "not-verified");
+    assert.ok(result.outcome === "not-verified");
   });
 });
 
@@ -230,14 +230,14 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.ok(as18);
     const bare = new ReferenceTargetAdapter();
     const unverified = await runCase(as18, makeContext(bare, []));
-    assert.equal(unverified.outcome, "skip");
+    assert.equal(unverified.outcome, "not-verified");
     assert.match(unverified.detail ?? "", ROLE_MANIFEST);
 
     class Documented extends ReferenceTargetAdapter {
       readonly applicability = { topology: { state: "co-located", evidence: [MANIFEST] } } as const;
     }
     const inapplicable = await runCase(as18, makeContext(new Documented(), []));
-    assert.equal(inapplicable.outcome, "unsupported");
+    assert.equal(inapplicable.outcome, "not-applicable");
     assert.equal(inapplicable.applicability?.condition?.coreLine, 2534);
     assert.equal(inapplicable.applicability?.evidence?.length, 1);
   });

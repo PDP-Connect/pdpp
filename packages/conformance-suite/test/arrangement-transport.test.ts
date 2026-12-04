@@ -183,13 +183,13 @@ describe("transport errors while arranging a case", () => {
 
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", ARRANGE_SKIP);
   });
 
   it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
     const result = await runCase(caseCalling("submitSelection"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "suite");
     assert.match(result.detail ?? "", ORACLE_UNJUDGED);
   });
@@ -218,7 +218,7 @@ describe("transport errors while arranging a case", () => {
       const consentCase = CONSENT_ARTIFACT_CASES.find((c) => c.caseId.startsWith("AS-15/final-approval-artifact"));
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.match(result.detail ?? "", PATTERN_STAGED_APPROVE_FAILED_WHILE_AR);
     } finally {
       await adapter.teardown();
@@ -236,7 +236,7 @@ describe("transport errors while arranging a case", () => {
       );
       assert.ok(rs12);
       const result = await runCase(rs12, makeContext(throwing, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     } finally {
       await adapter.teardown();
     }
@@ -251,7 +251,7 @@ describe("transport errors while arranging a case", () => {
         { name: "s", fields: ["id"] },
       ] as never)
     );
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "suite");
   });
 
@@ -265,7 +265,7 @@ describe("transport errors while arranging a case", () => {
       revision === "issued-revision" ? Promise.reject(transportError()) : Promise.resolve(null)
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_GENUINE_CONTROL_ARRANGING);
   });
 
@@ -273,7 +273,7 @@ describe("transport errors while arranging a case", () => {
     const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", PATTERN_SELECTION_CONTROL_ARRANGING);
   });
 
@@ -284,7 +284,7 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as15);
     const adapter = approvalAdapter(() => Promise.reject(transportError()));
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.equal(result.cause, "suite");
   });
 
@@ -297,7 +297,7 @@ describe("transport errors while arranging a case", () => {
         detail.processingPermissions ? Promise.reject(transportError()) : Promise.resolve({ status: 201 }),
     };
     const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.equal(result.cause, "suite");
   });
 });

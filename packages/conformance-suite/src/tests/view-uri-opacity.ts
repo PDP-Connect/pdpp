@@ -12,7 +12,7 @@
 
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 
 interface Published {
   readonly views?: readonly { readonly id?: unknown }[];
@@ -29,7 +29,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const owner = await adapter.ownerToken();
       const [stream] = streams;
       if (!(owner && stream)) {
-        return skip("Requires an owner token and a seeded stream.");
+        return unverified("Requires an owner token and a seeded stream.");
       }
       const query = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
@@ -38,7 +38,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
       const published = (metadata.json as Published | null)?.views?.find(({ id }) => typeof id === "string" && id);
       if (metadata.status !== 200 || typeof published?.id !== "string") {
-        return skip("The owner stream metadata publishes no view to test against.");
+        return unverified("The owner stream metadata publishes no view to test against.");
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, {
@@ -46,7 +46,7 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...query, view: published.id },
       });
       if (control.status !== 200) {
-        return skip(
+        return unverified(
           `The RS publishes view '${published.id}' but did not serve an owner read that names it (${control.status}), so there is no control for the opaque URI.`
         );
       }

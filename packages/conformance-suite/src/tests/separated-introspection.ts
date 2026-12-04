@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip, topologyGate } from "../harness/runner.ts";
+import { fail, pass, topologyGate, unverified } from "../harness/runner.ts";
 import type {
   FrozenReadEvidence,
   IntrospectedIssuance,
@@ -41,7 +41,7 @@ function separatedCase(
         return gate;
       }
       const fixture = await adapter.separatedIntrospectionFixture?.();
-      return fixture ? check(fixture) : skip(MISSING_FIXTURE);
+      return fixture ? check(fixture) : unverified(MISSING_FIXTURE);
     },
   };
 }
@@ -220,7 +220,7 @@ function faultOutcome(
     capture.introspection.status !== 200 ||
     !isDeepStrictEqual(capture.introspection.body, expected)
   ) {
-    return skip(`Requires a captured ${fault} result with the same ordinary read and the declared local fault.`);
+    return unverified(`Requires a captured ${fault} result with the same ordinary read and the declared local fault.`);
   }
   return judgment(capture.result)
     ? pass()
@@ -239,7 +239,7 @@ function contextWithStream(control: IntrospectedRead, override: Json): Json {
 function schemaFaults(evidence: FrozenReadEvidence, stream: Json): CaseVerdict {
   const floor = stream.required_fields as string[];
   if (!floor.length) {
-    return skip("Requires a non-empty approved required-field floor for the local fault controls.");
+    return unverified("Requires a non-empty approved required-field floor for the local fault controls.");
   }
   const { required_fields: _, ...absent } = stream;
   const variants: readonly [IntrospectionFault, Json][] = [
@@ -261,7 +261,7 @@ function schemaFaults(evidence: FrozenReadEvidence, stream: Json): CaseVerdict {
 function faultsResult(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return (
     verdicts.find((verdict) => verdict.outcome === "fail") ??
-    verdicts.find((verdict) => verdict.outcome === "skip") ??
+    verdicts.find((verdict) => verdict.outcome === "not-verified") ??
     pass()
   );
 }
@@ -272,13 +272,13 @@ function bindingFaults(evidence: FrozenReadEvidence, stream: Json): CaseVerdict 
   const bindings = context?.pdpp_instance_bindings;
   const handles = stream.instance_ids as string[];
   if (!(Array.isArray(bindings) && handles.length === 1 && handles[0] === record.instance)) {
-    return skip("Requires one approved instance and observed AS-to-RS bindings for the normal read.");
+    return unverified("Requires one approved instance and observed AS-to-RS bindings for the normal read.");
   }
   const binding = bindings
     .map(object)
     .find((row) => row?.stream === stream.name && row?.instance_id === record.instance);
   if (!binding || typeof binding.rs_instance !== "string" || typeof binding.source_id !== "string") {
-    return skip("The control had no observed binding for the synthetic stored instance.");
+    return unverified("The control had no observed binding for the synthetic stored instance.");
   }
   const variants: readonly [IntrospectionFault, unknown[]][] = [
     ["binding-missing", bindings.filter((row) => !isDeepStrictEqual(row, binding))],
@@ -300,7 +300,7 @@ function bindingFaults(evidence: FrozenReadEvidence, stream: Json): CaseVerdict 
       )
     );
   } else {
-    verdicts.push(skip("Requires an independently absent storage selector for the last binding variation."));
+    verdicts.push(unverified("Requires an independently absent storage selector for the last binding variation."));
   }
   return faultsResult(verdicts);
 }
@@ -315,7 +315,7 @@ function capturedRead(
     const stream = frozenRead && controlRow(frozenRead);
     return frozenRead && stream
       ? check(frozenRead, stream)
-      : skip("Requires a successful bounded synthetic read control with authenticated AS context.");
+      : unverified("Requires a successful bounded synthetic read control with authenticated AS context.");
   });
 }
 
@@ -336,7 +336,7 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
       floor.some((name) => Object.hasOwn(record.data, name) && !requested.includes(name))
     )
   ) {
-    return skip(
+    return unverified(
       "Requires observed current schema changes that distinguish the old and new floors on a populated sparse read."
     );
   }
@@ -346,7 +346,7 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
   const projected = (capture: IntrospectedRead) =>
     rows(capture.result.body)?.find((row) => row.id === record.id && row.instance_id === record.instance)?.data;
   if (!sameFrozenContext(control, afterDeclarationChange)) {
-    return skip("The AS did not supply the original grant and bindings after the declaration change.");
+    return unverified("The AS did not supply the original grant and bindings after the declaration change.");
   }
   return allowedRead(afterDeclarationChange) &&
     queryMatches(control, afterDeclarationChange) &&
@@ -412,21 +412,23 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
       queryMatches(control, constrained)
     )
   ) {
-    return skip(
+    return unverified(
       "The unbounded control did not observe the independently seeded boundary values and missing-value records."
     );
   }
   const controlGrant = coreGrant(control.introspection.body);
   const boundedGrant = coreGrant(constrained.introspection.body);
   if (grantSchemaViolations(controlGrant).length) {
-    return skip("The AS did not supply the expected unbounded control grant.");
+    return unverified("The AS did not supply the expected unbounded control grant.");
   }
   const before = (normalizeGrant(controlGrant as Json).streams as Json[]).find(
     ({ name }) => name === control.selection.stream
   );
   const after = capturedConstraint(evidence, type);
   if (!(after && before) || before.time_constraint !== undefined) {
-    return skip("Requires the exact owner-approved typed constraint from the AS and the unbounded control context.");
+    return unverified(
+      "Requires the exact owner-approved typed constraint from the AS and the unbounded control context."
+    );
   }
   const normalizedBounded = (normalizeGrant(boundedGrant as Json).streams as Json[]).find(
     ({ name }) => name === constrained.selection.stream
@@ -455,7 +457,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "Authenticated introspection returns the exact issued Core grant and approved stream/instance bindings without disclosing RS-only bindings to the client.",
     ({ client }) => {
       if (!client?.approved.streams.length) {
-        return skip(
+        return unverified(
           "Requires a normal issued Core client grant with independently observed approval and stored-instance association."
         );
       }
@@ -470,7 +472,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "Repeated grants preserve pairwise identity, different client sectors receive different IDs, and the same client receives distinct instance handles across sources.",
     ({ client, repeatedClient, otherClient, otherSource }) => {
       if (!(client && repeatedClient && otherClient && otherSource)) {
-        return skip("Requires ordinary grants for repeated consent, another client sector and a different source.");
+        return unverified(
+          "Requires ordinary grants for repeated consent, another client sector and a different source."
+        );
       }
       const sameSource = [repeatedClient, otherClient].every(
         (capture) =>
@@ -483,10 +487,12 @@ export const SEPARATED_INTROSPECTION_CASES = [
         otherClient.approved.clientId === client.approved.clientId ||
         [repeatedClient, otherSource].some(({ approved }) => approved.clientId !== client.approved.clientId)
       ) {
-        return skip("The independent fixture did not distinguish the stated source, instance and pairwise scopes.");
+        return unverified(
+          "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
+        );
       }
       if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
-        return skip("The repeated-consent capture did not contain a distinct issued grant.");
+        return unverified("The repeated-consent capture did not contain a distinct issued grant.");
       }
       if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
         return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
@@ -510,7 +516,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "A normal owner token carries only the owner's subject and independent per-source instance mappings, without a client grant.",
     ({ owner }) => {
       if (!owner || new Set(owner.bindings.map(({ source_id }) => source_id)).size < 2) {
-        return skip("Requires an ordinary owner token with independently observed connections in two sources.");
+        return unverified("Requires an ordinary owner token with independently observed connections in two sources.");
       }
       const { introspection, bindings, subject } = owner;
       const context = object(introspection.body);
@@ -534,7 +540,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "Authenticated separated introspection reports the independently recorded expiry for an expiring client token.",
     ({ client, tokenExpiry }) => {
       if (!(client && Number.isSafeInteger(tokenExpiry))) {
-        return skip("Requires the independently recorded Unix expiry of the same issued client token.");
+        return unverified("Requires the independently recorded Unix expiry of the same issued client token.");
       }
       const { introspection } = client;
       const context = object(introspection.body);
@@ -557,7 +563,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
           !sameSet(stream.required_fields, frozenRead.currentRequiredFields)
         )
       ) {
-        return skip(
+        return unverified(
           "Requires the original grant, an independently read changed declaration floor, and later introspection of the same grant."
         );
       }
@@ -574,7 +580,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
       if (!(internalSubject && context?.subject_id === internalSubject && client !== internalSubject)) {
-        return skip("Requires a distinct synthetic internal subject observed only in the authenticated context.");
+        return unverified("Requires a distinct synthetic internal subject observed only in the authenticated context.");
       }
       return includesPrivate(control.result.body, internalSubject)
         ? fail("The client record result exposed the internal subject or RS-only bindings.")
@@ -662,7 +668,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const date = timeRead?.date;
       const instant = timeRead?.["date-time"];
       if (!(date && instant)) {
-        return skip("Requires independently approved and captured constraints for both supported temporal types.");
+        return unverified(
+          "Requires independently approved and captured constraints for both supported temporal types."
+        );
       }
       return capturedConstraint(date, "date") && capturedConstraint(instant, "date-time")
         ? pass()
@@ -677,7 +685,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       ({ timeRead }) =>
         timeRead?.[type]
           ? timedRead(timeRead[type], type)
-          : skip(`Requires unbounded and ${type}-bounded ordinary read captures.`)
+          : unverified(`Requires unbounded and ${type}-bounded ordinary read captures.`)
     )
   ),
 ] as const;

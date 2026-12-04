@@ -362,5 +362,5 @@ it("a refused read is not credited if the captured AS context omitted the intend
     testCase,
     makeContext(adapterWith(replaceFault(fixture(), "floor-absent", true)), [])
   );
-  assert.equal(mismatched.outcome, "skip", mismatched.detail ?? "");
+  assert.equal(mismatched.outcome, "not-verified", mismatched.detail ?? "");
 });

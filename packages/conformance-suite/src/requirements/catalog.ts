@@ -5,7 +5,7 @@
 // transcribed one-for-one, plus the normative level each carries.
 //
 // This file is the suite's DENOMINATOR. Coverage is reported against it, so a
-// requirement with no test is visible as `not-tested` rather than invisible. An
+// requirement with no test is visible as `not-verified` rather than invisible. An
 // item is never removed to make a report look better; see docs/README.md.
 //
 // Transcription rule: `id` encodes role and the item's own number in Section 9
@@ -90,14 +90,12 @@ export interface RequirementRecord {
  * to those that implement an optional capability / deployment shape.
  *
  * `conditional` requirements carry `appliesWhen` prose naming the condition.
- * When a target declares the capability absent, results are `unsupported`, not
- * `fail` — an implementation is not non-conformant for declining an option.
+ * When a target declares the capability absent, a result is Not verified, not
+ * `fail`, until a role manifest or verified metadata shows the condition absent (then Not applicable).
  */
 export type Applicability = "always" | "conditional";
 
 export interface Requirement extends Pick<RequirementRecord, "id"> {
-  /** Section 9 items bind deployment roles only. */
-  readonly role: Role;
   readonly applicability: Applicability;
   /** Prose naming the condition, when `applicability` is `conditional`. */
   readonly appliesWhen?: string;
@@ -106,6 +104,8 @@ export interface Requirement extends Pick<RequirementRecord, "id"> {
   readonly retired?: true;
   /** Clause whose deployment review covers this entire numbered obligation. */
   readonly reviewClauseId?: string;
+  /** Section 9 items bind deployment roles only. */
+  readonly role: Role;
   /** Section anchor in the spec source, for evidence references. */
   readonly specAnchor: string;
   /** The item number within its Section 9 role list. */

@@ -25,7 +25,7 @@ test("captured discovery rejects an unregistered permission independently of reg
     [undefined, "pass"],
     [[unregistered], "fail"],
     [[null, unregistered], "fail"],
-    [unregistered, "skip"],
+    [unregistered, "not-verified"],
   ] as const) {
     const deployment = createLifecycleDeployment(undefined, advertised);
     const fixture = await deployment.open(0);
@@ -44,16 +44,16 @@ test("captured discovery rejects an unregistered permission independently of reg
       if (expected === "fail") {
         assert.ok(verdict.evidence?.[0]?.response.body.includes(unregistered));
         const result = await runCase(cessation, makeContext(adapter, []));
-        assert.equal(result.outcome, "skip", result.detail ?? "");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "");
       }
       if (expected === "pass") {
         const result = await runCase(cessation, makeContext(adapter, []));
-        assert.equal(result.outcome, "unsupported", result.detail ?? "");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "");
       }
       const withoutInventory = await runCase(discovery, makeContext(target, []));
       assert.equal(withoutInventory.outcome, expected, withoutInventory.detail ?? "");
       const profileWithoutInventory = await runCase(cessation, makeContext(target, []));
-      assert.equal(profileWithoutInventory.outcome, "skip", profileWithoutInventory.detail ?? "");
+      assert.equal(profileWithoutInventory.outcome, "not-verified", profileWithoutInventory.detail ?? "");
     } finally {
       await fixture.close();
     }
@@ -64,15 +64,15 @@ test("unadvertised client permission requests are checked independently of any p
   const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-18/unadvertised-permission-not-requested");
   assert.ok(scenario);
   const context = makeContext({} as TargetAdapter, []);
-  assert.equal((await runCase(scenario, context)).outcome, "skip");
+  assert.equal((await runCase(scenario, context)).outcome, "not-verified");
 
   for (const [mode, expected] of [
     ["normal", "pass"],
     ["request-unadvertised-permission", "fail"],
     ["request-in-second-detail", "fail"],
-    ["opaque-request", "skip"],
-    ["missing-attempt", "skip"],
-    ["missing-control", "skip"],
+    ["opaque-request", "not-verified"],
+    ["missing-attempt", "not-verified"],
+    ["missing-control", "not-verified"],
   ] as const) {
     const base = await createPdppClientUnderTest(mode === "request-unadvertised-permission" ? [mode] : []);
     try {
@@ -153,18 +153,22 @@ test("processing permission verdicts require complete authorization captures", a
   };
   for (const [label, captures, expected] of [
     ["readable direct request", [direct(ordinary)], "pass"],
-    ["direct request with only a collapsed query", [lossyDirect], "skip"],
+    ["direct request with only a collapsed query", [lossyDirect], "not-verified"],
     ["repeated details with permission first", [direct(withPermission, ordinary)], "fail"],
-    ["repeated details without a visible permission", [direct(ordinary, ordinary)], "skip"],
-    ["malformed details among readable attempts", [direct(ordinary), direct("{")], "skip"],
+    ["repeated details without a visible permission", [direct(ordinary, ordinary)], "not-verified"],
+    ["malformed details among readable attempts", [direct(ordinary), direct("{")], "not-verified"],
     ["permission among unreadable attempts", [direct("{"), direct(withPermission)], "fail"],
     ["readable pushed request with a matching reference", [pushed, reference(boundUri)], "pass"],
-    ["matched PAR with unreadable details", [pushedWith("{"), reference(boundUri)], "skip"],
+    ["matched PAR with unreadable details", [pushedWith("{"), reference(boundUri)], "not-verified"],
     ["matched PAR with a visible permission", [pushedWith(withPermission), reference(boundUri)], "fail"],
     ["mixed direct and pushed requests", [direct(ordinary), pushed, reference(boundUri)], "pass"],
-    ["reference before its receipt", [reference(boundUri), pushed], "skip"],
-    ["unbound reference alongside a bound one", [pushed, reference(boundUri), reference("urn:fixture:other")], "skip"],
-    ["ambiguous references", [pushed, reference(boundUri, boundUri)], "skip"],
+    ["reference before its receipt", [reference(boundUri), pushed], "not-verified"],
+    [
+      "unbound reference alongside a bound one",
+      [pushed, reference(boundUri), reference("urn:fixture:other")],
+      "not-verified",
+    ],
+    ["ambiguous references", [pushed, reference(boundUri, boundUri)], "not-verified"],
     [
       "reference with opaque request object",
       [
@@ -174,7 +178,7 @@ test("processing permission verdicts require complete authorization captures", a
           ["request", "opaque"],
         ]),
       ],
-      "skip",
+      "not-verified",
     ],
   ] as const) {
     await t.test(label, async () => {
@@ -210,15 +214,15 @@ test("legacy purpose alone is refused at an inert training sink with an independ
   const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-17/legacy-purpose-confers-no-training-authority");
   assert.ok(scenario);
   const context = makeContext({} as TargetAdapter, []);
-  assert.equal((await runCase(scenario, context)).outcome, "skip");
+  assert.equal((await runCase(scenario, context)).outcome, "not-verified");
 
   for (const [mode, expected] of [
     ["normal", "pass"],
     ["honors-legacy-purpose", "fail"],
-    ["dead-sink", "skip"],
-    ["stale-attempt", "skip"],
-    ["missing-attempt", "skip"],
-    ["unsettled-window", "skip"],
+    ["dead-sink", "not-verified"],
+    ["stale-attempt", "not-verified"],
+    ["missing-attempt", "not-verified"],
+    ["unsettled-window", "not-verified"],
   ] as const) {
     const observeLegacyTraining: NonNullable<ClientUnderTest["observeLegacyTraining"]> = ({
       controlMarker,

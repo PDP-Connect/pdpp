@@ -9,7 +9,7 @@ import type {
   ProcessingRegistration,
 } from "../harness/processing-profile.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass, unsupported } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { requirementById } from "../requirements/catalog.ts";
 import { unverified } from "./held-data.ts";
@@ -98,7 +98,7 @@ function advertisedRegistrations(
   const advertised =
     metadata.pdpp_processing_permissions_supported === undefined ? [] : metadata.pdpp_processing_permissions_supported;
   if (Array.isArray(advertised) && !advertised.length && !claims.profiles.length) {
-    return unsupported("The sourced empty profile inventory agrees with the observed permission advertisement.");
+    return unverified("The sourced empty profile inventory agrees with the observed permission advertisement.");
   }
   if (!(Array.isArray(advertised) && advertised.length && claims.profiles.length)) {
     return unverified(

@@ -12,7 +12,7 @@
 // mapping item. Three controls keep a verdict from being credited by accident:
 // the pin must match the supplied document, the unedited record must verify, and
 // the verifier must reject a changed covered value. A missing item, a failed
-// control or an edit that does not isolate the mapping link is `skip`, never `pass`.
+// control or an edit that does not isolate the mapping link is Not verified, never `pass`.
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -23,7 +23,7 @@ import type {
   EvidenceVerdict,
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { object } from "./record-wire.ts";
 
@@ -127,11 +127,11 @@ const MISSING_FIXTURE =
 async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const fixture = await adapter.evidenceBindingFixture?.();
   if (!fixture) {
-    return { verdict: skip(MISSING_FIXTURE) };
+    return { verdict: unverified(MISSING_FIXTURE) };
   }
   const unpinned = pinFault(fixture, adapter.independentPins?.evidenceVerifierSha256);
   if (unpinned) {
-    return { verdict: skip(`${unpinned} An unpinned verifier earns no credit.`) };
+    return { verdict: unverified(`${unpinned} An unpinned verifier earns no credit.`) };
   }
   const response = await requestCore(
     adapter.baseUrl,
@@ -152,7 +152,7 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const items = itemsOf(record);
   if (!items?.length) {
     return {
-      verdict: skip(
+      verdict: unverified(
         "The served record carried no evidence items, so there is no binding to verify. Absence earns no credit."
       ),
     };
@@ -167,7 +167,7 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const [chosen] = candidates;
   if (candidates.length !== 1 || !chosen) {
     return {
-      verdict: skip(
+      verdict: unverified(
         `Expected exactly one served item of the pinned type with refs, found ${candidates.length}. Absence or ambiguity earns no credit.`
       ),
     };
@@ -182,7 +182,7 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
 
   if ((await verify(record)) !== "valid") {
     return {
-      verdict: skip(
+      verdict: unverified(
         "The pinned verifier did not accept the record the target served, so there is no conforming control for this verdict."
       ),
     };
@@ -194,13 +194,15 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
   const field = typeof pointer === "string" ? pointer.slice(1).replaceAll("~1", "/").replaceAll("~0", "~") : undefined;
   if (!(data && field !== undefined && Object.hasOwn(data, field))) {
     return {
-      verdict: skip("The mapping item covers no field present in the served data, so the verifier cannot be checked."),
+      verdict: unverified(
+        "The mapping item covers no field present in the served data, so the verifier cannot be checked."
+      ),
     };
   }
   const control = await verify({ ...record, data: { ...data, [field]: changedValue(data[field]) } });
   if (control === "valid") {
     return {
-      verdict: skip(
+      verdict: unverified(
         "The pinned verifier accepted a changed covered value, so it does not check the proof and its verdict on any edit shows nothing."
       ),
     };
@@ -253,14 +255,14 @@ interface Finding {
   readonly violation?: string;
 }
 
-/** Fail on any accepted edit. Otherwise skip on any edit that did not isolate the mapping link. */
+/** Fail on any accepted edit. Otherwise Not verified on any edit that did not isolate the mapping link. */
 function judge(findings: readonly Finding[], evidence: readonly Evidence[]): CaseVerdict {
   const violation = findings.find((finding) => finding.violation)?.violation;
   if (violation) {
     return fail(violation, evidence);
   }
   const reasons = findings.flatMap((finding) => (finding.inconclusive ? [finding.inconclusive] : []));
-  return reasons.length ? skip(reasons.join(" ")) : pass(evidence);
+  return reasons.length ? unverified(reasons.join(" ")) : pass(evidence);
 }
 
 function verdictFinding(verdict: EvidenceVerdict, edit: string, accepted: string): Finding {
@@ -312,7 +314,7 @@ export const EVIDENCE_BINDING_CASES: readonly ConformanceCase[] = [
       }
       const { binding } = opened;
       if (binding.mapping.referenced.size === 0) {
-        return skip(
+        return unverified(
           "The served mapping item names no delivered item by local id, so the referenced item cannot be edited. Whether an absolute URI may name the attester's item is the profile's rule."
         );
       }

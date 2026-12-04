@@ -5,7 +5,7 @@ import type { FieldRefusalFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
@@ -61,7 +61,7 @@ async function prepare({ adapter, path }: CaseContext) {
   const fixture = await adapter.fieldRefusalFixture?.();
   if (!isFixtureReady(fixture)) {
     return {
-      verdict: skip(
+      verdict: unverified(
         "Requires fieldRefusalFixture with a frozen same-client grant and three distinct generated pdpp_fixture_ field names."
       ),
     };
@@ -119,7 +119,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const [changed] = fixture.deniedFields;
       const absent = await arrange("publish schema without the denied fixture field", () => fixture.stageSchema(false));
       if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
-        return skip("The staged declaration did not establish both fixture fields as absent.");
+        return unverified("The staged declaration did not establish both fixture fields as absent.");
       }
       const first = await deny();
       const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
@@ -129,7 +129,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         !presentFields.has(changed) ||
         !absent.every((field) => presentFields.has(field))
       ) {
-        return skip(
+        return unverified(
           "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
         );
       }
@@ -158,7 +158,9 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const { fixture, control, deny } = prepared;
       const { readTrace } = fixture;
       if (!readTrace) {
-        return skip("Requires independently instrumented schema and record-data boundaries on the fixture deployment.");
+        return unverified(
+          "Requires independently instrumented schema and record-data boundaries on the fixture deployment."
+        );
       }
       const response = await deny();
       const evidence = [control.evidence, response.evidence];
@@ -169,12 +171,12 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const controlId = control.headers.get("request-id");
       const denialId = response.headers.get("request-id");
       if (!(controlId && denialId) || controlId === denialId) {
-        return skip("The two requests did not produce distinct trace correlations.");
+        return unverified("The two requests did not produce distinct trace correlations.");
       }
       const positiveTrace = await arrange("read the granted-only lookup trace", () => readTrace(controlId));
       const denialTrace = await arrange("read the correlated denial trace", () => readTrace(denialId));
       if (!(positiveTrace?.includes("record-data") && denialTrace)) {
-        return skip("Independent traces did not establish the control record lookup and a correlated refusal.");
+        return unverified("Independent traces did not establish the control record lookup and a correlated refusal.");
       }
       if (denialTrace.some((step) => step === "source-schema" || step === "record-data")) {
         return fail(`The field denial performed a forbidden lookup: ${denialTrace.join(", ")}.`, evidence);

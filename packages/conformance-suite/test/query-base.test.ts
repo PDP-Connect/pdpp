@@ -135,7 +135,7 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
       const version = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-11/http-contract-confirmation-on-read");
       assert.ok(query && version);
       const behavior = await runCase(query, context);
-      assert.equal(behavior.outcome, confirmation === "selected" ? "pass" : "skip");
+      assert.equal(behavior.outcome, confirmation === "selected" ? "pass" : "not-verified");
       assert.equal(behavior.evidence?.[0]?.response.status, confirmation === "refused" ? 400 : 200);
       assert.deepEqual(requests, ["0.1"]);
 

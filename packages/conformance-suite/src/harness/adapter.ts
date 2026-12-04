@@ -81,7 +81,7 @@ export interface PassiveOperatorEvidence {
  * precondition a case needs: a revoke that was refused, an owner token that
  * could not be minted, a grant the target declined to issue.
  *
- * The runner reports it as `skip` naming the failed step. Letting the case
+ * The runner reports it as Not verified naming the failed step. Letting the case
  * carry on as if the step had succeeded would turn a harness problem into a
  * verdict about the target -- a false `fail` ("revoked token still active"
  * when the revoke was never accepted) or a false `pass`.
@@ -176,9 +176,10 @@ export interface SeededStream {
 }
 
 /**
- * Capabilities the target declares. These decide `unsupported` vs `fail`: a
+ * Capabilities the target declares. These decide `fail` vs Not verified: a
  * target that does not implement an optional capability is not non-conformant,
- * but it also cannot claim coverage of the requirements gated on it.
+ * but a declaration alone cannot mark a requirement Not applicable. That takes a role
+ * manifest or verified metadata.
  *
  * Declarations are the target's own claim. The suite verifies the ones it can
  * (a target declaring `selfExport` that then rejects owner reads fails RS-13)
@@ -255,7 +256,7 @@ export interface IssuedGrant {
    * the body has the right shape; typing it would let the adapter's reshaping
    * supply the field the case is looking for. Absent when the adapter obtains
    * tokens by a route with no HTTP token endpoint, which reports the case
-   * `skip` naming this hook.
+   * Not verified naming this hook.
    */
   readonly tokenResponseBody?: unknown;
   /**
@@ -273,7 +274,7 @@ export interface IssuedGrant {
    * request: the requirement is about what a caching intermediary may retain of
    * the credential-bearing response. An adapter that mints tokens by a route
    * with no HTTP token endpoint (an in-process target, a device-code shortcut)
-   * omits this, and the case reports `skip` naming the hook rather than reading
+   * omits this, and the case reports Not verified naming the hook rather than reading
    * an absent header map as an absent header.
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
@@ -300,7 +301,7 @@ export interface StagedApproval {
    * whether the artifact has the right shape. Typing it here would let the
    * adapter's own reshaping supply the fields the case is meant to find, and
    * the case would then be measuring the adapter. Absent when the server
-   * publishes no separable artifact, which reports the cases `skip`.
+   * publishes no separable artifact, which reports the cases Not verified.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
   /**
@@ -818,7 +819,7 @@ export interface SelectionRequest {
  * `refresh` returns a `RefreshRefusal` when the AS refuses, carrying the HTTP
  * status and OAuth error code so the case can require `invalid_grant` rather
  * than accept any failure. Core says a replayed token MUST "return
- * `invalid_grant`"; a bare null cannot show that, so the case reports `skip` for
+ * `invalid_grant`"; a bare null cannot show that, so the case reports Not verified for
  * a replay answered by null and `fail` only for a first-use refusal.
  */
 export interface RefreshRefusal {
@@ -845,7 +846,7 @@ export interface RefreshableGrant {
  * but the byte-fetch route needs a persisted blob and a referencing record with
  * `blob_ref` in scope — neither of which the suite can seed itself (Core leaves
  * blob storage deployment-specific). Optional: a target with no seeded blob
- * fixture reports RS-1's blob case `skip` naming this hook, rather than the
+ * fixture reports RS-1's blob case Not verified naming this hook, rather than the
  * suite fabricating a blob or reading the byte-fetch requirement as satisfied
  * by a target that merely declares `capabilities.blobs`.
  */
@@ -870,7 +871,7 @@ export interface BlobFixture {
    * to exist, a 404 on a made-up id proves nothing (a target could 404
    * everything and still leak real ids). Optional: a target that cannot
    * provision a second blob outside the grant reports the negative case
-   * `skip` naming this field, rather than the suite fabricating an id or
+   * Not verified naming this field, rather than the suite fabricating an id or
    * treating a bare 404 on an unknown id as proof of enforcement.
    */
   readonly outOfGrantBlobId?: string;
@@ -883,7 +884,7 @@ export interface BlobFixture {
    * Section 8 "Get a blob": the RS must not serve a blob unless a record the
    * token is currently authorized to read references it, and the `blob_ref`
    * field is in the authorized projection. Optional: absence reports
-   * `RS-1/blob-referenced-outside-projection-refused` `skip`.
+   * `RS-1/blob-referenced-outside-projection-refused` Not verified.
    */
   readonly projectionExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
   /**
@@ -897,7 +898,7 @@ export interface BlobFixture {
    * A real blob, in the same instance as `blobId`, whose only referencing record
    * lies outside the named grant's frozen time window, plus that grant, which
    * still reads `blobId` through a record inside the window. Optional: absence
-   * reports `RS-1/blob-referencing-record-outside-window-refused` `skip`.
+   * reports `RS-1/blob-referencing-record-outside-window-refused` Not verified.
    */
   readonly windowExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
 }
@@ -1040,7 +1041,7 @@ export interface TargetAdapter {
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's
    * byte-fetch case. Returns null when this deployment has no seeded blob to
-   * offer, which reports the case `skip` rather than treating
+   * offer, which reports the case Not verified rather than treating
    * `capabilities.blobs` alone as evidence the byte-fetch endpoint works —
    * a target can declare the capability without this suite run having a
    * persisted blob to point at.
@@ -1066,7 +1067,7 @@ export interface TargetAdapter {
    * `introspectionCredentials` carries: this hook lets an adapter use its own
    * auth for that specific endpoint rather than forcing it through the RFC
    * 7662 shape. Absent means the target has no such reachable endpoint;
-   * AS-9 reports `skip` (missing evidence), not `fail`.
+   * AS-9 reports Not verified (missing evidence), not `fail`.
    */
   coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | null>;
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
@@ -1088,7 +1089,7 @@ export interface TargetAdapter {
    * adapter may deliberately declare one for a negative case — this is a
    * record of intent, not a promise of validity.
    *
-   * Optional: a target that defines no views reports the view cases `skip`
+   * Optional: a target that defines no views reports the view cases Not verified
    * naming this hook. Returning an empty array is the same thing said
    * explicitly. Gated on `capabilities.views`: a target declaring the
    * capability and then offering no view fails RS-14's honesty check rather
@@ -1106,7 +1107,7 @@ export interface TargetAdapter {
   /**
    * A served record with composed evidence of one pinned profile revision, and that profile's
    * independent offline verifier. Null when the deployment serves none, which reports clauses
-   * 4.7-3 and 4.7-8 `skip` naming this hook. See {@link EvidenceBindingFixture}.
+   * 4.7-3 and 4.7-8 Not verified naming this hook. See {@link EvidenceBindingFixture}.
    */
   evidenceBindingFixture?: () => Promise<EvidenceBindingFixture | null>;
   evidenceDisclosureFixture?: () => Promise<EvidenceDisclosureFixture | null>;
@@ -1150,7 +1151,7 @@ export interface TargetAdapter {
    * retire a token it issued.
    *
    * Returns false when this deployment never expires cursors, which reports the
-   * case `skip`: declining an optional retention policy is not a violation, and
+   * case Not verified: declining an optional retention policy is not a violation, and
    * the suite must not read it as one.
    */
   expireSyncCursor?: (stream: string, token: string) => Promise<boolean>;
@@ -1163,7 +1164,7 @@ export interface TargetAdapter {
    * A token for a DIFFERENT subject than the seeded one. Powers the
    * cross-subject negative oracle (RS-12): a target that cannot produce a
    * second subject cannot demonstrate subject scoping, and the case is
-   * recorded `unsupported` rather than passing by absence of evidence.
+   * recorded Not verified rather than passing by absence of evidence.
    */
   foreignSubjectOwnerToken?: () => Promise<string | null>;
 
@@ -1175,7 +1176,7 @@ export interface TargetAdapter {
    * stream of the same name reads its OWN records, and a 200 is then valid. The
    * RS-12 case can only call a 200 a disclosure when a record it returns is one
    * the seeded subject owns and the foreign subject does not. Without this hook
-   * a foreign 200 carrying the seeded subject's records is `skip`, not `fail`:
+   * a foreign 200 carrying the seeded subject's records is Not verified, not `fail`:
    * the two stores may simply have been seeded alike.
    */
   foreignSubjectRecordIds?: (stream: string) => Promise<readonly string[] | null>;
@@ -1199,7 +1200,7 @@ export interface TargetAdapter {
    * produced by this hook satisfies the negative while being broken.
    *
    * Returns null when this deployment cannot bind a token to an arbitrary grant
-   * schema version, which reports the case `skip` naming this hook. The suite
+   * schema version, which reports the case Not verified naming this hook. The suite
    * will not forge a grant body: the obligation is on the RS's handling of a
    * grant its own AS issued, and a suite-authored artifact would test the
    * suite's idea of the grant schema rather than the target's.
@@ -1231,7 +1232,7 @@ export interface TargetAdapter {
   /**
    * Arrange consent for the requested grant and return a bound access token.
    * Returns null when the target cannot produce that grant shape, which the
-   * runner records as `unsupported` rather than `fail`.
+   * runner records as Not verified rather than `fail`.
    */
   issueGrant: (request: GrantRequest) => Promise<IssuedGrant | null>;
 
@@ -1244,7 +1245,7 @@ export interface TargetAdapter {
    * the target is conforming.
    *
    * Optional: a target that cannot provision a second instance reports the
-   * multi-instance list-records cases (D2-D5 regressions) `skip`, naming this
+   * multi-instance list-records cases (D2-D5 regressions) Not verified, naming this
    * hook, rather than the suite reading a single-instance pass as evidence for
    * fan-in behaviour.
    */
@@ -1256,7 +1257,7 @@ export interface TargetAdapter {
    * Separate from `issueGrant` because most cases neither need nor should see a
    * refresh token, and because a target may support grants without supporting
    * rotation. Returns null when this deployment issues none, which reports
-   * `unsupported` rather than `fail`.
+   * Not verified rather than `fail`.
    */
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
   readonly lifecycleDeployment?: LifecycleDeployment;
@@ -1278,7 +1279,7 @@ export interface TargetAdapter {
    * that gets those wrong may delete whatever the malformed request resolves to,
    * and the inventory in `MultiInstanceFixture.records` cannot bound that. Only
    * a synthetic target or a true disposable fixture sets this to `true`. Absent or
-   * any other value makes the case report `skip` before it sends a DELETE. Never
+   * any other value makes the case report Not verified before it sends a DELETE. Never
    * set it for a deployment that holds data anyone cares about.
    */
   readonly multiInstanceOwnerNamespaceDisposable?: boolean;
@@ -1433,7 +1434,7 @@ export interface TargetAdapter {
    * read back from issuance and list exactly one handle for this stream.
    * Supply the record's canonical key and handle from fixture setup.
    * expectedData contains independently seeded values authorized by the frozen
-   * grant, including a distinctive field besides id. Cases skip without it.
+   * grant, including a distinctive field besides id. Cases read Not verified without it.
    */
   singleInstanceClientReadFixture?: () => Promise<{
     readonly expectedData?: Readonly<Record<string, unknown>>;
@@ -1449,7 +1450,7 @@ export interface TargetAdapter {
    * Establish scope from the fixture's connection configuration or token
    * bindings. A list containing records from one instance cannot establish it.
    * expectedData contains independently seeded values visible in this query
-   * context, including a distinctive field besides id. Cases skip without it.
+   * context, including a distinctive field besides id. Cases read Not verified without it.
    */
   singleInstanceOwnerReadFixture?: () => Promise<{
     readonly expectedData?: Readonly<Record<string, unknown>>;
@@ -1477,7 +1478,7 @@ export interface TargetAdapter {
    * declaration snapshot that a later declaration may not replace. Neither is
    * visible from a finished grant, so an adapter that can only produce grants
    * leaves them untestable. Optional: a target whose consent flow has no
-   * separable review step reports those cases `skip` rather than `fail`.
+   * separable review step reports those cases Not verified rather than `fail`.
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
 
@@ -1517,9 +1518,9 @@ export interface TargetAdapter {
    * half the obligation, and a server that refused but then overwrote its
    * retained copy has still lost the content the owner consented against.
    * Absent when the target cannot report what it retained, which reports the
-   * retention half `skip` rather than assuming it.
+   * retention half Not verified rather than assuming it.
    *
-   * Optional: a target with no onboarding surface reports these cases `skip`
+   * Optional: a target with no onboarding surface reports these cases Not verified
    * naming this hook.
    */
   submitDeclaration?: (declaration: SourceDeclarationSubmission) => Promise<DeclarationOutcome | null>;
@@ -1540,7 +1541,7 @@ export interface TargetAdapter {
    * 5, 6 and 17) observable. `issueGrant` cannot reach them: it only exercises
    * requests the server accepts, and these requirements are about what it must
    * refuse and how it must classify the refusal. Optional — a target without
-   * this hook reports those cases `skip` naming it.
+   * this hook reports those cases Not verified naming it.
    */
   submitSelection?: (request: SelectionRequest) => Promise<SelectionOutcome | null>;
 
@@ -1573,7 +1574,7 @@ export interface TargetAdapter {
    * So the token must be genuine, and the injection must be at the introspection
    * result the RS resolves it through. On a co-located target that is the local
    * equivalent Core Section 8 allows. Returns null when the deployment has no
-   * such seam, which reports the case `skip` naming this hook.
+   * such seam, which reports the case Not verified naming this hook.
    */
   tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
 
@@ -1581,7 +1582,7 @@ export interface TargetAdapter {
    * A fresh empty disposable stream whose stored semantics value the RS cannot recognize,
    * with the same producer and owner-read contract as `recordOperatorFixture`. Arrange it
    * through the deployed stream registration path or metadata injection. Null when the
-   * deployment has no such seam, which reports clause 4.2-4 `skip` naming this hook.
+   * deployment has no such seam, which reports clause 4.2-4 Not verified naming this hook.
    */
   unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
 
@@ -1591,7 +1592,7 @@ export interface TargetAdapter {
    *
    * A refusal is only attributable to these clauses when the host was trusted
    * in the first place. Empty or absent means the deployment performs no
-   * outbound client-document fetch at all, which reports the cases `skip`
+   * outbound client-document fetch at all, which reports the cases Not verified
    * rather than `fail`: declining to implement an optional discovery path is
    * not rejecting a valid identity.
    */
@@ -1636,7 +1637,7 @@ export interface TargetAdapter {
    * hook could not reach the clause.
    *
    * Returns false when the target cannot write (or cannot target a single
-   * field), which reports the dependent cases `skip` naming this hook.
+   * field), which reports the dependent cases Not verified naming this hook.
    */
   writeRecordField?: (stream: string, recordId: string, field: string, value: unknown) => Promise<boolean>;
 }

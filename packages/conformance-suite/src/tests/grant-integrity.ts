@@ -15,7 +15,7 @@ import type { IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } fr
 import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { dataAccessGrant, introspectByAnyRoute } from "./authorization-server.ts";
 import { pollResourceServerRefusal, REVOCATION_TIMING } from "./grant-lifecycle.ts";
@@ -94,7 +94,7 @@ function issuedWildcardFields(artifact: unknown, name: string, expected: readonl
     ),
   ];
   if (rows.length > 1) {
-    return skip(`The ${surface} has ambiguous fields because it repeats the stream "${name}".`, evidence);
+    return unverified(`The ${surface} has ambiguous fields because it repeats the stream "${name}".`, evidence);
   }
   const mismatch = wildcardFieldMismatch(surface, rows[0]?.fields, expected);
   return mismatch ? fail(mismatch, evidence) : pass(evidence);
@@ -150,11 +150,11 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return skip(trial.reason);
+        return unverified(trial.reason);
       }
       const reviewed = await context.adapter.reviewedStreams?.(trial.staged.handle);
       if (!reviewed) {
-        return skip("The adapter cannot read the reviewed wildcard selection.");
+        return unverified("The adapter cannot read the reviewed wildcard selection.");
       }
       const evidence = [resolvedGrantEvidence(reviewed, "stageApproval", trial.expected)];
       const fields = reviewed.find((stream) => stream.name === trial.name)?.fields;
@@ -169,13 +169,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return skip(trial.reason);
+        return unverified(trial.reason);
       }
       const { staged, name, expected } = trial;
       const { grant } = await approveWildcard(staged);
       const artifact = approvalGrant(grant);
       if (!artifact) {
-        return skip("No independently captured approval artifact identifies the issued grant.");
+        return unverified("No independently captured approval artifact identifies the issued grant.");
       }
       return issuedWildcardFields(artifact, name, expected, "issued grant from approval");
     },
@@ -187,11 +187,11 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return skip(trial.reason);
+        return unverified(trial.reason);
       }
       const { tokenResponseBody } = await approveWildcard(trial.staged);
       if (tokenResponseBody === undefined) {
-        return skip("No OAuth token response was captured for the wildcard selection.");
+        return unverified("No OAuth token response was captured for the wildcard selection.");
       }
       const details = object(tokenResponseBody)?.authorization_details;
       const count = Array.isArray(details) ? details.length : 0;
@@ -208,16 +208,16 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return skip(trial.reason);
+        return unverified(trial.reason);
       }
       const { staged, name, expected } = trial;
       const { grant: issued, tokenResponseBody } = await approveWildcard(staged);
       if (tokenResponseBody === undefined) {
-        return skip("No OAuth token response was captured for the wildcard selection.");
+        return unverified("No OAuth token response was captured for the wildcard selection.");
       }
       const details = object(tokenResponseBody)?.authorization_details;
       if (!Array.isArray(details) || details.length !== 1) {
-        return skip("There is no single authorization result to compare with the reviewed wildcard selection.");
+        return unverified("There is no single authorization result to compare with the reviewed wildcard selection.");
       }
       const grant = dataAccessGrant(details);
       if (!grant || typeof grant.grant_id !== "string" || !grant.grant_id || !Array.isArray(grant.streams)) {
@@ -233,7 +233,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         ]);
       }
       if (!issued?.grantId) {
-        return skip("No issued grant ID was available to associate with the OAuth authorization result.");
+        return unverified("No issued grant ID was available to associate with the OAuth authorization result.");
       }
       if (grant.grant_id !== issued.grantId) {
         return fail(
@@ -244,15 +244,18 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
       const fields = reviewed?.find((stream) => stream.name === name)?.fields;
       if (!fields || wildcardFieldMismatch("owner review", fields, expected)) {
-        return skip("The complete unnarrowed field set was not observed in owner review.");
+        return unverified("The complete unnarrowed field set was not observed in owner review.");
       }
       // A conflicting issuance capture makes the approved scope an ambiguous
       // oracle for delivery. The issuance and stream uniqueness cases judge it.
       const artifact = approvalGrant(issued);
       if (artifact) {
         const issuance = issuedWildcardFields(artifact, name, fields, "issued grant from approval");
-        if (issuance.outcome === "fail" || issuance.outcome === "skip") {
-          return skip("The independently captured grant did not establish the approved fields.", issuance.evidence);
+        if (issuance.outcome === "fail" || issuance.outcome === "not-verified") {
+          return unverified(
+            "The independently captured grant did not establish the approved fields.",
+            issuance.evidence
+          );
         }
       }
       return issuedWildcardFields(grant, name, fields, "issued grant in the OAuth token response");
@@ -265,11 +268,11 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return skip(trial.reason);
+        return unverified(trial.reason);
       }
       const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
       if (!issued?.grantId) {
-        return skip("Approval yielded no grant for the wildcard selection.");
+        return unverified("Approval yielded no grant for the wildcard selection.");
       }
       const tokenGrant = dataAccessGrant(object(tokenResponseBody)?.authorization_details);
       const evidence: Evidence[] = [];
@@ -291,7 +294,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           return fail(`The ${surface} repeats a stream name, which Section 7.2 requires to be unique.`, evidence);
         }
       }
-      return evidence.length > 0 ? pass(evidence) : skip("No issued stream rows were captured.");
+      return evidence.length > 0 ? pass(evidence) : unverified("No issued stream rows were captured.");
     },
   },
 
@@ -315,19 +318,21 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to compare an expansion against.");
+        return unverified("No seeded stream to compare an expansion against.");
       }
       if (!adapter.stageApproval) {
-        return skip("The adapter has no stageApproval hook, so the resolved grant cannot be read before approval.");
+        return unverified(
+          "The adapter has no stageApproval hook, so the resolved grant cannot be read before approval."
+        );
       }
       const staged = await adapter.stageApproval({ streams: [{ name: "*", fields: ["*"] }] });
       if (!staged) {
-        return skip("The target did not stage the wildcard-stream request, so review expansion was unobserved.");
+        return unverified("The target did not stage the wildcard-stream request, so review expansion was unobserved.");
       }
 
       const reviewed = await adapter.reviewedStreams?.(staged.handle);
       if (!reviewed) {
-        return skip(
+        return unverified(
           "The adapter cannot read the reviewed grant for a staged request, so wildcard expansion is not observable."
         );
       }
@@ -369,10 +374,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams, path }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a continuous grant from.");
+        return unverified("No seeded stream to build a continuous grant from.");
       }
       if (!adapter.issueRefreshableGrant) {
-        return skip(
+        return unverified(
           "The adapter has no issueRefreshableGrant hook, so refresh-token family behaviour cannot be observed."
         );
       }
@@ -381,7 +386,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         accessMode: "continuous",
       });
       if (!first) {
-        return skip("The target issued no refresh token for a continuous grant.");
+        return unverified("The target issued no refresh token for a continuous grant.");
       }
 
       // Leg 1: rotation. The successor must be a DIFFERENT token; a server that
@@ -405,7 +410,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(seeded.name)}/records`);
       const beforeReplay = await requestCore(adapter.baseUrl, recordsPath, { token: second.accessToken });
       if (beforeReplay.status !== 200) {
-        return skip(
+        return unverified(
           `The successor access token could not read the stream before the replay (${beforeReplay.status}), so a refusal afterwards would not isolate family revocation.`
         );
       }
@@ -419,14 +424,14 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         );
       }
       if (!replayed) {
-        return skip(
+        return unverified(
           "The replay was refused but the adapter reported no status or error code, so invalid_grant cannot be confirmed. Return a RefreshRefusal from the refresh hook."
         );
       }
       // 404/405 mean the token route is not here at all; that is an unavailable
       // route, not the semantic refusal the clause requires.
       if (replayed.status >= 500 || replayed.status < 400 || replayed.status === 404 || replayed.status === 405) {
-        return skip(
+        return unverified(
           `The replay answered ${replayed.status}, which is not a refusal of the superseded token, so neither invalid_grant nor family revocation is demonstrated.`
         );
       }
@@ -446,7 +451,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // not mistaken for an AS that failed to revoke.
       //
       // Only an observed `active: false` demonstrates this half. A violating answer
-      // fails here; an unobserved one can only skip, after the RS poll below.
+      // fails here; an unobserved one is Not verified, after the RS poll below.
       const introspection = observeIntrospection(await introspectByAnyRoute(adapter, second.accessToken));
       if (introspection.kind === "violation") {
         return fail(introspection.detail, [introspection.evidence]);
@@ -464,14 +469,14 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       const afterReuse = polled.refused;
       if (afterReuse.status !== 401 && afterReuse.status !== 403) {
-        return skip(
+        return unverified(
           `After the replay the successor token read answered ${afterReuse.status}, neither a success nor a token refusal, so family revocation is not demonstrated.`
         );
       }
       // A refusal alone does not show that the AS revoked the family, so the pass
       // needs the observed `active: false` above.
       if (introspection.kind === "unobserved") {
-        return skip(
+        return unverified(
           `The successor token was refused, but introspection gave no observed inactive state (${introspection.reason}). A refusal alone does not show that the AS revoked the family.`
         );
       }

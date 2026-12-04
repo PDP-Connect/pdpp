@@ -294,37 +294,42 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.recipient, "omit-recipient", "fail"],
   [ID.recipient, "recipient-only-in-explanation", "fail"],
   [ID.recipient, "inaccurate", "fail"],
-  [ID.recipient, "other-language", "skip"],
+  [ID.recipient, "other-language", "not-verified"],
   [ID.processor, undefined, "pass"],
   [ID.processor, "combined-recipient-wording", "pass"],
   [ID.processor, "omit-processor", "fail", /omits processor-acting-for-client/u],
-  [ID.processor, "unreviewed-combined-wording", "skip", /processor-acting-for-client.*Wording needs human review/u],
+  [
+    ID.processor,
+    "unreviewed-combined-wording",
+    "not-verified",
+    /processor-acting-for-client.*Wording needs human review/u,
+  ],
   [
     ID.processor,
     "partly-reviewed-combined-wording",
-    "skip",
+    "not-verified",
     /processor-acting-for-client.*Wording needs human review/u,
   ],
   [ID.prevention, undefined, "pass"],
   [ID.prevention, "prevention-phrase", "fail"],
   [ID.prevention, "prevention-in-explanation", "fail"],
-  [ID.prevention, "other-language", "skip"],
-  [ID.prevention, "negated-prevention", "skip"],
-  [ID.prevention, "quoted-prevention", "skip"],
+  [ID.prevention, "other-language", "not-verified"],
+  [ID.prevention, "negated-prevention", "not-verified"],
+  [ID.prevention, "quoted-prevention", "not-verified"],
   [ID.prevention, "tested-negated-prevention", "pass"],
-  [ID.prevention, "unknown-wording-explanation", "skip"],
-  [ID.prevention, "unreadable-redundant-explanation", "skip"],
-  [ID.prevention, "unknown-link-with-all-inline", "skip"],
+  [ID.prevention, "unknown-wording-explanation", "not-verified"],
+  [ID.prevention, "unreadable-redundant-explanation", "not-verified"],
+  [ID.prevention, "unknown-link-with-all-inline", "not-verified"],
   [ID.held, undefined, "pass"],
   [ID.held, "erasure-in-explanation", "pass"],
   [ID.held, "empty-explanation", "fail"],
-  [ID.held, "unreadable-explanation", "skip", /erasure-scope.*offered but could not be read/u],
-  [ID.held, "unknown-explanation", "skip", /erasure-scope.*offers a linked explanation was not observed/u],
+  [ID.held, "unreadable-explanation", "not-verified", /erasure-scope.*offered but could not be read/u],
+  [ID.held, "unknown-explanation", "not-verified", /erasure-scope.*offers a linked explanation was not observed/u],
   [ID.held, "unknown-link-with-all-inline", "pass"],
   [ID.held, "unreadable-redundant-explanation", "pass"],
   [ID.held, "swapped-retention", "pass"],
-  [ID.held, "resolved-retention-both", "skip"],
-  [ID.held, "unknown-retention", "skip"],
+  [ID.held, "resolved-retention-both", "not-verified"],
+  [ID.held, "unknown-retention", "not-verified"],
   [ID.held, "both-limits-with-retention", "fail", /contradicts retention-limit-bounds/u],
   [ID.held, "both-limits-without-retention", "fail", /contradicts no-retention-limit/u],
   [ID.held, "30-days-with-7-day-limit", "fail", /contradicts retention-limit-bounds/u],
@@ -335,10 +340,10 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.held, "no-limit-with-anonymize", "fail", /contradicts retention-limit-bounds/u],
   [ID.held, "partly-reviewed-combined-wording-and-omit-deletion-any-time", "fail", /omits deletion-any-time\.$/u],
   [ID.held, "client-has-no-deletion-control", "pass"],
-  [ID.held, "unknown-deletion-control", "skip", /offers deletion was not independently established/u],
-  [ID.held, "reworded", "skip"],
-  [ID.held, "no-template-wording", "skip"],
-  [ID.held, "not-captured", "skip"],
+  [ID.held, "unknown-deletion-control", "not-verified", /offers deletion was not independently established/u],
+  [ID.held, "reworded", "not-verified"],
+  [ID.held, "no-template-wording", "not-verified"],
+  [ID.held, "not-captured", "not-verified"],
 ];
 
 for (const [caseId, defect, expected, detail] of TRIALS) {
@@ -369,6 +374,6 @@ it("cases skip without their hooks", async () => {
     adapter.selectionFixture = async () => bare;
     // biome-ignore lint/performance/noAwaitInLoops: one bare fixture per case.
     const result = await runCase(testCase, makeContext(adapter, []));
-    assert.equal(result.outcome, "skip", testCase.caseId);
+    assert.equal(result.outcome, "not-verified", testCase.caseId);
   }
 });

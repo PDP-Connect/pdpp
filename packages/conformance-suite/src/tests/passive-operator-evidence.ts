@@ -24,7 +24,7 @@ import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
@@ -32,10 +32,10 @@ import type { CaseScope } from "../report/result.ts";
 
 const SENTENCE_END = /\.$/u;
 
-/** Violated findings fail the case. Anything unsettled is an unverified skip, never a pass. */
+/** Violated findings fail the case. Anything unsettled is Not verified, never a pass. */
 export function evidenceVerdict(evaluation: Evaluation): CaseVerdict {
   if (evaluation.problems.length) {
-    return skip(`UNVERIFIED: Unusable artifact. ${evaluation.problems.join("; ")}.`);
+    return unverified(`UNVERIFIED: Unusable artifact. ${evaluation.problems.join("; ")}.`);
   }
   const broken = evaluation.findings.filter(({ state }) => state === "violated");
   if (broken.length) {
@@ -43,7 +43,7 @@ export function evidenceVerdict(evaluation: Evaluation): CaseVerdict {
   }
   const open = evaluation.findings.filter(({ state }) => state === "unobserved");
   if (open.length || evaluation.findings.length === 0) {
-    return skip(
+    return unverified(
       `UNVERIFIED: Conditions not shown by the operator's records: ${open
         .map(({ facet, detail }) => `${facet} (${detail.replace(SENTENCE_END, "")})`)
         .join("; ")}.`
@@ -72,7 +72,7 @@ function passiveCase<S extends Section>(
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
-        : skip(`UNVERIFIED: The operator supplied no ${section} records.`);
+        : unverified(`UNVERIFIED: The operator supplied no ${section} records.`);
     },
   };
 }

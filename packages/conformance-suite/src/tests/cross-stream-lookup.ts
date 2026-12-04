@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { IssuedGrant } from "../harness/adapter.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { object, rows } from "./record-wire.ts";
 
 function streamTerms(grant: IssuedGrant) {
@@ -44,7 +44,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
   async run({ adapter, path }) {
     const fixture = await adapter.resourceReferenceFixture?.();
     if (!fixture?.independentLookup) {
-      return skip("Requires a populated two-stream independent lookup fixture.");
+      return unverified("Requires a populated two-stream independent lookup fixture.");
     }
     const {
       target,
@@ -79,7 +79,7 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       }) ||
       !grantsBelongTogether([targetOnly, sourceOnly.grant, excluded.grant], target.sourceId)
     ) {
-      return skip(
+      return unverified(
         "Requires distinct issued source-only, target-only and time-bounded grants for the same seeded target."
       );
     }

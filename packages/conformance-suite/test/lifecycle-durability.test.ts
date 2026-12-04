@@ -141,7 +141,7 @@ it("leaves an unwitnessed version upgrade unverified even when both legacy famil
       []
     )
   );
-  assert.equal(result.outcome, "skip");
+  assert.equal(result.outcome, "not-verified");
   assert.ok(result.detail?.startsWith("UNVERIFIED"));
 });
 
@@ -317,7 +317,7 @@ for (const { suffix, arrange, detail, hook, condition } of incompleteObservation
         []
       )
     );
-    assert.equal(result.outcome, "skip", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
     assert.ok(result.detail?.startsWith("UNVERIFIED") && result.detail.includes(detail), result.detail ?? "");
   });
 }
