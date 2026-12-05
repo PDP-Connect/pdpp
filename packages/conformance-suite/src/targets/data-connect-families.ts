@@ -431,7 +431,12 @@ export class DataConnectFamilies {
       )
     );
     if (result.records_accepted !== lines.length) {
-      throw this.refused(`ingest into ${stream} accepted ${String(result.records_accepted ?? 0)} of ${lines.length}`);
+      const count = result.records_accepted;
+      const detail =
+        typeof count === "number" && Number.isFinite(count)
+          ? `accepted ${count} of ${lines.length}`
+          : "did not return a valid accepted-record count";
+      throw this.refused(`ingest into ${stream} ${detail}`);
     }
   }
 

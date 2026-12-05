@@ -36,6 +36,7 @@ function fakeProduct(options: { refuse?: string } = {}) {
     introspectionStatus: 200,
     introspectionBody: { active: true } as unknown,
     introspectionRaw: undefined as string | undefined,
+    ingestCount: undefined as unknown,
   };
   const calls: Call[] = [];
   let drafts = 0;
@@ -76,7 +77,7 @@ function fakeProduct(options: { refuse?: string } = {}) {
       return reply({ connector_instance_id: drafts === 1 ? REAL_A : REAL_B }, 201);
     }
     if (path.startsWith("/v1/ingest/")) {
-      return reply({ records_accepted: body.split("\n").length });
+      return reply({ records_accepted: control.ingestCount ?? body.split("\n").length });
     }
     if (path === "/v1/blobs") {
       return reply({ blob_id: "blob_1", mime_type: "text/plain", size_bytes: 19, sha256: "ab" });
@@ -546,4 +547,25 @@ test("a family startup failure stops partial resources and tears down the adapte
   assert.equal(target.families, undefined);
   await target.teardown();
   assert.deepEqual(calls, ["setup", "teardown"]);
+});
+
+test("ingest refusal does not echo a server-controlled count string", async () => {
+  const product = fakeProduct();
+  product.control.ingestCount = "INJECTED-MARKER";
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const { resources } = families;
+    assert.ok(resources);
+    await assert.rejects(
+      () => resources.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message.includes("INJECTED-MARKER"), false);
+        return true;
+      }
+    );
+  } finally {
+    await supply.stop();
+  }
 });

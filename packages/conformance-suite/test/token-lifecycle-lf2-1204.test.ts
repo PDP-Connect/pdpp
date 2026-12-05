@@ -784,3 +784,35 @@ it("AS-10 fails a first token readable at its deadline when the continuous contr
   );
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+it("a blank lifecycle discovery member does not run dependent cases (Core 1692)", async () => {
+  const result = await run(
+    "upgrade-requires-fresh-consent-for-unlinked-family",
+    target("blank-lifecycle-discovery", () => ({}))
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.ok(result.detail?.includes("discovery did not provide an endpoint"));
+});
+
+it("the synthetic deployment decodes served and refused decisions separately from status", async () => {
+  await Promise.all(
+    ([undefined, "undecoded-read"] as const).map(async (defect) => {
+      const fixture = await createLifecycleDeployment(defect).open(Date.parse("2026-01-01T00:00:00Z"));
+      assert.ok(fixture?.readObservation);
+      try {
+        const grant = await fixture.issue({ client: "client-a" });
+        assert.ok(grant);
+        assert.deepEqual(await fixture.readObservation(grant.accessToken), {
+          status: 200,
+          decodedDecision: defect === undefined,
+        });
+        assert.deepEqual(await fixture.readObservation("synthetic-unrecognized"), {
+          status: 401,
+          decodedDecision: defect === undefined,
+        });
+      } finally {
+        await fixture.close();
+      }
+    })
+  );
+});

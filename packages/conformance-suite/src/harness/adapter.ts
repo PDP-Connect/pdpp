@@ -100,8 +100,9 @@ const STEP_BODY_EXCERPT = 200;
 /** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
 const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
 const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
-const CREDENTIAL_VALUE =
-  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code)[\w-]*"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;&}]+)/giu;
+// Match the key from its boundary once, then classify the name separately.
+const NAMED_VALUE =
+  /(?<lead>^|[^\w-])(?<name>[\w-]+)(?<separator>"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;&}]+)/giu;
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
@@ -112,7 +113,9 @@ export function redactCredentials(text: string): string {
     value
       .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
       .replace(BEARER_VALUE, "Bearer [redacted]")
-      .replace(CREDENTIAL_VALUE, '$<name>"[redacted]"')
+      .replace(NAMED_VALUE, (raw: string, lead: string, name: string, separator: string) =>
+        CREDENTIAL_KEY.test(name) ? `${lead}${name}${separator}"[redacted]"` : raw
+      )
       .replace(JWT_VALUE, "[redacted]");
   try {
     const parsed: unknown = JSON.parse(text);

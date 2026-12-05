@@ -50,8 +50,9 @@ export function lifecycleCase(
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-    const endpoint = object(metadata.json).pdpp_grant_lifecycle_endpoint;
-    if (metadata.status !== 200 || typeof endpoint !== "string") {
+    const advertised = object(metadata.json).pdpp_grant_lifecycle_endpoint;
+    const endpoint = typeof advertised === "string" ? advertised.trim() : "";
+    if (metadata.status !== 200 || !endpoint) {
       return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {

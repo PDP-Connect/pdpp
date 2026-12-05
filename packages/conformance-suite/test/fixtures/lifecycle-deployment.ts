@@ -19,6 +19,8 @@ export type LifecycleDefect =
   | "single-use-readable-after-window"
   | "single-use-refresh"
   | "omit-revocation-discovery"
+  | "blank-lifecycle-discovery"
+  | "undecoded-read"
   | "accept-unknown-disposition"
   | "infer-missing-family-link"
   | "require-fresh-consent-for-all-families"
@@ -496,6 +498,25 @@ export function createLifecycleDeployment(
           : { status: 200, body: {} };
       }
 
+      function readProjection(token: string): { status: number; decision?: "served" | "refused" } {
+        const failure = readFailureAfterRecovery(token);
+        if (failure) {
+          return { status: failure };
+        }
+        const grant = grantWithToken(token);
+        if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
+          return { status: 401, decision: "refused" };
+        }
+        if (
+          (defect === "single-use-readable-after-window" && grant?.accessMode === "single_use") ||
+          (defect === "recovery-token-reads" && recovered.has(token)) ||
+          active(token)
+        ) {
+          return { status: 200, decision: "served" };
+        }
+        return { status: 401, decision: "refused" };
+      }
+
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One fixture endpoint keeps the authentication decision adjacent to the wire response it controls.
       const server = createServer(async (req, res) => {
         const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -513,7 +534,7 @@ export function createLifecycleDeployment(
               pdpp_processing_permissions_supported: advertisedPermissions,
             }),
             ...(defect !== "omit-revocation-discovery" && { revocation_endpoint: operations.revocationUrl }),
-            pdpp_grant_lifecycle_endpoint: "/lifecycle",
+            pdpp_grant_lifecycle_endpoint: defect === "blank-lifecycle-discovery" ? "  " : "/lifecycle",
             pdpp_package_disconnect_endpoint: "/disconnect",
             authorization_details_types_supported: [
               "https://pdpp.dev/data-access",
@@ -1086,25 +1107,11 @@ export function createLifecycleDeployment(
           return operations.issue({ client: old.clientId, fields });
         },
         async read(token) {
-          const failure = readFailureAfterRecovery(token);
-          if (failure) {
-            return failure;
-          }
-          const grant = grantWithToken(token);
-          if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
-            return 401;
-          }
-          if (defect === "single-use-readable-after-window" && grantWithToken(token)?.accessMode === "single_use") {
-            return 200;
-          }
-          if (defect === "recovery-token-reads" && recovered.has(token)) {
-            return 200;
-          }
-          return active(token) ? 200 : 401;
+          return readProjection(token).status;
         },
         async readObservation(token) {
-          const status = (await operations.read?.(token)) ?? 0;
-          return { status, decodedDecision: status === 200 || status === 401 };
+          const { status, decision } = readProjection(token);
+          return { status, decodedDecision: decision !== undefined && defect !== "undecoded-read" };
         },
         async readPackageChild(accessToken, grantId) {
           const grant = history.get(grantId);
