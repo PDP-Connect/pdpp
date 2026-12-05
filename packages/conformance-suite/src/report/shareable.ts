@@ -121,6 +121,9 @@ function shareableCase(result: CaseResult): CaseResult {
     ),
   ];
   const kind = result.observation?.kind;
+  // Suite-authored basis for a verdict that is not a plain pass or fail: the Core condition that did not
+  // hold, and who must act. The applicability evidence, detail and reviewer text stay private.
+  const condition = result.applicability?.condition;
   return {
     caseId: result.caseId,
     ...(result.requirementId === undefined ? { clauseId: result.clauseId } : { requirementId: result.requirementId }),
@@ -128,6 +131,11 @@ function shareableCase(result: CaseResult): CaseResult {
     outcome: result.outcome,
     ...(statuses.length > 0 ? { httpStatuses: statuses } : {}),
     ...(kind === "adapter-observed" || kind === "protocol-visible" ? { observation: { kind } } : {}),
+    ...(condition === undefined
+      ? {}
+      : { applicability: { condition: { condition: condition.condition, coreLine: condition.coreLine } } }),
+    ...(result.outcome === "not-verified" && result.cause !== undefined ? { cause: result.cause } : {}),
+    ...(result.outcome === "not-verified" && result.blockedBy !== undefined ? { blockedBy: result.blockedBy } : {}),
   };
 }
 
