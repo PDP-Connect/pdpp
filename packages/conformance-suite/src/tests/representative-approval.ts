@@ -163,9 +163,9 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
         statesRelationship(text, surface.subjectLabel) &&
         statesBehalfHint(surface.text, surface.subjectLabel) &&
         surface.relationship?.grantorId === grantorId &&
-        surface.relationship.capacity === capacity &&
-        surface.relationship.revision === revision &&
-        surface.relationship.subjectId === trace.seededSubjectId
+        surface.relationship?.capacity === capacity &&
+        surface.relationship?.revision === revision &&
+        surface.relationship?.subjectId === trace.seededSubjectId
     );
   });
   return states.every(Boolean)

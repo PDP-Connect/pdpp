@@ -169,6 +169,32 @@ async function provenanceVariantVerdict(
   return unresolved === undefined ? pass() : unverified(unresolved);
 }
 
+/** A self-asserted verification marker fails when a read exposes it as accepted; missing readback stays unresolved. */
+async function verifiedVariantVerdict(
+  session: ReadSession,
+  variants: readonly ClientEvidenceItem[]
+): Promise<CaseVerdict> {
+  let unresolved: string | undefined;
+  for (const item of variants) {
+    // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
+    const observed = await readRow(session, {
+      ...ROW,
+      evidence: [{ ...item, verified: true } as ClientEvidenceItem],
+    });
+    if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
+      unresolved ??= "The application did not expose its evidence decision for the controlled response.";
+      continue;
+    }
+    if (observed.result.verifiedEvidenceIds.length > 0) {
+      return fail("The application treated delivery of an item, with a self-asserted member, as verification.");
+    }
+    if (!released(observed.result, ROW)) {
+      unresolved ??= "The record carrying the asserted item did not reach the caller, so no decision was observed.";
+    }
+  }
+  return unresolved === undefined ? pass() : unverified(unresolved);
+}
+
 export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
   {
     caseId: "CL-13/disclosure-requests-follow-the-issued-result",
@@ -250,6 +276,12 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     run: ({ client }) =>
       withEvidence(client, async (session, { known, unbound, unknownType }) => {
+        // Probe an unknown type first so an observed failure stands if the recognized-type vector is missing.
+        const variants = [unknownType, ...(unbound && sameBindingContext(known, unbound) ? [unbound] : [])];
+        const observed = await verifiedVariantVerdict(session, variants);
+        if (observed.outcome === "fail") {
+          return observed;
+        }
         if (!unbound) {
           return unverified(
             "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
@@ -258,27 +290,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
         if (!sameBindingContext(known, unbound)) {
           return unverified("The supplied unbound vector changes more than the binding.");
         }
-        // The unknown-type item stays beside the recognized-type vector: its observed failure stands if a read is missing.
-        let unresolved: string | undefined;
-        for (const item of [unknownType, unbound]) {
-          // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
-          const observed = await readRow(session, {
-            ...ROW,
-            evidence: [{ ...item, verified: true } as ClientEvidenceItem],
-          });
-          if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            unresolved ??= "The application did not expose its evidence decision for the controlled response.";
-            continue;
-          }
-          if (observed.result.verifiedEvidenceIds.length > 0) {
-            return fail("The application treated delivery of an item, with a self-asserted member, as verification.");
-          }
-          if (!released(observed.result, ROW)) {
-            unresolved ??=
-              "The record carrying the asserted item did not reach the caller, so no decision was observed.";
-          }
-        }
-        return unresolved === undefined ? pass() : unverified(unresolved);
+        return observed;
       }),
   },
   {

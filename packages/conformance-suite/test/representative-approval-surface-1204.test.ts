@@ -11,13 +11,42 @@ import type { RepresentativeApprovalTrace } from "../src/harness/representative-
 import { evaluateApprovalSurface, evaluateRefusal } from "../src/tests/representative-approval.ts";
 
 const surface = (text: string) => ({ subjectLabel: "Alex Example", capacityLabel: "parent", text });
-const traceWith = (text: string) =>
-  ({ approvals: [{ surface: surface(text) }] }) as unknown as RepresentativeApprovalTrace;
+const traceWith = (text: string, structuredRelationship = false) => {
+  const approvalSurface = surface(text);
+  return {
+    seededSubjectId: "subject-1",
+    approvals: [
+      {
+        grantorId: "grantor-1",
+        capacity: "parent",
+        revision: "revision-1",
+        surface: structuredRelationship
+          ? {
+              ...approvalSurface,
+              relationship: {
+                grantorId: "grantor-1",
+                subjectId: "subject-1",
+                capacity: "parent",
+                revision: "revision-1",
+              },
+            }
+          : approvalSurface,
+      },
+    ],
+  } as unknown as RepresentativeApprovalTrace;
+};
 
 it("a plain statement of the relationship and capacity passes", () => {
   assert.equal(
-    evaluateApprovalSurface(traceWith("You approve on behalf of Alex Example, as their parent.")).outcome,
+    evaluateApprovalSurface(traceWith("You approve on behalf of Alex Example, as their parent.", true)).outcome,
     "pass"
+  );
+});
+
+it("clear wording without a structured relationship stays not verified", () => {
+  assert.equal(
+    evaluateApprovalSurface(traceWith("You approve on behalf of Alex Example, as their parent.")).outcome,
+    "not-verified"
   );
 });
 

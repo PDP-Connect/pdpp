@@ -2186,7 +2186,7 @@ describe("staged field refusal and sync visibility", () => {
       [equivalent, "denial-header-depends-on-schema", "fail"],
       [equivalent, "data-in-error", "fail"],
       [equivalent, "records-outside-data", "fail"],
-      [equivalent, "serves-mixed-bad-readback", "not-verified"],
+      [equivalent, "serves-mixed-bad-readback", "fail"],
       [equivalent, "bad-readback-names-granted", "fail"],
       [traced, "result-member", "fail"],
       [traced, "no-trace-names-granted", "fail"],

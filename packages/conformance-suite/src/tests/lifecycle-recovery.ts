@@ -248,7 +248,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     return reads.every((status) => status === 401 || status === 403) && introspected.active === false
       ? pass()
       : unverified(
-          "A read or introspection after recovery gave no authorization refusal or inactive answer (service error, redirect, or no decodable response)."
+          "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."
         );
   }
 );
