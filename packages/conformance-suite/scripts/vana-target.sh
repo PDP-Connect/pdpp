@@ -1354,6 +1354,16 @@ case "${1:-}" in
   # `up` would mean an npm install and a server boot per assertion, which is
   # slow enough that the guard would not be run.
   compose)
+    # Same lock, claim and live-server check as `up`: compose replaces the tree
+    # under the state directory, so it must not run unlocked, into a directory
+    # this script does not own, or beneath a server that is still using it.
+    require_checkout
+    lock_state_dir
+    claim_state_dir
+    refuse_state_symlinks
+    if recorded_process_alive; then
+      die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR; run \`$0 stop\` before composing a new tree."
+    fi
     cmd_compose
     printf '%s\n' "$RUN_HEAD"
     ;;
