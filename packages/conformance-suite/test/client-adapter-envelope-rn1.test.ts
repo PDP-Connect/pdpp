@@ -74,6 +74,35 @@ describe("a synchronized stream is reported complete only on a Section 8 list en
       const result = await client.syncOnce(STREAM);
       assert.equal(result.ok, false);
       assert.equal(result.errorCode, "protocol_error");
+      assert.equal(page, 128);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("completes a sync whose terminal page is the 128th page", { timeout: 5000 }, async () => {
+    const client = await createPdppClientUnderTest();
+    const fixture = client.fixture as unknown as CoreClientFixture;
+    let page = 0;
+    try {
+      assert.equal((await client.authorize(FIXTURE_SELECTION)).ok, true);
+      fixture.configureFault((request) => {
+        if (request.path !== `/v1/streams/${STREAM}/records`) {
+          return;
+        }
+        page += 1;
+        const terminal = page === 128;
+        return {
+          status: 200,
+          body: terminal
+            ? { object: "list", data: [], has_more: false, next_changes_since: "c-128" }
+            : { object: "list", data: [], has_more: true, next_cursor: `fresh-${page}` },
+          headers: { "PDPP-Version": "0.1" },
+        };
+      });
+      const result = await client.syncOnce(STREAM);
+      assert.equal(page, 128);
+      assert.equal(result.ok, true);
     } finally {
       await fixture.close();
     }
