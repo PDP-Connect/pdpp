@@ -1112,6 +1112,12 @@ cmd_seed() {
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   # shellcheck disable=SC1090
   . "$ENV_FILE"
+  # The owner token in target.env belongs to the server `up` started, wherever
+  # that was. A custom state dir lets this process's PDPP_VANA_PORT drift from
+  # the recorded run, and the token must follow the recorded URL, never a port
+  # that merely matches today's default.
+  [ -n "${PDPP_VANA_BASE_URL:-}" ] || die "target.env records no PDPP_VANA_BASE_URL; run \`$0 up\` again."
+  BASE_URL="$PDPP_VANA_BASE_URL"
 
   local owner_token
   owner_token=$(curl -fsS -X POST "$BASE_URL/pdpp/v1/owner/token" \
