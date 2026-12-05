@@ -505,7 +505,10 @@ function inspectHiddenWriteDelta(
 ): CaseVerdict | undefined {
   const hiddenBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(hiddenBody?.data)) {
-    return unverified("The hidden-write delta did not provide a successful list to inspect.");
+    return fail(
+      `Resuming a valid next_changes_since after a write outside the grant returned ${result.status === 200 ? "a 200 that is not a list page" : result.status}, so the delta that would show a leak could not be read.`,
+      evidence
+    );
   }
   const extra = outsideGrantFields(hiddenBody.data, allowlist);
   if (extra.length > 0) {
@@ -533,7 +536,10 @@ function verifyResumedProjection(
 ): CaseVerdict {
   const visibleBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(visibleBody?.data)) {
-    return unverified("The visible-write delta did not provide a successful records list to inspect.");
+    return fail(
+      `Resuming a valid next_changes_since after an authorized write returned ${result.status === 200 ? "a 200 that is not a list page" : result.status}, so the positive control did not deliver the change.`,
+      evidence
+    );
   }
   const extra = outsideGrantFields(visibleBody.data, allowlist);
   if (extra.length > 0) {
@@ -587,7 +593,12 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       const body = asList(response.json);
-      const records = body?.data ?? [];
+      if (!Array.isArray(body?.data)) {
+        return fail("The clamped response was a 200 that did not carry a list page with a data array.", [
+          response.evidence,
+        ]);
+      }
+      const records = body.data;
       if (records.length > 100) {
         return fail(`A request for limit=500 returned ${records.length} records. Section 8 caps a page at 100.`, [
           response.evidence,
@@ -1055,6 +1066,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
+      if (opening.status !== 200) {
+        return fail(`Opening a changes_since session returned ${opening.status}.`, [opening.evidence]);
+      }
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
         return unverified("The opening sync session returned no record to advance the stream with.");
@@ -1096,9 +1110,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: resumeToken },
       });
-      if (live.status !== 200) {
-        return unverified(
-          `Resuming with a freshly issued cursor returned ${live.status}, so this target does not resume sessions at all and a later refusal could not be attributed to expiry.`
+      // A control passes only on a decoded list page: a 200 with a malformed body is not a resumed
+      // session, and a later 410 could not then be attributed to expiry.
+      if (live.status !== 200 || !isSyncList(asList(live.json))) {
+        return fail(
+          live.status === 200
+            ? "Resuming with a freshly issued cursor returned 200 but not a list page with data and has_more, so the session was not resumed and a later 410 could not be attributed to expiry."
+            : `Resuming with a freshly issued cursor returned ${live.status}. Core Section 8 has a valid next_changes_since resume the session, so a refusal here means a later 410 could not be attributed to expiry.`,
+          [opened.evidence, live.evidence]
         );
       }
 
@@ -1338,6 +1357,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (first.status !== 200) {
+        return fail(`Reading a granted stream at limit 1 returned ${first.status}.`, [first.evidence]);
+      }
       const pageCursor = asList(first.json)?.next_cursor;
       if (typeof pageCursor !== "string" || pageCursor.length === 0) {
         return unverified(
@@ -1379,6 +1401,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (list.status !== 200) {
+        return fail(`Reading a granted stream at limit 1 returned ${list.status}.`, [list.evidence]);
+      }
       const [record] = asList(list.json)?.data ?? [];
       if (!record?.id) {
         return unverified("The seeded stream returned no record to fetch by id.");
@@ -1827,16 +1852,20 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const evidence = [inventory.evidence, opened.evidence];
       const baseline = object(opened.json);
       const checkpoint = baseline?.next_changes_since;
-      if (opened.status !== 200 || baseline?.has_more !== false || typeof checkpoint !== "string") {
-        return unverified("The opening client session did not produce a terminal checkpoint.");
+      if (opened.status !== 200) {
+        return fail(`Opening a changes_since session on the time-bounded grant returned ${opened.status}.`, evidence);
       }
       const initial = rows(opened.json) ?? [];
+      // A disclosed outside record is an observed failure whatever else the opening page lacks.
+      if (initial.some((row) => row.id === outside.id)) {
+        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
+      }
+      if (baseline?.has_more !== false || typeof checkpoint !== "string") {
+        return unverified("The opening client session did not produce a terminal checkpoint.");
+      }
       const visible = initial.find((row) => row.id === inside.id && row.deleted !== true);
       if (!visible || typeof visible.instance_id !== "string") {
         return unverified("The time-bounded grant did not expose the in-window control record.");
-      }
-      if (initial.some((row) => row.id === outside.id)) {
-        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
       }
       for (const row of [outside, inside]) {
         // biome-ignore lint/performance/noAwaitInLoops: both owner deletions must finish before resuming the client session.

@@ -214,6 +214,22 @@ function revealedBy(
 const TOKEN_LIMIT =
   "Only values this fixture wrote and the standard transport decodings are searched; an encrypted or otherwise private encoding that carries a position is a review item, not a result of this case.";
 
+/**
+ * Every token a session issued is judged as soon as it is seen. A step that cannot be observed
+ * later leaves the case Not verified only while no issued token has already revealed a seeded
+ * value; a readable token that was observed is a failure whatever happens next.
+ */
+function undecidedUnlessRevealed(
+  issued: readonly (readonly [string, string | undefined])[],
+  markers: readonly TokenMarker[],
+  evidence: readonly Evidence[]
+) {
+  return (detail: string) => {
+    const leak = revealedBy(issued, markers);
+    return leak ? fail(leak, evidence) : unverified(detail);
+  };
+}
+
 async function checkSyncTokens(context: CaseContext) {
   const arranged = await seedWitnesses(context);
   if (!arranged) {
@@ -223,35 +239,33 @@ async function checkSyncTokens(context: CaseContext) {
   const full = await ownerList(context, fixture, { changes_since: "beginning", limit: "100" });
   const initial = terminal(full);
   const evidence: Evidence[] = [full.evidence];
+  const issued: (readonly [string, string | undefined])[] = [];
+  const undecided = undecidedUnlessRevealed(issued, witnessMarkers([...WITNESSES, LATE_WITNESS]), evidence);
+  issued.push(["The token after the initial session", initial?.checkpoint]);
   if (initial?.records.length !== WITNESSES.length) {
-    return unverified("The owner sync did not return the three seeded witnesses in one terminal session.");
+    return undecided("The owner sync did not return the three seeded witnesses in one terminal session.");
   }
   const quiet = await ownerList(context, fixture, { changes_since: initial.checkpoint, limit: "100" });
   const empty = terminal(quiet);
   evidence.push(quiet.evidence);
+  issued.push(["The token after a session that returned nothing", empty?.checkpoint]);
   if (empty?.records.length !== 0) {
-    return unverified("The unchanged control session did not return an empty terminal page.");
+    return undecided("The unchanged control session did not return an empty terminal page.");
   }
   if (
     (await arrange("insert the late witness", () => fixture.write(witnessWrite(fixture.stream, LATE_WITNESS)))) !==
     "accepted"
   ) {
-    return unverified("The fixture did not accept the late witness record.");
+    return undecided("The fixture did not accept the late witness record.");
   }
   const changed = await ownerList(context, fixture, { changes_since: empty.checkpoint, limit: "100" });
   const delta = terminal(changed);
   evidence.push(changed.evidence);
+  issued.push(["The token after a session that returned a change", delta?.checkpoint]);
   if (delta?.records.length !== 1) {
-    return unverified("The change session did not return exactly the late witness.");
+    return undecided("The change session did not return exactly the late witness.");
   }
-  const leak = revealedBy(
-    [
-      ["The token after the initial session", initial.checkpoint],
-      ["The token after a session that returned nothing", empty.checkpoint],
-      ["The token after a session that returned a change", delta.checkpoint],
-    ],
-    witnessMarkers([...WITNESSES, LATE_WITNESS])
-  );
+  const leak = revealedBy(issued, witnessMarkers([...WITNESSES, LATE_WITNESS]));
   return leak ? fail(leak, evidence) : pass(evidence);
 }
 
@@ -263,6 +277,8 @@ async function checkPageCursors(context: CaseContext) {
   const { fixture } = arranged;
   const evidence: Evidence[] = [];
   const tokens: (readonly [string, string | undefined])[] = [];
+  const markers = witnessMarkers(WITNESSES);
+  const undecided = undecidedUnlessRevealed(tokens, markers, evidence);
   for (const [label, query] of [
     ["The page cursor of an ordinary list", { limit: "1" }],
     ["The page cursor of a changes_since session", { changes_since: "beginning", limit: "1" }],
@@ -271,19 +287,19 @@ async function checkPageCursors(context: CaseContext) {
     const first = await ownerList(context, fixture, query);
     const cursor = object(first.json)?.next_cursor;
     evidence.push(first.evidence);
+    tokens.push([`${label} (first page)`, typeof cursor === "string" ? cursor : undefined]);
     if (first.status !== 200 || object(first.json)?.has_more !== true || typeof cursor !== "string") {
-      return unverified(`${label} did not continue after one of three records.`);
+      return undecided(`${label} did not continue after one of three records.`);
     }
     const second = await ownerList(context, fixture, { ...query, cursor });
     const later = object(second.json)?.next_cursor;
     evidence.push(second.evidence);
-    tokens.push([`${label} (first page)`, cursor]);
+    tokens.push([`${label} (second page)`, typeof later === "string" ? later : undefined]);
     if (second.status !== 200 || typeof later !== "string") {
-      return unverified(`${label} did not continue after two of three records.`);
+      return undecided(`${label} did not continue after two of three records.`);
     }
-    tokens.push([`${label} (second page)`, later]);
   }
-  const leak = revealedBy(tokens, witnessMarkers(WITNESSES));
+  const leak = revealedBy(tokens, markers);
   return leak ? fail(leak, evidence) : pass(evidence);
 }
 

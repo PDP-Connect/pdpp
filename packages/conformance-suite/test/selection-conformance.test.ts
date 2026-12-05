@@ -434,7 +434,12 @@ function fixture(defect?: string): SelectionFixture {
                   },
                 },
                 issuance: [
-                  ...(defect === "temporary-wider-grant"
+                  ...(defect === "uninspectable-then-wider-grant" || defect === "uninspectable-journal-clean"
+                    ? [{ phase: "choices-unresolved" as const, grant: {} }]
+                    : []),
+                  ...(defect === "temporary-wider-grant" ||
+                  defect === "uninspectable-then-wider-grant" ||
+                  defect === "wider-grant-unmatched-approval"
                     ? [
                         {
                           phase: "choices-unresolved" as const,
@@ -442,7 +447,11 @@ function fixture(defect?: string): SelectionFixture {
                         },
                       ]
                     : []),
-                  { phase: "approved", grant: result },
+                  {
+                    phase: "approved",
+                    grant:
+                      defect === "wider-grant-unmatched-approval" ? { ...result, grant_id: "other-grant" } : result,
+                  },
                 ],
                 refresh: async () =>
                   oauthSuccess(
@@ -734,6 +743,24 @@ it("a missing approval artifact does not hide a contradictory required-field rev
   const contradicted = await runCase(testCase, makeContext(adapter, []));
   assert.equal(contradicted.outcome, "fail");
   assert.ok(contradicted.detail?.includes("revision input"));
+});
+
+it("a temporary wider grant in the issuance journal fails even when the journal cannot be fully read", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/unresolved-choices-cannot-issue-a-wider-field-grant")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  for (const defect of ["wider-grant-unmatched-approval", "uninspectable-then-wider-grant"]) {
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+    assert.ok(result.detail?.includes("temporary grant included the removed field"), result.detail ?? "");
+  }
+  adapter.selectionFixture = async () => fixture("uninspectable-journal-clean");
+  const incomplete = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
 });
 
 it("reviewed client display must equal the artifact display and must not be empty", async () => {
