@@ -66,3 +66,19 @@ it("an application that sends no view even for the plain identifier stays Not ve
   }));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("a later identifier the client rewrites is a failure even when an earlier one was not completed", async () => {
+  const result = await runView((client) => ({
+    ...client,
+    authorize: async (selection) => {
+      const [row] = selection.streams as { view: string }[];
+      if (row?.view === PLAIN_VIEW) {
+        await client.authorize(selection);
+        return { ok: false, status: 0 };
+      }
+      const rewritten = { ...selection, streams: [{ ...row, view: new URL(row?.view ?? "").href }] };
+      return client.authorize(rewritten as typeof selection);
+    },
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

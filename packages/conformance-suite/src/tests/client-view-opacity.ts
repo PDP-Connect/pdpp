@@ -67,6 +67,7 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       if (!client.fixture.issuedAuthorizations) {
         return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
+      let unresolved: string | undefined;
       for (const [index, view] of VIEW_IDENTIFIERS.entries()) {
         const before = client.fixture.requestLog().length;
         const issued = client.fixture.issuedAuthorizations().length;
@@ -95,9 +96,9 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
         }
         const redeemed = redeemedViews(client, issued);
         if (!(authorized.ok && redeemed.length > 0)) {
-          return unverified(
-            `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`
-          );
+          // An observed rewrite of a later identifier still decides the case, so keep going.
+          unresolved ??= `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`;
+          continue;
         }
         if (redeemed.some((observed) => observed !== view)) {
           return fail(
@@ -105,7 +106,7 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      return pass();
+      return unresolved === undefined ? pass() : unverified(unresolved);
     },
   },
 ];
