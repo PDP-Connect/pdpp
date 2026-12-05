@@ -35,12 +35,17 @@ function targetWithRefusalStatus(status: number): TargetAdapter {
       open: async (time) => {
         const fixture = await deployment.open(time);
         const read = fixture?.read;
-        return fixture && read
+        const readObservation = fixture?.readObservation;
+        return fixture && read && readObservation
           ? {
               ...fixture,
               read: async (token) => {
                 const answered = await read(token);
                 return answered === 401 ? status : answered;
+              },
+              readObservation: async (token) => {
+                const observation = await readObservation(token);
+                return observation.status === 401 ? { ...observation, status } : observation;
               },
             }
           : fixture;
@@ -123,9 +128,16 @@ it("AS-25 fails when a disposition leaves its refresh family usable", async () =
 });
 
 it("AS-25 fails when an unknown disposition also kills the refresh family", async () => {
+  let refreshCount = 0;
   const result = await runWithFixtureChange("revocation-validates-disposition", (fixture) => ({
     ...fixture,
-    exchangeRefresh: async () => ({ status: 400, tokenResponseBody: { error: "invalid_grant" } }),
+    exchangeRefresh: async (token) => {
+      refreshCount += 1;
+      if (refreshCount === 6) {
+        return await Promise.resolve({ status: 400, tokenResponseBody: { error: "invalid_grant" } });
+      }
+      return fixture.exchangeRefresh ? await fixture.exchangeRefresh(token) : { status: 503 };
+    },
   }));
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });

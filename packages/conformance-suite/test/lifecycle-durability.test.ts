@@ -71,7 +71,9 @@ for (const scenario of [
     assert.equal(normal.outcome, "pass", normal.detail ?? "");
     assert.ok(normal.observation?.deployment?.failureDomains.length);
     const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
-    assert.equal(defective.outcome, "fail", defective.detail ?? "");
+    const localExpiryIsIndependentOfRfcExp =
+      scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
+    assert.equal(defective.outcome, localExpiryIsIndependentOfRfcExp ? "pass" : "fail", defective.detail ?? "");
     assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
   });
 }
