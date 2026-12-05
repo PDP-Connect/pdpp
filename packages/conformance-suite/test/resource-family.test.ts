@@ -6,10 +6,10 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import type { ResourceFault } from "../src/harness/families/resources.ts";
+import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
@@ -17,6 +17,8 @@ import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
+
+const UNOBSERVED = /^Observation of /u;
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
 const RENAMED: ResourceNames = {
@@ -39,10 +41,27 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, nam
   const peer = await startResourceStandIn(names);
   try {
     peer.fault(fault);
-    return await runFamilyCase(testCase, { families: { resources: peer } });
+    return await collapsed(testCase, { resources: peer });
   } finally {
     await peer.close();
   }
+}
+
+/**
+ * A case's outcome as one, run once: a case that states its records apart fails if any record fails and
+ * passes only if every record it judges passes. A record the case declares unobserved is not part of it.
+ */
+async function collapsed(testCase: FamilyCase<"resources">, families: { readonly resources: ResourcesFamily }) {
+  const results = await runFamilyAssertions(testCase, { families });
+  const judged = results.filter(
+    (result) => !(result.outcome === "not-verified" && UNOBSERVED.test(result.missingInput))
+  );
+  const chosen =
+    judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
+  if (chosen === undefined) {
+    throw new Error(`${testCase.caseId} produced no outcome for any record`);
+  }
+  return { ...chosen, caseId: testCase.caseId };
 }
 
 test("resource case records match Core and cite the inventory", () => {
@@ -501,4 +520,41 @@ test("RS-23a fails a tombstone served with another handle, and a tombstone with 
       }
     );
   }
+});
+
+// ---- RS-20c beside RS-20d: the client's tombstone and the owner's are judged apart.
+
+const outcomes = async (family: { readonly resources: ResourcesFamily }) => {
+  const results = await runFamilyAssertions(byId("RS-20d"), { families: family });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result.outcome]));
+};
+
+test("the owner-tombstone case judges a clean store's client tombstone and owner tombstone as passes", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    assert.deepEqual(await outcomes({ resources: peer }), { "RS-20d": "pass", "RS-20c": "pass" });
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a client tombstone that carries an owner-only member fails RS-20c and leaves RS-20d standing", async () => {
+  await withRows(
+    (row) => (row.deleted === true && !("removal" in row) ? { ...row, removal: "deleted" } : row),
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "pass", "RS-20c": "fail" });
+    }
+  );
+});
+
+test("an owner tombstone without its reason fails RS-20d and leaves the client's RS-20c standing", async () => {
+  await withRows(
+    (row) => {
+      const { removal: _removal, ...rest } = row;
+      return row.deleted === true ? rest : row;
+    },
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "fail", "RS-20c": "pass" });
+    }
+  );
 });

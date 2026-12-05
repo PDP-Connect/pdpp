@@ -108,9 +108,9 @@ describe("a case that cites several records", () => {
 
   it("is declared by every registered multi-record case or answered per record", () => {
     const undeclared = registeredFamilyCaseList().filter(
-      ({ requirements, verdict }) => requirements.length > 1 && verdict !== "every-record"
+      ({ requirements, verdict }) => requirements.length > 1 && verdict === undefined
     );
-    // A case without the declaration must return byRecord; the registry holds none that shares a verdict silently.
+    // A case declares `every-record` or `per-record`; the registry holds none that shares a verdict silently.
     assert.deepEqual(
       undeclared.map(({ caseId }) => caseId),
       []
@@ -135,7 +135,9 @@ describe("a case that cites several records", () => {
       registeredFamilyCaseList()
         .filter(
           ({ requirements, verdict, unjudged }) =>
-            requirements.some((record) => record.id === id) && verdict === "every-record" && unjudged?.[id] === undefined
+            requirements.some((record) => record.id === id) &&
+            verdict === "every-record" &&
+            unjudged?.[id] === undefined
         )
         .map(({ caseId }) => caseId);
     assert.deepEqual(judgedBy("AS-30d"), ["AS-30a/authorization-family-field-and-time-minima"]);

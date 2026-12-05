@@ -51,10 +51,11 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   /**
    * A case that cites several records says how its verdict reaches them. `every-record` declares
    * that one verdict judges each cited record, except those named in `unjudged`, which stay Not
-   * verified with the reason the case does not observe them. Without it, a case returns `byRecord`.
-   * A multi-record case that does neither is a suite error.
+   * verified with the reason the case does not observe them. `per-record` declares that the case
+   * returns `byRecord`, one outcome for each record it observes. A multi-record case that does
+   * neither is a suite error.
    */
-  readonly verdict?: "every-record";
+  readonly verdict?: "every-record" | "per-record";
   /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
   readonly unjudged?: Readonly<Record<string, string>>;
   run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;

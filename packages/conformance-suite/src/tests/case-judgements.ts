@@ -104,9 +104,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-23e/blob-fetch-requires-instance-id": {
     "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
   },
-  "RS-20d/owner-tombstones-say-why": {
-    "RS-20c": "the case reads with an owner token and never sees a client tombstone",
-  },
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
