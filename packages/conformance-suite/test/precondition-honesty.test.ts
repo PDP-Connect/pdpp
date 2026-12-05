@@ -479,4 +479,21 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     const [, , blocked] = outcomes;
     assert.ok(blocked?.outcome === "not-verified" && blocked.blockedBy === VERSION_CASE);
   });
+
+  it("keeps foreign response text out of a family missing-input report", async () => {
+    const opaque = "opaque-body-fake-value";
+    const familyCase: FamilyCase<"tokens"> = {
+      caseId: "AS-9/family-body-error",
+      family: "tokens",
+      requirements: requirementRecords(["AS-9"]),
+      run: () => Promise.reject(new SyntaxError(`Invalid JSON near ${opaque}`)),
+    };
+    const result = await runFamilyCase(familyCase, { families: { tokens: {} as never } });
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(
+      result.outcome === "not-verified" ? result.missingInput : "",
+      "Completed observation for AS-9/family-body-error: the harness could not decode or complete this probe."
+    );
+    assert.equal(JSON.stringify(result).includes(opaque), false);
+  });
 });
