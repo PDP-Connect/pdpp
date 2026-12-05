@@ -162,3 +162,30 @@ it("read-only application fixtures issue fresh credentials and require them on r
     await Promise.all(fixtures.map((fixture) => fixture.close()));
   }
 });
+
+it("a fresh accessor fixture must serve the subject, release and exact role scope the report names", async () => {
+  const pins = (config: string) => ({
+    party: { id: "app" },
+    artifactSha256: ["a".repeat(64), "b".repeat(64)],
+    configSha256: config.repeat(64),
+  });
+  const base = (extra: object) => () => Object.assign(example(), extra);
+  const outcome = async (factory: () => TargetAdapter, shared: object) => {
+    const report = await runSuite(base(shared)(), [selection], { createClientTarget: factory });
+    return report.clauseCases[0]?.outcome;
+  };
+  const subject = pins("1");
+  const reordered = { ...subject, artifactSha256: [...subject.artifactSha256].reverse() };
+  const production = { artifactSha256: ["c".repeat(64)], configSha256: "2".repeat(64) };
+  assert.equal(await outcome(base({ subject }), { subject }), "pass", "the same subject passes");
+  assert.equal(await outcome(base({ subject: reordered }), { subject }), "pass", "artifact order is not identity");
+  assert.equal(await outcome(base({ subject: pins("3") }), { subject }), "not-verified", "another configuration");
+  assert.equal(await outcome(base({}), { subject }), "not-verified", "no subject where the report names one");
+  assert.equal(
+    await outcome(base({ subject, production }), { subject }),
+    "not-verified",
+    "an unnamed production release"
+  );
+  assert.equal(await outcome(base({ roles: ["client", "resource-server"] }), {}), "not-verified", "another role scope");
+  assert.equal(await outcome(base({}), {}), "pass", "an ephemeral fixture address is not identity");
+});

@@ -166,6 +166,25 @@ export function coveredRequirementIds(cases: readonly ConformanceCase[] = ALL_CA
   return [...new Set(cases.flatMap((c) => c.requirementId ?? []))].sort((a, b) => a.localeCompare(b));
 }
 
+/** The pins a report names, with the artifact order that is not identity removed. */
+function pinKey(pins: { readonly artifactSha256: readonly string[] } | undefined): string {
+  return JSON.stringify(
+    pins && { ...pins, artifactSha256: [...pins.artifactSha256].sort((a, b) => a.localeCompare(b)) }
+  );
+}
+
+/** Whether a fresh client target is the very subject, release and role scope the report names. */
+function servesReportedTarget(target: TargetAdapter, scope: ConformanceReport["target"]): boolean {
+  const roles = validateTargetRoles(target.roles);
+  const named = validateTargetRoles(scope.roles);
+  return (
+    roles.length === named.length &&
+    roles.every((role) => named.includes(role)) &&
+    pinKey(target.subject) === pinKey(scope.subject) &&
+    pinKey(target.production) === pinKey(scope.production)
+  );
+}
+
 type ClientTargetFactory = () => TargetAdapter | Promise<TargetAdapter>;
 
 /** A fresh fixture grant, cache and process for each accessor case. Held-data deployments
@@ -207,6 +226,7 @@ function isolateAccessorCases(
             !client ||
             fixtures.has(client.fixture) ||
             !target.roles.includes("client") ||
+            !servesReportedTarget(target, scope) ||
             target.targetId !== scope.id ||
             target.targetVersion !== scope.version ||
             identity?.deploymentSha256 !== scope.reviewIdentity?.deploymentSha256 ||
