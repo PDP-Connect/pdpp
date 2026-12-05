@@ -69,8 +69,9 @@ test("published HTTP evidence redacts credential query values, headers, and body
     });
     res.end(
       JSON.stringify({
-        error: "field_not_granted",
+        error: { code: "field_not_granted", type: "permission_error" },
         code: "oauth-code",
+        private: "ordinary-field",
         access_token: "body-access-token",
         nested: { client_secret: "body-secret", kept: "visible" },
       })
@@ -87,8 +88,9 @@ test("published HTTP evidence redacts credential query values, headers, and body
   assert.equal(evidence.response.headers["x-api-key"], "<redacted>");
   assert.equal(evidence.response.headers.dpop, "<redacted>");
   assert.deepEqual(JSON.parse(evidence.response.body as string), {
-    error: "field_not_granted",
+    error: { code: "field_not_granted", type: "permission_error" },
     code: "<redacted>",
+    private: "ordinary-field",
     access_token: "<redacted>",
     nested: { client_secret: "<redacted>", kept: "visible" },
   });

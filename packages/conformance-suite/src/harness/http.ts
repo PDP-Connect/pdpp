@@ -63,20 +63,24 @@ function redactBody(text: string): string {
   try {
     const parsed: unknown = JSON.parse(text);
     let changed = false;
-    const visit = (value: unknown): unknown => {
+    const visit = (value: unknown, parentKey = ""): unknown => {
       if (Array.isArray(value)) {
-        return value.map(visit);
+        return value.map((member) => visit(member, parentKey));
       }
       if (typeof value !== "object" || value === null) {
         return value;
       }
       return Object.fromEntries(
         Object.entries(value).map(([key, member]) => {
-          if (isCredentialEvidenceName(key)) {
+          const normalizedKey = key.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
+          const normalizedParent = parentKey.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
+          const protocolErrorCode = normalizedKey === "code" && normalizedParent === "error";
+          const plainPrivateField = normalizedKey === "private";
+          if (isCredentialEvidenceName(key) && !protocolErrorCode && !plainPrivateField) {
             changed = true;
             return [key, REDACTED];
           }
-          return [key, visit(member)];
+          return [key, visit(member, key)];
         })
       );
     };
