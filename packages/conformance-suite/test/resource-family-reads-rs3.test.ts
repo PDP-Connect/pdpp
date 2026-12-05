@@ -86,6 +86,39 @@ test("RS-23a does not pass a resumed sync answered 500 whose body holds the righ
   assert.equal(outcome, "fail");
 });
 
+// ---- blob fetch
+
+test("RS-23e does not take a blanket 400 on every blob fetch for selector enforcement", async () => {
+  const outcome = await verdict("RS-23e", {
+    answer: (exchange) =>
+      BLOB.test(exchange.url.pathname)
+        ? {
+            status: 400,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ error: { code: "invalid_request", message: "no" } }),
+          }
+        : undefined,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("RS-23e does not pass a fetch_url bound to another instance", async () => {
+  const outcome = await verdict("RS-23e", {
+    edit: (_exchange, answer) =>
+      answer.body.includes("fetch_url")
+        ? { ...answer, body: answer.body.replace(INSTANCE_PARAM, "instance_id=someone-elses-handle") }
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("RS-23e does not pass a record read answered 500 that carries a fetch_url", async () => {
+  const outcome = await verdict("RS-23e", {
+    edit: (_exchange, answer) => (answer.body.includes("fetch_url") ? { ...answer, status: 500 } : answer),
+  });
+  assert.equal(outcome, "fail");
+});
+
 test("the unedited stand-in still passes the cases above", async () => {
   for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.

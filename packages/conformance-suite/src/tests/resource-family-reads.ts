@@ -208,9 +208,18 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     return seen.outcome();
   }
   seen.expect(
-    new URL(fetchUrl).searchParams.has("instance_id"),
-    "The injected fetch_url carries instance_id.",
-    "The injected fetch_url omitted instance_id."
+    read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
+    "The injected fetch_url carries the instance_id of the record's instance.",
+    `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`
+  );
+  // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
+  const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+  const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
+  const control = await seen.raw(family, fetchUrl, { token });
+  seen.expect(
+    control.status === 200 && (known === undefined || Buffer.from(control.body).equals(Buffer.from(known))),
+    "The fetch_url with its instance_id fetched the blob.",
+    `The fetch_url with its instance_id returned ${control.status}${control.status === 200 ? " with bytes that differ from the stored blob" : ""}, so a refusal of the bare URL cannot be attributed to the missing instance_id.`
   );
   const bare = new URL(fetchUrl);
   bare.searchParams.delete("instance_id");
@@ -321,15 +330,6 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     token,
     query: { fields: "title,zzzzzz" },
   });
-  seen.expect(
-    shape(existing, "body") === shape(invented, "zzzzzz"),
-    "A schema-known and an invented ungranted name were refused identically.",
-    `The refusals differed: ${shape(existing, "body")} against ${shape(invented, "zzzzzz")}.`
-  );
-  return seen.outcome();
-});
-
-const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
   const refused = (response: PdppResponse) =>
     response.status === 403 &&
     errorOf(response).code === "field_not_granted" &&
@@ -339,6 +339,15 @@ const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS
     "Both requests were refused as field_not_granted with no records.",
     `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`
   );
+  seen.expect(
+    shape(existing, "body") === shape(invented, "zzzzzz"),
+    "A schema-known and an invented ungranted name were refused identically.",
+    `The refusals differed: ${shape(existing, "body")} against ${shape(invented, "zzzzzz")}.`
+  );
+  return seen.outcome();
+});
+
+const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
   const { instances, streams: names, orders } = family.fixture.cast;
   const seen = new Observation("List order under two grants");
   const keyed = await grantOf(family, [
