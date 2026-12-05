@@ -303,3 +303,46 @@ test("an introspection expiry that is not later than issuance does not show a fi
     await peer.close();
   }
 });
+
+// AS-10: after the one read window, the AS rejects access-token issuance against the consumed grant.
+// The case redeems the same authorization code a second time and judges what the AS decides.
+const SINGLE_USE_CASE = "AS-10/token-family-first-single-use-window";
+
+async function runSingleUseWithRedemptions(onRepeat: (first: Response) => Response) {
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === SINGLE_USE_CASE);
+  assert.ok(testCase, SINGLE_USE_CASE);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const realFetch = globalThis.fetch;
+  const first = new Map<string, Response>();
+  globalThis.fetch = async (input, init) => {
+    const body = typeof init?.body === "string" || init?.body instanceof URLSearchParams ? String(init.body) : "";
+    const form = new URLSearchParams(body);
+    const code = form.get("grant_type") === "authorization_code" ? form.get("code") : null;
+    if (code === null) {
+      return realFetch(input, init);
+    }
+    const earlier = first.get(code);
+    if (earlier) {
+      return onRepeat(earlier.clone());
+    }
+    const response = await realFetch(input, init);
+    first.set(code, response.clone());
+    return response;
+  };
+  try {
+    return await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+  } finally {
+    globalThis.fetch = realFetch;
+    await peer.close();
+  }
+}
+
+test("AS-10 fails an AS that issues a second access token against the consumed single-use grant", async () => {
+  const result = await runSingleUseWithRedemptions((earlier) => earlier);
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-10 is Not verified, not failed, when the second issuance attempt gets no decision", async () => {
+  const result = await runSingleUseWithRedemptions(() => new Response("unavailable", { status: 503 }));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});

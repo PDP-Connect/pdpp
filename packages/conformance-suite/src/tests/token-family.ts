@@ -48,7 +48,10 @@ async function oauth(family: TokenLifecycleFamily) {
       method: "POST",
       redirect: "manual",
     });
+  let lastRedemption: Record<string, string> | undefined;
   return {
+    /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
+    redeemAgain: () => post("token_endpoint", input(lastRedemption, "A previous authorization code redemption")),
     async exchange(details: readonly unknown[], choice?: TokenOwnerChoice) {
       const verifier = randomBytes(32).toString("base64url");
       const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -96,13 +99,14 @@ async function oauth(family: TokenLifecycleFamily) {
         "Authorization response bound to this transaction"
       );
       const code = input(callback.searchParams.get("code"), "Approved authorization code");
-      return post("token_endpoint", {
+      lastRedemption = {
         grant_type: "authorization_code",
         client_id: client.id,
         redirect_uri: client.redirectUri,
         code,
         code_verifier: verifier,
-      });
+      };
+      return post("token_endpoint", lastRedemption);
     },
     refresh: (token: string) =>
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
@@ -187,7 +191,8 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
   input(family.approve, "Owner approval control that sets a grant expiry");
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
-  const granted = await issue(family, await oauth(family), true, {
+  const as = await oauth(family);
+  const granted = await issue(family, as, true, {
     expiresAt: expiresAt.toISOString().replace(FRACTION, "Z"),
   });
   const status = object(await family.introspect(granted.token));
@@ -209,11 +214,20 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   await advance(deadline);
   const after = object(await family.introspect(granted.token));
   const read = await family.read(granted.token);
+  // A second issuance against the consumed grant, outside the window and outside any refresh family.
+  // Not observed here: atomicity of the consumption under concurrent redemption, and a later token of
+  // a refresh family inside the window (a single-use grant has no refresh token, AS-20).
+  const again = await as.redeemAgain();
+  const decision = (again.status >= 200 && again.status < 300) || (again.status >= 400 && again.status < 500);
+  input(decision, `A decision on a second issuance against the consumed grant (the AS answered ${again.status})`);
+  const reissued = again.status >= 200 && again.status < 300;
   return observed(
-    "Single-use read and introspection across the original token deadline",
-    after.active === false && read.status === 401,
-    "At its original deadline, the previously usable token became inactive and unreadable.",
-    "The first token remained usable or reported active at the end of its read window."
+    "Single-use read, introspection and a second issuance attempt across the original token deadline",
+    after.active === false && read.status === 401 && !reissued,
+    "At its original deadline, the previously usable token became inactive and unreadable, and a second issuance against the consumed grant was refused.",
+    reissued
+      ? "A second access token was issued against the consumed single-use grant."
+      : "The first token remained usable or reported active at the end of its read window."
   );
 });
 
