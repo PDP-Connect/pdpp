@@ -28,6 +28,8 @@ import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
+/** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
+const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
 const KEEP_DISCLOSURE = /keep using.+old grant.+outside the new grant/u;
 const DELETE_DISCLOSURE = /delete its old copy.+erasure exclusions.+reading it again/u;
 const expiration = "2026-12-02T00:00:00Z";
@@ -144,6 +146,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const extra = await stage(family, detail);
     const withoutProof = await extra.finish();
     const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
+    const refusedBody = refused ? record(await refused.json()) : {};
     const { grant } = control;
     const front = control.query;
     return observed(
@@ -167,7 +170,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         [...front.keys()].every((key) => key === "state" || key === "code") &&
         !!refused &&
         refused.status === 400 &&
-        !("authorization_details" in record(await refused.json())),
+        FRONT_CHANNEL_RESULT.every((name) => !(name in refusedBody)),
       "The authenticated exchange delivered a complete grant for the requesting client, source and request, with reviewed terms and without voluntary claims.",
       "The grant was incomplete, changed reviewed terms, carried claims, or escaped the authenticated exchange."
     );

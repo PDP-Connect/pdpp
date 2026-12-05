@@ -147,3 +147,21 @@ test("AS-15: a code issued on a stale revision fails even when the owner eligibi
   const family = { ...base, controls } as unknown as AuthorizationFamily;
   assert.equal(await outcome("AS-15a", family), "fail");
 });
+
+// P1-3 (AS-3): a proof-less redemption that hands out credentials escaped the authenticated exchange.
+for (const leaked of [{ refresh_token: "leaked" }, { grant_id: "leaked" }, { grant: { client: {} } }]) {
+  test(`AS-3: a proof-less redemption refused with 400 that still carries ${Object.keys(leaked)[0]} fails`, async () => {
+    const base = standIn();
+    const family: AuthorizationFamily = {
+      ...base,
+      request: async (request) => {
+        const form = isToken(request) ? await request.clone().formData() : undefined;
+        const response = await base.request(request);
+        return form?.get("code_verifier") === ""
+          ? Response.json({ error: "invalid_grant", ...leaked }, { status: 400 })
+          : response;
+      },
+    };
+    assert.equal(await outcome("AS-3a", family), "fail");
+  });
+}
