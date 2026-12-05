@@ -42,6 +42,8 @@ interface Options {
   readonly documentSha256?: string;
   readonly fixture?: Partial<ProvenancePolicyFixture> | "absent";
   readonly knownRouting?: string | null;
+  /** Makes the unrecognized sibling's reads answer with this status and error code, whatever the routing record says. */
+  readonly unknownRefusal?: { readonly status: number; readonly code: string };
   readonly pins?: TargetAdapter["independentPins"];
   readonly unknownData?: unknown;
   readonly unknownStatus?: number;
@@ -63,7 +65,7 @@ async function run(treatment: Treatment, options: Options = {}) {
     if (
       !(known || unknown) ||
       url.pathname !== `/v1/streams/${STREAM}/records/${RECORD}` ||
-      url.searchParams.get("instance_id") !== INSTANCE
+      ![INSTANCE, "inst-2"].includes(url.searchParams.get("instance_id") ?? "")
     ) {
       return reply(404, { error: { code: "not_found" } });
     }
@@ -72,6 +74,9 @@ async function run(treatment: Treatment, options: Options = {}) {
       label = { "as-known": "known:resource-binding", "as-unknown": "unknown-class", refuse: "refused" }[treatment];
     }
     routed.set(token, label);
+    if (unknown && options.unknownRefusal !== undefined) {
+      return reply(options.unknownRefusal.status, { error: { code: options.unknownRefusal.code } });
+    }
     if (unknown && options.unknownStatus !== undefined) {
       return reply(options.unknownStatus, { error: { code: "unavailable" } });
     }
@@ -177,8 +182,9 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   });
 
   it("skips without a positive control: the known sibling must take the named path", async () => {
-    await skipped("as-known", { knownRouting: "unknown-class" }, "no positive control");
-    await skipped("as-known", { knownRouting: null }, "no positive control");
+    await skipped("as-unknown", { knownRouting: "unknown-class" }, "no positive control");
+    await skipped("as-unknown", { knownRouting: null }, "no positive control");
+    await skipped("refuse", { knownRouting: "unknown-class" }, "no positive control");
   });
 
   it("skips an unrecognized sibling with no classified routing record", async () => {
@@ -205,5 +211,33 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   it("skips when the routing record cannot be read", async () => {
     const broken = { observeRouting: () => Promise.reject(new Error("trace unavailable")) };
     await skipped("as-known", { fixture: broken }, "trace unavailable");
+  });
+});
+
+describe("6.7-3 reports what it observed when a control or arrangement is wrong", () => {
+  it("fails an unrecognized kind routed as known even when the known sibling missed the named path", async () => {
+    for (const knownRouting of ["unknown-class", null]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each run needs a fresh loopback RS.
+      const result = await run("as-known", { knownRouting });
+      assert.equal(result.outcome, "fail", `${knownRouting}: ${result.detail ?? ""}`);
+      detailHas(result.detail, "routed as a known provenance class");
+    }
+  });
+
+  it("skips siblings that read different instances, so the pair does not isolate the kind", async () => {
+    const otherInstance = { siblings: { known: KNOWN, unknown: { ...UNKNOWN, instanceId: "inst-2" } } };
+    const result = await run("refuse", { fixture: otherInstance });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    detailHas(result.detail, "differ only in source.kind");
+  });
+
+  it("does not credit a 401, which refuses the credential rather than the provenance class", async () => {
+    const result = await run("refuse", { unknownRefusal: { status: 401, code: "invalid_token" } });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("still credits a 403 refusal of the unrecognized kind", async () => {
+    const result = await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } });
+    assert.equal(result.outcome, "pass", result.detail ?? "");
   });
 });

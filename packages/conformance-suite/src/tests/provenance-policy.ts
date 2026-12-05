@@ -52,7 +52,13 @@ function policyFault(fixture: ProvenancePolicyFixture, pinned: string | undefine
   if (!(knownKinds.includes(known.kind) && named(unknown.kind) && !knownKinds.includes(unknown.kind))) {
     return "The sibling grants are not one configured known kind and one unrecognized kind.";
   }
-  return known.accessToken === unknown.accessToken ? "The sibling grants share one token." : undefined;
+  if (known.accessToken === unknown.accessToken) {
+    return "The sibling grants share one token.";
+  }
+  // A read through another instance can be refused for that reason alone, whatever the kind.
+  return known.instanceId === unknown.instanceId
+    ? undefined
+    : "The sibling grants read different instances, so they do not differ only in source.kind.";
 }
 
 async function readAs(context: CaseContext, fixture: ProvenancePolicyFixture, sibling: ProvenanceSibling) {
@@ -87,19 +93,20 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       }
       const known = await readAs(context, fixture, fixture.siblings.known);
       const knownPath = `${KNOWN_PREFIX}${fixture.knownPath}`;
-      const evidence = [known.response.evidence];
-      if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
-        return unverified(
-          "The known sibling did not read the record on the named known path, so there is no positive control."
-        );
-      }
+      // The unrecognized sibling is read whether or not the control worked: a read the RS itself routed as known
+      // is a failure the control cannot undo. The control only decides whether any other outcome is credited.
       const unknown = await readAs(context, fixture, fixture.siblings.unknown);
-      evidence.push(unknown.response.evidence);
+      const evidence = [known.response.evidence, unknown.response.evidence];
       const { routing } = unknown;
       if (routing?.startsWith(KNOWN_PREFIX)) {
         return fail(
           `The grant with unrecognized source.kind ${fixture.siblings.unknown.kind} was routed as a known provenance class (${routing}).`,
           evidence
+        );
+      }
+      if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
+        return unverified(
+          "The known sibling did not read the record on the named known path, so there is no positive control."
         );
       }
       if (!(routing && UNKNOWN_OUTCOMES.has(routing))) {
@@ -110,8 +117,9 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       if (routing === "refused" && unknown.response.status === 200) {
         return unverified("The RS recorded a refusal but served the record, so the routing label is inconsistent.");
       }
-      if (routing === "refused" && ![401, 403, 404].includes(unknown.response.status)) {
-        return unverified("The captured response did not establish an authorization refusal.");
+      // A 401 is the answer to an inactive or invalid credential (Core 2598), not to a provenance class.
+      if (routing === "refused" && ![403, 404].includes(unknown.response.status)) {
+        return unverified("The captured response did not establish a refusal of the provenance class.");
       }
       if (routing === "unknown-class" && unknown.response.status !== 200) {
         return unverified("The fixture did not observe the unknown-class read complete.");
