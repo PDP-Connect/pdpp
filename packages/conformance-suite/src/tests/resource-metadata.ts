@@ -40,23 +40,17 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
   const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
   const receivedAt = Date.now();
   const evidence = [listing.evidence, metadata.evidence, records.evidence];
-  const streamItem = rows(listing.json)?.find((row) => row.name === stream);
-  const streamMetadata = object(metadata.json);
-  const recordPage = object(records.json);
-  if (
-    [listing, metadata, records].some((read) => read.status !== 200) ||
-    !streamItem ||
-    !streamMetadata ||
-    !recordPage
-  ) {
-    return { samples: null, evidence };
-  }
+  const streamItem = listing.status === 200 ? rows(listing.json)?.find((row) => row.name === stream) : undefined;
+  const streamMetadata = metadata.status === 200 ? object(metadata.json) : undefined;
+  const recordPage = records.status === 200 ? object(records.json) : undefined;
+  // A surface that did not decode is a gap in coverage, not a reason to discard what the others showed.
   const samples = [
     { body: streamItem, receivedAt: listingAt },
     { body: streamMetadata, receivedAt: metadataAt },
     { body: recordPage, receivedAt },
-  ].filter(({ body }) => Object.hasOwn(body, "freshness"));
-  return { samples, evidence };
+  ].flatMap(({ body, receivedAt: at }) => (body && Object.hasOwn(body, "freshness") ? [{ body, receivedAt: at }] : []));
+  const complete = !!(streamItem && streamMetadata && recordPage);
+  return { samples, complete, evidence };
 }
 
 async function captureClientFreshnessWithMetadata(context: CaseContext) {
@@ -75,17 +69,16 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
       verdict: unverified("Could not issue the fixture grant to read client freshness."),
     };
   }
-  const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
-  if (!samples) {
-    return {
-      kind: "unavailable" as const,
-      verdict: unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence),
-    };
-  }
+  const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
   if (!samples.length) {
     return {
       kind: "unavailable" as const,
-      verdict: unverified("The stream listing, metadata and record page attached no freshness.", evidence),
+      verdict: unverified(
+        complete
+          ? "The stream listing, metadata and record page attached no freshness."
+          : "Requires successful reads of the sampled Core freshness surfaces.",
+        evidence
+      ),
     };
   }
   const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
@@ -104,6 +97,7 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   return {
     kind: "observed" as const,
     samplesWithEntries,
+    complete,
     evidence,
     metadata: () => {
       metadataRead ??= readMetadata();
@@ -126,7 +120,14 @@ function freshnessCase(
     assertion,
     async run(context) {
       const capture = await observeClientFreshness(context);
-      return capture.kind === "unavailable" ? capture.verdict : judge(capture);
+      if (capture.kind === "unavailable") {
+        return capture.verdict;
+      }
+      const verdict = await judge(capture);
+      // A pass needs every sampled surface; an observed defect on any of them stands without the rest.
+      return verdict.outcome === "pass" && !capture.complete
+        ? unverified("Requires successful reads of every sampled Core freshness surface.", capture.evidence)
+        : verdict;
     },
   };
 }
@@ -399,19 +400,19 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!(grant && instances)) {
         return unverified("Requires instance handles from the issued grant for the sampled stream.");
       }
-      const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
-      if (!samples) {
+      const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      if (samples.some(({ body }) => !matchesFreshnessMembership(body.freshness, instances))) {
+        return fail(
+          "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
+          evidence
+        );
+      }
+      if (!complete) {
         return unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence);
       }
-      if (!samples.length) {
-        return unverified("The stream listing, metadata and record page attached no freshness.");
-      }
-      return samples.every(({ body }) => matchesFreshnessMembership(body.freshness, instances))
+      return samples.length
         ? pass(evidence)
-        : fail(
-            "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
-            evidence
-          );
+        : unverified("The stream listing, metadata and record page attached no freshness.", evidence);
     },
   },
 ];
