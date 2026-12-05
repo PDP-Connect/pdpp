@@ -312,7 +312,8 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (rejected.status !== 400 || rejected.headers.get(VERSION_HEADER) !== CORE_VERSION) {
         return fail("The unknown-parameter error under selected contract 0.1 failed to confirm 0.1.", evidence);
       }
-      return head.headers.get(VERSION_HEADER) === CORE_VERSION && head.text === ""
+      // HEAD is the bodyless form of the GET that answered 200 above; an error status confirms nothing.
+      return head.status === 200 && head.headers.get(VERSION_HEADER) === CORE_VERSION && head.text === ""
         ? pass(evidence)
         : fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
     },
