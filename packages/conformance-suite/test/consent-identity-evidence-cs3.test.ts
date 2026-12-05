@@ -8,11 +8,11 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
-  SelectionReviewTerms,
   DeclarationFetchAttempt,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
   SelectionFixture,
+  SelectionReviewTerms,
 } from "../src/harness/selection-fixture.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
@@ -21,7 +21,11 @@ import { DATA_ACCESS } from "../src/tests/selection-request-shape.ts";
 const RETRIEVAL = "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema";
 const ADDRESS = "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision";
 
-const bare: SelectionFixture = { clientId: "synthetic-client", instanceId: "synthetic-instance", submit: async () => null };
+const bare: SelectionFixture = {
+  clientId: "synthetic-client",
+  instanceId: "synthetic-instance",
+  submit: async () => null,
+};
 
 async function outcome(caseId: string, selection: Partial<SelectionFixture>) {
   const testCase = CONSENT_IDENTITY_CASES.find((candidate) => candidate.caseId === caseId);
@@ -79,7 +83,10 @@ test("AS-48 retrieval: an http hop fails even when another scenario's trace was 
 test("AS-48 retrieval: credential headers fail even when the control pointer was refused", async () => {
   const declarationFetch = audit({
     "accepted-pointer": { attempts: [], outcome: "rejected" },
-    "remote-schema-reference": { attempts: [attempt(0, { credentialHeaders: ["Authorization"] })], outcome: "rejected" },
+    "remote-schema-reference": {
+      attempts: [attempt(0, { credentialHeaders: ["Authorization"] })],
+      outcome: "rejected",
+    },
   });
   assert.equal(await outcome(RETRIEVAL, { declarationFetch }), "fail");
 });
@@ -94,7 +101,10 @@ test("AS-48 retrieval: a remote schema fetch fails even when the outside-policy 
 
 test("AS-48 address: a connection made before its policy decision fails even when another trace was not captured", async () => {
   const declarationFetch = audit({
-    "accepted-pointer": { attempts: [attempt(0, { connection: { at: 0, address: "203.0.113.5" } })], outcome: "accepted" },
+    "accepted-pointer": {
+      attempts: [attempt(0, { connection: { at: 0, address: "203.0.113.5" } })],
+      outcome: "accepted",
+    },
     "remote-schema-reference": null,
   });
   assert.equal(await outcome(ADDRESS, { declarationFetch }), "fail");
@@ -129,7 +139,9 @@ function submitting(control: boolean, named: boolean): Submit {
 }
 
 /** First read before the requests, later reads after; `after` null when the audit is unavailable. */
-function activity(after: { accepted: string[]; retrievals: string[] } | null): NonNullable<SelectionFixture["declarationActivity"]> {
+function activity(
+  after: { accepted: string[]; retrievals: string[] } | null
+): NonNullable<SelectionFixture["declarationActivity"]> {
   let reads = 0;
   return async () => {
     reads += 1;
@@ -140,22 +152,40 @@ function activity(after: { accepted: string[]; retrievals: string[] } | null): N
 const quiet = { accepted: [ACCEPTED_SOURCE], retrievals: [] };
 
 test("AS-52: a request naming an unaccepted source that reaches owner review fails without the after snapshot", async () => {
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, true), declarationActivity: activity(null) }), "fail");
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(true, true), declarationActivity: activity(null) }),
+    "fail"
+  );
 });
 
 test("AS-52: a request naming an unaccepted source that reaches owner review fails when the control did not", async () => {
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, true), declarationActivity: activity(quiet) }), "fail");
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(false, true), declarationActivity: activity(quiet) }),
+    "fail"
+  );
 });
 
 test("AS-52: a retrieval from the named authority fails when the accepted-source control did not reach review", async () => {
   const retrieved = { accepted: [ACCEPTED_SOURCE], retrievals: ["https://pdpp-conformance.invalid/declaration"] };
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(retrieved) }), "fail");
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(retrieved) }),
+    "fail"
+  );
 });
 
 test("AS-52: a clean capture passes; a missing control or snapshot with nothing observed is Not verified", async () => {
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(quiet) }), "pass");
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(quiet) }), "not-verified");
-  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(null) }), "not-verified");
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(quiet) }),
+    "pass"
+  );
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(quiet) }),
+    "not-verified"
+  );
+  assert.equal(
+    await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(null) }),
+    "not-verified"
+  );
 });
 
 const LOGO = "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved";
@@ -226,13 +256,19 @@ type RedirectTrace = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture
 function redirectTrace(change: Partial<RedirectTrace> = {}, entry = "authorization-endpoint"): RedirectTrace {
   return {
     entry,
-    registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 302, location: `${REGISTERED_CALLBACK}?code=x` }] },
-    unregistered: { redirectUri: OTHER_CALLBACK, responses: [{ status: 400 }] },
+    registered: {
+      redirectUri: REGISTERED_CALLBACK,
+      responses: [{ status: 302, location: `${REGISTERED_CALLBACK}?code=x` }],
+    },
+    unregistered: { redirectUri: OTHER_CALLBACK, responses: [{ status: 400, decodedDecision: true }] },
     ...change,
   };
 }
 
-const redirectsToUnregistered = { redirectUri: OTHER_CALLBACK, responses: [{ status: 302, location: `${OTHER_CALLBACK}?code=x` }] };
+const redirectsToUnregistered = {
+  redirectUri: OTHER_CALLBACK,
+  responses: [{ status: 302, location: `${OTHER_CALLBACK}?code=x` }],
+};
 
 // P1-10 (AS-52): a redirect to an unregistered callback fails whatever else the capture lacks.
 test("AS-52 redirect: an unregistered callback redirect fails when the registered control never redirected", async () => {
@@ -279,18 +315,26 @@ test("AS-32: a callback carrying token material fails when the authenticated con
 });
 
 test("AS-32: a callback carrying token material fails when no request proof is identified", async () => {
-  assert.equal(await outcome(DELIVERY, traceOf(delivery({ callback: { code: "c", grant_id: "g" }, proofsPresent: [] }))), "fail");
+  assert.equal(
+    await outcome(DELIVERY, traceOf(delivery({ callback: { code: "c", grant_id: "g" }, proofsPresent: [] }))),
+    "fail"
+  );
 });
 
 test("AS-32: a proof-less redemption that delivers the grant fails when the control delivered nothing", async () => {
-  const trace = delivery({ withProof: { status: 400 }, withoutProof: { status: 200, body: { authorization_details: [{ type: "x" }] } } });
+  const trace = delivery({
+    withProof: { status: 400 },
+    withoutProof: { status: 200, body: { authorization_details: [{ type: "x" }] } },
+  });
   assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
 });
 
 // P1-11 (AS-32): the proof-less body is checked for every front-channel member, not two of them.
 for (const member of ["refresh_token", "grant", "grant_id"]) {
   test(`AS-32: a proof-less redemption refused with 400 that still carries ${member} fails`, async () => {
-    const trace = delivery({ withoutProof: { status: 400, errorCode: "invalid_grant", body: { error: "invalid_grant", [member]: "leak" } } });
+    const trace = delivery({
+      withoutProof: { status: 400, errorCode: "invalid_grant", body: { error: "invalid_grant", [member]: "leak" } },
+    });
     assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
   });
 }
@@ -356,7 +400,10 @@ const STABLE = "7.4-5/later-grant-keeps-the-subject-identifier-after-the-electio
 // P1-13 (7.4-5): `change` reports whether the deployment applied the change; a refusal proves nothing.
 test("7.4-5: an election change the deployment did not apply is Not verified, not a pass", async () => {
   const selection = approving(bound, bound);
-  const refusing = { ...selection, identifierElection: { begin: async (e: "pairwise" | "chosen") => e, change: async () => false } };
+  const refusing = {
+    ...selection,
+    identifierElection: { begin: async (e: "pairwise" | "chosen") => e, change: async () => false },
+  };
   assert.equal(await outcome(STABLE, refusing), "not-verified");
 });
 
