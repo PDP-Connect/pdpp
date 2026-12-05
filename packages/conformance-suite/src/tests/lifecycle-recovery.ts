@@ -196,15 +196,19 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       await fixture.read(ended.accessToken),
       await fixture.read(token),
     ];
-    // An observed reopening or inventory change is a failure whatever else could not be observed.
+    const introspected = object(await fixture.introspect(token));
+    const reads = [spentRead, endedRead, tokenRead];
+    // An observed reopening or inventory change is a failure whatever else could not be observed. Only a
+    // successful read (protected data) or an active introspection (a working token) confirms a reopening;
+    // a redirect, a missing response or a service error decides nothing.
     if (
       !(
         isDeepStrictEqual(sorted(before), sorted(after)) &&
         matches(entry(await query(ended, {}, token), ended), "revoked", "permitted", T0 + HOUR) &&
         matches(entry(await query(spent, {}, token), spent), "window_closed", "permitted")
       ) ||
-      [spentRead, endedRead, tokenRead].some((status) => status < 400) ||
-      object(await fixture.introspect(token)).active !== false
+      reads.some((status) => status >= 200 && status < 300) ||
+      introspected.active === true
     ) {
       return fail("Lifecycle recovery created a data grant or reopened authority to read.");
     }
@@ -212,9 +216,11 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     if ((await fixture.read(live.accessToken)) !== 200) {
       return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
     }
-    return [spentRead, endedRead, tokenRead].every((status) => status === 401 || status === 403)
+    return reads.every((status) => status === 401 || status === 403) && introspected.active === false
       ? pass()
-      : unverified("A read after recovery failed with a service error instead of an authorization refusal.");
+      : unverified(
+          "A read or introspection after recovery gave no authorization refusal or inactive answer (service error, redirect, or no decodable response)."
+        );
   }
 );
 
