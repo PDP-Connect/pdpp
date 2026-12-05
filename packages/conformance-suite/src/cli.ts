@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -9,10 +13,7 @@
 // is testing beyond the contract. `--target reference` runs the bundled
 // in-process reference target, which is how the suite demonstrates itself.
 //
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { runAdmissions } from "./cli/admissions.ts";
 import {
   AssessmentOptionError,
   ATTESTATION_OPTIONS,
@@ -85,6 +86,8 @@ Options:
                      A statement never changes an outcome or the exit code.
   --requirements-json <path>
                      Write one machine-readable result per spec clause (MUST and SHOULD).
+  admissions --report <file> --intake <file>
+                     Evaluate Appendix A eligibility without awarding a status.
   --review-evidence <path>
                      Verify a JSON review manifest and its relative artifacts.
   --private-diagnostics <path>
@@ -424,6 +427,9 @@ function parseCli() {
 }
 
 async function main(): Promise<number> {
+  if (process.argv[2] === "admissions") {
+    return runAdmissions(process.argv.slice(3));
+  }
   const { values } = parseCli();
   if (values.help) {
     process.stdout.write(USAGE);

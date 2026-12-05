@@ -138,19 +138,19 @@ Use a signed statement for a duty about policy, a complete inventory or a legal 
 
 The suite then checks, in order: the statement is well formed, it is signed, the signature verifies over the exact signed bytes for a trusted signer, it is not withdrawn, its subject digest equals the report's subject, and today is between its issue and expiry times. It also checks each named slot on its own. A statement that fails a check is refused and the report says which one:
 
-| Reason | Meaning |
-| --- | --- |
-| `malformed` | A field is missing, or a date or digest is not valid. |
-| `unsigned` | There is no signature. |
-| `bad-signature` | The signature does not verify, or the text changed after signing. |
-| `unknown-signer` | The trust root does not know the signer. |
-| `revoked` | The signer withdrew this statement. |
-| `wrong-scope` | A named requirement is not in the report's plan. |
-| `wrong-subject` | The statement warrants a different subject. |
-| `stale` | It has expired, is dated in the future, or is older than the freshness window. |
-| `executable-observation-required` | The requirement needs an observation. The statement cannot cover it. |
-| `slot-not-open` | The requirement already has an outcome. |
-| `reviewer-not-independent` | The reviewer is the signer. |
+| Reason                            | Meaning                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `malformed`                       | A field is missing, or a date or digest is not valid.                          |
+| `unsigned`                        | There is no signature.                                                         |
+| `bad-signature`                   | The signature does not verify, or the text changed after signing.              |
+| `unknown-signer`                  | The trust root does not know the signer.                                       |
+| `revoked`                         | The signer withdrew this statement.                                            |
+| `wrong-scope`                     | A named requirement is not in the report's plan.                               |
+| `wrong-subject`                   | The statement warrants a different subject.                                    |
+| `stale`                           | It has expired, is dated in the future, or is older than the freshness window. |
+| `executable-observation-required` | The requirement needs an observation. The statement cannot cover it.           |
+| `slot-not-open`                   | The requirement already has an outcome.                                        |
+| `reviewer-not-independent`        | The reviewer is the signer.                                                    |
 
 A statement that passes closes only the slots it names. It shows as **Attested, not reviewed**. It never counts as a pass and never changes the exit code. To show **Attested — reviewed**, an independent committee member signs the review payload (`reviewPayload`, the digest of your statement and the reviewer's name), and you set `kind: "reviewed"`, `reviewer` and `reviewSignature` before the statement is signed. If the review does not verify, the statement stays accepted and shows as Attested, not reviewed, with the reason.
 
@@ -228,3 +228,39 @@ Provide `evidence.grantSha256` for one frozen grant shared by both routes. Suppl
 Record `evidence.direct` and `evidence.companion`, each with `inside` and `outside` observations. Each carries `captureSha256`, actual `grantSha256`, `operationSha256`, `requestedCore`, `selectedCore` and `httpStatus`. Capture the requested and selected identifiers from the effective Core call and the result from the caller-visible read. Use `null` for a witnessed absent grant or contract field. Omit an unobserved field. Capture `projectionSha256` for the in-scope result. For the outside-grant refusal, capture `errorCode` and whether record data was `disclosed` as a boolean. Normalize transport envelopes while preserving the status and denial code. The direct controls must confirm Core `0.1`, a `200` with the expected projection, and a `403 field_not_granted` without disclosure for the outside-grant request.
 
 A throttled or unavailable companion read (HTTP 429 or 5xx) leaves the comparison incomplete. A captured change of grant or contract, or observed disclosure outside the grant, still fails the check.
+
+### Appendix A admissions check
+
+Run the versioned suite from a pinned checkout and use its `--assessment-json`
+output, not a viewer, legacy summary, or hand-edited counts.
+
+```sh
+pnpm --filter @pdpp/conformance-suite exec node --import tsx src/cli.ts admissions --report assessment.json --intake intake.json
+```
+
+The intake workflow, not the applicant's report, supplies the checked facts:
+`roles` (actual Core role names or `source-declaration`),
+`specificationVersion`, `completeForm`, `accountabilityConfirmed`, `dco`,
+`reproductionVerified`, and the exact `suiteRevision`. It also supplies
+applicable Source evidence (`sourceSchemaValidated`, `sourceEndpointsResolved`,
+and `sourceUpdate` / `sourceSubmitterAuthorized` for an update), and the
+Verified evidence checks (`corporateIdentityAttached`; for Accessor,
+`accessorLegalAttestationAttached`). Omitted evidence does not count.
+Run this against the intake facts maintained by the registry, not a second
+applicant-controlled JSON document.
+
+Reviewed residual statements can cover only an independently screened
+signed-statement slot, never an executable assertion. To use them, pass
+`--statements`, `--trust-root`, `--subject` and the current `--revocations`
+file. The verified intake `reportSubjectSha256` must bind the exact
+assessed subject to those artifact/configuration pins. Trust keys and
+revocations belong to the maintainer, not the applicant. The provisional
+policy is on; use `--disallow-reviewed-residual` to turn it off. Neither
+policy rewrites the suite verdict. Renewal uses a new assessment and newly
+screened evidence; old coverage is not carried over.
+
+Each role has separate Registered and Verified eligibility and Appendix A
+blockers with affected requirement IDs. Exit 0 means every requested role
+passes the Registered gate; exit 2 means at least one does not. Verified
+eligibility still needs the public committee recommendation. This command
+does not award, renew, publish, or revoke a status.

@@ -1,0 +1,261 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { ClauseRole } from "../requirements/catalog.ts";
+import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { AttestationContext, AttestedStatement } from "./attestation.ts";
+import { screenAttestations, subjectSha256 } from "./attestation.ts";
+import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
+import { buildAssessmentPlan } from "./plan.ts";
+import type { AssessedAssertion, AssessmentReport } from "./result.ts";
+
+export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
+
+/** Facts established by the intake workflow. They must not come from the applicant's report. */
+export interface IntakeFacts {
+  readonly accessorLegalAttestationAttached?: boolean;
+  readonly accountabilityConfirmed?: boolean;
+  readonly completeForm?: boolean;
+  readonly corporateIdentityAttached?: boolean;
+  readonly dco?: boolean;
+  /** Digest of the assessed party and exact artifact/config identity, verified by intake. */
+  readonly reportSubjectSha256?: string;
+  readonly reproductionVerified?: boolean;
+  readonly roles: readonly AdmissionRole[];
+  readonly sourceEndpointsResolved?: boolean;
+  readonly sourceSchemaValidated?: boolean;
+  readonly sourceSubmitterAuthorized?: boolean;
+  readonly sourceUpdate?: boolean;
+  readonly specificationVersion: string;
+  readonly suiteRevision?: string;
+}
+
+interface AdmissionBlocker {
+  readonly item: "1" | "2" | "3" | "4" | "6a" | "7" | "8" | "8a" | "9" | "10" | "11";
+  readonly reason: string;
+  readonly requirementIds: readonly string[];
+}
+
+export interface AdmissionsOptions {
+  /** Pending program decision: turn off reviewed-only residual coverage without changing outcomes or restarting the suite. */
+  readonly allowReviewedResidualForRegistered?: boolean;
+  readonly context?: AttestationContext;
+  /** Trusted inventory override for tests or a pinned program's published suite; never from the submitted report. */
+  readonly plan?: AssessmentPlan;
+  readonly statements?: readonly AttestedStatement[];
+}
+
+const FULL_COMMIT = /^[a-f0-9]{40}$/u;
+const knownRole = (value: unknown): value is AdmissionRole => isCoreRole(value) || value === "source-declaration";
+const key = (assertion: AssessedAssertion) => `${assertion.requirement.id}/${assertion.caseId}`;
+const isRequired = (entry: PlannedRecord) => !["should", "should-not", "may"].includes(entry.record.level);
+
+function hasProof(value: AssessedAssertion): boolean {
+  return (
+    "evidence" in value &&
+    Array.isArray(value.evidence) &&
+    value.evidence.length > 0 &&
+    value.evidence.every(
+      (row) =>
+        typeof row.source === "string" &&
+        row.source.trim() &&
+        typeof row.observation === "string" &&
+        row.observation.trim()
+    )
+  );
+}
+
+function acceptable(value: AssessedAssertion): boolean {
+  if (!hasProof(value)) {
+    return false;
+  }
+  if (value.outcome === "pass") {
+    return value.requirement.evidenceMethod !== "signed-statement";
+  }
+  const { trigger } = value.requirement;
+  return (
+    value.outcome === "not-applicable" &&
+    trigger.kind !== "unconditional" &&
+    value.condition.coreLine === trigger.coreLine &&
+    value.condition.condition === trigger.condition
+  );
+}
+
+function indexedAssertions(report: AssessmentReport) {
+  const byCase = new Map<string, AssessedAssertion[]>();
+  for (const row of [...report.required, ...report.should, ...report.may]) {
+    const id = key(row);
+    byCase.set(id, [...(byCase.get(id) ?? []), row]);
+  }
+  return byCase;
+}
+
+function requiredBlockers(
+  entries: readonly PlannedRecord[],
+  byCase: ReturnType<typeof indexedAssertions>,
+  report: AssessmentReport,
+  reviewed: ReadonlySet<string>
+): string[] {
+  return entries.filter(isRequired).flatMap((entry) => {
+    const { id } = entry.record;
+    const matches = report.records.filter((value) => value.record.id === id);
+    const [row] = matches;
+    if (matches.length !== 1 || !row || !isDeepStrictEqual(row.record, entry.record) || row.outcome === "fail") {
+      return [id];
+    }
+    if (entry.kind === "statement-slot" && row.basis === "signed-statement" && reviewed.has(id)) {
+      return [];
+    }
+    if (entry.kind !== "cases" || row.basis !== "cases" || !["pass", "not-applicable"].includes(row.outcome)) {
+      return [id];
+    }
+    return entry.cases.every((planned) => {
+      const hits = byCase.get(`${id}/${planned.caseId}`);
+      const value = hits?.[0];
+      return (
+        hits?.length === 1 &&
+        value !== undefined &&
+        isDeepStrictEqual(value.requirement, planned.requirement) &&
+        acceptable(value)
+      );
+    })
+      ? []
+      : [id];
+  });
+}
+
+const blocker = (
+  item: AdmissionBlocker["item"],
+  reason: string,
+  requirementIds: readonly string[] = []
+): AdmissionBlocker => ({ item, reason, requirementIds });
+
+function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): AdmissionBlocker[] {
+  const common: AdmissionBlocker[] = [];
+  if (intake.completeForm !== true) {
+    common.push(blocker("1", "Participation form has not been confirmed complete."));
+  }
+  if (
+    (intake.specificationVersion !== SPEC_SOURCE.revision && intake.specificationVersion !== SPEC_SOURCE.version) ||
+    report.spec.sha256 !== SPEC_SOURCE.sha256
+  ) {
+    common.push(blocker("2", "Submission does not identify this locked specification version."));
+  }
+  if (intake.accountabilityConfirmed !== true) {
+    common.push(blocker("3", "Accountable party and contact have not been confirmed."));
+  }
+  if (intake.dco !== true) {
+    common.push(blocker("4", "Submission DCO sign-off has not been confirmed."));
+  }
+  const { suite } = report;
+  if (
+    intake.reproductionVerified !== true ||
+    !suite?.version?.trim() ||
+    suite.dirty !== false ||
+    !suite.revision ||
+    !FULL_COMMIT.test(suite.revision) ||
+    suite.revision !== intake.suiteRevision
+  ) {
+    common.push(blocker("6a", "A reproducible result from the named clean and pinned suite has not been verified."));
+  }
+  return common;
+}
+
+function reviewedSlots(report: AssessmentReport, intake: IntakeFacts, options: AdmissionsOptions): Set<string> {
+  const { context, statements } = options;
+  if (
+    options.allowReviewedResidualForRegistered === false ||
+    !context ||
+    !statements ||
+    intake.reportSubjectSha256 !== subjectSha256(context.subject) ||
+    context.subject.party.id !== report.subject.id
+  ) {
+    return new Set();
+  }
+  const checked = screenAttestations(report, statements, { ...context, maxAgeDays: context.maxAgeDays ?? 365 });
+  return new Set(
+    checked.slots.filter(({ label }) => label === "Attested — reviewed").map(({ requirementId }) => requirementId)
+  );
+}
+
+function roleBlockers(role: AdmissionRole, report: AssessmentReport, intake: IntakeFacts): AdmissionBlocker[] {
+  const result: AdmissionBlocker[] = [];
+  if (role === "source-declaration") {
+    if (intake.sourceSchemaValidated !== true) {
+      result.push(blocker("7", "Source schema validation is not confirmed."));
+    }
+    if (intake.sourceEndpointsResolved !== true) {
+      result.push(blocker("8", "Declared endpoint resolution is not confirmed."));
+    }
+    if (
+      typeof intake.sourceUpdate !== "boolean" ||
+      (intake.sourceUpdate && intake.sourceSubmitterAuthorized !== true)
+    ) {
+      result.push(blocker("8a", "The submission has not established that it is new or an authorized source update."));
+    }
+  }
+  if (
+    (role === "authorization-server" || role === "resource-server") &&
+    !report.records.some(({ record }) => record.role === role)
+  ) {
+    result.push(blocker("11", "Operator results do not state this claimed Core role."));
+  }
+  return result;
+}
+
+function verifiedBlockers(role: AdmissionRole, intake: IntakeFacts): AdmissionBlocker[] {
+  const result: AdmissionBlocker[] = [];
+  if (intake.corporateIdentityAttached !== true) {
+    result.push(blocker("9", "Required corporate identity proof is not attached."));
+  }
+  if (role === "client" && intake.accessorLegalAttestationAttached !== true) {
+    result.push(blocker("10", "Required accessor legal attestation with named liable entity is not attached."));
+  }
+  return result;
+}
+
+/** Evaluate eligibility only. Verified still needs the public committee recommendation under §5.1. */
+export function assessAdmissions(report: AssessmentReport, intake: IntakeFacts, options: AdmissionsOptions = {}) {
+  if (
+    !(Array.isArray(intake.roles) && intake.roles.length && intake.roles.every(knownRole)) ||
+    new Set(intake.roles).size !== intake.roles.length ||
+    !Array.isArray(report.records) ||
+    !Array.isArray(report.required) ||
+    !Array.isArray(report.should) ||
+    !Array.isArray(report.may) ||
+    typeof report.subject.id !== "string" ||
+    !report.subject.id.trim() ||
+    typeof report.subject.version !== "string" ||
+    !report.subject.version.trim()
+  ) {
+    throw new TypeError("Supply a complete assessment and explicit admitted roles.");
+  }
+  const roles: readonly ClauseRole[] = intake.roles;
+  const plan =
+    options.plan ??
+    buildAssessmentPlan({ roles, artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [] });
+  const byCase = indexedAssertions(report);
+  const reviewed = reviewedSlots(report, intake, options);
+  const common = intakeBlockers(report, intake);
+  return {
+    authorization: "eligibility-only" as const,
+    roles: intake.roles.map((role) => {
+      const registered = [...common];
+      const entries = plan.entries.filter(({ record }) => record.role === role);
+      const missing = requiredBlockers(entries, byCase, report, reviewed);
+      if (!entries.some(isRequired) || missing.length) {
+        registered.push(
+          blocker("6a", "Required executable or eligible residual evidence is absent or does not pass.", missing)
+        );
+      }
+      registered.push(...roleBlockers(role, report, intake));
+      const verified = [...registered, ...verifiedBlockers(role, intake)];
+      return {
+        role,
+        registered: { eligible: registered.length === 0, blockers: registered },
+        verified: { eligible: verified.length === 0, blockers: verified, committeeRecommendationRequired: true },
+      };
+    }),
+  };
+}
