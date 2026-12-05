@@ -49,6 +49,7 @@ type Defect =
   | "cursor-missing-later"
   | "cursor-missing-later-no-flag"
   | "delete-ignored"
+  | "sparse-extra-row"
   | "first-row-unseeded"
   | "first-row-tombstone"
   | "ignore-required"
@@ -262,7 +263,12 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     const fields = url.searchParams.get("fields");
     const from = url.searchParams.get("changes_since");
     if (from === null) {
-      return reply(200, { object: "list", data: [sparseRow(fields)], has_more: false });
+      const everything = { ...sparseRow(null), data: { ...sparse } };
+      return reply(200, {
+        object: "list",
+        data: defect === "sparse-extra-row" ? [sparseRow(fields), everything] : [sparseRow(fields)],
+        has_more: false,
+      });
     }
     const earlier = from === "beginning" ? undefined : projections.get(from);
     if (from !== "beginning" && earlier === undefined) {
@@ -522,6 +528,11 @@ describe("record continuation cases", () => {
       const result = await runCaseWith(DELETION(semantics), "delete-ignored", semantics);
       assert.equal(result.outcome, "fail", `${semantics}: ${result.detail ?? result.outcome}`);
     }
+  });
+
+  it("fails a sparse read that serves a second row of the record with the withheld field", async () => {
+    const result = await runCaseWith(REQUIRED_SET, "sparse-extra-row", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
   });
 
   it("derives the sparse read floor from the local grant and not the current declaration", async () => {

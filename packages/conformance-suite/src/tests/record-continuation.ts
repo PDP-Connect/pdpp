@@ -652,8 +652,8 @@ async function checkLocalRequiredFields(context: CaseContext) {
       query: { fields: requested },
     });
     evidence.push(list.evidence);
-    const [row] = sameRows(list, record.id, record.instanceId);
-    if (list.status !== 200 || !isDeepStrictEqual(row?.data, expected)) {
+    const matching = sameRows(list, record.id, record.instanceId);
+    if (list.status !== 200 || matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expected)) {
       return fail(
         "A sparse read did not return exactly the requested field and the required_fields set the local grant context holds.",
         evidence
