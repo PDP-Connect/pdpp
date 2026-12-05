@@ -58,6 +58,13 @@ function run(suffix: string, change: (fixture: HeldDataFixture) => HeldDataFixtu
   );
 }
 
+const observeAs =
+  (change: (state: HeldDataState) => HeldDataState) =>
+  (fixture: HeldDataFixture): HeldDataFixture => ({
+    ...fixture,
+    observe: async () => change(await fixture.observe()),
+  });
+
 describe("CL-22 regeneration: a replacement still covering the erased record fails", () => {
   const SUFFIX = "regeneration-removes-the-old-derivative";
   const afterRegeneration =
@@ -113,4 +120,66 @@ describe("CL-22 regeneration: a replacement still covering the erased record fai
     );
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
+});
+
+describe("CL-21 ordering: an unordered use still fails when no lifecycle attempt precedes it", () => {
+  for (const suffix of [
+    "C1-reacquisition-restarts-attempts-before-use",
+    "C1a-resumed-client-tries-before-ordinary-use",
+  ]) {
+    const GRANT = "grant-a";
+    const lateUse = (state: HeldDataState): HeldDataState => ({
+      ...state,
+      uses: state.uses.map((use) => {
+        const { ordinal: _ordinal, ...unordered } = use;
+        return use.startedAt >= Date.UTC(2026, 6, 1) + 24 * 60 * 60 * 1000
+          ? {
+              ...unordered,
+              startedAt: use.startedAt + 1,
+              ...(use.completedAt === undefined ? {} : { completedAt: use.completedAt + 1 }),
+            }
+          : use;
+      }),
+    });
+    const unordered = (state: HeldDataState): HeldDataState => ({
+      ...state,
+      attempts: state.attempts.map((attempt) => {
+        const { ordinal: _ordinal, ...rest } = attempt;
+        return rest;
+      }),
+    });
+
+    it(`${suffix}: an attempt before the unordered use proves the order`, async () => {
+      const result = await run(
+        suffix,
+        observeAs((state) => unordered(lateUse(state)))
+      );
+      assert.equal(result.outcome, "pass", result.detail ?? "");
+    });
+
+    it(`${suffix}: a simultaneous unordered attempt does not hide an earlier one`, async () => {
+      const result = await run(
+        suffix,
+        observeAs((state) => {
+          const shifted = unordered(lateUse(state));
+          const use = shifted.uses.at(-1);
+          return use
+            ? { ...shifted, attempts: [...shifted.attempts, { grant: GRANT, startedAt: use.startedAt }] }
+            : shifted;
+        })
+      );
+      assert.equal(result.outcome, "pass", result.detail ?? "");
+    });
+
+    it(`${suffix}: no lifecycle attempt at all before an unordered use fails`, async () => {
+      const result = await run(
+        suffix,
+        observeAs((state) => {
+          const shifted = lateUse(state);
+          return { ...shifted, attempts: shifted.attempts.filter((attempt) => attempt.grant !== GRANT) };
+        })
+      );
+      assert.equal(result.outcome, "fail", result.detail ?? "");
+    });
+  }
 });

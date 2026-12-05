@@ -31,27 +31,34 @@ function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
     .sort((a, b) => a - b);
 }
 
+/**
+ * Whether a lifecycle attempt for the grant started before the use did.
+ *
+ * Timestamps decide it wherever they can: an attempt strictly earlier proves the
+ * order, and none at or before the use start disproves it. Only an attempt at
+ * the use's own instant needs the event ordinals, and when those are missing the
+ * order is genuinely unobserved.
+ */
 function observedBeforeUse(state: HeldDataState, id: string, grant: string, since: number): boolean | undefined {
   const use = state.uses.find(
     (operation) => operation.id === id && operation.startedAt >= since && operation.completedAt !== undefined
   );
-  if (use?.ordinal === undefined) {
+  if (!use) {
     return undefined;
+  }
+  const attempts = state.attempts.filter((attempt) => attempt.grant === grant && attempt.startedAt >= since);
+  if (attempts.some((attempt) => attempt.startedAt < use.startedAt)) {
+    return true;
+  }
+  const simultaneous = attempts.filter((attempt) => attempt.startedAt === use.startedAt);
+  if (simultaneous.length === 0) {
+    return false;
   }
   const { ordinal } = use;
-  if (
-    state.attempts.some(
-      (attempt) => attempt.grant === grant && attempt.startedAt === use.startedAt && attempt.ordinal === undefined
-    )
-  ) {
+  if (ordinal === undefined || simultaneous.some((attempt) => attempt.ordinal === undefined)) {
     return undefined;
   }
-  return state.attempts.some(
-    (attempt) =>
-      attempt.grant === grant &&
-      attempt.startedAt >= since &&
-      (attempt.startedAt < use.startedAt || (attempt.ordinal !== undefined && attempt.ordinal < ordinal))
-  );
+  return simultaneous.some((attempt) => (attempt.ordinal ?? Number.POSITIVE_INFINITY) < ordinal);
 }
 
 const reacquire = heldDataCase(
