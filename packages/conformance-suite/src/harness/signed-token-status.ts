@@ -347,7 +347,11 @@ export function evaluateAsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
   const { controls, checks } = asObservations(as);
   return {
     problems: [],
-    findings: settleStatus([...tokenControls(as), ...controls], checks, ["revoked-token", "revocation-acknowledged"]),
+    findings: settleStatus([...tokenControls(as), ...controls], checks, [
+      "revoked-token",
+      "grant-ending-event",
+      "revocation-acknowledged",
+    ]),
   };
 }
 
@@ -434,21 +438,32 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
     return "no status resolution is recorded for the read";
   }
   if (rs.topology === "separated") {
-    const correlatedLookups = as.lookups.filter(
-      (answer) =>
-        answer.caller === "resource-server" &&
-        answer.tokenSha256 === read.tokenSha256 &&
-        Math.abs(answer.at - read.at) <= CROSS_LOG_TOLERANCE_MS
-    );
+    const requestChecks = rs.reads.flatMap((candidateRead) => {
+      const check = rs.checks.find(({ forRequestId }) => forRequestId === candidateRead.requestId);
+      return candidateRead.tokenSha256 === read.tokenSha256 && check ? [{ candidateRead, check }] : [];
+    });
+    const correlatedLookups = as.lookups.filter((answer) => {
+      if (answer.caller !== "resource-server" || answer.tokenSha256 !== read.tokenSha256) {
+        return false;
+      }
+      const closest = requestChecks.reduce<(typeof requestChecks)[number] | undefined>((current, candidate) => {
+        if (!current) {
+          return candidate;
+        }
+        return Math.abs(answer.at - candidate.check.startedAt) < Math.abs(answer.at - current.check.startedAt)
+          ? candidate
+          : current;
+      }, undefined);
+      return (
+        closest?.candidateRead.requestId === read.requestId &&
+        Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
+      );
+    });
     if (correlatedLookups.length > 1) {
       return "the AS recorded more than one lookup for this separated request";
     }
-    const corroborated = as.lookups.some(
-      (answer) =>
-        answer.caller === "resource-server" &&
-        answer.tokenSha256 === read.tokenSha256 &&
-        answer.active === expectActive &&
-        Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
+    const corroborated = correlatedLookups.some(
+      (answer) => answer.active === expectActive && Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
     );
     if (firstCheck.mechanism !== "introspection" || !corroborated) {
       return "a separated RS must show an introspection call that the AS's own log also records";
@@ -527,7 +542,9 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
       resolutionFor(post, false, records),
       ctl && resolutionFor(ctl, true, records),
     ]);
-    const reason = reasons.find(Boolean);
+    const reason =
+      reasons.find((candidate) => candidate?.startsWith("the AS recorded more than one lookup")) ??
+      reasons.find(Boolean);
     if (
       reason?.startsWith("the RS and AS recorded an active status") ||
       reason?.startsWith("the AS recorded more than one lookup")
