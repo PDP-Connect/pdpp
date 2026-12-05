@@ -481,7 +481,7 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
       Buffer.from(
         JSON.stringify({
           kind: "migrated-legacy-assessment",
-          rows: rows.map((entry, index) => ({ ...entry, caseId: `AS-1/c${index}` })),
+          rows: rows.map((entry, index) => ({ ...entry, caseId: ALL_CASES[index]?.caseId })),
           legacyTallies: tallies,
           exitCode: 1,
         })

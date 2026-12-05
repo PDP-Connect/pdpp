@@ -10,6 +10,16 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
+/** The neutral label an import gives a case this suite does not register. */
+const UNREGISTERED_CASE = /^unregistered-case-\d{4}$/u;
+
+const registeredCaseIds = (() => {
+  let ids: ReadonlySet<string> | undefined;
+  return () => {
+    ids ??= new Set(ALL_CASES.map(({ caseId }) => caseId));
+    return ids;
+  };
+})();
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -23,6 +33,23 @@ function indexed(value: unknown) {
   const entries = rows(value);
   const map = new Map(entries.map((entry) => [entry.id, entry]));
   return map.size === entries.length ? map : undefined;
+}
+
+/** A migrated file is never complete: exit code 1 when a row failed, and 1 or 2 otherwise. */
+function exitCodeIsMigrated(exitCode: unknown, migrated: readonly Record<string, unknown>[]): boolean {
+  if (migrated.some((row) => row.outcome === "fail")) {
+    return exitCode === 1;
+  }
+  return exitCode === 1 || exitCode === 2;
+}
+
+/** A row names a case this suite registers, or the neutral label of one it does not. */
+function isRegisteredRow(row: Record<string, unknown>): boolean {
+  const id = String(row.caseId);
+  if (typeof row.caseId !== "string") {
+    return false;
+  }
+  return registeredCaseIds().has(id) ? row.inSuite !== false : UNREGISTERED_CASE.test(id) && row.inSuite !== true;
 }
 
 /** A migrated legacy assessment: no Not applicable row, no pass it could not have, tallies that match its rows. */
@@ -40,10 +67,12 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     )
       ? ["outcome-polarity"]
       : []),
-    ...Object.keys(legacy)
+    // Every outcome a row carries has a tally, and every tally equals its rows.
+    ...[...new Set([...Object.keys(legacy), ...migrated.map((row) => String(row.legacyOutcome))])]
       .filter((key) => legacy[key] !== tally(key))
       .map((key) => `tally-${key}`),
-    ...(document.exitCode === 0 ? ["complete-verdict"] : []),
+    ...(exitCodeIsMigrated(document.exitCode, migrated) ? [] : ["exit-code"]),
+    ...migrated.flatMap((row) => (isRegisteredRow(row) ? [] : ["unregistered-case"])),
   ];
   return {
     actor: "conformance-report-publisher",
