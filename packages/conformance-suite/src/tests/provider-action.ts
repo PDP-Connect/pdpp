@@ -45,6 +45,10 @@ function providerCase(
   };
 }
 
+/** A generated identifier that holds the title or private note discloses it, whole or in part. */
+const discloses = (id: string, row: ProviderActionFixture["row"]) =>
+  id.includes(row.title) || id.includes(row.privateNote);
+
 async function exercise(fixture: ProviderActionFixture, result: StampResult) {
   const journal = () => arrange("independent stamp journal", () => fixture.journal());
   const offset = (await journal()).length;
@@ -137,7 +141,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
       }
       const second = await exercise(fixture, "receipt");
       for (const { id, receipt, body } of [first, second]) {
-        if (!id || id === fixture.row.title || id === fixture.row.privateNote || !equal(body, receipt)) {
+        if (!id || discloses(id, fixture.row) || !equal(body, receipt)) {
           return fail(
             "The receipt did not contain only the action outcome and the independently generated stamp identifier."
           );
