@@ -1055,6 +1055,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
+      if (opening.status !== 200) {
+        return fail(`Opening a changes_since session returned ${opening.status}.`, [opening.evidence]);
+      }
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
         return unverified("The opening sync session returned no record to advance the stream with.");
@@ -1096,9 +1099,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: resumeToken },
       });
-      if (live.status !== 200) {
-        return unverified(
-          `Resuming with a freshly issued cursor returned ${live.status}, so this target does not resume sessions at all and a later refusal could not be attributed to expiry.`
+      // A control passes only on a decoded list page: a 200 with a malformed body is not a resumed
+      // session, and a later 410 could not then be attributed to expiry.
+      if (live.status !== 200 || !isSyncList(asList(live.json))) {
+        return fail(
+          live.status === 200
+            ? "Resuming with a freshly issued cursor returned 200 but not a list page with data and has_more, so the session was not resumed and a later 410 could not be attributed to expiry."
+            : `Resuming with a freshly issued cursor returned ${live.status}. Core Section 8 has a valid next_changes_since resume the session, so a refusal here means a later 410 could not be attributed to expiry.`,
+          [opened.evidence, live.evidence]
         );
       }
 
