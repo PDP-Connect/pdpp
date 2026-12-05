@@ -400,6 +400,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     appliesWhen: (adapter) => adapter.capabilities.refreshTokens,
     assertion:
       "A refresh token rotates on use, and replaying the superseded token returns invalid_grant and revokes the family's access tokens.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one rotation, replay and family-revocation sequence judges each observed leg in order.
     async run({ adapter, streams, path }) {
       const [seeded] = streams;
       if (!seeded) {
@@ -529,12 +530,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // A refusal alone does not show that the AS revoked the family, so the pass
       // needs the observed `active: false` above.
       if (introspection.kind === "unobserved" || firstIntrospection.kind === "unobserved") {
-        let reason = "introspection did not report an inactive token";
-        if (introspection.kind === "unobserved") {
-          reason = introspection.reason;
-        } else if (firstIntrospection.kind === "unobserved") {
-          reason = firstIntrospection.reason;
-        }
+        const unobserved = introspection.kind === "unobserved" ? introspection : firstIntrospection;
+        const reason =
+          unobserved.kind === "unobserved" ? unobserved.reason : "introspection did not report an inactive token";
         return unverified(
           `A family-linked access token was refused, but introspection gave no observed inactive state (${reason}). A refusal alone does not show that the AS revoked the family.`
         );

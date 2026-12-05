@@ -33,6 +33,8 @@ const DROPPED_REQUEST_HEADERS = new Set(["host", "connection", "content-length",
 export interface AliasRelay {
   /** Origin the cases use in place of the product's resource server origin. */
   readonly origin: string;
+  /** Forget every alias and owner default, so no request is routed by a case that has ended. */
+  reset: () => void;
   /** Replace the alias table: alias -> the product's real handle. */
   setAliases: (aliases: Readonly<Record<string, string>>) => void;
   /**
@@ -40,8 +42,6 @@ export interface AliasRelay {
    * added to a request that carries this bearer and lacks them. The cases know no such parameters.
    */
   setOwnerDefaults: (bearer: string, params: Readonly<Record<string, string>>) => void;
-  /** Forget every alias and owner default, so no request is routed by a case that has ended. */
-  reset: () => void;
   stop: () => Promise<void>;
 }
 

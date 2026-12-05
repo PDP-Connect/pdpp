@@ -64,11 +64,11 @@ export interface ClientRequest {
   readonly path: string;
   /** URI issued in the response to this captured PAR submission. */
   readonly pushedRequestUri?: string;
-  /** Request body as received, retaining repeated form keys in order. */
-  readonly rawBody?: string;
   readonly query: Readonly<Record<string, string>>;
   /** Query as received, retaining repeated parameters. */
   readonly queryString?: string;
+  /** Request body as received, retaining repeated form keys in order. */
+  readonly rawBody?: string;
 }
 
 export interface ClientActionResult {
@@ -1034,6 +1034,7 @@ export async function createPdppClientUnderTest(
     fixture,
     surfacesPeerOutcome: true,
     storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one stand-in page read carries each seeded client defect switch and validates the list envelope as sync does.
     readPage: async (stream, cursor) => {
       const sentCursor =
         cursor === undefined || !defectSet.has("construct-cursor") ? cursor : `${cursor}-constructed-by-client`;
