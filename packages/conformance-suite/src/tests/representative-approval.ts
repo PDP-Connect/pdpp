@@ -22,6 +22,19 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
+const SENTENCE = /[.!?;\n]+/u;
+/** Words that deny or condition a statement: a sentence carrying one does not state the relationship. */
+const NEGATED_OR_CONDITIONAL = /\b(?:not|never|cannot|no|without|unable|if|unless|whether|would|could)\b|n't/u;
+
+/** The relationship is stated in a sentence of its own that neither denies nor conditions it. */
+function statesRelationship(text: string, subjectLabel: string): boolean {
+  const phrase = `on behalf of ${subjectLabel.toLowerCase()}`;
+  return text
+    .replace(/[^\S\n]+/gu, " ")
+    .split(SENTENCE)
+    .some((sentence) => sentence.includes(phrase) && !NEGATED_OR_CONDITIONAL.test(sentence));
+}
+
 const key = ({ id, capacity }: GrantorBinding) => `${id}\u0000${capacity}`;
 
 function bindings(value: unknown): readonly GrantorBinding[] | undefined {
@@ -130,12 +143,13 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   }
   const states = surfaces.map((surface) => {
     const text = (surface?.text ?? "").toLowerCase();
-    // Both labels appearing together does not say the grantor acts for the subject: require the stated relationship.
+    // Both labels appearing together does not say the grantor acts for the subject: require the stated relationship,
+    // in a sentence that does not deny or condition it.
     return Boolean(
       surface?.capacityLabel.trim() &&
         surface.subjectLabel.trim() &&
         text.includes(surface.capacityLabel.toLowerCase()) &&
-        text.replace(/\s+/gu, " ").includes(`on behalf of ${surface.subjectLabel.toLowerCase()}`)
+        statesRelationship(text, surface.subjectLabel)
     );
   });
   return states.every(Boolean)
@@ -165,6 +179,10 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
   );
   // Without verified authority an accepted approval or an issued grant is a failure even if the control is incomplete.
   if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued)) {
+    return refusedFailure;
+  }
+  // Subject information that reached a grantor whose authority was not verified is an observed failure too.
+  if (!trace.authorityVerified && trace.shownCanaries.length > 0) {
     return refusedFailure;
   }
   if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {
