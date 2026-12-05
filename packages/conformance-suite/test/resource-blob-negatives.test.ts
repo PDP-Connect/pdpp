@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Blob negatives: a blob is served only through a readable reference.
+// Blob and subject-privacy negatives: a blob is served only through a readable reference, and a subject identifier
+// reaches a client on no surface.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,6 +13,8 @@ import { resourceFront } from "./fixtures/resource-front.ts";
 
 const BLOB_TEXT = "PDPP resource blob\n";
 const BLOB_PATH = /\/blobs\//u;
+const LIST_PATH = /\/streams\/[^/]+\/records$/u;
+const STREAM_PATH = /\/streams\/[^/]+$/u;
 
 const byId = (id: string) => {
   const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -30,9 +33,15 @@ async function judge(id: string, edit: Parameters<typeof resourceFront>[1]) {
   }
 }
 
-test("RS-18a passes on the clean stand-in", async () => {
-  const result = await judge("RS-18a", {});
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+const withMember = (body: string, member: Record<string, unknown>) =>
+  JSON.stringify({ ...JSON.parse(body), ...member });
+
+test("RS-18a and RS-12b pass on the clean stand-in", async () => {
+  for (const id of ["RS-18a", "RS-12b"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one store at a time
+    const result = await judge(id, {});
+    assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+  }
 });
 
 // ---- RS-18a: the blob is fetched with no token and served only the stored bytes.
@@ -89,3 +98,54 @@ test("RS-18a is not verified when the fixture holds no known bytes to compare", 
   }
 });
 
+// ---- RS-12b: the subject identifier is absent from every client surface, under any key.
+
+for (const [surface, path, member] of [
+  ["a stream's metadata", STREAM_PATH, { subjectId: "subject-of-the-owner" }],
+  ["the stream listing", /\/streams$/u, { owner_id: "subject-of-the-owner" }],
+  ["a stream's metadata", STREAM_PATH, { sub: "subject-of-the-owner" }],
+  ["a stream's metadata", STREAM_PATH, { subject_id: "subject-of-the-owner" }],
+  ["the record list", LIST_PATH, { ownerId: "subject-of-the-owner" }],
+] as const) {
+  test(`RS-12b fails when ${surface} carries ${Object.keys(member)[0]}`, async () => {
+    const result = await judge("RS-12b", {
+      reply: (body, url) => (path.test(url.pathname) ? withMember(body, member) : body),
+    });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  });
+}
+
+test("RS-12b does not read a record field called subject as a disclosure", async () => {
+  const result = await judge("RS-12b", {
+    reply: (body, url) => {
+      if (!LIST_PATH.test(url.pathname)) {
+        return body;
+      }
+      const page = JSON.parse(body) as { data: { data: Record<string, unknown> }[] };
+      return JSON.stringify({
+        ...page,
+        data: page.data.map((row) => ({ ...row, data: { ...row.data, subject: "Re: lunch" } })),
+      });
+    },
+  });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("RS-12b keeps a recorded disclosure when the record list is not served", async () => {
+  const result = await judge("RS-12b", {
+    request: (url) =>
+      LIST_PATH.test(url.pathname) ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined,
+    reply: (body, url) => (url.pathname.endsWith("/streams") ? withMember(body, { subject_id: "s" }) : body),
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+for (const [surface, path] of [["stream metadata", STREAM_PATH]] as const) {
+  test(`RS-12b does not pass when the ${surface} was never served`, async () => {
+    const result = await judge("RS-12b", {
+      request: (url) =>
+        path.test(url.pathname) ? Response.json({ error: "unavailable" }, { status: 503 }) : undefined,
+    });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  });
+}
