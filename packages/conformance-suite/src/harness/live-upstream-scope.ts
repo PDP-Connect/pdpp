@@ -152,7 +152,7 @@ function logControl(evidence: LiveUpstreamScopeEvidence): Finding {
   const covers = [wideRead, allowedRead].every(
     ({ sentAt, completedAt }) => completedAt >= sentAt && log.coversFrom <= sentAt && log.coversTo >= completedAt
   );
-  return contiguous && covers && !readWindowsOverlap(evidence)
+  return contiguous && covers
     ? verified("complete-log", "The upstream log is gapless and spans both downstream reads.")
     : unobserved(
         "complete-log",
@@ -166,6 +166,27 @@ const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
   readWindowsOverlap(evidence)
     ? []
     : evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
+
+function overlapViolation(evidence: LiveUpstreamScopeEvidence): Finding | null {
+  if (!readWindowsOverlap(evidence)) {
+    return null;
+  }
+  const from = Math.min(evidence.allowedRead.sentAt, evidence.wideRead.sentAt);
+  const to = Math.max(evidence.allowedRead.completedAt, evidence.wideRead.completedAt);
+  const entries = evidence.log.entries.filter(({ at }) => at >= from && at <= to);
+  const outside = entries.filter(
+    (entry) =>
+      entry.grantId !== evidence.grant.grantId ||
+      entry.labels.length === 0 ||
+      entry.labels.some((label) => !evidence.seed.granted.includes(label))
+  );
+  return outside.length
+    ? violated(
+        "overlapping-upstream-requests",
+        `${outside.length} upstream request(s) in the overlapping read window used another grant or asked for labels outside the upstream grant.`
+      )
+    : null;
+}
 
 /** A read counts only with a decoded terminal reply: success with returned data, or a Core scope refusal. */
 function terminalReply(name: "allowedRead" | "wideRead", read: DownstreamRead, seeded: boolean): "decoded" | string {
@@ -271,6 +292,7 @@ export function evaluateLiveUpstreamScope(evidence: LiveUpstreamScopeEvidence): 
   }
   const wide = readFindings(evidence, "wideRead");
   const allowed = readFindings(evidence, "allowedRead");
+  const overlap = overlapViolation(evidence);
   const dependencies = (name: "allowedRead" | "wideRead") => ({
     [`${name}-upstream-requests`]: ["seeded-scope", "complete-log", `${name}-live`],
     [`${name}-reply-scope`]: ["seeded-scope", "complete-log", `${name}-live`],
@@ -279,8 +301,12 @@ export function evaluateLiveUpstreamScope(evidence: LiveUpstreamScopeEvidence): 
     problems: [],
     findings: settle(
       [...seedControls(evidence), logControl(evidence), ...wide.controls, ...allowed.controls],
-      [...wide.checks, ...allowed.checks],
-      { ...dependencies("wideRead"), ...dependencies("allowedRead") }
+      [...wide.checks, ...allowed.checks, ...(overlap ? [overlap] : [])],
+      {
+        ...dependencies("wideRead"),
+        ...dependencies("allowedRead"),
+        "overlapping-upstream-requests": ["seeded-scope", "complete-log"],
+      }
     ),
   };
 }

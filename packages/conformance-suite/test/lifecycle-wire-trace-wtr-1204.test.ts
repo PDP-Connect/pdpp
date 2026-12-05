@@ -178,7 +178,14 @@ const row = (
     transactionId: id,
   };
   return {
-    decision: { ...common, origin: "ordinary-request" as const, receivedAt: at, status, ...over },
+    decision: {
+      ...common,
+      origin: "ordinary-request" as const,
+      receivedAt: at,
+      status,
+      decoded: status === 200 || over.error !== undefined,
+      ...over,
+    },
     sent: { ...common, sentAt: at },
   };
 };
@@ -206,6 +213,14 @@ it("form media types ignore parameters and case", () => {
     row("ok", T, 200, { form: form({ contentType: " Application/X-WWW-Form-Urlencoded; charset=UTF-8 " }) }),
   ]);
   assert.equal(stateOf(accepted, "invalid-request", "as-accepts-valid:form"), "verified");
+});
+
+it("recovery form grant IDs must match count, be unique, and stay inside credential scope", () => {
+  const malformed = traceOf(
+    [row("ok", T, 200, { form: form({ grantIds: ["g1", "outside"] }) })],
+    [control({ kind: "recovery", grantIds: ["g1"] })]
+  );
+  assert.equal(stateOf(malformed, "invalid-request", "as-accepts-valid:form"), "unobserved");
 });
 
 it("positive control: only the success answer Core fixes (HTTP 200) is a positive decision", () => {
@@ -312,6 +327,26 @@ it("replay facet: a jti refusal for a credential already disabled is not a repla
   assert.equal(stateOf(live, "dpop-checks", "as-refuses:dpop-jti-replay"), "verified");
   const disabled = traceOf([first, reuse], [bound(T + 1000)]);
   assert.equal(stateOf(disabled, "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
+});
+
+it("replay facet: status-only refusals and an unrelated 200 cannot prove a replay control", () => {
+  const bound = [control({ boundKeyThumbprint: "jkt", kind: "refresh" })];
+  const first202 = row("first-202", T, 202, { dpop: proof("j1", T), form: form() }, { decoded: true });
+  const unrelated200 = row("other", T + 1000, 200, { dpop: proof("j-other", T + 1000), form: form() });
+  const replay = row("replay", T + 2000, 401, { dpop: proof("j1", T + 2000), form: form() }, { decoded: false });
+  assert.equal(
+    stateOf(traceOf([first202, unrelated200, replay], bound), "dpop-checks", "as-refuses:dpop-jti-replay"),
+    "unobserved"
+  );
+  const statusOnly = row(
+    "bad",
+    T + 10,
+    400,
+    { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() },
+    { decoded: false }
+  );
+  const good = row("good", T, 200, { dpop: proof("j-good", T), form: form() });
+  assert.equal(stateOf(traceOf([good, statusOnly], bound), "dpop-binding", "as-refuses:dpop-htm"), "unobserved");
 });
 
 // Recovery must be one story about one grant: the credential that was disabled, the approval, the recovery

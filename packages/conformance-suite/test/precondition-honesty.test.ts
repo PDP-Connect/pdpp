@@ -92,7 +92,15 @@ function startStub(): Promise<{ server: Server; url: string }> {
         return json(res, 201, { request_uri: "urn:stub:par" });
       }
       if (url.pathname === "/consent/review") {
-        return json(res, 200, { approval_review_revision: "rev1" });
+        return json(res, 200, {
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client_stub" },
+            subject: { id: "owner_stub" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "rev1",
+        });
       }
       if (url.pathname === "/consent/approve") {
         return json(res, 200, {

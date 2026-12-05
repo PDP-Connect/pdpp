@@ -99,6 +99,8 @@ export interface AsDecision {
   readonly claimsSha256: string;
   readonly clientId: string;
   readonly credentialId: string;
+  /** The captured response body was decoded into a protocol decision. */
+  readonly decoded?: boolean;
   readonly error?: string;
   readonly origin: "ordinary-request" | "refusal-audit";
   readonly receivedAt: EpochMs;
@@ -549,14 +551,19 @@ function invalidGrantCount(form: LifecycleForm, clientType: CredentialControl["c
   return !Number.isSafeInteger(count) || count < 0 || (count > 1 && (clientType === "public" || isWriteForm(form)));
 }
 
-function formDefects(form: LifecycleForm | undefined, clientType: CredentialControl["clientType"]): FormDefect[] {
+function formDefects(form: LifecycleForm | undefined, control: CredentialControl): FormDefect[] {
   if (!form) {
     return [];
   }
   const defects: FormDefect[] = [];
   const { report, disposition } = form;
   const mediaType = form.contentType.split(";", 1)[0]?.trim().toLowerCase();
-  if (mediaType !== FORM_TYPE || form.malformed || invalidGrantCount(form, clientType)) {
+  const idsMalformed =
+    form.grantIds !== undefined &&
+    (form.grantIds.length !== form.grantIdCount ||
+      new Set(form.grantIds).size !== form.grantIds.length ||
+      form.grantIds.some((id) => !control.grantIds.includes(id)));
+  if (mediaType !== FORM_TYPE || form.malformed || invalidGrantCount(form, control.clientType) || idsMalformed) {
     defects.push("form-malformed");
   }
   const missing =
@@ -585,7 +592,7 @@ function proofDefects(
   receivedAt: EpochMs,
   expected: WireExpectations
 ): ProofDefect[] {
-  const form = formDefects(claims.form, control.clientType);
+  const form = formDefects(claims.form, control);
   if (control.kind === "client-assertion") {
     return [...assertionDefects(claims, receivedAt, expected), ...form];
   }
@@ -751,6 +758,7 @@ function asFacet(
     pool.some(
       (other) =>
         answered(other.decision.status) &&
+        other.decision.decoded === true &&
         validControl(family)(other) &&
         live(other) &&
         other.decision.clientId === tx.decision.clientId &&
@@ -814,6 +822,7 @@ function reuses(transactions: readonly Transaction[], family: "dpop" | "assertio
             prior.key.scope === row.key.scope &&
             prior.key.jti === row.key.jti &&
             accepted(prior.tx.decision.status) &&
+            prior.tx.decision.decoded === true &&
             prior.key.validUntil !== undefined &&
             row.tx.decision.receivedAt <= prior.key.validUntil
         )
@@ -835,21 +844,43 @@ function replayFacet(
   // As asFacet requires: a credential disabled at receipt is refused for that reason, whatever its jti.
   // The refusal proves replay detection only beside a live, answered, defect-free first use of the same credential.
   const refusedReuse = reused.filter((tx) => judged(tx.decision.status));
+  const matchedFirstUse = (reuse: Transaction) => {
+    const key = replayKey(reuse, family, windowMs);
+    if (!key) {
+      return;
+    }
+    return transactions
+      .filter(usesProof(family))
+      .filter((first) => first !== reuse && first.decision.receivedAt < reuse.decision.receivedAt)
+      .filter((first) => {
+        const firstKey = replayKey(first, family, windowMs);
+        return (
+          firstKey?.scope === key.scope &&
+          firstKey.jti === key.jti &&
+          firstKey.validUntil !== undefined &&
+          reuse.decision.receivedAt <= firstKey.validUntil
+        );
+      })
+      .toSorted((a, b) => b.decision.receivedAt - a.decision.receivedAt)[0];
+  };
   const paired = refusedReuse.filter(
     (tx) =>
       live(tx) &&
-      transactions
-        .filter(usesProof(family))
-        .some(
-          (first) =>
-            first !== tx &&
-            !reused.includes(first) &&
-            answered(first.decision.status) &&
-            first.defects.length === 0 &&
-            live(first) &&
-            first.control.id === tx.control.id &&
-            first.decision.clientId === tx.decision.clientId
-        )
+      tx.decision.decoded === true &&
+      tx.decision.error !== undefined &&
+      (() => {
+        const first = matchedFirstUse(tx);
+        return (
+          first !== undefined &&
+          !reused.includes(first) &&
+          answered(first.decision.status) &&
+          first.decision.decoded === true &&
+          first.defects.length === 0 &&
+          live(first) &&
+          first.control.id === tx.control.id &&
+          first.decision.clientId === tx.decision.clientId
+        );
+      })()
   );
   if (paired.length) {
     return verified(facet, "The AS refused a jti reused while the first proof was still valid.");
@@ -1447,7 +1478,7 @@ const traceShape = fields(
           receivedAt: numberShape,
           status: numberShape,
         },
-        { error: textShape }
+        { error: textShape, decoded: booleanShape }
       )
     ),
     egress: listOf(fields({ ...requestShape, sentAt: numberShape })),

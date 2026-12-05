@@ -101,16 +101,43 @@ const STEP_BODY_EXCERPT = 200;
 const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
 const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
 const CREDENTIAL_VALUE =
-  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code)[\w-]*"?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;&}]+)/giu;
+  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code)[\w-]*"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;&}]+)/giu;
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
+const CREDENTIAL_KEY =
+  /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie)/iu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
 export function redactCredentials(text: string): string {
-  return text
-    .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
-    .replace(BEARER_VALUE, "Bearer [redacted]")
-    .replace(CREDENTIAL_VALUE, '$<name>"[redacted]"')
-    .replace(JWT_VALUE, "[redacted]");
+  const redactText = (value: string) =>
+    value
+      .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
+      .replace(BEARER_VALUE, "Bearer [redacted]")
+      .replace(CREDENTIAL_VALUE, '$<name>"[redacted]"')
+      .replace(JWT_VALUE, "[redacted]");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const visit = (value: unknown, parentKey = ""): unknown => {
+      if (typeof value === "string") {
+        return redactText(value);
+      }
+      if (Array.isArray(value)) {
+        return value.map((member) => visit(member, parentKey));
+      }
+      if (value === null || typeof value !== "object") {
+        return value;
+      }
+      return Object.fromEntries(
+        Object.entries(value).map(([key, member]) => {
+          const protocolErrorCode = key.toLowerCase() === "code" && parentKey.toLowerCase() === "error";
+          const credentialKey = CREDENTIAL_KEY.test(key);
+          return [key, credentialKey && !protocolErrorCode ? "[redacted]" : visit(member, key)];
+        })
+      );
+    };
+    return JSON.stringify(visit(parsed));
+  } catch {
+    return redactText(text);
+  }
 }
 
 /**

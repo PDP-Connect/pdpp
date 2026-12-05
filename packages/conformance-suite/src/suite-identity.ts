@@ -18,9 +18,16 @@ export function collectSuiteFiles(root: string, directories: readonly string[]):
     }
   };
   rejectSymlink(root);
+  const rejectLinkedParents = (relative: string) => {
+    let path = root;
+    for (const component of relative.split("/")) {
+      path = join(path, component);
+      rejectSymlink(path);
+    }
+  };
   const collect = (directory: string): string[] => {
     const absolute = join(root, directory);
-    rejectSymlink(absolute);
+    rejectLinkedParents(directory);
     const stat = lstatSync(absolute);
     if (stat.isFile()) {
       return [directory];

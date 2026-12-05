@@ -37,6 +37,7 @@ function evaluate(
         receivedAt: 3,
         origin: "ordinary-request" as const,
         status: statusCode,
+        decoded: statusCode === 200 || statusCode === 400,
         ...(statusCode === 400 ? { error: "invalid_request" } : {}),
       },
     };

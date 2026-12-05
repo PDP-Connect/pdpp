@@ -62,10 +62,12 @@ function validParameters(value: string): boolean {
 
 /** Whether `value` is structurally a valid IANA media type (clause 4.8-1). */
 export function isValidMediaType(value: string): boolean {
-  const [type, subtype, ...rest] = value.split("/");
-  if (rest.length > 0 || type === undefined || subtype === undefined) {
+  const slash = value.indexOf("/");
+  if (slash < 0) {
     return false;
   }
+  const type = value.slice(0, slash);
+  const subtype = value.slice(slash + 1);
   const lower = type.toLowerCase();
   const registered = IANA_TOP_LEVEL_TYPES.has(lower) || EXPERIMENTAL_TYPE.test(lower);
   // The subtype may carry parameters (`;charset=utf-8`); only the subtype

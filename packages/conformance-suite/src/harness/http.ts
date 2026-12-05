@@ -33,8 +33,11 @@ export function expansionValidationUnavailable(status: number): boolean {
 const REDACTED = "<redacted>";
 const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
 const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
+const FREE_TEXT_CREDENTIAL =
+  /\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|password|api[_-]?key|authorization|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&}]+)/giu;
 const PRIVATE_COMPONENT = /private/iu;
 const PRIVATE_KEY_NAME = /private[_ -]?key/iu;
+const CREDENTIAL_SEPARATOR = /[:=]/u;
 
 function credentialEvidenceName(key: string): boolean {
   return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
@@ -66,12 +69,22 @@ function redact(headers: Headers | Record<string, string>): Record<string, strin
 }
 
 function redactBody(text: string): string {
+  const scrubValue = (value: string) =>
+    value
+      .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
+      .replace(BEARER_SECRET, `Bearer ${REDACTED}`)
+      .replace(JWT_SECRET, REDACTED);
   try {
     const parsed: unknown = JSON.parse(text);
     let changed = false;
     const visit = (value: unknown, parentKey = ""): unknown => {
       if (Array.isArray(value)) {
         return value.map((member) => visit(member, parentKey));
+      }
+      if (typeof value === "string") {
+        const safe = scrubValue(value);
+        changed ||= safe !== value;
+        return safe;
       }
       if (typeof value !== "object" || value === null) {
         return value;
@@ -99,16 +112,22 @@ function redactBody(text: string): string {
 
   const parameters = new URLSearchParams(text);
   let changed = false;
-  for (const key of parameters.keys()) {
+  for (const [key, value] of parameters) {
     if (credentialEvidenceName(key)) {
       parameters.set(key, REDACTED);
       changed = true;
+    } else {
+      const safe = scrubValue(value);
+      if (safe !== value) {
+        parameters.set(key, safe);
+        changed = true;
+      }
     }
   }
   if (changed) {
     return parameters.toString();
   }
-  return text.replace(BEARER_SECRET, `Bearer ${REDACTED}`).replace(JWT_SECRET, REDACTED);
+  return scrubValue(text);
 }
 
 export interface PdppResponse {

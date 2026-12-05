@@ -969,20 +969,26 @@ export class ReferenceServer {
    * projection must not make the record eligible for that grant's sync. A
    * whole-record write could never express that distinction.
    */
-  writeField(stream: string, recordId: string, field: string, value: unknown): boolean {
+  writeField(stream: string, recordId: string, field: string, value: unknown, instanceId?: string): boolean {
     const fixture = this.findStream(stream);
     if (field === "id" || field === "_instance") {
       return false;
     }
-    const record = fixture?.records.find((r) => this.canonicalKey(fixture, r) === recordId);
-    if (!(fixture && record)) {
+    const matches =
+      fixture?.records.filter(
+        (record) =>
+          this.canonicalKey(fixture, record) === recordId &&
+          (instanceId === undefined || String(record._instance ?? SEEDED_INSTANCE) === instanceId)
+      ) ?? [];
+    const targetRecord = matches.length === 1 ? matches[0] : undefined;
+    if (!(fixture && targetRecord)) {
       return false;
     }
-    (record as Record<string, unknown>)[field] = value;
+    (targetRecord as Record<string, unknown>)[field] = value;
     this.versionClock += 1;
-    const key = this.instanceKey(fixture, record);
+    const key = this.instanceKey(fixture, targetRecord);
     this.recordVersions.set(key, this.versionClock);
-    this.recordSnapshots.get(key)?.push({ version: this.versionClock, record: { ...record } });
+    this.recordSnapshots.get(key)?.push({ version: this.versionClock, record: { ...targetRecord } });
     const changed = this.changedFields.get(key) ?? [];
     changed.push({ version: this.versionClock, fields: new Set([field]) });
     this.changedFields.set(key, changed);
