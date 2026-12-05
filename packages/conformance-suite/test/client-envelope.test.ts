@@ -90,7 +90,7 @@ for (const [fault, caseId] of WIRE_FAULTS) {
     assert.ok(testCase, caseId);
     assert.equal(
       (await run(testCase, fault)).outcome,
-      caseId === "CL-32/pins-http-version-on-record-read" ? "not-verified" : "fail"
+      "fail"
     );
   });
 }
