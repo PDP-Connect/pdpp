@@ -7,6 +7,7 @@ import type { AuthorizationFault } from "../src/harness/families/authorization.t
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -67,13 +68,20 @@ test("every authorization case passes clean and contributes to the scoped report
   assert.equal(report.required.length + report.should.length + report.may.length, judgedPlan.length);
 });
 
+// A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
+// refusal of such a selection also sees the wrong decision. No other fault has such a second observer.
+const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+};
+
 for (const fault of AUTHORIZATION_FAULTS) {
   test(`the ${fault} fault fails exactly the authorization cases that cite it`, async () => {
     const results = await Promise.all(AUTHORIZATION_CASES.map((testCase) => run(testCase, fault)));
     for (const [index, result] of results.entries()) {
       const testCase = AUTHORIZATION_CASES[index];
       assert.ok(testCase);
-      assert.equal(result.outcome, cites(testCase, fault) ? "fail" : "pass", JSON.stringify(result));
+      const observes = cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      assert.equal(result.outcome, observes ? "fail" : "pass", JSON.stringify(result));
     }
   });
 }
@@ -196,10 +204,13 @@ for (const [label, swap] of Object.entries(swaps)) {
 // minimum is invalid_authorization_details. A stand-in that swaps one half must fail the record of that
 // half and leave the other half's record passing.
 const MINIMA_CASE = "AS-30a/authorization-family-field-and-time-minima";
+const UNMET_MINIMUM_CASE = "AS-30d/authorization-family-unmet-minimum-is-access-denied";
 const MALFORMED_CASE = "AS-53a/authorization-family-omission-and-required-ineligibility";
 for (const [fault, failing, passing] of [
-  ["AS-30d", MINIMA_CASE, MALFORMED_CASE],
+  ["AS-30d", UNMET_MINIMUM_CASE, MALFORMED_CASE],
+  ["AS-30d", UNMET_MINIMUM_CASE, MINIMA_CASE],
   ["AS-30e", MALFORMED_CASE, MINIMA_CASE],
+  ["AS-30e", MALFORMED_CASE, UNMET_MINIMUM_CASE],
 ] as const) {
   test(`${fault} swaps one half of the minimum refusals: ${failing} fails and ${passing} still passes`, async () => {
     const byId = (id: string) => {
@@ -211,3 +222,41 @@ for (const [fault, failing, passing] of [
     assert.equal((await run(byId(passing), fault as AuthorizationFault)).outcome, "pass");
   });
 }
+
+// AS-30d reports an unmet minimum as access_denied. A target that does that, but wrongly accepts an
+// unrelated over-ceiling selection, violated the ceiling (AS-30b), not AS-30d.
+function acceptingOverCeiling() {
+  const stand = createAuthorizationStandIn();
+  const review: NonNullable<typeof stand.review> = (location, choice) => {
+    const narrowed = Object.fromEntries(
+      Object.entries(choice?.streams ?? {}).map(([name, chosen]) => [
+        name,
+        chosen === null
+          ? null
+          : { ...chosen, fields: (chosen.fields ?? []).filter((field) => field !== FIXTURE.outside) },
+      ])
+    );
+    return stand.review?.(location, choice ? { ...choice, streams: narrowed } : choice) ?? Promise.resolve(null);
+  };
+  return new Proxy(stand, { get: (target, name) => (name === "review" ? review : Reflect.get(target, name)) });
+}
+
+test("AS-30d is not failed by an unrelated over-ceiling acceptance; the ceiling record owns that failure", async () => {
+  const results = (
+    await Promise.all(
+      AUTHORIZATION_CASES.map((testCase) =>
+        runFamilyAssertions(testCase, { families: { authorization: acceptingOverCeiling() } })
+      )
+    )
+  ).flat();
+  const outcomeOf = (id: string) => {
+    const owners = AUTHORIZATION_CASES.flatMap((testCase) =>
+      testCase.requirements.filter((record) => record.id === id).map((record) => assertionId(testCase, record))
+    );
+    return results
+      .filter(({ caseId }) => owners.includes(caseId) && !caseId.startsWith("AS-53a"))
+      .map(({ outcome }) => outcome);
+  };
+  assert.deepEqual(outcomeOf("AS-30d"), ["pass"]);
+  assert.ok(outcomeOf("AS-30b").includes("fail"));
+});

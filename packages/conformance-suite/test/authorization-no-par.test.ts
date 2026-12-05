@@ -52,6 +52,11 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
   assert.equal((await runFamilyCase(recommendation, { families: { authorization: withPar } })).outcome, "pass");
 });
 
+// Dropping the minimum leaves a below-minimum selection accepted, which the AS-30d case also observes.
+const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+};
+
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
   test(`without PAR the ${fault} fault fails exactly the cases that cite it`, async () => {
     const results = await Promise.all(mustCases.map((testCase) => run(testCase, fault)));
@@ -60,7 +65,7 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
       assert.ok(testCase);
       assert.equal(
         result.outcome,
-        cites(testCase, fault) ? "fail" : "pass",
+        cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true ? "fail" : "pass",
         `${testCase.caseId}: ${JSON.stringify(result)}`
       );
     }
@@ -120,7 +125,9 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
       if (hosted && url.pathname !== "/.well-known/oauth-authorization-server" && request.method === "GET") {
         seen += 1;
         // The first valid request gets a generic redirect that is not an owner handoff; only a later one is genuine.
-        return seen === 1 ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/page", 302)) : stand.request(request);
+        return seen === 1
+          ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/page", 302))
+          : stand.request(request);
       }
       return stand.request(request);
     },

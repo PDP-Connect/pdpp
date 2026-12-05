@@ -91,6 +91,22 @@ export async function issue(
   return { ...prior, query, response, body, grant: grantFrom(body) };
 }
 
+/** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
+async function minimaFixture(family: AuthorizationFamily) {
+  const constraint = {
+    ...required,
+    fields: [FIXTURE.minimum, FIXTURE.removable],
+    time_range: DATE_RANGE,
+    minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
+  };
+  const detail = selection({ streams: [constraint, optional] });
+  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum], timeRange: MINIMUM_RANGE };
+  const approved = await issue(family, detail, {
+    streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
+  });
+  return { detail, chosen, approved };
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["AS-3a", "AS-3b"], "complete-grant-and-protected-delivery", async (family) => {
     const description = "A distinctive client-authored commitment.";
@@ -122,10 +138,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         resolvesRequestedSelection(grant) &&
         grant.purpose_code === detail.purpose_code &&
         grant.access_mode === detail.access_mode &&
-        isDeepStrictEqual(
-          Array.isArray(grant.streams) ? grant.streams.map((row) => record(row).name) : undefined,
-          [FIXTURE.stream]
-        ) &&
+        isDeepStrictEqual(Array.isArray(grant.streams) ? grant.streams.map((row) => record(row).name) : undefined, [
+          FIXTURE.stream,
+        ]) &&
         front !== undefined &&
         [...front.keys()].every((key) => key === "state" || key === "code") &&
         !!refused &&
@@ -389,18 +404,8 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c", "AS-30d"], "field-and-time-minima", async (family) => {
-    const constraint = {
-      ...required,
-      fields: [FIXTURE.minimum, FIXTURE.removable],
-      time_range: DATE_RANGE,
-      minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
-    };
-    const detail = selection({ streams: [constraint, optional] });
-    const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum], timeRange: MINIMUM_RANGE };
-    const approved = await issue(family, detail, {
-      streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
-    });
+  defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c"], "field-and-time-minima", async (family) => {
+    const { detail, chosen, approved } = await minimaFixture(family);
     const below = await stage(family, detail, {
       streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
     });
@@ -413,11 +418,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     const timeBelowMinimum = await stage(family, detail, {
       streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
     });
-    const denials = await Promise.all(
-      [below, belowFloor, over, timeBelowMinimum].map((candidate) => candidate.finish())
-    );
     const noStreams = await stage(family, selection(), { streams: { [FIXTURE.stream]: null } });
-    const denied = await noStreams.finish();
+    const refusals = await Promise.all(
+      [below, belowFloor, over, timeBelowMinimum, noStreams].map((candidate) => candidate.finish())
+    );
     return observed(
       "Owner narrowing with floor, ceiling, minimum and empty approvals",
       approved.response?.status === 200 &&
@@ -429,9 +433,34 @@ export const AUTHORIZATION_GRANT_CASES = [
           type: "date",
           ...MINIMUM_RANGE,
         }) &&
-        [...denials, denied].every(({ query, code }) => query?.get("error") === "access_denied" && !code),
+        // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
+        refusals.every(({ query, code }) => !!query?.get("error") && !code),
       "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
       "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
+    );
+  }),
+
+  // AS-30d is the unmet-minimum refusal's error code, judged only from the below-minimum selections.
+  // The ceiling, the floor and the empty approval belong to the records above; a control that cannot
+  // be issued leaves this record Not verified.
+  defineAuthorizationCase(["AS-30d"], "unmet-minimum-is-access-denied", async (family) => {
+    const { detail, chosen, approved } = await minimaFixture(family);
+    input(
+      approved.response?.status === 200 && Array.isArray(approved.grant.streams),
+      "A valid selection at the minimum that issues a grant"
+    );
+    const below = await stage(family, detail, {
+      streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+    });
+    const timeBelowMinimum = await stage(family, detail, {
+      streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
+    });
+    const denials = await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
+    return observed(
+      "Owner selections below a required stream's minimum",
+      denials.every(({ query, code }) => query?.get("error") === "access_denied" && !code),
+      "Selections below the field and time minimum were refused as access_denied.",
+      "A selection below the required minimum was not reported as access_denied."
     );
   }),
 
@@ -546,42 +575,46 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-    const client = await oauth(family);
-    const detail = selection({ streams: [required, optional] });
-    const control = await accepted(await client.submit([detail]));
-    await setEligibility("optional-ineligible");
-    const retained = await issue(family, detail);
-    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
-    const refused = await cannot.finish();
-    const bad = [
-      {},
-      { fields: [] },
-      { fields: [FIXTURE.minimum, FIXTURE.minimum] },
-      { records: 1 },
-      { fields: [FIXTURE.outside] },
-      { time_range: { since: MINIMUM_RANGE.since } },
-    ];
-    const invalid = await Promise.all(
-      bad.map(async (minimum) =>
-        publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
-      )
-    );
-    return observed(
-      "Public minimum syntax and private optional/required eligibility",
-      control &&
-        retained.response?.status === 200 &&
-        Array.isArray(retained.grant.streams) &&
-        retained.grant.streams.length === 1 &&
-        stream(retained.grant).name === FIXTURE.stream &&
-        refused.query?.get("error") === "access_denied" &&
-        !refused.code &&
-        invalid.every(Boolean),
-      "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
-      "The AS confused selection validity, optional eligibility or the required-stream refusal."
-    );
-  }),
+  defineAuthorizationCase(
+    ["AS-53a", "AS-53b", "AS-53c", "AS-30e"],
+    "omission-and-required-ineligibility",
+    async (family) => {
+      const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+      const client = await oauth(family);
+      const detail = selection({ streams: [required, optional] });
+      const control = await accepted(await client.submit([detail]));
+      await setEligibility("optional-ineligible");
+      const retained = await issue(family, detail);
+      const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+      const refused = await cannot.finish();
+      const bad = [
+        {},
+        { fields: [] },
+        { fields: [FIXTURE.minimum, FIXTURE.minimum] },
+        { records: 1 },
+        { fields: [FIXTURE.outside] },
+        { time_range: { since: MINIMUM_RANGE.since } },
+      ];
+      const invalid = await Promise.all(
+        bad.map(async (minimum) =>
+          publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
+        )
+      );
+      return observed(
+        "Public minimum syntax and private optional/required eligibility",
+        control &&
+          retained.response?.status === 200 &&
+          Array.isArray(retained.grant.streams) &&
+          retained.grant.streams.length === 1 &&
+          stream(retained.grant).name === FIXTURE.stream &&
+          refused.query?.get("error") === "access_denied" &&
+          !refused.code &&
+          invalid.every(Boolean),
+        "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
+        "The AS confused selection validity, optional eligibility or the required-stream refusal."
+      );
+    }
+  ),
 
   defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {
