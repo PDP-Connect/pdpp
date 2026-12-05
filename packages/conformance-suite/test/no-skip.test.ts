@@ -202,3 +202,25 @@ test("a registered standalone case with no result blocks a complete pass beside 
     false
   );
 });
+
+test("the complete-pass gate itself requires every in-scope registered case to have a result or a disposition", () => {
+  const complete = {
+    wholeRun: true,
+    registeredIds: new Set(["AS-10/ran", "AS-10/never-ran"]),
+    resultIds: ["AS-10/ran"],
+    applicableMusts: [{ outcome: "pass" }],
+    incompleteMustClauses: [],
+    failedMustClauses: [],
+    section9Scenarios: [{ assertions: [{ verdict: "PASS" }] }],
+    unattributedMissingCaseIds: [],
+  };
+  // A registered case with no result and no disposition blocks the pass even when the caller's own lists are empty.
+  assert.equal(allApplicableMustsTestedAndPassed(complete), false);
+  // A case a numbered requirement claims is dispositioned there, so that requirement's outcome carries it.
+  assert.equal(allApplicableMustsTestedAndPassed({ ...complete, attributedMissingCaseIds: ["AS-10/never-ran"] }), true);
+  // A case of a role this run does not claim has no duty here.
+  assert.equal(
+    allApplicableMustsTestedAndPassed({ ...complete, inScope: (caseId: string) => caseId !== "AS-10/never-ran" }),
+    true
+  );
+});

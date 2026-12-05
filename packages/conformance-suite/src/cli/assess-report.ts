@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { renderAssessmentMarkdown } from "../report/assessment-markdown.ts";
 import { renderAssessmentText } from "../report/assessment-text.ts";
+import { assessmentView } from "../report/assessment-view.ts";
 import type { AssessmentReport } from "../report/result.ts";
 import { ATTESTATION_OPTIONS, ATTESTATION_USAGE, attestationScreening } from "./assessment-options.ts";
 
@@ -27,7 +28,8 @@ try {
     report = screen(report);
   }
   process.stdout.write(values.markdown ? renderAssessmentMarkdown(report) : renderAssessmentText(report));
-  process.exitCode = report.exitCode;
+  // A stored exit code that disagrees with the records cannot soften the process exit: the records decide.
+  process.exitCode = assessmentView(report).impliedExitCode;
 } catch (error) {
   process.stderr.write(`Could not render assessment: ${error instanceof Error ? error.message : "unknown error"}\n`);
   process.exitCode = 2;

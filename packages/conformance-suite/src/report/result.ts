@@ -957,6 +957,11 @@ export function buildReport(input: {
         wholeRun: !input.run.selectedCaseId,
         registeredIds,
         resultIds: [...casesById.keys()],
+        attributedMissingCaseIds: [...attributed],
+        inScope: (caseId) => {
+          const role = caseRole(caseId);
+          return role === undefined || scopedRoles.has(role);
+        },
         applicableMusts,
         incompleteMustClauses,
         failedMustClauses,
@@ -977,6 +982,10 @@ export function buildReport(input: {
  */
 export function allApplicableMustsTestedAndPassed(parts: {
   readonly wholeRun: boolean;
+  /** Registered cases that a numbered requirement claims. That requirement's outcome carries their absence. */
+  readonly attributedMissingCaseIds?: readonly string[];
+  /** Whether a registered case belongs to a role this run claims. Defaults to every case. */
+  readonly inScope?: (caseId: string) => boolean;
   readonly registeredIds: ReadonlySet<string> | undefined;
   readonly resultIds: readonly string[];
   readonly applicableMusts: readonly { readonly outcome: string }[];
@@ -986,10 +995,15 @@ export function allApplicableMustsTestedAndPassed(parts: {
   readonly unattributedMissingCaseIds: readonly string[];
 }): boolean {
   const { registeredIds } = parts;
+  const resulted = new Set(parts.resultIds);
+  const dispositioned = new Set(parts.attributedMissingCaseIds ?? []);
+  const inScope = parts.inScope ?? (() => true);
   return (
     parts.wholeRun &&
     registeredIds !== undefined &&
     parts.resultIds.every((caseId) => registeredIds.has(caseId)) &&
+    // Coverage is checked here, not left to the caller's classification of what is missing.
+    [...registeredIds].every((caseId) => resulted.has(caseId) || !inScope(caseId) || dispositioned.has(caseId)) &&
     parts.applicableMusts.length > 0 &&
     parts.applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
     parts.incompleteMustClauses.length === 0 &&
