@@ -18,8 +18,12 @@ import {
   object,
 } from "./resource-family-kit.ts";
 
-const sameSet = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((value) => b.includes(value));
+/** Equal as multisets: a value listed twice is not the same as two different values. */
+const sameSet = (a: readonly string[], b: readonly string[]) => {
+  const sorted = (values: readonly string[]) => [...values].sort((x, y) => x.localeCompare(y));
+  const [left, right] = [sorted(a), sorted(b)];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 const NAMES = /^.*:\s*/u;

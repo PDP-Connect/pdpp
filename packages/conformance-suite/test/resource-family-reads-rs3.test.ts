@@ -1,0 +1,57 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Read cases of the resources family judge the decided response, not a response that merely has the right body shape.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
+import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+
+const INSTANCE_PARAM = /instance_id=[^"&]+/u;
+const RECORDS = /\/streams\/[^/]+\/records$/u;
+const BLOB = /\/blobs?\//u;
+const isList = (exchange: Exchange) => RECORDS.test(exchange.url.pathname);
+const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
+  let outcome = "";
+  await behind(edit, async (family) => {
+    ({ outcome } = await runFamilyCase(byId(id), { families: { resources: family } }));
+  });
+  return outcome;
+};
+
+// ---- sameSet counts duplicates
+
+const DUPLICATED = (answer: Answer): Answer => {
+  const body = parsed(answer);
+  const data = rowsOf(body);
+  return data.length > 1 ? json(answer, { ...body, data: [data[0], data[0]] }) : answer;
+};
+
+test("RS-22a does not take a list that repeats one record for the expected two", async () => {
+  assert.equal(
+    await verdict("RS-22a", { edit: (exchange, answer) => (isList(exchange) ? DUPLICATED(answer) : answer) }),
+    "fail"
+  );
+});
+
+test("RS-31a does not take an error that names one ungranted field twice for the two it must name", async () => {
+  const outcome = await verdict("RS-31a", {
+    edit: (exchange, answer) => {
+      const body = parsed(answer);
+      const error = (body.error ?? {}) as Record<string, unknown>;
+      return isList(exchange) && answer.status === 403
+        ? json(answer, { ...body, error: { ...error, message: String(error.message).replace("created_at", "body") } })
+        : answer;
+    },
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("the unedited stand-in still passes the cases above", async () => {
+  for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
+    assert.equal(await verdict(id, {}), "pass", id);
+  }
+});
