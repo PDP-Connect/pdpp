@@ -265,6 +265,7 @@ async function observeBothIssuers(
           { handle: fromFirst.handle, issuer: first, other: second },
           { handle: fromSecond.handle, issuer: second, other: first },
         ];
+        let unresolved: CaseVerdict | undefined;
         // A client can suppress duplicate reports for an already reported instruction.
         const rounds = app.restart ? [0, 1] : [0];
         if (erasureReportTrial && app.restart) {
@@ -278,12 +279,14 @@ async function observeBothIssuers(
           for (const target of targets) {
             // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
             const verdict = await observe(app, target);
-            if (verdict) {
+            if (verdict?.outcome === "fail") {
               return verdict;
             }
+            // A grant whose operation cannot be observed leaves the other grants and rounds to be judged.
+            unresolved ??= verdict;
           }
         }
-        return pass();
+        return unresolved ?? pass();
       } finally {
         await app.close();
       }
