@@ -29,7 +29,9 @@ test("the publisher check rejects a published report that names a modified suite
   const published = JSON.parse(JSON.stringify(shareableReport(withSuite({ revision, dirty: false }))));
   const inspect = (suite: object) =>
     inspectReportClassification(Buffer.from(JSON.stringify({ ...published, suite: { ...published.suite, ...suite } })));
-  assert.equal(inspect({}).checks.length, 2, "the clean report is inspected");
+  const { checks } = inspect({});
+  assert.equal(checks.length, 2, "the clean report is inspected");
+  assert.ok(checks.every(({ basis }) => basis === "taxonomy-structure-only"));
   for (const suite of [{ dirty: true }, { dirty: null }, { revision: null }, { revision: "HEAD" }]) {
     assert.throws(() => inspect(suite), NOT_CLEAN, JSON.stringify(suite));
   }

@@ -1720,6 +1720,13 @@ it("does not treat a replay 200 without a decoded terminal checkpoint as a viola
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "unobserved");
 });
 
+it("fails a bound old-checkpoint replay that emits records without a terminal checkpoint", () => {
+  const trace: Loose = ownerViewSync();
+  trace.replay.response = { status: 200, recordCount: 1, version: "0.1" };
+  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
+});
+
 it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {
   const trace = ownerViewSync();
   const response = { status: 410, code: "cursor_expired", type: "gone_error", recordCount: 0 };
