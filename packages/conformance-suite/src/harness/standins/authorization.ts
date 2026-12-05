@@ -864,6 +864,10 @@ export function createAuthorizationStandIn(
         currentDeclaration = source;
         secondInstance = false;
         eligibility = "eligible";
+        // Evidence and display settings of the earlier session do not describe the fresh server either.
+        interactionVariants.clear();
+        registeredIdentity = { names: {}, trusted: false };
+        declarationLabel = undefined;
         stateReadable = true;
         return true;
       },

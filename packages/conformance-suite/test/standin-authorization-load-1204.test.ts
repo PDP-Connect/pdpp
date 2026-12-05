@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import { issue } from "../src/tests/authorization-family-grants.ts";
+import { issue, stage } from "../src/tests/authorization-family-grants.ts";
 import { record, selection } from "../src/tests/authorization-family-support.ts";
 
 const CLEAN = { version: "0.1", grants: [] };
@@ -37,4 +37,34 @@ it("loading a clean state restores the original declaration, instance set and el
   const after = await issue(family, selection());
   assert.equal(record(after.grant.source_declaration).version, original);
   assert.equal(JSON.stringify(after.grant.streams), instances);
+});
+
+it("loading a clean state forgets the requester identity and declaration label the earlier session set", async () => {
+  const family = createAuthorizationStandIn();
+  const { controls } = family;
+  assert.ok(controls);
+  await controls.setClientIdentityNames({ binding: "Earlier binding" }, true);
+  await controls.setDeclarationLabel("Earlier declaration label");
+  const before = (await stage(family, selection())).review.shown;
+  assert.equal(before?.requesterLabel, "Earlier binding");
+  assert.equal(before?.declarationLabel?.text, "Earlier declaration label");
+  assert.equal(await controls.loadAuthorizationState(CLEAN), true);
+  const after = (await stage(family, selection())).review.shown;
+  assert.equal(after?.requesterLabel, family.client.id);
+  assert.ok(!after?.positiveTrustIndicator);
+  assert.notEqual(after?.declarationLabel?.text, "Earlier declaration label");
+});
+
+it("loading a clean state forgets which private variants the earlier session exercised", async () => {
+  const family = createAuthorizationStandIn();
+  const { controls } = family;
+  assert.ok(controls);
+  const exercised = async () =>
+    (await family.privacyReport?.())?.flatMap(({ variants }) => variants) ?? [];
+  await controls.setEligibility("declaration-acceptance");
+  const { review } = await stage(family, selection());
+  await review.finish("approve", review.revision);
+  assert.deepEqual(await exercised(), ["declaration-acceptance"]);
+  assert.equal(await controls.loadAuthorizationState(CLEAN), true);
+  assert.deepEqual(await exercised(), []);
 });
