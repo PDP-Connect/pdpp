@@ -511,16 +511,17 @@ function chosenBindingCase(): ConformanceCase {
       const { subject, decision, review } = observed;
       const artifact = review?.artifact;
       const { retained } = decision;
-      if (!(artifact && retained)) {
-        return unverified("Requires the final artifact and retained consent readback.");
-      }
+      // Offences first: a present surface that binds the wrong subject or client fails whatever the other lacks.
       for (const [name, terms] of [
         ["artifact", artifact],
         ["retained", retained],
       ] as const) {
-        if (terms.subjectId !== subject || terms.clientId !== fixture.clientId) {
+        if (terms && (terms.subjectId !== subject || terms.clientId !== fixture.clientId)) {
           return fail(`The ${name} surface did not bind the issued identifier and the receiving client.`);
         }
+      }
+      if (!(artifact && retained)) {
+        return unverified("Requires the final artifact and retained consent readback.");
       }
       return pass();
     }

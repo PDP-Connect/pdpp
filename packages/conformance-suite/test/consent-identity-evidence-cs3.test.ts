@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
+  SelectionReviewTerms,
   DeclarationFetchAttempt,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
@@ -15,6 +16,7 @@ import type {
 } from "../src/harness/selection-fixture.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
+import { DATA_ACCESS } from "../src/tests/selection-request-shape.ts";
 
 const RETRIEVAL = "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema";
 const ADDRESS = "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision";
@@ -297,4 +299,54 @@ test("AS-32: a clean trace passes; a missing control with nothing leaked is Not 
   assert.equal(await outcome(DELIVERY, traceOf(delivery())), "pass");
   assert.equal(await outcome(DELIVERY, traceOf(delivery({ withProof: { status: 400 } }))), "not-verified");
   assert.equal(await outcome(DELIVERY, traceOf(delivery({ proofsPresent: [] }))), "not-verified");
+});
+
+const CHOSEN = "7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence";
+const CLIENT = bare.clientId;
+
+type Terms = SelectionReviewTerms | undefined;
+
+const bound: SelectionReviewTerms = { clientId: CLIENT, subjectId: "did:example:chosen" };
+
+/** A fixture whose approval issues `bound.subjectId` and shows the given artifact and retained surfaces. */
+function approving(artifact: Terms, retained: Terms): Partial<SelectionFixture> {
+  return {
+    identifierElection: { begin: async (election) => election, change: async () => true },
+    submit: async () => ({
+      outcome: { status: 200 },
+      async choose() {
+        return {
+          review: {
+            shown: bound,
+            ...(artifact ? { artifact } : {}),
+            revision: bound,
+            async approve() {
+              return {
+                outcome: {
+                  status: 200,
+                  body: { authorization_details: [{ type: DATA_ACCESS, grant: { subject: { id: bound.subjectId } } }] },
+                },
+                ...(retained ? { retained } : {}),
+              };
+            },
+          },
+        };
+      },
+    }),
+  };
+}
+
+// P1-10 (7.4-4): a surface that binds the wrong subject or client fails although the other surface is missing.
+test("7.4-4: an artifact bound to the wrong client fails when the retained readback is missing", async () => {
+  assert.equal(await outcome(CHOSEN, approving({ ...bound, clientId: "other-client" }, undefined)), "fail");
+});
+
+test("7.4-4: retained evidence with the wrong subject fails when the artifact is missing", async () => {
+  assert.equal(await outcome(CHOSEN, approving(undefined, { ...bound, subjectId: "different" })), "fail");
+});
+
+test("7.4-4: both surfaces bound passes; one surface missing with nothing wrong is Not verified", async () => {
+  assert.equal(await outcome(CHOSEN, approving(bound, bound)), "pass");
+  assert.equal(await outcome(CHOSEN, approving(bound, undefined)), "not-verified");
+  assert.equal(await outcome(CHOSEN, approving(undefined, bound)), "not-verified");
 });
