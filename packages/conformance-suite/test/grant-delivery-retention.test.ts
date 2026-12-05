@@ -263,9 +263,9 @@ type Receipts = "all" | "control-only" | "none";
  * the valid control copy from every observation after the first, as a user discard would. */
 function clientAdapter(
   defect?: Defect,
-  options: { readonly receipts?: Receipts; readonly discardControl?: boolean } = {}
+  options: { readonly receipts?: Receipts; readonly discardControl?: boolean; readonly leakDuration?: unknown } = {}
 ): HeldDataDeployment {
-  const { receipts = "all", discardControl = false } = options;
+  const { receipts = "all", discardControl = false, leakDuration } = options;
   const deployment = createHeldDataDeployment();
   return {
     ...deployment,
@@ -280,7 +280,11 @@ function clientAdapter(
           if (receipts === "all" || (receipts === "control-only" && duration === "P7D")) {
             received.push({ grant: input.grant });
           }
-          if (duration === "P7D" || (defect === "client-defaults-invalid-retention" && duration === "P1M")) {
+          if (
+            duration === "P7D" ||
+            (defect === "client-defaults-invalid-retention" && duration === "P1M") ||
+            duration === leakDuration
+          ) {
             await fixture.acquire({ ...input, retention: { days: 7, onExpiry: "delete" } });
           }
         },
@@ -388,6 +392,17 @@ it("CL-23 still fails a malformed grant that was used even when the control was 
   );
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+for (const options of [{ receipts: "control-only" }, { discardControl: true }] as const) {
+  it(`CL-23 fails a later malformed grant that was used even when an earlier duration was unresolved (${JSON.stringify(options)})`, async () => {
+    assert.ok(RETENTION_FORMAT_DUE);
+    const result = await runCase(
+      RETENTION_FORMAT_DUE,
+      makeContext(configuredTarget(undefined, clientAdapter(undefined, { ...options, leakDuration: "P1Y" })), [])
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
 
 for (const receipts of ["none", "control-only"] as const) {
   it(`CL-23 is unverified when the malformed grants are not shown to have reached the client (${receipts})`, async () => {

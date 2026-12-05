@@ -31,6 +31,28 @@ function outcomeEvidence(label: string, outcome: SelectionOutcome): Evidence {
 }
 
 /**
+ * True only when the outcome is a decoded pushed-authorization-request success
+ * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`). A bare
+ * 2xx, an empty body or a redirect is not evidence the ordinary selection reached
+ * review, so it cannot serve as a positive control.
+ */
+export function reachedReview(outcome: SelectionOutcome): boolean {
+  if (outcome.status !== 201) {
+    return false;
+  }
+  let body: unknown = outcome.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return false;
+    }
+  }
+  const uri = typeof body === "object" && body !== null ? (body as { request_uri?: unknown }).request_uri : undefined;
+  return typeof uri === "string" && uri.length > 0;
+}
+
+/**
  * A selection request the server must accept, for use as a positive control.
  *
  * Every negative case pairs with this: without it, a server that refuses all
