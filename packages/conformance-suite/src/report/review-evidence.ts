@@ -42,6 +42,8 @@ export type ReviewEvidence = ReviewScope & {
   readonly reviewedBy: string;
   readonly reviewedOn: string;
   readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
+  /** For N/A: the exact Core condition and the source that shows it does not hold. */
+  readonly absence?: { readonly condition: string; readonly source: string };
   /** Matches the supplied production release only when its pins equal the reviewed subject's; production is not observed. */
   readonly deploymentScope: DeploymentScope;
 };
@@ -125,8 +127,16 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
   }
   let digest: string;
   try {
-    digest = createHash("sha256").update(readFileSync(resolved)).digest("hex");
-  } catch {
+    const bytes = readFileSync(resolved);
+    // A digest proves integrity, not content: an empty file is the same file whatever the claim says.
+    if (bytes.length === 0) {
+      throw new ReviewEvidenceError(`${label} is empty.`);
+    }
+    digest = createHash("sha256").update(bytes).digest("hex");
+  } catch (error) {
+    if (error instanceof ReviewEvidenceError) {
+      throw error;
+    }
     // biome-ignore lint/style/useErrorCause: keep the enclosing filesystem path out of the report error.
     throw new ReviewEvidenceError(`${label} could not be read.`);
   }
@@ -139,7 +149,7 @@ function readArtifact(root: string, value: unknown, label: string): ReviewEviden
 function reviewScope(packet: Record<string, unknown>): {
   scope: ReviewScope;
   roles: readonly string[];
-  conditional: boolean;
+  condition: string | undefined;
 } {
   const hasClause = "clauseId" in packet;
   const hasProcedure = "procedureId" in packet;
@@ -152,14 +162,45 @@ function reviewScope(packet: Record<string, unknown>): {
     if (!procedure) {
       throw new ReviewEvidenceError("Review evidence must name a known static Section 9 procedure.");
     }
-    return { scope: { procedureId }, roles: procedure.roles, conditional: Boolean(procedure.condition) };
+    return { scope: { procedureId }, roles: procedure.roles, condition: procedure.condition };
   }
   const clauseId = text(packet.clauseId, "Review clause ID");
   const clause = clauseById(clauseId);
   if (clause?.level !== "must") {
     throw new ReviewEvidenceError("Review evidence must name a known MUST clause.");
   }
-  return { scope: { clauseId }, roles: clause.role, conditional: clause.applicability !== "always" };
+  return {
+    scope: { clauseId },
+    roles: clause.role,
+    condition: clause.applicability === "always" ? undefined : clause.applicability,
+  };
+}
+
+function readOutcome(
+  key: string,
+  packet: Record<string, unknown>,
+  condition: string | undefined
+): { outcome: ReviewEvidence["outcome"]; absence: ReviewEvidence["absence"] } {
+  const { outcome } = packet;
+  if (!(outcome === "pass" || outcome === "fail" || outcome === "pending" || outcome === "not-applicable")) {
+    throw new ReviewEvidenceError(`Review evidence "${key}" requires an explicit outcome.`);
+  }
+  if (outcome !== "not-applicable") {
+    return { outcome, absence: undefined };
+  }
+  if (condition === undefined) {
+    throw new ReviewEvidenceError(`Review evidence "${key}" cannot waive an unconditional MUST.`);
+  }
+  return { outcome, absence: readAbsence(key, condition, packet.absence) };
+}
+
+/** N/A needs the exact Core condition and a named source for its absence, not only a label. */
+function readAbsence(key: string, condition: string | undefined, value: unknown): { condition: string; source: string } {
+  const absence = value === undefined ? undefined : object(value, "Review absence");
+  if (!absence || absence.condition !== condition) {
+    throw new ReviewEvidenceError(`Review evidence "${key}" must state the exact Core condition it finds absent.`);
+  }
+  return { condition: text(absence.condition, "Absence condition"), source: text(absence.source, "Absence source") };
 }
 
 function reviewDate(value: unknown, key: string): string {
@@ -248,7 +289,7 @@ export function validateReviewEvidence(
   const seen = new Set<string>();
   return input.packets.map((value) => {
     const packet = object(value, "Review evidence packet");
-    const { scope, roles, conditional } = reviewScope(packet);
+    const { scope, roles, condition } = reviewScope(packet);
     const id = scope.clauseId ?? scope.procedureId;
     const role = target.roles.find((claimed) => claimed === packet.role && roles.includes(claimed));
     if (!role) {
@@ -269,13 +310,8 @@ export function validateReviewEvidence(
 
     const subject = bindSubject(key, target.subject, reviewedTarget.subject);
 
-    const { outcome, evidenceFiles } = packet;
-    if (!(outcome === "pass" || outcome === "fail" || outcome === "pending" || outcome === "not-applicable")) {
-      throw new ReviewEvidenceError(`Review evidence "${key}" requires an explicit outcome.`);
-    }
-    if (outcome === "not-applicable" && !conditional) {
-      throw new ReviewEvidenceError(`Review evidence "${key}" cannot waive an unconditional MUST.`);
-    }
+    const { outcome, absence } = readOutcome(key, packet, condition);
+    const { evidenceFiles } = packet;
     const reviewedOn = reviewDate(packet.reviewedOn, key);
     if (!Array.isArray(evidenceFiles) || (evidenceFiles.length === 0 && outcome !== "pending")) {
       throw new ReviewEvidenceError(`Review evidence "${key}" requires an artifact for a completed finding.`);
@@ -298,6 +334,7 @@ export function validateReviewEvidence(
       reviewedBy: text(packet.reviewedBy, "Reviewer"),
       reviewedOn,
       outcome,
+      ...(absence && { absence }),
       evidenceFiles: evidenceFiles.map((file, index) =>
         readArtifact(directory, file, `Review evidence ${key}, artifact ${index + 1}`)
       ),

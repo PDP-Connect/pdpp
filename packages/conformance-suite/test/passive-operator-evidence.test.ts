@@ -562,6 +562,37 @@ it("does not judge or credit what the records cannot settle", () => {
   }
 });
 
+it("counts a read only when its terminal reply was decoded: success, or an explicit structured refusal for the wide read", () => {
+  const settled = (change: (draft: LiveUpstreamScopeEvidence) => void) => {
+    const evaluation = evaluateLiveUpstreamScope(live(change));
+    assert.deepEqual(evaluation.problems, []);
+    assert.deepEqual(only(evaluation, "violated"), []);
+    return evaluation;
+  };
+  const gaps: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
+    ["a bare redirect on the wide read", (d) => Object.assign(d.wideRead, { status: 302, markersReturned: [] }), "wideRead-reply"],
+    ["a bare redirect on the allowed read", (d) => Object.assign(d.allowedRead, { status: 302 }), "allowedRead-reply"],
+    ["an unstructured refusal on the wide read", (d) => Object.assign(d.wideRead, { status: 403, markersReturned: [] }), "wideRead-reply"],
+    ["a refusal of the allowed read", (d) => Object.assign(d.allowedRead, { status: 403 }), "allowedRead-reply"],
+    ["a successful wide reply that decoded to nothing", (d) => Object.assign(d.wideRead, { markersReturned: [] }), "wideRead-reply"],
+  ];
+  for (const [name, change, facet] of gaps) {
+    const evaluation = settled(change);
+    assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
+  }
+  const refused = settled((d) =>
+    Object.assign(d.wideRead, { status: 403, markersReturned: [], structuredRefusal: true })
+  );
+  assert.ok(only(refused, "verified").includes("wideRead-reply"));
+  assert.ok(!only(refused, "unobserved").includes("wideRead-reply"));
+  // An excluded marker behind an undecoded status stays visible by name, as with any failed control.
+  const leaking = evaluateLiveUpstreamScope(
+    live((d) => Object.assign(d.wideRead, { status: 302, markersReturned: ["m-excluded-secret-1"] }))
+  );
+  assert.ok(only(leaking, "unobserved").includes("wideRead-reply-scope"));
+  assert.ok(!only(leaking, "verified").includes("wideRead-reply-scope"));
+});
+
 it("never fails a read the log shows served from held data, even if it returns excluded data", () => {
   const materialized = live((d) => {
     withoutFirstRequest(d);

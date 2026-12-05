@@ -233,7 +233,8 @@ export function section9ScenarioId(caseId: string): string | undefined {
 /** A case is Not applicable only with its Core condition and the evidence that the condition is absent. */
 function evidencedAbsence({ applicability }: CaseResult): boolean {
   const { condition, evidence } = applicability ?? {};
-  return Boolean(condition?.condition.trim() && Number.isInteger(condition.coreLine) && evidence?.length);
+  const sourced = evidence?.some(({ observation, source }) => observation?.trim() && source?.trim());
+  return Boolean(condition?.condition.trim() && Number.isInteger(condition.coreLine) && sourced);
 }
 
 function caseVerdict(result: CaseResult, kind: Kind): ScenarioVerdict {
@@ -245,6 +246,10 @@ function caseVerdict(result: CaseResult, kind: Kind): ScenarioVerdict {
   }
   if (result.outcome === "pass" && result.observation?.kind === kind) {
     const { observation } = result;
+    // A protocol-visible pass is witnessed by a captured exchange; the observation label alone is not one.
+    if (observation.kind === "protocol-visible" && !result.evidence?.length) {
+      return "UNVERIFIED";
+    }
     if (
       observation.kind === "adapter-observed" &&
       !(
@@ -263,7 +268,8 @@ function caseVerdict(result: CaseResult, kind: Kind): ScenarioVerdict {
 }
 
 /** An inventory of zero processing profiles also rules out training profiles.
- * A nonempty inventory alone does not identify which profiles permit training. */
+ * A nonempty inventory alone does not identify which profiles permit training, so a training
+ * condition stays "unclassified": a review label cannot waive it. */
 function processingApplicability(condition: string | undefined, processing?: ProcessingSupportEvidence) {
   if (!processing?.source.trim() || (condition !== PROCESSING && condition !== TRAINING)) {
     return;
@@ -271,7 +277,7 @@ function processingApplicability(condition: string | undefined, processing?: Pro
   if (processing.profiles.length === 0) {
     return "absent";
   }
-  return condition === PROCESSING ? "present" : undefined;
+  return condition === PROCESSING ? "present" : "unclassified";
 }
 
 function procedureOutcome(
@@ -288,9 +294,17 @@ function procedureOutcome(
     return review === "not-applicable" ? "not-applicable" : "pending";
   }
   if (review === "not-applicable") {
-    return applicability === "present" ? "pending" : "not-applicable";
+    return applicability === "present" || applicability === "unclassified" ? "pending" : "not-applicable";
   }
   return review === "pass" ? "reviewed" : "pending";
+}
+
+/** An observed failure in any role dominates; only all-N/A is N/A. A review never produces PASS. */
+function procedureVerdict(evidenceByRole: readonly { readonly outcome: AssertionOutcome }[]): ScenarioVerdict {
+  if (evidenceByRole.some(({ outcome }) => outcome === "failed")) {
+    return "FAIL";
+  }
+  return evidenceByRole.every(({ outcome }) => outcome === "not-applicable") ? "NOT APPLICABLE" : "UNVERIFIED";
 }
 
 /** The registered case keeps its own role even when its scenario spans several roles. */
@@ -334,7 +348,7 @@ function procedureAssertions(
     assertions.push({
       id: procedureId,
       kind,
-      verdict: evidenceByRole.every(({ outcome }) => outcome === "not-applicable") ? "NOT APPLICABLE" : "UNVERIFIED",
+      verdict: procedureVerdict(evidenceByRole),
       evidenceByRole,
       ...(condition ? { applicableWhen: condition } : {}),
       ...(applicability === "absent" && processing ? { sourcedAbsence: { source: processing.source } } : {}),
