@@ -186,6 +186,8 @@ export interface LifecycleWireTrace {
   readonly controls: readonly CredentialControl[];
   readonly decisions: readonly AsDecision[];
   readonly egress: readonly ClientEgress[];
+  /** Declared cross-clock allowance for client send versus AS receipt; zero when not measured. */
+  readonly egressClockSkewMs?: number;
   readonly instructions: readonly InstructionRecord[];
   /** The deployment's configured proof acceptance window, from its configuration. */
   readonly proofWindowMs: number;
@@ -736,18 +738,25 @@ function buildTransactions(
   }
   const seen = new Set<string>();
   const out: Transaction[] = [];
+  const egressClockSkewMs = trace.egressClockSkewMs ?? 0;
   for (const decision of trace.decisions) {
     const control = controls.get(decision.credentialId);
+    const sent = egress.get(decision.transactionId);
     const problem =
       (seen.has(decision.transactionId) ? `Transaction ${decision.transactionId} appears twice.` : null) ??
       recordProblem(decision, control, expected.endpoint) ??
-      pairingProblem(decision, egress.get(decision.transactionId));
+      pairingProblem(decision, sent);
     seen.add(decision.transactionId);
     if (problem) {
       problems.push(problem);
     } else if (control) {
+      // The IDs and digests agree, but a send recorded after the AS received the request
+      // (beyond the declared allowance) is not a capture of it. The AS decision itself still
+      // stands, so its own defects remain observable.
+      const captured =
+        sent !== undefined && Number.isFinite(sent.sentAt) && sent.sentAt - decision.receivedAt <= egressClockSkewMs;
       out.push({
-        captured: egress.has(decision.transactionId),
+        captured,
         control,
         decision,
         defects: proofDefects(decision.claims, control, decision.receivedAt, expected),
@@ -1610,6 +1619,7 @@ const traceShape = fields(
   },
   {
     configuration: fields({ endpoint: textShape, issuer: textShape }, { assertionClockSkewMs: numberShape }),
+    egressClockSkewMs: numberShape,
     recoveryRequests: listOf(
       fields({
         clientId: textShape,
@@ -1654,6 +1664,10 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
       problems.push(`Trace${instancePath}${missing} ${message}.`);
     }
     return { problems, findings: [] };
+  }
+  const { egressClockSkewMs } = trace;
+  if (egressClockSkewMs !== undefined && (!Number.isSafeInteger(egressClockSkewMs) || egressClockSkewMs < 0)) {
+    problems.push("The client-to-AS capture clock allowance must be a nonnegative number of milliseconds.");
   }
   if (trace.provenance.origin !== "operator-ordinary-traffic") {
     problems.push("Only records from the operator's ordinary traffic can verify a deployment.");
