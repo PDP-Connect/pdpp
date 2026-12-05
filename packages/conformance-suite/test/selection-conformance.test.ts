@@ -1277,3 +1277,26 @@ it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", 
   const result = await runCase(testCase, makeContext(adapter, []));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("an invalid request that reached owner review fails even when the PAR reply redirected", async () => {
+  const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const normal = fixture();
+  let attempts = 0;
+  adapter.selectionFixture = async () => ({
+    ...normal,
+    submit: async (details, options) => {
+      attempts += 1;
+      if (attempts === 1) {
+        return normal.submit(details, options);
+      }
+      return {
+        outcome: { status: 302 },
+        choose: async () => ({ refusal: { outcome: { status: 400, errorCode: "access_denied" } } }),
+      };
+    },
+  });
+  const result = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

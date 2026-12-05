@@ -36,6 +36,7 @@ import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -243,6 +244,12 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
+        if (outcome.status === undefined || outcome.status >= 500 || isNonDecision(outcome.status)) {
+          return unverified(
+            `The AS returned ${outcome.status ?? "no status"} while checking the mismatched client document; no identity decision was observed.`,
+            evidence
+          );
+        }
         if (outcome.documentFetched === false) {
           return fail(
             "The document was refused without being fetched. A server that refuses URL-hosted identities without retrieving them is not validating documents at all — it is declining the mechanism, which is the refusal clause 6.1-2 forbids when the only thing wrong is the absence of preregistration.",
@@ -261,13 +268,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
-        if (outcome.status !== undefined && outcome.status >= 500) {
-          return unverified(
-            `The AS returned HTTP ${outcome.status} while checking the mismatched client document; no identity decision was observed.`,
-            evidence
-          );
-        }
-        if (outcome.status === undefined || outcome.status < 400) {
+        if (outcome.status < 400) {
           return unverified(
             `The non-acceptance carries no 4xx refusal status (${outcome.status ?? "no status"}), so it is not shown to be a validation refusal.`,
             evidence

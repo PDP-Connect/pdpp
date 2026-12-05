@@ -107,13 +107,15 @@ export function vanaResourcesScopes(sourceId: string = VANA_RESOURCES_SOURCE_ID)
  * The review is the artifact the owner approves (Core 7.2: stream names, fields, resolved instance handles),
  * so a grant is issued for what it shows; a review that cannot be read cannot vouch for the grant.
  */
-function reviewShowsSelection(reviewed: Json, requested: readonly Json[]): string | undefined {
+type ReviewMismatch = "missing-streams" | "stream-count" | "missing-stream" | "fields" | "instances";
+
+function reviewShowsSelection(reviewed: Json, requested: readonly Json[]): ReviewMismatch | undefined {
   const shown = object(reviewed.data).streams;
   if (!Array.isArray(shown)) {
-    return "the review named no streams";
+    return "missing-streams";
   }
   if (shown.length !== requested.length) {
-    return `the review shows ${shown.length} streams, ${requested.length} requested`;
+    return "stream-count";
   }
   const same = (a: unknown, b: unknown) =>
     Array.isArray(a) &&
@@ -124,15 +126,15 @@ function reviewShowsSelection(reviewed: Json, requested: readonly Json[]): strin
   for (const want of requested) {
     const got = shown.map(object).find((stream) => stream.name === want.name);
     if (!got) {
-      return `the review does not show stream ${String(want.name)}`;
+      return "missing-stream";
     }
     const required = Array.isArray(got.required_fields) ? got.required_fields : [];
     const wantFields = [...new Set([...(want.fields as unknown[]), ...required])];
     if (!(same(got.fields, wantFields) || same(got.fields, want.fields))) {
-      return `the review shows other fields for ${String(want.name)}`;
+      return "fields";
     }
     if (!same(got.instance_ids, want.instance_ids)) {
-      return `the review shows other instances for ${String(want.name)}`;
+      return "instances";
     }
   }
   return undefined;
@@ -210,12 +212,20 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       : { failed: `authorize ${response.status}` };
   };
 
-  const review = async (sessionId: string, bearer: string): Promise<Json> => {
+  const review = async (sessionId: string, bearer: string): Promise<{ status: number; artifact?: Json }> => {
     const response = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(sessionId)}/review`, {
       headers: { authorization: `Bearer ${bearer}` },
     });
     // A refused review carries no handle or digest the run may use, whatever JSON it holds.
-    return response.ok ? object(object(await response.json().catch(() => undefined)).review) : {};
+    if (!response.ok) {
+      return { status: response.status };
+    }
+    const payload = await response.json().catch(() => undefined);
+    const artifact =
+      typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>).review : undefined;
+    return typeof artifact === "object" && artifact !== null && !Array.isArray(artifact)
+      ? { status: response.status, artifact: artifact as Json }
+      : { status: response.status };
   };
 
   /** The one instance handle the server's review publishes for the source. */
@@ -226,7 +236,12 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       throw new MissingFamilyInput(`The server's instance handle for ${sourceId} (${session.failed})`);
     }
     const reviewed = await review(session.sessionId, bearer);
-    const [stream] = Array.isArray(object(reviewed.data).streams) ? (object(reviewed.data).streams as unknown[]) : [];
+    if (!reviewed.artifact) {
+      throw new MissingFamilyInput(`The server's instance handle for ${sourceId} (review answered ${reviewed.status})`);
+    }
+    const [stream] = Array.isArray(object(reviewed.artifact.data).streams)
+      ? (object(reviewed.artifact.data).streams as unknown[])
+      : [];
     const [handle] = Array.isArray(object(stream).instance_ids) ? (object(stream).instance_ids as unknown[]) : [];
     if (typeof handle !== "string") {
       throw new MissingFamilyInput(`The server's instance handle for ${sourceId} (the review named none)`);
@@ -339,15 +354,28 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     if (session.failed !== undefined) {
       throw new MissingFamilyInput(`A client grant the server issues for this selection (${session.failed})`);
     }
-    const reviewed = await review(session.sessionId, bearer);
-    const shown = reviewShowsSelection(reviewed, streams);
-    if (shown !== undefined) {
+    const reviewResult = await review(session.sessionId, bearer);
+    if (!reviewResult.artifact) {
+      throw new MissingFamilyInput(`An owner review for this selection (review answered ${reviewResult.status})`);
+    }
+    const reviewed = reviewResult.artifact;
+    const mismatch = reviewShowsSelection(reviewed, streams);
+    if (mismatch !== undefined) {
+      const reviewedStreams = object(reviewed.data).streams;
       throw new ObservedConformanceFailure(
-        `The decoded owner review did not preserve the requested selection (${shown}).`,
+        `The decoded owner review did not preserve the requested selection (${mismatch}).`,
         [
           {
             request: { method: "GET", url: "owner review: requested selection", headers: {} },
-            response: { status: 200, headers: {}, body: JSON.stringify(reviewed) },
+            response: {
+              status: reviewResult.status,
+              headers: {},
+              body: JSON.stringify({
+                requestedStreamCount: streams.length,
+                reviewedStreamCount: Array.isArray(reviewedStreams) ? reviewedStreams.length : null,
+                mismatch,
+              }),
+            },
           },
         ]
       );

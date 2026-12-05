@@ -60,6 +60,21 @@ export function reachedReview(outcome: SelectionOutcome): boolean {
  */
 const isAccepted = (outcome: SelectionOutcome) =>
   outcome.status === 201 && outcome.errorCode === undefined && reachedReview(outcome);
+const acceptedNegative = (outcome: SelectionOutcome) => {
+  if (outcome.status < 200 || outcome.status >= 300 || outcome.errorCode !== undefined) {
+    return false;
+  }
+  let body: unknown = outcome.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return false;
+    }
+  }
+  const handle = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  return [handle.request_uri, handle.session_id].some((value) => typeof value === "string" && value.length > 0);
+};
 const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcome.errorCode !== undefined;
 
 /**
@@ -418,10 +433,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (!(isAccepted(incomplete) || isRefused(incomplete))) {
+      if (!(acceptedNegative(incomplete) || isRefused(incomplete))) {
         return unverified("The incomplete-selection response did not decode as an acceptance or refusal.", evidence);
       }
-      if (isAccepted(incomplete) || incomplete.errorCode !== SELECTION_ERROR) {
+      if (acceptedNegative(incomplete) || incomplete.errorCode !== SELECTION_ERROR) {
         return fail(
           "An unregistered purpose without a description must be refused as invalid_authorization_details.",
           evidence

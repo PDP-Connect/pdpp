@@ -19,6 +19,8 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 const TEST_ROUTE_INGEST = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/ingest$/u;
 const TEST_ROUTE_RECORD = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
 const SERVER_BLOB = /^token-/u;
+const REVIEW_SENTINEL = /review-sentinel-fx24/u;
+const IRRELEVANT_REVIEW_FIELD = /irrelevant-review-field/u;
 interface DeclaredStream {
   readonly consent_time_field: string;
   readonly cursor_field: string;
@@ -50,6 +52,7 @@ function fakeServer() {
   const sessions: { streams: Record<string, unknown>[] }[] = [];
   let refuse = (_streams: readonly Record<string, unknown>[]): boolean => false;
   let reviewDrift: Record<string, unknown> = {};
+  let reviewStatus = 200;
   const http = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const request = new Request(input, init);
     return request.text().then((body) => {
@@ -69,6 +72,9 @@ function fakeServer() {
         return Response.json({ session_id: `s${sessions.length}` }, { status: 201 });
       }
       if (path.endsWith("/review")) {
+        if (reviewStatus !== 200) {
+          return Response.json({ marker: "irrelevant-review-field" }, { status: reviewStatus });
+        }
         const session = sessions[Number(path.split("/").at(-2)?.slice(1)) - 1];
         const streams = (session?.streams ?? []).map((stream) => ({
           name: stream.name,
@@ -121,6 +127,9 @@ function fakeServer() {
     },
     reviewShows: (drift: Record<string, unknown>) => {
       reviewDrift = drift;
+    },
+    reviewStatus: (status: number) => {
+      reviewStatus = status;
     },
   };
 }
@@ -348,6 +357,20 @@ test("a decoded review that shows a broader selection than requested is a confor
   );
 });
 
+test("review mismatch evidence excludes irrelevant server-controlled fields", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  server.reviewShows({ fields: ["id", "title", "body"], inert_marker: "review-sentinel-fx24" });
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    (error: unknown) => {
+      assert.ok(error instanceof ObservedConformanceFailure);
+      assert.doesNotMatch(JSON.stringify(error.evidence), REVIEW_SENTINEL);
+      return true;
+    }
+  );
+});
+
 test("a decoded review that names no streams is a conformance failure", async () => {
   const { family, server } = await seeded();
   const { cast } = family.fixture;
@@ -355,6 +378,20 @@ test("a decoded review that names no streams is a conformance failure", async ()
   await assert.rejects(
     family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
     ObservedConformanceFailure
+  );
+});
+
+test("a review 503 is missing input and its body does not enter failure evidence", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  server.reviewStatus(503);
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    (error: unknown) => {
+      assert.ok(error instanceof MissingFamilyInput);
+      assert.doesNotMatch(error.message, IRRELEVANT_REVIEW_FIELD);
+      return true;
+    }
   );
 });
 

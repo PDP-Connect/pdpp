@@ -71,6 +71,14 @@ it("a negative selection redirected with an error code remains not-verified", as
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
+it("an invalid selection answered with a decoded 200 live handle fails", async () => {
+  const { adapter } = scripted((_request, index) =>
+    index < 2 ? ACCEPTED : { status: 200, body: { request_uri: "urn:fake:live" } }
+  );
+  const result = await run("AS-6/unregistered-purpose-not-rejected", [plain], adapter);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
 it("a redirect without a decision is not reported as acceptance", async () => {
   const { adapter } = scripted((_request, index) => [ACCEPTED, { status: 302 }][index] ?? INVALID);
   const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);

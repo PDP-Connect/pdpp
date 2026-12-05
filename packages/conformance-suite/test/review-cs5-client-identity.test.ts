@@ -52,6 +52,8 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
       "pass",
     ],
     ["a refusal without a fetch", { accepted: false, status: 400, documentFetched: false }, "fail"],
+    ["a rate limit after fetch", { accepted: false, status: 429, documentFetched: true }, "not-verified"],
+    ["an unavailable response without fetch", { accepted: false, status: 503, documentFetched: false }, "not-verified"],
   ];
   for (const [name, impostor, expected] of cases) {
     it(`malformed document: ${name} is ${expected}`, async () => {

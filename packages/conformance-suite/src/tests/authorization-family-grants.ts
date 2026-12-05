@@ -205,6 +205,19 @@ export const AUTHORIZATION_GRANT_CASES = [
     const withoutProof = await extra.finish();
     const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
     const refusedBody = refused ? record(await refused.json()) : {};
+    if (
+      refused &&
+      refused.status >= 200 &&
+      refused.status < 300 &&
+      (text(refusedBody.access_token) !== undefined || "grant" in refusedBody || "authorization_details" in refusedBody)
+    ) {
+      return observed(
+        "Proof-less OAuth token exchange",
+        false,
+        "",
+        "A proof-less redemption received a decoded token or grant response."
+      );
+    }
     if (refused && isNonDecision(refused.status)) {
       throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`);
     }
@@ -363,6 +376,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     await setEligibility("no-instance");
     const noLongerEligible = await removed.finish();
     if (noLongerEligible.code) {
+      return observed(source, false, "", failure);
+    }
+    if (noLongerEligible.query?.has("error") && noLongerEligible.query.get("error") !== "access_denied") {
+      await setEligibility("eligible").catch(() => undefined);
       return observed(source, false, "", failure);
     }
     if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
