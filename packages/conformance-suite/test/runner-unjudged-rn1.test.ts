@@ -35,6 +35,19 @@ describe("per-record outcomes honour the case's own unjudged declaration", () =>
     assert.equal(byRecord[A]?.outcome, "pass");
     assert.equal(byRecord[B]?.outcome, "not-verified");
   });
+
+  it("keeps an explicit per-record failure when a stale unjudged note is present", async () => {
+    const failure: AssertionOutcome = { outcome: "fail", detail: "observed contradiction", evidence };
+    const testCase: FamilyCase<"authorization"> = {
+      caseId: "synthetic/unjudged-with-fail",
+      family: "authorization",
+      requirements: requirementRecords([A, B]),
+      unjudged: { [B]: "stale annotation" },
+      run: async () => ({ byRecord: { [A]: pass, [B]: failure } }),
+    };
+    const results = await runFamilyAssertions(testCase, adapter);
+    assert.equal(results.find((result) => result.caseId.endsWith(`@${B}`))?.outcome, "fail");
+  });
 });
 
 describe("a not-applicable outcome from the single-outcome runner", () => {

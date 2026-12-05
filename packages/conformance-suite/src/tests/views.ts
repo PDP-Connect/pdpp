@@ -243,6 +243,17 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
       const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
+      if (
+        after.status !== 200 ||
+        typeof after.json !== "object" ||
+        after.json === null ||
+        !Array.isArray((after.json as { data?: unknown }).data)
+      ) {
+        return unverified(
+          `The after-widen read returned HTTP ${after.status} without a decoded record page, so the original token's scope cannot be compared.`,
+          evidence
+        );
+      }
       const leaked = recordsExposing(after.json, widenWith);
       if (leaked) {
         return fail(
@@ -268,8 +279,8 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const resolved = [...grantedStream.fields].sort((a, b) => a.localeCompare(b));
       const afterWitness = after.status === 200 ? witnessById(after.json, witness.id) : undefined;
       if (!afterWitness) {
-        return fail(
-          `After view '${declared.view}' was widened, the ORIGINAL access token no longer read record '${witness.id}' of '${declared.stream}' (HTTP ${after.status}). Core Section 5 "View evolution": the grant keeps the field set resolved at issuance, so it keeps serving that record unchanged.`,
+        return unverified(
+          `The after-widen read returned HTTP ${after.status} without the seeded record '${witness.id}', so the original token's scope cannot be compared.`,
           evidence
         );
       }
@@ -323,6 +334,18 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming the unrecognized view URI '${opaque}' was accepted (${outcome.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. This URI merely CONTAINS the name of the real view '${declared.view}'; resolving it means the server parsed an identifier it was required to treat as opaque, and issued a grant for a view nobody defined.`,
+          evidence
+        );
+      }
+      if (
+        outcome.status < 400 ||
+        outcome.status >= 500 ||
+        outcome.status === 401 ||
+        outcome.status === 404 ||
+        outcome.status === 429
+      ) {
+        return unverified(
+          `The opaque-view control returned HTTP ${outcome.status}, which is not a decoded selection refusal.`,
           evidence
         );
       }

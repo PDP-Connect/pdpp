@@ -24,7 +24,7 @@ const MALFORMED_PERMISSIONS: readonly unknown[] = [
   [unknown, "https://pdpp.dev/processing/ai_training"],
 ];
 
-/** Credentials are named recursively; a code is sensitive only when it matches an observed issued code. */
+/** Credential members are named recursively; `code` is sensitive only at the response level. */
 const CREDENTIAL_MEMBERS = new Set([
   "access_token",
   "refresh_token",
@@ -35,9 +35,9 @@ const CREDENTIAL_MEMBERS = new Set([
   "grant",
   "token",
 ]);
-const carriesCredential = (value: unknown, issuedCodes: ReadonlySet<string>): boolean => {
+const carriesCredential = (value: unknown): boolean => {
   if (Array.isArray(value)) {
-    return value.some((entry) => carriesCredential(entry, issuedCodes));
+    return value.some(carriesCredential);
   }
   if (typeof value !== "object" || value === null) {
     return false;
@@ -49,26 +49,10 @@ const carriesCredential = (value: unknown, issuedCodes: ReadonlySet<string>): bo
     const credentialValue =
       (typeof member === "string" && member.length > 0) ||
       (typeof member === "object" && member !== null && (!Array.isArray(member) || member.length > 0));
-    return (
-      (CREDENTIAL_MEMBERS.has(name) && credentialValue) ||
-      (name === "code" && typeof member === "string" && issuedCodes.has(member)) ||
-      carriesCredential(member, issuedCodes)
-    );
+    return (CREDENTIAL_MEMBERS.has(name) && credentialValue) || carriesCredential(member);
   });
 };
-const codesIn = (value: unknown): string[] => {
-  if (Array.isArray(value)) {
-    return value.flatMap(codesIn);
-  }
-  if (value === null || typeof value !== "object") {
-    return [];
-  }
-  return Object.entries(value).flatMap(([name, member]) => [
-    ...(name === "code" && typeof member === "string" ? [member] : []),
-    ...codesIn(member),
-  ]);
-};
-const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: ReadonlySet<string>) => {
+const issuesCredential = (reply: { readonly body: unknown }) => {
   if (typeof reply.body === "string") {
     try {
       const location = new URL(reply.body);
@@ -81,7 +65,7 @@ const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: Readon
     }
   }
   const body = object(reply.body);
-  return (typeof body.code === "string" && body.code.length > 0) || carriesCredential(reply.body, issuedCodes);
+  return (typeof body.code === "string" && body.code.length > 0) || carriesCredential(reply.body);
 };
 
 function classify(
@@ -138,12 +122,11 @@ export const PROCESSING_REFUSAL = deploymentCase(
       positive.status === 200 &&
       typeof object(positive.body).access_token === "string" &&
       Boolean(object(positive.body).access_token);
-    const issuedCodes = new Set(codesIn(positive.body));
     const decisions = new Set<ReturnType<typeof classify>>();
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
-      if (issuesCredential(reply, issuedCodes)) {
+      if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
       decisions.add(classify(reply, fixture.registeredRedirectUri));

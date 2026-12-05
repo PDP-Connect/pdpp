@@ -198,6 +198,7 @@ test("a successful UU API page is undecoded when any row lacks a string id or th
     { records: [{ id: "row-a" }, null] },
     { records: [{ id: 17 }] },
     { records: [{ id: "row-a" }], error: { code: "grant_revoked" } },
+    { records: [], error: { message: "backend unavailable" } },
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each body needs a distinct server and connection fixture.
     const { family, uu } = await open(() => ({ status: 200, body }));

@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "../harness/http.ts";
+import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   ProcessingProfilePin,
   ProcessingProfileProbe,
@@ -54,16 +55,22 @@ export async function exerciseProfileAssertion(
   let contradiction: string | undefined;
   for (const step of assertion.trials(registration)) {
     const challenge = randomUUID();
-    // biome-ignore lint/performance/noAwaitInLoops: The isolated fixture must finish one trial before it resets for the next.
-    const receipt = await probe.receive({
-      caseId,
-      trial: step.name,
-      profile,
-      role,
-      challenge,
-      registrationSha256: registration.registrationSha256,
-      input: structuredClone(step.input),
-    });
+    let receipt: Awaited<ReturnType<ProcessingProfileProbe["receive"]>>;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: The isolated fixture must finish one trial before it resets for the next.
+      receipt = await probe.receive({
+        caseId,
+        trial: step.name,
+        profile,
+        role,
+        challenge,
+        registrationSha256: registration.registrationSha256,
+        input: structuredClone(step.input),
+      });
+    } catch {
+      unavailable.push(`No observable receive result for ${step.name}.`);
+      continue;
+    }
     if (
       !(
         receipt &&
@@ -139,35 +146,55 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
     assertion.slug,
     assertion.assertion,
     "adapter-observed",
-    async (fixture, _deployment, { processingSupport: claims }) => {
-      if (!claims?.source.trim()) {
-        return unverified("No sourced profile inventory to compare with independently registered permissions.");
-      }
-      const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
-      if (
-        metadataResponse.status !== 200 ||
-        !metadataResponse.json ||
-        typeof metadataResponse.json !== "object" ||
-        Array.isArray(metadataResponse.json)
-      ) {
-        return unverified("The fixture authorization server's permission advertisement could not be observed.");
-      }
-      const applicable = advertisedRegistrations(metadataResponse.json, claims, assertion.applies);
-      if ("outcome" in applicable) {
-        return applicable;
-      }
-      for (const entry of applicable) {
-        // biome-ignore lint/performance/noAwaitInLoops: The fixture is isolated for one profile at a time.
-        const probe = await fixture.processingProfile?.({ id: entry.id, version: entry.version, sha256: entry.sha256 });
-        if (!probe) {
-          return unverified("No operation, acquisition and artifact observations for the named profile.");
-        }
-        const verdict = await exerciseProfileAssertion(assertion, entry, probe);
-        if (verdict.outcome !== "pass") {
-          return verdict;
-        }
-      }
-      return pass();
-    }
+    async (fixture, _deployment, { processingSupport: claims }) => assessAdvertisedProfiles(assertion, fixture, claims)
   )
 );
+
+async function assessAdvertisedProfiles(
+  assertion: (typeof PROFILE_ASSERTIONS)[number],
+  fixture: LifecycleFixture,
+  claims: ProcessingSupportEvidence | undefined
+): Promise<CaseVerdict> {
+  if (!claims?.source.trim()) {
+    return unverified("No sourced profile inventory to compare with independently registered permissions.");
+  }
+  const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (
+    metadataResponse.status !== 200 ||
+    !metadataResponse.json ||
+    typeof metadataResponse.json !== "object" ||
+    Array.isArray(metadataResponse.json)
+  ) {
+    return unverified("The fixture authorization server's permission advertisement could not be observed.");
+  }
+  const applicable = advertisedRegistrations(metadataResponse.json, claims, assertion.applies);
+  if ("outcome" in applicable) {
+    return applicable;
+  }
+  const missing: string[] = [];
+  let contradiction: CaseVerdict | undefined;
+  for (const entry of applicable) {
+    let probe: ProcessingProfileProbe | null | undefined;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: The fixture is isolated for one profile at a time.
+      probe = await fixture.processingProfile?.({ id: entry.id, version: entry.version, sha256: entry.sha256 });
+    } catch {
+      missing.push(`The ${entry.id} profile probe did not return an observation.`);
+      continue;
+    }
+    if (!probe) {
+      missing.push(`No operation, acquisition and artifact observations for ${entry.id}.`);
+      continue;
+    }
+    const verdict = await exerciseProfileAssertion(assertion, entry, probe);
+    if (verdict.outcome === "fail") {
+      contradiction ??= verdict;
+    } else if (verdict.outcome !== "pass") {
+      missing.push(verdict.detail);
+    }
+  }
+  if (contradiction) {
+    return contradiction;
+  }
+  return missing.length > 0 ? unverified(missing.join(" ")) : pass();
+}

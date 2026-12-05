@@ -291,6 +291,18 @@ test("AS-52 redirect: a clean capture passes; a control that never redirected wi
   assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [noControl] }), "not-verified");
 });
 
+test("AS-52 redirect: 304 with Location is neither a callback redirect nor an offence", async () => {
+  const registeredNotRedirect = redirectTrace({
+    registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 304, location: REGISTERED_CALLBACK }] },
+  });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [registeredNotRedirect] }), "not-verified");
+
+  const unregisteredNotRedirect = redirectTrace({
+    unregistered: { redirectUri: OTHER_CALLBACK, responses: [{ status: 304, location: OTHER_CALLBACK }] },
+  });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [unregisteredNotRedirect] }), "not-verified");
+});
+
 const DELIVERY = "AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange";
 
 type DeliveryTrace = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture["resultDelivery"]>>>>;

@@ -354,7 +354,7 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
 }
 
 function isRedirect(response: RedirectResponse): boolean {
-  return response.status >= 300 && response.status < 400;
+  return [301, 302, 303, 307, 308].includes(response.status);
 }
 
 function decodedDecision(response: RedirectResponse): boolean {

@@ -86,6 +86,10 @@ function errorCodeOf(body: unknown): unknown {
   return undefined;
 }
 
+function hasErrorEnvelope(body: unknown): boolean {
+  return typeof body === "object" && body !== null && "error" in body && body.error !== null;
+}
+
 function decodeRecordPage(body: unknown): ClientActionResult {
   const records = typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
   const decoded =
@@ -96,7 +100,7 @@ function decodeRecordPage(body: unknown): ClientActionResult {
   const recordIds = decoded ? (records as { id: string }[]).map(({ id }) => id) : undefined;
   const errorCode = errorCodeOf(body);
   return {
-    ok: decoded && errorCode === undefined,
+    ok: decoded && !hasErrorEnvelope(body),
     status: 200,
     ...(errorCode === undefined ? {} : { errorCode }),
     ...(recordIds === undefined ? {} : { recordIds }),

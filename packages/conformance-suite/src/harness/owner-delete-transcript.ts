@@ -97,6 +97,12 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
   }
 
   const { status } = response;
+  if (response.version !== CORE_HTTP_VERSION) {
+    return {
+      findings: [unobserved(ENDPOINT, "The capture does not establish the Core 0.1 response contract.")],
+      problems,
+    };
+  }
   if (status === 405 || status === 501) {
     return {
       findings: [
@@ -113,12 +119,6 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
           `An authorized owner DELETE for a known-live record returned HTTP ${status}. RS-1 requires this endpoint.`
         ),
       ],
-      problems,
-    };
-  }
-  if (response.version !== CORE_HTTP_VERSION) {
-    return {
-      findings: [unobserved(ENDPOINT, "The capture does not establish the Core 0.1 response contract.")],
       problems,
     };
   }

@@ -148,6 +148,10 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
+      const own = outcome.byRecord[record.id];
+      if (own?.outcome === "fail") {
+        return recordOutcome(record, caseId, own);
+      }
       const unobserved = testCase.unjudged?.[record.id];
       if (unobserved !== undefined) {
         return {
@@ -157,7 +161,6 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
           cause: "suite",
         };
       }
-      const own = outcome.byRecord[record.id];
       return own
         ? recordOutcome(record, caseId, own)
         : {
