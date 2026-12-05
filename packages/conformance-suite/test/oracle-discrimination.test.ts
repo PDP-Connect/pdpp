@@ -2177,7 +2177,7 @@ describe("staged field refusal and sync visibility", () => {
     for (const mode of ["clean", "hidden-emitted", "sparse-controls-eligibility", "projection-widened"] as const) {
       const stored = { id: recordId, title: "shown", note: "granted", secret: "outside fixture grant" };
       const data = { id: stored.id, title: stored.title };
-      const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+      const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
       const fixture: SparseProjectionFixture = {
         stream,
         grant: scopedGrant,
@@ -2229,7 +2229,7 @@ describe("staged field refusal and sync visibility", () => {
         ...(withWrite ? (["fabricated-resume", "dropped-null-resume"] as const) : []),
       ] as readonly SyncFault[]) {
         const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
-        const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
         const fixture: SparseProjectionFixture = {
           stream,
           grant: scopedGrant,
@@ -2279,7 +2279,7 @@ describe("staged field refusal and sync visibility", () => {
     for (const withWrite of [false, true]) {
       for (const extra of [{ note: "granted" }, { unknown_extra: 1 }]) {
         const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
-        const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
         const fixture: SparseProjectionFixture = {
           stream,
           grant: scopedGrant,
