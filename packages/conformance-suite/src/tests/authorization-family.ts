@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
@@ -80,12 +81,22 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         }),
       ])
     );
-    return observed(
+    const boundCode = review?.shown?.purposeCode;
+    const outcome = observed(
       "Pushed requests and final review for a purpose outside Appendix A",
-      allowed && missing && blank && review?.shown?.purposeDescription === PURPOSE_DESCRIPTION,
-      "The complete purpose reaches owner review with its exact description; omitted or blank descriptions are refused.",
+      allowed &&
+        missing &&
+        blank &&
+        review?.shown?.purposeDescription === PURPOSE_DESCRIPTION &&
+        (boundCode === undefined || boundCode === externalPurpose),
+      "The complete purpose reaches owner review with its exact code and description; omitted or blank descriptions are refused.",
       "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
     );
+    // A failure already observed wins; only a clean run with no visible bound code is unverified.
+    if (outcome.outcome === "pass" && boundCode === undefined) {
+      throw new MissingFamilyInput("Owner review purpose_code");
+    }
+    return outcome;
   }),
   defineAuthorizationCase(["AS-14a", "AS-14b", "AS-14c"], "closed-processing-permissions", async (family) => {
     const metadata = await discovery(family);
