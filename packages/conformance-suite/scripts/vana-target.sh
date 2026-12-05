@@ -45,8 +45,10 @@
 #     operator, and never write outside its state directory.
 #   - The server under test is untrusted DATA: nothing it returns is executed or
 #     written to target.env unescaped (every value goes through printf %q).
-#   - Limit: PDPP_VANA_PORT other than 8420 only works when the target config
-#     reads its base URL from the PDPP_VANA_BASE_URL that target.env exports.
+#   - The suite finds this run through target.env: the target config reads its
+#     base URL from the PDPP_VANA_BASE_URL exported there, so PDPP_VANA_PORT may
+#     be anything. A hand-run suite that skips `eval "$(vana-target.sh env)"`
+#     has no base URL and fails loudly, rather than guessing a port.
 #
 # Lifecycle safety, two rules, both learned the hard way:
 #
@@ -973,6 +975,8 @@ write_target_env() {
     # reason as the owner token: a target config carries the NAME of the
     # variable, never the value.
     printf 'export PDPP_VANA_OPERATOR_TOKEN=%q\n' "$OPERATOR_TOKEN"
+    # Where this run listens, so the suite follows PDPP_VANA_PORT.
+    printf 'export PDPP_VANA_BASE_URL=%q\n' "$BASE_URL"
     printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
   } | write_private "$ENV_FILE"
 }

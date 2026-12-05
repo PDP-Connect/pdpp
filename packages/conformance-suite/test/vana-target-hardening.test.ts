@@ -396,3 +396,22 @@ test("the detached server does not inherit the lock, so a later stop is not bloc
     rmSync(state, { force: true, recursive: true });
   }
 });
+
+test("a run on another port hands the suite its base URL instead of the committed 8420", () => {
+  const state = scratch("vsh-baseurl-");
+  try {
+    const r = sourced(
+      'write_target_env tok ver\neval "$(cat "$ENV_FILE")"\nprintf "%s" "$PDPP_VANA_BASE_URL"',
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PORT: "8431" },
+      state,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "http://127.0.0.1:8431");
+    const config = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../targets/vana-personal-server.json", import.meta.url)), "utf8"),
+    ) as { baseUrl: string };
+    assert.equal(config.baseUrl, "${PDPP_VANA_BASE_URL}");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});

@@ -148,7 +148,7 @@
   "kind": "vana-ps",
   "targetId": "vana-personal-server",
   "targetVersion": "${PDPP_VANA_TARGET_VERSION}",
-  "baseUrl": "http://127.0.0.1:8420",
+  "baseUrl": "${PDPP_VANA_BASE_URL}",
   "ownerBootstrapToken": "${PDPP_VANA_OWNER_TOKEN}",
   "operatorToken": "${PDPP_VANA_OPERATOR_TOKEN}",
   "declarationPath": "${PDPP_VANA_DECLARATION_PATH}",

@@ -165,6 +165,7 @@ test("the standard command loads the committed target configuration and reads it
         encoding: "utf8",
         env: {
           ...process.env,
+          PDPP_VANA_BASE_URL: "http://127.0.0.1:8420",
           PDPP_VANA_TARGET_VERSION: "abc123",
           PDPP_VANA_OWNER_TOKEN: "owner",
           PDPP_VANA_OPERATOR_TOKEN: "operator",
@@ -205,6 +206,7 @@ test("the committed target configuration loads as an adapter that supplies the f
     writeFileSync(declaration, "{}");
     const path = new URL("../targets/vana-personal-server.json", import.meta.url).pathname;
     const env = {
+      PDPP_VANA_BASE_URL: "http://127.0.0.1:8420",
       PDPP_VANA_TARGET_VERSION: "abc123",
       PDPP_VANA_OWNER_TOKEN: "owner",
       PDPP_VANA_OPERATOR_TOKEN: "operator",
