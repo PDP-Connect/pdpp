@@ -471,6 +471,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "separated-grants-preserve-pairwise-and-cross-source-instance-scope",
     "Repeated grants preserve pairwise identity, different client sectors receive different IDs, and the same client receives distinct instance handles across sources.",
     ({ client, repeatedClient, otherClient, otherSource }) => {
+      // Each capture is judged on its own approval and introspection first: an observed changed binding
+      // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
+      const captured = [client, repeatedClient, otherClient, otherSource].filter(
+        (capture): capture is IntrospectedIssuance => capture !== undefined
+      );
+      if (!captured.every(issuanceMatches)) {
+        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
+      }
       if (!(client && repeatedClient && otherClient && otherSource)) {
         return unverified(
           "Requires ordinary grants for repeated consent, another client sector and a different source."
@@ -494,9 +502,6 @@ export const SEPARATED_INTROSPECTION_CASES = [
       if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
         return unverified("The repeated-consent capture did not contain a distinct issued grant.");
       }
-      if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
-        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
-      }
       const original = scopeHandles(client);
       const disjoint = (capture: IntrospectedIssuance) =>
         [...scopeHandles(capture)].every((handle) => !original.has(handle));
@@ -515,23 +520,32 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "separated-owner-context-is-grantless-and-unique",
     "A normal owner token carries only the owner's subject and independent per-source instance mappings, without a client grant.",
     ({ owner }) => {
-      if (!owner || new Set(owner.bindings.map(({ source_id }) => source_id)).size < 2) {
+      if (!owner) {
         return unverified("Requires an ordinary owner token with independently observed connections in two sources.");
       }
       const { introspection, bindings, subject } = owner;
       const context = object(introspection.body);
-      return introspection.status === 200 &&
+      const grantless =
+        introspection.status === 200 &&
         context?.active === true &&
         context.pdpp_token_kind === "owner" &&
         context.subject_id === subject &&
         context.grant_id === undefined &&
-        (context.authorization_details === undefined || isDeepStrictEqual(context.authorization_details, [])) &&
-        new Set(bindings.map(({ instance_id }) => instance_id)).size === bindings.length &&
+        (context.authorization_details === undefined || isDeepStrictEqual(context.authorization_details, []));
+      const failure = fail(
+        "The owner context changed the subject or bindings, reused a handle, or included client grant authority."
+      );
+      // Client grant authority or a changed subject is an observed failure even with fewer than two sources.
+      if (!grantless) {
+        return failure;
+      }
+      if (new Set(bindings.map(({ source_id }) => source_id)).size < 2) {
+        return unverified("Requires an ordinary owner token with independently observed connections in two sources.");
+      }
+      return new Set(bindings.map(({ instance_id }) => instance_id)).size === bindings.length &&
         bindingsMatch(context.pdpp_instance_bindings, bindings, OWNER_BINDING)
         ? pass()
-        : fail(
-            "The owner context changed the subject or bindings, reused a handle, or included client grant authority."
-          );
+        : failure;
     }
   ),
   separatedCase(
@@ -577,14 +591,15 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "separated-client-records-omit-internal-subject",
     "Ordinary client record results omit the distinct internal subject identifier observed in separated introspection.",
     ({ control, internalSubject }) => {
+      // A leaked RS-only binding or seeded internal subject is an observed failure whatever else could not be shown.
+      if (includesPrivate(control.result.body, internalSubject)) {
+        return fail("The client record result exposed the internal subject or RS-only bindings.");
+      }
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
-      if (!(internalSubject && context?.subject_id === internalSubject && client !== internalSubject)) {
-        return unverified("Requires a distinct synthetic internal subject observed only in the authenticated context.");
-      }
-      return includesPrivate(control.result.body, internalSubject)
-        ? fail("The client record result exposed the internal subject or RS-only bindings.")
-        : pass();
+      return internalSubject && context?.subject_id === internalSubject && client !== internalSubject
+        ? pass()
+        : unverified("Requires a distinct synthetic internal subject observed only in the authenticated context.");
     }
   ),
   capturedRead(

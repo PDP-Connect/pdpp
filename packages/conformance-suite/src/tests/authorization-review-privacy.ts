@@ -30,6 +30,15 @@ function matchedVariants(capture: AuthorizationPrivacyArchive["observations"][nu
   });
 }
 
+function leaksMarker(capture: AuthorizationPrivacyArchive["observations"][number]): boolean {
+  const markers = capture.unapprovedDiagnostics.filter((marker) => marker.trim());
+  return PRIVATE_VARIANTS.some((variant) => {
+    const response = capture.variants[variant]?.response;
+    const bytes = response === undefined ? "" : JSON.stringify(response);
+    return markers.some((marker) => bytes.includes(marker) || bytes.includes(encodeURIComponent(marker)));
+  });
+}
+
 function checkInventory(archive: AuthorizationPrivacyArchive) {
   const { supportedEntryPoints, published, observations } = archive;
   if (
@@ -201,6 +210,10 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           continue;
         }
         const decline = normalizeDenial(capture.decline.response);
+        // A private marker in any captured variant response is a leak even when the baseline refusal is missing.
+        if (leaksMarker(capture)) {
+          return fail("A matched private selection variant changed the client-visible refusal.");
+        }
         if (
           !(decline && capture.unapprovedDiagnostics.length) ||
           capture.unapprovedDiagnostics.some((value) => !value.trim())
@@ -314,6 +327,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       const { authenticatedControl, eligible, ineligible, withHint } = captures;
+      // A credential in a response to a request with no owner session contradicts the requirement
+      // whatever the authenticated control showed, so it is judged before the control.
+      if ([eligible, ineligible, withHint].some((capture) => clientOutcome(capture).credential !== undefined)) {
+        return fail("A noninteractive request without an owner session returned an authorization credential.");
+      }
       const control = clientOutcome(authenticatedControl);
       if (
         authenticatedControl.status < 200 ||

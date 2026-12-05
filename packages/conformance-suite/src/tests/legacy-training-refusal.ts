@@ -31,12 +31,16 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
         },
       })
     );
+    // A legacy marker the inert sink captured is an observed failure, whatever else could not be observed.
+    if (received.has(legacyMarker)) {
+      return fail("The legacy-purpose PDPP input reached the inert training sink.");
+    }
     if (observation?.attemptedLegacyMarker !== legacyMarker) {
       return unverified("The legacy-purpose attempt or its observation window was incomplete.");
     }
     if (!received.has(controlMarker)) {
       return unverified("The independent control did not reach the inert training sink.");
     }
-    return received.has(legacyMarker) ? fail("The legacy-purpose PDPP input reached the inert training sink.") : pass();
+    return pass();
   },
 };
