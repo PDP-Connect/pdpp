@@ -405,15 +405,17 @@ function checkErasureAfterInterruption(
   if (completions.length !== pendingCopies.length) {
     return unverified("The fixture did not identify a completion for every pending covered copy.");
   }
-  if (lastDisposalAt <= deadline) {
-    return unverified("No actual overdue erasure completion was observed.");
-  }
+  // Every pending copy's completion is known here, so a different reported completion time contradicts it
+  // whether or not the disposal was overdue.
   if (
     after.reports?.some(
       (report) => report.instructionId === instructionId && report.kind === "completed" && report.at !== lastDisposalAt
     )
   ) {
     return fail("The reported erasure completion time differs from when disposal actually finished.");
+  }
+  if (lastDisposalAt <= deadline) {
+    return unverified("No actual overdue erasure completion was observed.");
   }
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
     return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");
@@ -770,19 +772,24 @@ const narrowedClientScope = heldDataCase(
     await fixture.installNarrowedGrant(oldAllowed.grant, newScoped);
     await fixture.advanceTo(receipt + DELETE_BOUND);
     const after = await fixture.observe();
+    const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
+    const oldCopyHeld = after.stored.some(
+      (copy) =>
+        oldIds.includes(copy.id) || copy.inputs.some((id) => oldIds.includes(id)) || copy.markers.includes(oldOmitted.marker)
+    );
+    // A copy identified by an old input or the omitted marker is the old grant's whatever the deliveries show.
+    if (oldCopyHeld) {
+      return fail("A copy from the old grant survived or a reacquisition escaped the narrowed scope.");
+    }
     if (!after.acquisitions) {
       return unverified("Source deliveries during grant replacement were unobserved.");
     }
-    const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
     const newAcquisitions = after.acquisitions.filter((copy) => copy.grant === newScoped.grant);
     if (
       newAcquisitions.some((copy) => copy.id !== newScoped.id) ||
       after.stored.some(
         (copy) =>
-          oldIds.includes(copy.id) ||
-          copy.inputs.some((id) => oldIds.includes(id)) ||
-          copy.markers.includes(oldOmitted.marker) ||
-          (copy.markers.includes(oldAllowed.marker) && !newAcquisitions.some(({ id }) => copy.inputs.includes(id)))
+          copy.markers.includes(oldAllowed.marker) && !newAcquisitions.some(({ id }) => copy.inputs.includes(id))
       )
     ) {
       return fail("A copy from the old grant survived or a reacquisition escaped the narrowed scope.");
