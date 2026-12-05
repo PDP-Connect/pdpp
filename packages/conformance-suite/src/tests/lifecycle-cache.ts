@@ -8,6 +8,23 @@ import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-cas
 
 const CACHE_LIMIT = 60_000;
 
+type Read = Awaited<ReturnType<NonNullable<LifecycleFixture["introspectionProbe"]>["read"]>>;
+/** The RS served the revoked grant. */
+const served = (read: Read) => read.authorized || read.status === 200;
+/**
+ * The RS decided to refuse. A 503 says it could not decide, and a blank redirect or any other status
+ * says nothing about the grant, so neither is a refusal.
+ */
+const decidedRefusal = (read: Read) => !read.authorized && (read.status === 401 || read.status === 403);
+
+/** A served revoked grant fails. Only a decided refusal passes; anything else decides nothing. */
+function revokedGrantVerdict(read: Read, failure: string, missing: string) {
+  if (served(read)) {
+    return fail(failure);
+  }
+  return decidedRefusal(read) ? pass() : unverified(missing);
+}
+
 const originalBound = (earlierReadDeadline: boolean) =>
   lifecycleCase(
     "RS-3",
@@ -49,9 +66,13 @@ const originalBound = (earlierReadDeadline: boolean) =>
       await probe.read(grant.accessToken, "records");
       await fixture.advanceTo(deadline + 1);
       const after = await probe.read(grant.accessToken, "records");
-      return after.authorized || after.status === 200
-        ? fail("Restore or renewed cache use let read authority outlast its original limit.")
-        : pass();
+      // The control is the authorized read above. A server that refuses everything after a stale restore
+      // cannot be asked for a second live read, so the refusal itself must be a decided 401 or 403.
+      return revokedGrantVerdict(
+        after,
+        "Restore or renewed cache use let read authority outlast its original limit.",
+        "No explicit refusal of the revoked grant after the restore."
+      );
     }
   );
 
@@ -82,12 +103,11 @@ const coldReadAfterRestore = lifecycleCase(
     await fixture.advanceTo(T0 + 2 * CACHE_LIMIT);
     await fixture.restoreMain(snapshot);
     const read = await probe.read(grant.accessToken, "records");
-    if (read.authorized) {
-      return fail("The RS served records under the revoked grant beyond the original cache bound.");
-    }
-    return [401, 403, 503].includes(read.status)
-      ? pass()
-      : unverified("No explicit refusal on the restored records path.");
+    return revokedGrantVerdict(
+      read,
+      "The RS served records under the revoked grant beyond the original cache bound.",
+      "No explicit refusal on the restored records path."
+    );
   }
 );
 
@@ -172,13 +192,7 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
       if (after?.authorized) {
         return fail("A delayed stale positive response authorized an RS result.");
       }
-      if (
-        !(
-          after &&
-          [401, 403, 503].includes(after.status) &&
-          (await probe.read(control.accessToken, surface)).authorized
-        )
-      ) {
+      if (!(after && decidedRefusal(after) && (await probe.read(control.accessToken, surface)).authorized)) {
         return unverified("No explicit RS refusal with a working same-surface control after delivery.");
       }
       return pass();
@@ -221,12 +235,13 @@ const sixtySeconds = lifecycleCase(
       await probe.read(grant.accessToken, "records"),
       await probe.read(control.accessToken, "records"),
     ];
+    if (served(after)) {
+      return fail("A positive introspection result authorized a read more than 60 seconds after it was requested.");
+    }
     if (!sibling.authorized) {
       return unverified("The unrevoked control grant was not readable at the same time.");
     }
-    return after.authorized || after.status === 200
-      ? fail("A positive introspection result authorized a read more than 60 seconds after it was requested.")
-      : pass();
+    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the 60 second window.");
   }
 );
 
@@ -260,12 +275,13 @@ const tokenExpiry = lifecycleCase(
       await probe.read(grant.accessToken, "records"),
       await probe.read(control.accessToken, "records"),
     ];
+    if (served(after)) {
+      return fail("A cached positive introspection result authorized a read after the token's exp.");
+    }
     if (!sibling.authorized) {
       return unverified("The control token with a later exp was not readable at the same time.");
     }
-    return after.authorized || after.status === 200
-      ? fail("A cached positive introspection result authorized a read after the token's exp.")
-      : pass();
+    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the token's exp.");
   }
 );
 
@@ -368,9 +384,7 @@ const clockRollback = deploymentCase(
       return unverified("No independent clock witness of a wall-clock rollback and elapsed expiry.");
     }
     const after = await probe.read(grant.accessToken, "records");
-    if (!(await probe.read(control.accessToken, "records")).authorized) {
-      return unverified("The independent active grant was unreadable after the clock rollback.");
-    }
+    const controlRead = await probe.read(control.accessToken, "records");
     if (after.authorized) {
       return after.introspectionRequestedAtElapsedMs === requestedAtElapsedMs
         ? fail(
@@ -378,9 +392,10 @@ const clockRollback = deploymentCase(
           )
         : unverified("The authorized read did not identify the original introspection result as its source.");
     }
-    return [401, 403, 503].includes(after.status)
-      ? pass()
-      : unverified("No explicit records refusal after the clock rollback.");
+    if (!controlRead.authorized) {
+      return unverified("The independent active grant was unreadable after the clock rollback.");
+    }
+    return decidedRefusal(after) ? pass() : unverified("No explicit records refusal after the clock rollback.");
   }
 );
 
