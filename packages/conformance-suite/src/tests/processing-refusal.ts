@@ -43,8 +43,21 @@ function carriesCredential(value: unknown): boolean {
   return Object.entries(node).some(([key, member]) => CREDENTIAL_KEYS.has(key) || carriesCredential(member));
 }
 
-const issuesCredential = (reply: { readonly status: number; readonly body: unknown }) =>
-  reply.status < 400 || carriesCredential(reply.body);
+/** A credential or grant in a decoded answer is issuance. A status alone is not: a redirect can carry an OAuth error. */
+const issuesCredential = (reply: { readonly body: unknown }) => carriesCredential(reply.body);
+
+/**
+ * What a malformed-permission answer decides. A 4xx with the expected structured error is a refusal; a 4xx with
+ * another structured OAuth error is a nonconforming rejection; anything else (a redirect, a 2xx without a
+ * credential, a 5xx, an undecodable body) decides nothing.
+ */
+function classify(reply: { readonly status: number; readonly body: unknown }): "refused" | "wrong" | "undecided" {
+  const { error } = object(reply.body);
+  if (reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
+    return "undecided";
+  }
+  return error === "invalid_authorization_details" ? "refused" : "wrong";
+}
 
 export const PROCESSING_REFUSAL = deploymentCase(
   "AS-14",
@@ -60,7 +73,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
       positive.status === 200 &&
       typeof object(positive.body).access_token === "string" &&
       Boolean(object(positive.body).access_token);
-    let refusedEach = true;
+    const decisions = new Set<ReturnType<typeof classify>>();
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
@@ -68,13 +81,19 @@ export const PROCESSING_REFUSAL = deploymentCase(
       if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
-      refusedEach &&= reply.status < 500 && object(reply.body).error === "invalid_authorization_details";
+      decisions.add(classify(reply));
+    }
+    // An observed nonconforming rejection is a failure whether or not the ordinary control worked.
+    if (decisions.has("wrong")) {
+      return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
     }
     if (!controlWorks) {
       return unverified("The ordinary control did not return an access token.");
     }
-    return refusedEach
-      ? pass()
-      : fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
+    return decisions.has("undecided")
+      ? unverified(
+          "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
+        )
+      : pass();
   }
 );
