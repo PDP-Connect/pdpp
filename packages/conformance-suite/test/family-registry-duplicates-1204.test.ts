@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { flattenFamilyCases, registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 
+const TWICE = /registered more than once/u;
 const [authorizationCase, tokenCase] = registeredFamilyCaseList();
 
 test("a case registered in two families, or twice in one, is refused rather than planned and run twice", () => {
@@ -23,7 +24,7 @@ test("a case registered in two families, or twice in one, is refused rather than
           authorizationCase as FamilyCase<"authorization">,
         ],
       }),
-    /registered more than once/u
+    TWICE
   );
   assert.throws(
     () =>
@@ -31,7 +32,7 @@ test("a case registered in two families, or twice in one, is refused rather than
         authorization: [authorizationCase as FamilyCase<"authorization">],
         tokens: [authorizationCase as unknown as FamilyCase<"tokens">],
       }),
-    /registered more than once/u
+    TWICE
   );
 });
 
@@ -40,6 +41,6 @@ test("two distinct case objects that share a caseId are refused", () => {
   const twin = { ...authorizationCase } as unknown as FamilyCase<"tokens">;
   assert.throws(
     () => flattenFamilyCases({ authorization: [authorizationCase as FamilyCase<"authorization">], tokens: [twin] }),
-    /registered more than once/u
+    TWICE
   );
 });
