@@ -90,7 +90,15 @@ async function wireTarget(defect?: Defect) {
         response.end();
         return;
       case "/consent/review":
-        json(200, { approval_review_revision: "fixture-revision" });
+        json(200, {
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "fixture-revision",
+        });
         return;
       case "/consent/approve":
         response.writeHead(302, { location: "/callback?code=fixture-code" });
