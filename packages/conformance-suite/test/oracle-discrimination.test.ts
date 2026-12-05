@@ -2547,12 +2547,30 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
     "excluded-in-list",
     "excluded-in-detail",
     "denied-instead-of-empty",
+    "list-leak-under-referring-only",
+    "list-leak-under-target-only",
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: close each disposable server before installing the next fault.
     const result = await runWireFixture(
       caseId,
       (url, token, reply) => {
         const isTarget = url.pathname.startsWith(`/v1/streams/${targetStream}/`);
+        const isList = url.pathname.endsWith("/records");
+        // A list read of the other stream leaks although the detail lookup is refused correctly.
+        if (defect === "list-leak-under-referring-only" && isTarget && isList && token === "Bearer referring") {
+          return {
+            object: "list",
+            data: [{ id: targetData.id, instance_id: instance, data: targetData }],
+            has_more: false,
+          };
+        }
+        if (defect === "list-leak-under-target-only" && !isTarget && isList && token === "Bearer target") {
+          return {
+            object: "list",
+            data: [{ id: fixture.referring.id, instance_id: instance, data: { link: {} } }],
+            has_more: false,
+          };
+        }
         const row = {
           id: targetData.id,
           instance_id: instance,

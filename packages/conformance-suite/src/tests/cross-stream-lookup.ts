@@ -126,9 +126,13 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
         evidence
       );
     }
+    const sourceList = records(referring.stream);
     const denied = await Promise.all([
       read(sourceOnly.grant, targetDetail, target.instanceId),
       read(targetOnly, sourceDetail, sourceOnly.referringInstanceId),
+      // The list of the other stream is a separate read path: a server can refuse the detail and still list.
+      requestCore(adapter.baseUrl, targetList, { token: sourceOnly.grant.accessToken }),
+      requestCore(adapter.baseUrl, sourceList, { token: targetOnly.accessToken }),
     ]);
     evidence.push(...denied.map((r) => r.evidence));
     if (
@@ -140,7 +144,10 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
           !Object.hasOwn(object(r.json) ?? {}, "data")
       )
     ) {
-      return fail("A lookup outside its stream grant did not return a structured stream denial.", evidence);
+      return fail(
+        "A detail or list read outside its stream grant did not return a structured stream denial.",
+        evidence
+      );
     }
     const empty = await requestCore(adapter.baseUrl, targetList, { token: excluded.grant.accessToken });
     const miss = await read(excluded.grant, targetDetail, target.instanceId);
