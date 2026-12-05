@@ -350,3 +350,16 @@ test("7.4-4: both surfaces bound passes; one surface missing with nothing wrong 
   assert.equal(await outcome(CHOSEN, approving(bound, undefined)), "not-verified");
   assert.equal(await outcome(CHOSEN, approving(undefined, bound)), "not-verified");
 });
+
+const STABLE = "7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes";
+
+// P1-13 (7.4-5): `change` reports whether the deployment applied the change; a refusal proves nothing.
+test("7.4-5: an election change the deployment did not apply is Not verified, not a pass", async () => {
+  const selection = approving(bound, bound);
+  const refusing = { ...selection, identifierElection: { begin: async (e: "pairwise" | "chosen") => e, change: async () => false } };
+  assert.equal(await outcome(STABLE, refusing), "not-verified");
+});
+
+test("7.4-5: an applied election change with an unchanged subject passes", async () => {
+  assert.equal(await outcome(STABLE, approving(bound, bound)), "pass");
+});

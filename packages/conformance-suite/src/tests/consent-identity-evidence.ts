@@ -550,8 +550,8 @@ function stableIdentifierCase(): ConformanceCase {
           return original.verdict;
         }
         const changed = await arrange(`change to ${other} identifier`, () => election.change(other));
-        if (changed === null) {
-          return unverified(`The deployment cannot change the election to ${other}.`);
+        if (changed !== true) {
+          return unverified(`The deployment did not apply a change of the election to ${other}.`);
         }
         const later = await approvedSubject(fixture);
         if ("verdict" in later) {
