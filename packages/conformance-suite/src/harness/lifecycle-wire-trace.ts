@@ -558,6 +558,11 @@ const accepted = (status: number) => status >= 200 && status < 300;
 const answered = (status: number) => status === 200;
 /** A decision on the credential. Rate limits and server faults decide nothing. */
 const refused = (status: number) => status >= 400 && status < 500 && status !== 429;
+/**
+ * The refusals Core 7.21 fixes for a request the AS judged: 400 `invalid_request`, 401 `invalid_client` or
+ * `invalid_token`. Another 4xx (a gateway's 403, a missing route's 404) is no AS decision on the defect.
+ */
+const judged = (status: number) => status === 400 || status === 401;
 const noDecision = (status: number) => !(accepted(status) || refused(status));
 
 function recordProblem(decision: AsDecision, control: CredentialControl | undefined, endpoint: string): string | null {
@@ -678,7 +683,7 @@ function asFacet(
     return violated(facet, `The AS accepted ${defect}: ${ids(acceptedBad)}.`);
   }
   const refusals = pool.filter(
-    (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
+    (tx) => judged(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
   );
   const control = (tx: Transaction) =>
     live(tx) &&
@@ -768,7 +773,7 @@ function replayFacet(
   }
   // As asFacet requires: a credential disabled at receipt is refused for that reason, whatever its jti.
   // The refusal proves replay detection only beside a live, answered, defect-free first use of the same credential.
-  const refusedReuse = reused.filter((tx) => refused(tx.decision.status));
+  const refusedReuse = reused.filter((tx) => judged(tx.decision.status));
   const paired = refusedReuse.filter(
     (tx) =>
       live(tx) &&

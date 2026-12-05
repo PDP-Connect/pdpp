@@ -258,3 +258,18 @@ it("replay facet: a jti refusal for a credential already disabled is not a repla
   const disabled = traceOf([first, reuse], [bound(T + 1000)]);
   assert.equal(stateOf(disabled, "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
 });
+
+it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS check, not any 4xx", () => {
+  const ok = row("ok", T, 200, { dpop: proof("j-ok", T), form: form() });
+  const bad = (status: number) =>
+    row("bad", T + 10, status, { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() }, { error: "invalid_token" });
+  const bound = [control({ boundKeyThumbprint: "jkt", kind: "refresh" })];
+  assert.equal(stateOf(traceOf([ok, bad(401)], bound), "dpop-binding", "as-refuses:dpop-htm"), "verified");
+  for (const status of [403, 404, 405]) {
+    assert.equal(stateOf(traceOf([ok, bad(status)], bound), "dpop-binding", "as-refuses:dpop-htm"), "unobserved", String(status));
+  }
+  const first = row("first", T, 200, { dpop: proof("j1", T), form: form() });
+  const reuse = (status: number) =>
+    row("reuse", T + 2000, status, { dpop: proof("j1", T + 2000), form: form() }, { error: "invalid_token" });
+  assert.equal(stateOf(traceOf([first, reuse(404)], [control({ boundKeyThumbprint: "jkt", kind: "refresh" })]), "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
+});
