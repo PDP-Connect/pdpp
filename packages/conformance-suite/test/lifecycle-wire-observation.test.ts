@@ -86,6 +86,7 @@ const decision = (row: Row, origin: AsDecision["origin"]): AsDecision => ({
   clientId: row.credentialId.startsWith("conf") ? "conf-client" : "pub-client",
   credentialId: row.credentialId,
   ...(row.error && { error: row.error }),
+  decoded: row.status === 200 || row.error !== undefined,
   origin,
   receivedAt: row.at,
   status: row.status,
@@ -570,7 +571,7 @@ it("fails an AS that accepted a proof for the wrong method, endpoint, token or k
     const trace = edit((t) => {
       for (const row of t.decisions) {
         if (row.transactionId === id) {
-          Object.assign(row, { status: 200 });
+          Object.assign(row, { status: 200, decoded: true });
         }
       }
     });
@@ -583,7 +584,7 @@ it("fails an AS that accepted a reused jti, a stale proof or a wrong assertion a
     edit((t) => {
       for (const row of t.decisions) {
         if (row.transactionId === id) {
-          Object.assign(row, { status: 200 });
+          Object.assign(row, { status: 200, decoded: true });
         }
       }
     });
@@ -630,7 +631,13 @@ it("ignores a record's own passed label, expected outcome and stated reason", ()
   const trace = edit((t) => {
     for (const row of t.decisions) {
       if (row.transactionId === "r-htm") {
-        Object.assign(row, { status: 200, assertedOutcome: "passed", reason: "dpop-htm", expected: "refused" });
+        Object.assign(row, {
+          status: 200,
+          decoded: true,
+          assertedOutcome: "passed",
+          reason: "dpop-htm",
+          expected: "refused",
+        });
       }
     }
   });
@@ -681,7 +688,7 @@ it("fails a disabled credential that still authenticated and leaves an unexercis
   const leaked = edit((t) => {
     for (const row of t.decisions) {
       if (row.transactionId === "disabled-refused") {
-        Object.assign(row, { status: 200 });
+        Object.assign(row, { status: 200, decoded: true });
       }
     }
   });
