@@ -186,9 +186,9 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
   const second = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
   const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
   seen.expect(
-    gone?.instance_id === instances.first,
+    second.status === 200 && gone?.instance_id === instances.first,
     "A tombstone carried the handle of the instance the record was removed from.",
-    `The tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`
+    `The resumed sync returned ${second.status}; the tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`
   );
 }
 
