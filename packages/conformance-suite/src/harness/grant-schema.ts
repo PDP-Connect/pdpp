@@ -48,6 +48,58 @@ function isTemporalScalar(value: unknown): boolean {
   return isNonEmptyString(value);
 }
 
+const DATE_VALUE = /^(?<y>\d{4})-(?<mo>\d{2})-(?<d>\d{2})$/u;
+const INSTANT_VALUE =
+  /^(?<y>\d{4})-(?<mo>\d{2})-(?<d>\d{2})[Tt](?<h>\d{2}):(?<mi>\d{2}):(?<s>\d{2})(?:\.(?<frac>\d+))?(?<z>[Zz]|[+-]\d{2}:\d{2})$/u;
+
+function calendarSeconds(parts: Record<string, string | undefined>, clock: boolean): number | undefined {
+  const [y, mo, d, h, mi, s] = [parts.y, parts.mo, parts.d, parts.h ?? "0", parts.mi ?? "0", parts.s ?? "0"].map(
+    Number
+  );
+  const at = Date.UTC(y as number, (mo as number) - 1, d as number, h, mi, s);
+  const back = new Date(at);
+  const sameDay = back.getUTCFullYear() === y && back.getUTCMonth() === (mo as number) - 1 && back.getUTCDate() === d;
+  return sameDay && (!clock || ((h as number) < 24 && (mi as number) < 60 && (s as number) < 60))
+    ? at / 1000
+    : undefined;
+}
+
+/**
+ * An orderable key for a bound of the stated type, or undefined when the bound is not a valid
+ * value of that type. A leap second has no key, so ordering involving one is left unjudged. Lexical
+ * validity stays a documented gap: this only lets a pair of valid bounds be ordered.
+ */
+function temporalOrderKey(type: unknown, value: unknown): readonly [number, string] | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  if (type === "date") {
+    const parts = DATE_VALUE.exec(value)?.groups;
+    const at = parts ? calendarSeconds(parts, false) : undefined;
+    return at === undefined ? undefined : [at, ""];
+  }
+  const parts = INSTANT_VALUE.exec(value)?.groups;
+  const zone = parts?.z;
+  const at = parts ? calendarSeconds(parts, true) : undefined;
+  if (!(parts && zone) || at === undefined) {
+    return undefined;
+  }
+  const offset =
+    zone.length === 1
+      ? 0
+      : (zone.startsWith("-") ? -1 : 1) * (Number(zone.slice(1, 3)) * 3600 + Number(zone.slice(4, 6)) * 60);
+  return [at - offset, (parts.frac ?? "").padEnd(32, "0")];
+}
+
+function sinceNotBeforeUntil(tc: Record<string, unknown>): boolean {
+  const since = temporalOrderKey(tc.type, tc.since);
+  const until = temporalOrderKey(tc.type, tc.until);
+  if (!(since && until)) {
+    return false;
+  }
+  return since[0] > until[0] || (since[0] === until[0] && since[1] >= until[1]);
+}
+
 /**
  * A `string[]` row.
  *
@@ -120,6 +172,8 @@ function exactObjectViolation(
 const TIME_CONSTRAINT_RULE =
   "StreamGrant `time_constraint`, when present, is frozen `{ field, type, since?, until? }`: `field` and `type` are required and at least one bound is present.";
 
+const TIME_CONSTRAINT_KEYS = new Set(["field", "type", "since", "until"]);
+
 function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation[] {
   if (!isRecord(tc)) {
     return [{ path: at, message: `${TIME_CONSTRAINT_RULE} Got ${JSON.stringify(tc)}.` }];
@@ -133,6 +187,20 @@ function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation
   }
   if (tc.since === undefined && tc.until === undefined) {
     violations.push({ path: at, message: `${TIME_CONSTRAINT_RULE} Neither \`since\` nor \`until\` is present.` });
+  }
+  for (const key of Object.keys(tc)) {
+    if (!TIME_CONSTRAINT_KEYS.has(key)) {
+      violations.push({
+        path: `${at}.${key}`,
+        message: `${TIME_CONSTRAINT_RULE} \`${key}\` is not one of its members (field, type, since, until).`,
+      });
+    }
+  }
+  if (sinceNotBeforeUntil(tc)) {
+    violations.push({
+      path: at,
+      message: `${TIME_CONSTRAINT_RULE} \`since\` (inclusive) must be before \`until\` (exclusive); Core rejects a range whose since is not before its until.`,
+    });
   }
   for (const bound of ["since", "until"] as const) {
     if (tc[bound] !== undefined && !isTemporalScalar(tc[bound])) {
@@ -220,6 +288,14 @@ function retentionViolations(retention: unknown): GrantSchemaViolation[] {
       path: "retention.on_expiry",
       message: `${RETENTION_RULE} Got ${JSON.stringify(retention.on_expiry)}.`,
     });
+  }
+  for (const key of Object.keys(retention)) {
+    if (key !== "max_duration" && key !== "on_expiry") {
+      violations.push({
+        path: `retention.${key}`,
+        message: `${RETENTION_RULE} \`${key}\` is not one of its members (max_duration, on_expiry).`,
+      });
+    }
   }
   return violations;
 }
