@@ -4,7 +4,8 @@
 // The suite: the set of cases, and the run that turns a target into a report.
 
 import type { TargetAdapter } from "./harness/adapter.ts";
-import type { ConformanceCase } from "./harness/runner.ts";
+import type { FamilyAdapters } from "./harness/family.ts";
+import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } from "./harness/runner.ts";
 import { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, ConformanceReport } from "./report/result.ts";
@@ -223,6 +224,14 @@ function isolateAccessorCases(
   });
 }
 
+/** Whether a family case judges any assertion the plan holds. */
+export function runsUnderPlan(
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">,
+  planned: ReadonlySet<string>
+): boolean {
+  return testCase.requirements.some((record) => planned.has(assertionId(testCase, record)));
+}
+
 /**
  * Assess every Core duty of the claimed roles from the target's family adapters. A family the
  * target does not supply leaves its records Not verified, naming the adapter that is missing.
@@ -240,8 +249,7 @@ export async function assessFamilies(
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
   const groups: (readonly AssertionResult[])[] = [];
   for (const testCase of registeredFamilyCaseList()) {
-    const [first] = testCase.requirements;
-    if (first && planned.has(assertionId(testCase, first))) {
+    if (runsUnderPlan(testCase, planned)) {
       // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
       groups.push(await runFamilyAssertions(testCase, adapter));
     }
