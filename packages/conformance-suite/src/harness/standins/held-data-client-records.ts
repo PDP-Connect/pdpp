@@ -105,7 +105,11 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
             const cessations = state.uses
               .filter((use) => covered(use.id))
               .map((use) => use.cancelledAt ?? use.completedAt ?? first);
-            const completions = state.disposals.filter(({ id, at }) => at >= first && covered(id)).map(({ at }) => at);
+            // Disposal is complete only when no covered copy, at any holder, is still held.
+            const stillHeld = state.stored.some((copy) => covered(copy.id));
+            const completions = stillHeld
+              ? []
+              : state.disposals.filter(({ id, at }) => at >= first && covered(id)).map(({ at }) => at);
             const holders = new Set(
               state.relays.filter((relay) => relay.instructionId === instructionId).map(({ holder }) => holder)
             );
