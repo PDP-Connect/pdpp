@@ -330,6 +330,15 @@ describe("the scan reads every place a keyword can sit", () => {
     );
   });
 
+  it("counts a normative heading as an uncovered Core unit", () => {
+    const headingCoverage = checkNormativeCompleteness("## 5. X\n\n### The AS MUST delete revoked tokens\n", []);
+    assert.ok(
+      headingCoverage
+        .flatMap(({ must }) => must.unquoted)
+        .some(({ text }) => text === "The AS MUST delete revoked tokens")
+    );
+  });
+
   it("does not report a heading that carries no keyword", () => {
     assert.deepEqual(scanSpecSentences("## 5. X\n\n### Token handling\n\nBody.\n"), []);
   });

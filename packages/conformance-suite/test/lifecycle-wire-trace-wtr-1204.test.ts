@@ -141,6 +141,10 @@ it("credential scan: private keys, session cookies and serialized name-value cre
   }
   assert.equal(findCredentialMaterial({ note: "tokenSha256: abcdef" }), null);
   assert.equal(findCredentialMaterial({ provenance: { captureId: "private key: unavailable" } }), null);
+  const trace = baseTrace({
+    provenance: { captureId: "private key: unavailable", origin: "operator-ordinary-traffic" },
+  });
+  assert.deepEqual(evaluateWire(trace, EXPECTED, "revocation-retry").problems, []);
 });
 
 const form = (over: Partial<LifecycleForm> = {}): LifecycleForm => ({

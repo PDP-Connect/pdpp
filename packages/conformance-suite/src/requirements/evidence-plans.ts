@@ -25,15 +25,21 @@ export const EVIDENCE_PROCEDURES: readonly EvidenceProcedure[] = [
   ...RESOURCE_PROCEDURES,
 ];
 
-const BY_CLAUSE = new Map<string, EvidenceProcedure>();
-for (const procedure of EVIDENCE_PROCEDURES) {
-  for (const clauseId of procedure.clauseIds) {
-    if (BY_CLAUSE.has(clauseId)) {
-      throw new Error(`Duplicate evidence procedure for clause ${clauseId}`);
+export function indexEvidenceProcedures(
+  procedures: readonly EvidenceProcedure[]
+): ReadonlyMap<string, EvidenceProcedure> {
+  const byClause = new Map<string, EvidenceProcedure>();
+  for (const procedure of procedures) {
+    for (const clauseId of procedure.clauseIds) {
+      if (byClause.has(clauseId)) {
+        throw new Error(`Duplicate evidence procedure for clause ${clauseId}`);
+      }
+      byClause.set(clauseId, procedure);
     }
-    BY_CLAUSE.set(clauseId, procedure);
   }
+  return byClause;
 }
+const BY_CLAUSE = indexEvidenceProcedures(EVIDENCE_PROCEDURES);
 
 export function evidenceProcedureFor(clause: ClauseEntry): EvidenceProcedure | undefined {
   return clause.level === "must" ? BY_CLAUSE.get(clause.clauseId) : undefined;
