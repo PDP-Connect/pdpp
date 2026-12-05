@@ -14,11 +14,19 @@ export function assessmentText(value: string): string {
   );
 }
 
-function verdictText(exitCode: number, unverified: number, suiteSide: number): string {
-  if (exitCode === 0) {
+/** The exit code the required outcomes imply: a failure beats incomplete evidence, which beats a pass. */
+function impliedExitCode(failed: number, unverified: number): 0 | 1 | 2 {
+  if (failed > 0) {
+    return 1;
+  }
+  return unverified > 0 ? 2 : 0;
+}
+
+function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number): string {
+  if (implied === 0) {
     return "every required assertion passed or is not applicable with evidence";
   }
-  if (exitCode === 1) {
+  if (implied === 1) {
     return "at least one required assertion failed";
   }
   return `assessment incomplete (${unverified} Not verified: ${suiteSide} need a suite case, ${unverified - suiteSide} need an input from the target)`;
@@ -110,7 +118,14 @@ export function assessmentView(report: AssessmentReport) {
   });
   const unverified = required.filter((entry) => entry.outcome === "not-verified");
   const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
-  const verdict = verdictText(report.exitCode, unverified.length, suiteSide);
+  const failed = required.filter((entry) => entry.outcome === "fail").length;
+  // The headline comes from the records, not from the stored exit code, so a wrong exit code cannot hide a failure.
+  const implied = impliedExitCode(failed, unverified.length);
+  const exitCodeDisagrees = implied !== report.exitCode;
+  const headline = verdictText(implied, unverified.length, suiteSide);
+  const verdict = exitCodeDisagrees
+    ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
+    : headline;
   return {
     subject: {
       id: assessmentText(report.subject.id),
@@ -130,6 +145,8 @@ export function assessmentView(report: AssessmentReport) {
     },
     scope: { inScope: report.counts.inScope, outOfScope: report.counts.outOfScope },
     exitCode: report.exitCode,
+    exitCodeDisagrees,
+    impliedExitCode: implied,
     verdict,
     roles,
     should: report.should.map(assertionView),
