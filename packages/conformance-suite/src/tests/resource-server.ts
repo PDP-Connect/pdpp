@@ -61,6 +61,7 @@ interface ListBody {
 const DIGITS_ONLY = /^[0-9]+$/u;
 const BEARER_SCHEME = /^Bearer\b/iu;
 const INVALID_TOKEN_ERROR = /error="?invalid_token"?/u;
+const SIGNED_URL_PARAMETER = /^(?:signature|sig|token|x-amz-signature)$/iu;
 
 function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
@@ -1082,10 +1083,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           query: { instance_id: instanceId },
         }
       );
-      if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-      }
-      if (response.status === 200 || response.status === 302) {
+      const location = response.headers.get("location");
+      const signedHandoff = (() => {
+        if (response.status !== 302 || !location) {
+          return false;
+        }
+        try {
+          const signedUrl = new URL(location, adapter.baseUrl);
+          return [...signedUrl.searchParams.keys()].some((key) => SIGNED_URL_PARAMETER.test(key));
+        } catch {
+          return false;
+        }
+      })();
+      if (response.status === 200 || signedHandoff) {
         return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
       }
       if (isNonDecision(response.status)) {

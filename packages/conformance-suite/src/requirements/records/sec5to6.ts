@@ -598,7 +598,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
-    trigger: { condition: "Any retrieval check is performed.", coreLine: 942, kind: "core-condition" },
+    trigger: { condition: "A retrieval check fails.", coreLine: 942, kind: "core-condition" },
   },
   {
     coreLine: 944,
@@ -1844,7 +1844,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
     trigger: {
-      condition: "The request contains a required stream and the owner attempts to decline it.",
+      condition: "The request contains a required stream and grant issuance is attempted.",
       coreLine: 1183,
       kind: "core-condition",
     },

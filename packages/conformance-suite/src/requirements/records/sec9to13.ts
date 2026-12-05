@@ -1787,7 +1787,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2587,
-      condition: "An ordered oracle observes a client-token filter request before declaration metadata lookup.",
+      condition: "A client-token record read supplies an exact or range filter parameter.",
     },
     text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
