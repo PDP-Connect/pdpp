@@ -994,6 +994,44 @@ compose_target_version() {
   printf '%s' "$version"
 }
 
+# Start the server and record its PID and identity. The child exists before its
+# record does, so any failure between the two must end THAT child: with no
+# record, no later `stop` or `status` could ever find it. The child is our own
+# just-spawned background job (a zombie holds its PID until reaped), so killing
+# it by number is not a reused-PID risk. $1.. = the command to run in $RUN_DIR.
+launch_server() {
+  (
+    cd "$RUN_DIR"
+    spawn_detached "$LOG_FILE" "$@"
+    local pid=$! identity=""
+    if identity="$(process_identity "$pid" 2>/dev/null)" && [ -n "$identity" ] &&
+      printf '%s\n' "$pid" | write_private "$PID_FILE" &&
+      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"; then
+      exit 0
+    fi
+    kill -KILL "$pid" 2>/dev/null || true
+    rm -f -- "$PID_FILE" "$PID_IDENTITY"
+    exit 1
+  )
+}
+
+# End the server this run recorded, after it failed to become ready. The record
+# is ours, written moments ago in this same run, so when its identity cannot be
+# checked the recorded PID is still the child just spawned and is killed directly.
+teardown_recorded_server() {
+  local pid
+  [ -f "$PID_FILE" ] && [ ! -L "$PID_FILE" ] || return 0
+  pid="$(cat -- "$PID_FILE")"
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then
+    if [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ]; then
+      stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")" || kill -KILL "$pid" 2>/dev/null || true
+    else
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  fi
+  rm -f -- "$PID_FILE" "$PID_IDENTITY"
+}
+
 cmd_up() {
   require_checkout
   lock_state_dir
@@ -1015,17 +1053,13 @@ cmd_up() {
 
   log "starting server (state $STATE_DIR)"
   prepare_server_log || die "could not create the server log."
-  (
-    cd "$RUN_DIR"
-    spawn_detached "$LOG_FILE" node --import tsx "$BOOT_FILE_NAME"
-    local pid=$! identity
-    printf '%s\n' "$pid" | write_private "$PID_FILE" || exit 1
-    identity="$(process_identity "$pid")" && [ -n "$identity" ] &&
-      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"
-  ) || die "could not record the server identity."
+  launch_server node --import tsx "$BOOT_FILE_NAME" || die "could not record the server identity."
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
-  wait_until_ready || die "server did not become ready."
+  if ! wait_until_ready; then
+    teardown_recorded_server
+    die "server did not become ready."
+  fi
 
   # The per-boot owner token goes to a file in the disposable state directory,
   # never to the committed target config.

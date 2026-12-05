@@ -354,3 +354,82 @@ test("the compose verb refuses a non-empty state directory it does not own", () 
     rmSync(ps, { force: true, recursive: true });
   }
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitDead(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i += 1) {
+    if (!alive(pid)) {
+      return true;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: polling for one process to exit
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+/** A dummy child that reports its own PID, then idles. */
+const DUMMY = (pidFile: string) => `bash -c 'echo $$ > "${pidFile}"; exec sleep 60'`;
+const STATUS_ONE = /status=1/u;
+const RECORDS_GONE = /records-gone/u;
+
+async function expectChildEnded(childPidFile: string, why: string) {
+  const pid = Number(readFileSync(childPidFile, "utf8").trim());
+  const dead = await waitDead(pid);
+  if (!dead) {
+    process.kill(pid, "SIGKILL");
+  }
+  assert.ok(dead, `child ${pid} ${why}`);
+}
+
+async function launchFailure(blocked: "PID_FILE" | "PID_IDENTITY") {
+  const state = ownedScratch("vsh-launch-fail-");
+  const childPid = path.join(state, "child.pid");
+  try {
+    mkdirSync(path.join(state, "tree"), { recursive: true });
+    const r = sourced(
+      `RUN_DIR="${state}/tree"
+ln -s /nonexistent "$${blocked}"
+launch_server ${DUMMY(childPid)} || echo "status=$?"`,
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+    );
+    assert.match(r.stdout, STATUS_ONE, r.stderr);
+    await expectChildEnded(childPid, "left running with no record");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+}
+
+test("a failed PID record after the server spawned ends that exact child", async () => {
+  await launchFailure("PID_FILE");
+});
+
+test("a failed identity record after the server spawned ends that exact child", async () => {
+  await launchFailure("PID_IDENTITY");
+});
+
+test("a recorded server that never becomes ready is ended and its record removed", async () => {
+  const state = ownedScratch("vsh-launch-ready-");
+  const childPid = path.join(state, "child.pid");
+  try {
+    mkdirSync(path.join(state, "tree"), { recursive: true });
+    const r = sourced(
+      `RUN_DIR="${state}/tree"
+launch_server ${DUMMY(childPid)} || exit 11
+teardown_recorded_server
+test ! -e "$PID_FILE" && test ! -e "$PID_IDENTITY" && echo records-gone`,
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+    );
+    assert.match(r.stdout, RECORDS_GONE, r.stderr);
+    await expectChildEnded(childPid, "left running after a readiness failure");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
