@@ -165,3 +165,24 @@ for (const leaked of [{ refresh_token: "leaked" }, { grant_id: "leaked" }, { gra
     assert.equal(await outcome("AS-3a", family), "fail");
   });
 }
+
+/** The callback a refused or declined decision redirects to, with `members` added to its query. */
+function withCallbackMembers(response: Response, members: Readonly<Record<string, string>>) {
+  const location = new URL(response.headers.get("location") ?? "", "https://client.conformance.invalid/");
+  for (const [name, value] of Object.entries(members)) {
+    location.searchParams.set(name, value);
+  }
+  return new Response(null, { status: 302, headers: { location: response.headers.get("location")?.startsWith("http") ? location.href : `${location.pathname}${location.search}` } });
+}
+
+// P1-4 (AS-24): a decline that also issued a code is not a refusal.
+test("AS-24: a declined approval whose callback still carries a code fails", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return decision === "decline" ? withCallbackMembers(response, { code: "issued-anyway" }) : response;
+    },
+  }));
+  assert.equal(await outcome("AS-24a", family), "fail");
+});

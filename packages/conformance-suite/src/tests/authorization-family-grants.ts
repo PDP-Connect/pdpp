@@ -369,7 +369,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         first.grant.purpose_code === second.grant.purpose_code &&
         !isDeepStrictEqual(stream(first.grant).fields, stream(second.grant).fields) &&
         (await publicRefusal(both)) &&
-        callback(closed, family.client)?.get("error") === "access_denied",
+        callback(closed, family.client)?.get("error") === "access_denied" &&
+        !callback(closed, family.client)?.get("code"),
       "Two approvals with the same subject, source and purpose produced distinct grants, with no combined result.",
       "The AS treated subject/source/purpose as a key or accepted a mixed unsupported request."
     );
