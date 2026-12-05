@@ -18,7 +18,7 @@ import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { dataAccessGrant, introspectByAnyRoute } from "./authorization-server.ts";
-import { pollResourceServerRefusal, REVOCATION_TIMING } from "./grant-lifecycle.ts";
+import { pollResourceServerRefusal, REVOCATION_TIMING, servedList } from "./grant-lifecycle.ts";
 import { object } from "./record-wire.ts";
 
 const isGrant = (value: RefreshableGrant | RefreshRefusal): value is RefreshableGrant => "refreshToken" in value;
@@ -409,9 +409,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // server rather than revocation of the family.
       const recordsPath = path(`/streams/${encodeURIComponent(seeded.name)}/records`);
       const beforeReplay = await requestCore(adapter.baseUrl, recordsPath, { token: second.accessToken });
-      if (beforeReplay.status !== 200) {
+      if (!servedList(beforeReplay, seeded.recordCount)) {
         return unverified(
-          `The successor access token could not read the stream before the replay (${beforeReplay.status}), so a refusal afterwards would not isolate family revocation.`
+          `The successor access token returned no decoded record list before the replay (${beforeReplay.status}), so a refusal afterwards would not isolate family revocation.`
         );
       }
 
@@ -460,7 +460,12 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // The RS half may lag by the introspection-cache ceiling (Section 8,
       // Revocation); poll on the shared clock rather than demanding a refusal on
       // the first read.
-      const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, second.accessToken, beforeReplay);
+      const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, second.accessToken);
+      if ("undecided" in polled) {
+        return unverified(
+          `Every read until the propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so family revocation is not demonstrated.`
+        );
+      }
       if ("stillServed" in polled) {
         return fail(
           `After refresh-token reuse was detected, an access token from the same family still served records ${REVOCATION_TIMING.ceilingMs}ms later. Core requires every family-linked access token to be revoked and introspection to report them inactive: refusing only new refreshes leaves the compromised session live until the token happens to expire.`,
