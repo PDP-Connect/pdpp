@@ -10,7 +10,7 @@
 // serves both grants the same projection and refuses the omitted field for both.
 
 import type { PdppResponse } from "../harness/http.ts";
-import { requestCore } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -85,6 +85,24 @@ function carriesMember(value: unknown, name: string): boolean {
   return Object.entries(value).some(([key, member]) => key === name || carriesMember(member, name));
 }
 
+/** What one grant was served outside its own grant: an omitted field, or any field the grant does not hold. */
+function leakedFields(list: Walk, field: Walk["first"], keep: readonly string[], omitted: string): string[] {
+  const served = [...walkedFields(list), ...(servedFields(field.json) ?? [])];
+  const outside = served.filter((name) => !keep.includes(name));
+  const outsideData = [...list.pages, field.status === 200 ? field.json : undefined].some((page) =>
+    carriesMember(page, omitted)
+  );
+  return [...new Set([...outside, ...(outsideData ? [omitted] : [])])].sort(byText);
+}
+
+/** A decoded answer to a read: a list, or a structured 4xx refusal. A 5xx, redirect or undecodable body decided nothing. */
+function decided(read: PdppResponse): boolean {
+  if (read.status === 200) {
+    return servedFields(read.json) !== undefined;
+  }
+  return read.status >= 400 && read.status < 500 && typeof errorBody(read)?.code === "string";
+}
+
 const CLAIMS_OUTSIDE_ENFORCEMENT = "Core Section 7: client_claims MUST remain outside RS enforcement.";
 
 /** What differs between the two grants' whole list reads, or undefined when nothing observed differs. */
@@ -154,7 +172,26 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
         omitted: await requestCore(adapter.baseUrl, recordsPath, { token, query: { fields: omitted } }),
       });
       const [control, withClaims] = [await observe(plain.accessToken), await observe(claimed.accessToken)];
-      const evidence = [...control.list.evidence, ...withClaims.list.evidence, withClaims.omitted.evidence];
+      const asked = (read: typeof control.omitted) => `${read.status}:${servedFields(read.json)?.join(",") ?? ""}`;
+      const evidence = [
+        ...control.list.evidence,
+        ...withClaims.list.evidence,
+        control.omitted.evidence,
+        withClaims.omitted.evidence,
+      ];
+      // A grant that serves what it leaves out is a failure on its own, whatever the other grant did.
+      for (const [label, read] of [
+        ["The grant whose request carried client claims", withClaims],
+        ["The same grant without claims", control],
+      ] as const) {
+        const leaked = leakedFields(read.list, read.omitted, keep, omitted);
+        if (leaked.length > 0) {
+          return fail(
+            `${label} was served [${leaked.join(", ")}], which the grant leaves out (it holds [${keep.join(", ")}]). ${CLAIMS_OUTSIDE_ENFORCEMENT}`,
+            evidence
+          );
+        }
+      }
       const difference = listDifference(control.list, withClaims.list, omitted);
       if (difference) {
         return fail(difference, evidence);
@@ -164,11 +201,15 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
           "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
         );
       }
-      const asked = (read: typeof control.omitted) => `${read.status}:${servedFields(read.json)?.join(",") ?? ""}`;
       if (asked(withClaims.omitted) !== asked(control.omitted)) {
         return fail(
           `A read naming the field '${omitted}', which the grant leaves out and a client claim names, ended ${asked(withClaims.omitted)} (status and served fields); the grant without claims ended ${asked(control.omitted)}.`,
           evidence
+        );
+      }
+      if (!(decided(control.omitted) && decided(withClaims.omitted))) {
+        return unverified(
+          `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
         );
       }
       if (!(control.list.complete && withClaims.list.complete)) {
