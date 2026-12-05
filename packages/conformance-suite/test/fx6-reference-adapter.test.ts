@@ -69,6 +69,19 @@ test("schema validation walks schema-valued keywords only", async () => {
   assert.equal((await adapter.submitDeclaration(declaration)).accepted, true);
 });
 
+test("schema validation still finds remote refs inside property schema maps", async () => {
+  const result = await new ReferenceTargetAdapter().submitDeclaration({
+    ...baseDeclaration,
+    streams: [
+      {
+        ...baseStream,
+        schema: { type: "object", properties: { id: { $ref: "https://schemas.example/id.json" } } },
+      },
+    ],
+  });
+  assert.equal(result.accepted, false);
+});
+
 test("selection rejects time ranges that wildcard into incapable streams", async () => {
   const result = await new ReferenceTargetAdapter().submitSelection({
     streams: [{ name: "*", fields: ["*"] }],

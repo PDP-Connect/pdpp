@@ -1734,8 +1734,8 @@ export class ReferenceServer {
 
     // --- GET /v1/streams (RS-1) ---
     if (path === "/v1/streams") {
-      if (method !== "GET") {
-        error(405, "method_not_allowed", "invalid_request_error", "Use GET for this resource.");
+      if (method !== "GET" && method !== "HEAD") {
+        error(405, "method_not_allowed", "invalid_request_error", "Use GET or HEAD for this resource.");
         return;
       }
       const visible = this.streams.filter((s) => {
@@ -1756,8 +1756,13 @@ export class ReferenceServer {
     const recordsMatch = RECORDS_PATH.exec(path);
     const singleMatch = SINGLE_RECORD_PATH.exec(path);
     const metadataMatch = METADATA_PATH.exec(path);
-    if ((recordsMatch || metadataMatch) && method !== "GET" && !(singleMatch && method === "DELETE")) {
-      error(405, "method_not_allowed", "invalid_request_error", "Use GET for this resource.");
+    if (
+      (recordsMatch || metadataMatch) &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      !(singleMatch && method === "DELETE")
+    ) {
+      error(405, "method_not_allowed", "invalid_request_error", "Use GET or HEAD for this resource.");
       return;
     }
     let streamName: string;

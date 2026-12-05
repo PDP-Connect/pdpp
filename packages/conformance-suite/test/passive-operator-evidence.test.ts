@@ -43,6 +43,7 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const WRONG_SYNC_REFUSAL_PARAM = /PDPP-Version/u;
 const REVOKED = sha("synthetic-token-revoked");
 const CONTROL = sha("synthetic-token-control");
 const T0 = 1_700_000_000_000;
@@ -1187,11 +1188,16 @@ it("requires sync validation at the resource server named by the target", async 
   denied.client.withExpand.response = { status: 401, version: "", body: "" };
   const unavailable = syncTranscript();
   unavailable.owner.withExpandLimit.response = { status: 503, version: "0.1", body: "" };
-  for (const trace of [foreign, wrongBase, wrongParam, denied, unavailable]) {
+  for (const trace of [foreign, wrongBase, denied, unavailable]) {
     // biome-ignore lint/performance/noAwaitInLoops: replay each isolated capture.
     const result = await syncOutcome(trace);
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   }
+  // Core 8.12-27 forbids this sync combination. The working control isolates
+  // expand[] as the cause even when the server labels its refusal incorrectly.
+  const mismatchedRefusal = await syncOutcome(wrongParam);
+  assert.equal(mismatchedRefusal.outcome, "fail", mismatchedRefusal.detail ?? "");
+  assert.match(mismatchedRefusal.detail ?? "", WRONG_SYNC_REFUSAL_PARAM);
 });
 
 it("accepts an error that identifies either member of the forbidden sync combination", async () => {

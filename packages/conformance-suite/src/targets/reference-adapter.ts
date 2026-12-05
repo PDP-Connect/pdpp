@@ -355,10 +355,21 @@ const SCHEMA_VALUED_KEYWORDS = new Set([
   "dependentSchemas",
 ]);
 
-function schemaChildrenViolation(child: unknown, path: string): string | undefined {
+const SCHEMA_MAP_KEYWORDS = new Set(["$defs", "definitions", "dependentSchemas", "patternProperties", "properties"]);
+
+function schemaChildrenViolation(key: string, child: unknown, path: string): string | undefined {
   if (Array.isArray(child)) {
     for (const [index, nestedSchema] of child.entries()) {
       const violation = schemaViolation(nestedSchema, `${path}/${index}`);
+      if (violation) {
+        return violation;
+      }
+    }
+    return undefined;
+  }
+  if (SCHEMA_MAP_KEYWORDS.has(key) && child !== null && typeof child === "object") {
+    for (const [name, nestedSchema] of Object.entries(child)) {
+      const violation = schemaViolation(nestedSchema, `${path}/${name}`);
       if (violation) {
         return violation;
       }
@@ -389,7 +400,7 @@ function schemaViolation(schema: unknown, path: string): string | undefined {
     if (!SCHEMA_VALUED_KEYWORDS.has(key)) {
       continue;
     }
-    const nestedViolation = schemaChildrenViolation(child, childPath);
+    const nestedViolation = schemaChildrenViolation(key, child, childPath);
     if (nestedViolation) {
       return nestedViolation;
     }
