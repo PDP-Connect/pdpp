@@ -370,13 +370,19 @@ function credentialChildren(value: unknown, path: string, depth: number): Creden
 
 export const claimsDigest = (claims: WireClaims): string => sha256(canonicalJson(claims));
 
+/** The `code` member of a recorded error or response object is a protocol error code, not an authorization code. */
+function isProtocolErrorCode(field: string, parentPath: string): boolean {
+  const parent = parentPath.slice(parentPath.lastIndexOf(".") + 1).toLowerCase();
+  return field === "code" && (parent === "error" || parent === "response");
+}
+
 function credentialFieldPath(key: string, value: unknown, parentPath: string, memberPath: string): string | null {
   if (JWT_SHAPE.test(key)) {
     return parentPath;
   }
   const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
   return inSet(FORBIDDEN_KEYS, field) ||
-    (typeof value === "string" && isCredentialEvidenceName(key)) ||
+    (typeof value === "string" && isCredentialEvidenceName(key) && !isProtocolErrorCode(field, parentPath)) ||
     (value !== null &&
       typeof value === "object" &&
       CREDENTIAL_CONTAINER_SUFFIX.test(key) &&

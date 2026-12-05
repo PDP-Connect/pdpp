@@ -139,6 +139,10 @@ it("credential scan: credential parameter names are refused in structured eviden
     assert.deepEqual(result.findings, []);
   }
   assert.equal(findCredentialMaterial({ note: { credentialId: "c1", codeDigest: "fixture-digest" } }), null);
+  // A recorded protocol error code is not an authorization code.
+  assert.equal(findCredentialMaterial({ replay: { response: { status: 400, code: "invalid_cursor" } } }), null);
+  assert.equal(findCredentialMaterial({ body: { error: { code: "invalid_request" } } }), null);
+  assert.equal(findCredentialMaterial({ body: { result: { code: "fixture-only" } } }), "trace.body.result.code");
 });
 
 it("credential scan: private keys, session cookies and serialized name-value credentials are rejected", () => {
