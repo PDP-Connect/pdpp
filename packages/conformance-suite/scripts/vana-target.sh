@@ -460,7 +460,7 @@ const MAIN_GRANT_LIFETIME_SECONDS = $MAIN_GRANT_LIFETIME_SECONDS;
 // streams the RS oracles read are exactly the two above.
 //
 // The family declaration-admission cases offer a candidate for the source
-// `urn:conformance:source:admission`. This server serves only connectors it
+// \`urn:conformance:source:admission\`. This server serves only connectors it
 // holds a scope for, so a missing row refuses every candidate -- the positive
 // control included -- and the case would measure the operator's trust list
 // rather than the AS's validation. A urn's connector name is its whole path

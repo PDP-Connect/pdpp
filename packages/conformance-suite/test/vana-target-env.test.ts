@@ -8,6 +8,8 @@ import { test } from "node:test";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const SCRATCH = path.join(homedir(), ".tmp");
+const COMMAND_NOT_FOUND = /command not found/u;
+const ADMISSION_COMMENT = /`urn:conformance:source:admission`/u;
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
@@ -40,3 +42,25 @@ test("target.env round-trips hostile values through eval", () => {
   }
 });
 
+
+test("the generated boot file keeps its comments and runs no command from them", () => {
+  const state = scratch("vsh boot ");
+  try {
+    const script = `
+      source "${SCRIPT}"
+      RUN_DIR="${state}"
+      write_boot_file
+      cat "$RUN_DIR/$BOOT_FILE_NAME"
+    `;
+    const r = spawnSync("bash", ["-c", script], {
+      env: { ...process.env, PDPP_VANA_STATE_DIR: state },
+      encoding: "utf8",
+      cwd: state,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, COMMAND_NOT_FOUND);
+    assert.match(r.stdout, ADMISSION_COMMENT);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
