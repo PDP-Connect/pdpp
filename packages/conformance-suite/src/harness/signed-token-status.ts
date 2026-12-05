@@ -545,12 +545,15 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
   const checks: Finding[] = [];
   // Observed returned rows prove disclosure; a control read only backs a refusal.
   const served = after.filter((read) => read.rows > 0);
+  // Empty success is not evidence of disclosed rows, but it cannot prove a refusal.
+  const successful = after.some((read) => read.status >= 200 && read.status < 300);
   const inconclusive = working.filter(({ post }) => post.decision !== "served" && post.decision !== "refused");
   if (served.length) {
     checks.push(
       violated("refused-after-revocation", "The RS served the revoked, unexpired token after its status deadline.")
     );
   } else if (
+    successful ||
     inconclusive.length ||
     (working.length === 0 && posts.length > 0) ||
     working.some(({ post }) => post.status !== 401 || post.decision !== "refused")
@@ -558,7 +561,7 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
     checks.push(
       unobserved(
         "refused-after-revocation",
-        "No revoked read with a working control ended in service or an HTTP 401 refusal."
+        "At least one observed read succeeded without returned rows, or the working controls do not establish a refusal."
       )
     );
   } else if (working.length && working.every(({ post }) => post.status === 401 && post.decision === "refused")) {

@@ -337,6 +337,35 @@ it("rejects a revoked token served after the deadline even when no control read 
   assert.deepEqual(only(evaluateRsSignedTokenStatus(lateUncontrolled), "violated"), ["refused-after-revocation"]);
 });
 
+it("does not verify a revoked-token refusal after an unbracketed empty successful read", () => {
+  const emptySuccess = edit((draft) => {
+    const { rs } = mustAsRs(draft);
+    rs.reads.push({
+      requestId: "rs-r-10",
+      tokenSha256: REVOKED,
+      at: POST + 200_000,
+      path: "/unbracketed",
+      status: 200,
+      rows: 0,
+      decision: "served",
+    });
+  });
+  const evaluation = evaluateRsSignedTokenStatus(emptySuccess);
+  assert.deepEqual(evaluation.problems, []);
+  assert.ok(only(evaluation, "unobserved").includes("refused-after-revocation"));
+  assert.deepEqual(only(evaluation, "violated"), []);
+  assert.ok(
+    only(
+      evaluateRsSignedTokenStatus(
+        edit(() => {
+          /* keep the original decoded refusal */
+        })
+      ),
+      "verified"
+    ).includes("refused-after-revocation")
+  );
+});
+
 it("does not credit a refusal that the controls do not explain", () => {
   const cases: readonly [string, (draft: Signed) => void, "as" | "rs", string][] = [
     [
