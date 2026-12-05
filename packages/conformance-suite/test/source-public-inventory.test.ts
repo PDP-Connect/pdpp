@@ -41,7 +41,7 @@ for (const { name, httpStatus, isPublic, expectedProbe } of [
     assert.deepEqual(report.endpoint_inventory, {
       status: expectedProbe.status,
       probes: [
-        { index: 0, status: "pass", http_status: 204 },
+        { index: 0, status: "pass", diagnostic: true, http_status: 204 },
         { index: 1, ...expectedProbe, http_status: httpStatus },
       ],
     });

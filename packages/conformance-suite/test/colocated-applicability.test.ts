@@ -212,6 +212,30 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.equal(unlisted.outcome, "not-verified");
   });
 
+  it("does not treat an observation that cannot determine topology as co-location evidence", () => {
+    const decision = topologyDecision(
+      "separated-deployment",
+      target(false, {
+        topology: {
+          state: "co-located",
+          evidence: [{ ...MANIFEST, observation: "The topology could not be determined." }],
+        },
+      })
+    );
+    assert.equal(decision.outcome, "not-verified");
+  });
+
+  it("uses the Core co-location paragraph as the cited condition", () => {
+    const decision = topologyDecision(
+      "co-located-deployment",
+      target(true, {
+        topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+      })
+    );
+    assert.ok(decision.outcome === "not-applicable");
+    assert.equal(decision.condition.coreLine, 2006);
+  });
+
   it("a manifest cannot suppress a boundary the suite can observe", () => {
     const manifest: ApplicabilityDeclarations = { topology: { state: "co-located", evidence: [MANIFEST] } };
     for (const witnessed of [target(true, manifest), target(false, manifest, () => Promise.resolve(null))]) {

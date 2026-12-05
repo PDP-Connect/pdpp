@@ -36,7 +36,7 @@ export type TopologyCondition = "separated-deployment" | "co-located-deployment"
 /** Core's own words for each topology condition, used when a case has no record of its own to cite. */
 export const TOPOLOGY_CONDITIONS: Readonly<Record<TopologyCondition, CoreCondition>> = {
   "separated-deployment": { coreLine: 2534, condition: "The AS and RS are separated" },
-  "co-located-deployment": { coreLine: 2521, condition: "The AS and RS are co-located" },
+  "co-located-deployment": { coreLine: 2006, condition: "The AS and RS are co-located" },
 };
 
 export type ApplicabilityDecision =
@@ -58,12 +58,16 @@ export interface ApplicabilityTarget {
 }
 
 const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const uncertainty = /\b(?:unknown|undetermined|could not (?:be )?determined|unable to determine|not established)\b/iu;
 
 /** Evidence that is on the accepted list and says something. Empty, unlisted or blank evidence counts for nothing. */
 export function validTopologyEvidence(evidence: readonly TopologyEvidence[] | undefined) {
   const valid = (evidence ?? []).filter(
     (item) =>
-      TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === item?.kind) && nonBlank(item.source) && nonBlank(item.observation)
+      TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === item?.kind) &&
+      nonBlank(item.source) &&
+      nonBlank(item.observation) &&
+      !uncertainty.test(item.observation)
   );
   const [first, ...rest] = valid.map(({ kind, source, observation }) => ({
     source: `${kind}: ${source}`,

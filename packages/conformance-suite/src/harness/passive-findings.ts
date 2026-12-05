@@ -43,7 +43,7 @@ export function settle(
     ...checks.map((finding) => {
       const required = controlDependencies?.[finding.facet] ?? controls.map(({ facet }) => facet);
       const unavailable = required.find((facet) => controlsByFacet.get(facet)?.state !== "verified");
-      return finding.state === "violated" && unavailable
+      return finding.state !== "unobserved" && unavailable
         ? unobserved(
             finding.facet,
             `Control ${unavailable} did not hold, so this is not credited as a violation. ${finding.detail}`

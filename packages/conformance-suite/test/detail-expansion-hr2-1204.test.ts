@@ -89,6 +89,13 @@ it("still passes an owner detail that matches the list", () => {
   assert.equal(state(evaluateOwnerDetailExpansion(owner(withChild, list), STREAMS)), "verified");
 });
 
+it("fails an owner detail that includes an out-of-instance child even when an expected child is present", () => {
+  const wrongInstance = { ...CHILD, instance_id: "another-instance" };
+  const withChildren = { ...PARENT, expanded: { children: [CHILD, wrongInstance] } };
+  const list = { object: "list", has_more: false, data: [{ ...PARENT, expanded: { children: [CHILD] } }] };
+  assert.equal(state(evaluateOwnerDetailExpansion(owner(withChildren, list), STREAMS)), "violated");
+});
+
 it("names a missing single-child fixture when the list control has two related records", () => {
   const withChild = { ...PARENT, expanded: { children: [CHILD] } };
   const list = { object: "list", has_more: false, data: [{ ...PARENT, expanded: { children: [CHILD, CHILD] } }] };

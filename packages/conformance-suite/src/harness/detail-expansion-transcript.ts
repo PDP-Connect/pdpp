@@ -138,11 +138,12 @@ function identifies(parent: RecordIdentity, url: URL, streamsUrl: URL): boolean 
   );
 }
 
-function related(parent: RecordIdentity, relation: string): RecordIdentity[] {
+function related(parent: RecordIdentity, relation: string): { records: RecordIdentity[]; invalidInstance: boolean } {
   const value = parent.expanded?.[relation];
-  return (Array.isArray(value) ? value : [value])
+  const records = (Array.isArray(value) ? value : [value])
     .map(record)
-    .filter((row): row is RecordIdentity => row !== undefined && row.instance === parent.instance);
+    .filter((row): row is RecordIdentity => row !== undefined);
+  return { records, invalidInstance: records.some((row) => row.instance !== parent.instance) };
 }
 
 function ownerListChild(
@@ -264,7 +265,11 @@ function compareDetail(transcript: DetailExpansionTranscript, kind: CredentialKi
       "No ordinary owner list with exactly one related record for this parent and relation was supplied. The fixture is missing, so nothing is concluded about the relation."
     );
   }
-  return expanded.status === 200 && row && related(row, relation).some((r) => sameRecord(r, child))
+  const relatedRecords = row ? related(row, relation) : { records: [], invalidInstance: false };
+  if (relatedRecords.invalidInstance) {
+    return violated(facet, "The owner detail included a related child from a different instance.");
+  }
+  return expanded.status === 200 && row && relatedRecords.records.some((r) => sameRecord(r, child))
     ? verified(facet, "The owner detail returned the same parent and related record as the ordinary list.")
     : violated(
         facet,

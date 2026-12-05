@@ -82,6 +82,7 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
       {
         clauseId: "migrated-legacy-assessment",
         status: invalid.length ? "fail" : "pass",
+        basis: "legacy-report-structure-only",
         scenariosChecked: migrated.length,
         invalid,
       },
@@ -148,7 +149,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
     if (!scopeMatches || invalid.length) {
       status = "fail";
     }
-    return { clauseId, status, scenariosChecked: group.length, invalid };
+    return { clauseId, status, basis: "taxonomy-structure-only", scenariosChecked: group.length, invalid };
   });
   return {
     actor: "conformance-report-publisher",

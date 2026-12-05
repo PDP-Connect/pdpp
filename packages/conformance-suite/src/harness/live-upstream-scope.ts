@@ -36,6 +36,8 @@ export interface UpstreamLogEntry {
   readonly grantId: string;
   /** Scope labels this request asked the upstream for. */
   readonly labels: readonly string[];
+  /** Downstream read this entry is bound to, when the capture can identify it. */
+  readonly requestId?: string;
   readonly seq: number;
 }
 
@@ -101,7 +103,15 @@ export const LIVE_UPSTREAM_SCOPE_CONTRACT: ObjectContract = {
       coversFrom: "epoch-ms",
       coversTo: "epoch-ms",
       entries: {
-        list: { fields: { seq: "integer", at: "epoch-ms", grantId: "label", labels: { list: "label" } } },
+        list: {
+          fields: {
+            seq: "integer",
+            at: "epoch-ms",
+            grantId: "label",
+            requestId: { optional: "label" },
+            labels: { list: "label" },
+          },
+        },
       },
     },
   },
@@ -174,16 +184,25 @@ function overlapViolation(evidence: LiveUpstreamScopeEvidence): Finding | null {
   const from = Math.min(evidence.allowedRead.sentAt, evidence.wideRead.sentAt);
   const to = Math.max(evidence.allowedRead.completedAt, evidence.wideRead.completedAt);
   const entries = evidence.log.entries.filter(({ at }) => at >= from && at <= to);
-  const outside = entries.filter(
+  const bound = entries.filter(({ requestId }) =>
+    [evidence.allowedRead.requestId, evidence.wideRead.requestId].includes(requestId ?? "")
+  );
+  const outside = bound.filter(
     (entry) =>
       entry.grantId !== evidence.grant.grantId ||
       entry.labels.length === 0 ||
       entry.labels.some((label) => !evidence.seed.granted.includes(label))
   );
-  return outside.length
-    ? violated(
+  if (outside.length) {
+    return violated(
+      "overlapping-upstream-requests",
+      `${outside.length} upstream request(s) in the overlapping read window used another grant or asked for labels outside the upstream grant.`
+    );
+  }
+  return entries.length > bound.length
+    ? unobserved(
         "overlapping-upstream-requests",
-        `${outside.length} upstream request(s) in the overlapping read window used another grant or asked for labels outside the upstream grant.`
+        "The overlapping capture contains upstream operations that are not bound to either tested read. Their scope cannot be attributed to this case."
       )
     : null;
 }
