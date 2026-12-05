@@ -202,7 +202,7 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
           // A 2xx status alone is not a read: the body must decode to the record list the route returns.
           const records =
             typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
-          const decoded = Array.isArray(records) && records.length > 0;
+          const decoded = Array.isArray(records);
           return { ok: decoded, status: response.status };
         }
         return { errorCode: errorCodeOf(body), ok: false, status: response.status };

@@ -183,6 +183,7 @@ export function createHeldDataDeployment(
       const anonymization: Log<"anonymization"> = [];
       const attempts: Log<"attempts"> = [];
       const assessments: NonNullable<HeldDataState["assessments"]>[number][] = [];
+      const assessmentDeliveries: NonNullable<HeldDataState["assessmentDeliveries"]>[number][] = [];
       const assessed = new Map<string, string>();
       /** The instrumented AS's record of each answer it gave, kept apart from the client's memory. */
       const answerLog = new Map<string, { grant: string; assessedAt: number; originalRequestId: string }>();
@@ -497,6 +498,12 @@ export function createHeldDataDeployment(
         if (!original) {
           return null;
         }
+        assessmentDeliveries.push({
+          assessedAt: original.assessedAt,
+          grant: original.grant,
+          originalRequestId: originalId,
+          deliveredToRequestId: retryId ?? originalId,
+        });
         const latest = attempts.at(-1);
         const countAsNew =
           !clientAnswered.has(originalId) ||
@@ -994,6 +1001,7 @@ export function createHeldDataDeployment(
             attempts,
             acquisitions,
             assessments,
+            assessmentDeliveries,
             reports,
           });
         },

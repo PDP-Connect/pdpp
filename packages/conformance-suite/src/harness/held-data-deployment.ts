@@ -52,6 +52,13 @@ export interface StoredData {
 }
 
 export interface HeldDataState {
+  /** Independently observable lifecycle answer deliveries processed by the client. */
+  readonly assessmentDeliveries?: readonly {
+    readonly assessedAt: number;
+    readonly grant: string;
+    readonly originalRequestId: string;
+    readonly deliveredToRequestId: string;
+  }[];
   /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
   /**

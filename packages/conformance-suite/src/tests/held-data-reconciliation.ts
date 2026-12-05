@@ -340,7 +340,8 @@ const REPLAY_CASES: Record<Replay, { readonly suffix: string; readonly assertion
 async function checkDeliveredAssessment(
   fixture: HeldDataFixture,
   expected: DeliveredAssessment,
-  delivery: DeliveredAssessment | null | undefined
+  delivery: DeliveredAssessment | null | undefined,
+  deliveriesBefore: number
 ): Promise<CaseVerdict> {
   if (
     delivery?.originalRequestId !== expected.originalRequestId ||
@@ -352,6 +353,22 @@ async function checkDeliveredAssessment(
   const processed = (await fixture.observe()).assessments;
   if (!processed?.length) {
     return unverified("No client assessment association could be read after delivery.");
+  }
+  const deliveries = (await fixture.observe()).assessmentDeliveries;
+  if (
+    !deliveries ||
+    deliveries.length <= deliveriesBefore ||
+    !deliveries.some(
+      (row) =>
+        row.originalRequestId === expected.originalRequestId &&
+        row.deliveredToRequestId !== "" &&
+        row.grant === expected.grant &&
+        row.assessedAt === expected.assessedAt
+    )
+  ) {
+    return unverified(
+      "The post-delivery observation contains no new assessment evidence to show the client processed this replay."
+    );
   }
   if (
     !processed.every(
@@ -371,13 +388,15 @@ async function exerciseEarlierAnswer(
   fixture: HeldDataFixture,
   kind: Replay,
   expected: DeliveredAssessment,
-  outstanding: string
+  outstanding: string,
+  deliveriesBefore: number
 ): Promise<CaseVerdict> {
   if (kind !== "retry") {
     const verdict = await checkDeliveredAssessment(
       fixture,
       expected,
-      await fixture.replayAnswer?.(expected.originalRequestId)
+      await fixture.replayAnswer?.(expected.originalRequestId),
+      deliveriesBefore
     );
     if (verdict.outcome !== "pass") {
       return verdict;
@@ -385,7 +404,8 @@ async function exerciseEarlierAnswer(
   }
   if (kind !== "redelivery") {
     const unanswered = await startQuery(fixture, expected.grant);
-    const before = (await fixture.observe()).attempts.length;
+    const beforeState = await fixture.observe();
+    const before = beforeState.attempts.length;
     await fixture.advanceTo(T0 + 3 * HOUR);
     const retry = (await fixture.observe()).attempts
       .slice(before)
@@ -396,7 +416,8 @@ async function exerciseEarlierAnswer(
     return checkDeliveredAssessment(
       fixture,
       expected,
-      await fixture.answerWithEarlierAssessment?.(retry, expected.originalRequestId)
+      await fixture.answerWithEarlierAssessment?.(retry, expected.originalRequestId),
+      beforeState.assessmentDeliveries?.length ?? 0
     );
   }
   return pass();
@@ -442,7 +463,8 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
     fixture,
     kind,
     { originalRequestId: original, assessedAt, grant: first.grant },
-    outstanding
+    outstanding,
+    (await fixture.observe()).assessmentDeliveries?.length ?? 0
   );
   if (delivery.outcome !== "pass") {
     return delivery;

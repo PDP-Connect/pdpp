@@ -328,8 +328,11 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
   }
   const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
   return inSet(FORBIDDEN_KEYS, field) ||
-    namesCredentialComponent(key) ||
-    (typeof value === "string" && inSet(STRUCTURED_EVIDENCE_KEYS, field))
+    (typeof value === "string" && (inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key))) ||
+    (value !== null &&
+      typeof value === "object" &&
+      /(?:^|[_-])(?:value|material)$/iu.test(key) &&
+      namesCredentialComponent(key))
     ? memberPath
     : null;
 }
@@ -1227,6 +1230,15 @@ function clientAssertionObservable(tx: Transaction): boolean {
   // Expiry is adjudicated separately against the AS receipt clock. Other claims remain observable.
   return true;
 }
+const assertionDefected = (tx: Transaction) =>
+  tx.defects.some(
+    (defect) =>
+      defect === "assertion-missing" ||
+      defect === "assertion-aud" ||
+      defect === "assertion-jti" ||
+      (defect === "assertion-exp" &&
+        (tx.decision.claims.assertion?.exp ?? Number.POSITIVE_INFINITY) > tx.decision.receivedAt)
+  );
 
 function clientFindings(
   transactions: readonly Transaction[],
@@ -1265,7 +1277,7 @@ function clientFindings(
         "client-assertion-audience-and-jti",
         transactions,
         clientAssertionObservable,
-        proofDefected("assertion-missing", "assertion-aud", "assertion-jti"),
+        assertionDefected,
         "assertion audience, jti and expiry"
       ),
     ];

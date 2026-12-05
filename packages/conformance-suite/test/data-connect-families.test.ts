@@ -141,7 +141,7 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
         status: 401,
         headers: {
           "www-authenticate":
-            'Bearer realm="https://rs.test", resource_metadata="https://rs.test/.well-known/oauth-protected-resource"',
+            'Bearer realm="http://rs.test", resource_metadata="http://rs.test/.well-known/oauth-protected-resource"',
           etag: '"unchanged"',
           "set-cookie": "session=untouched; HttpOnly",
         },

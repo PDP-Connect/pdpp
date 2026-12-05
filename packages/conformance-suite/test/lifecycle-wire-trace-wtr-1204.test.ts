@@ -98,7 +98,7 @@ const SNAPSHOT = [
 
 it("retry facet: the retained instructions are kept by grant, so two grants that swap tuples are replaced", () => {
   const same = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)]);
-  assert.equal(stateOf(same, "revocation-retry", RETRY), "verified");
+  assert.equal(stateOf(same, "revocation-retry", RETRY), "unobserved");
   const swapped = retryTrace(SNAPSHOT, [instruction("g1", "ins-2", T + 200), instruction("g2", "ins-1", T + 100)]);
   assert.equal(stateOf(swapped, "revocation-retry", RETRY), "violated");
 });
@@ -118,7 +118,11 @@ it("credential scan: plural credential names and a bare form string are credenti
   for (const member of [{ credentials: "opaque-value" }, { tokens: "opaque-value" }, { access_tokens: "x" }]) {
     assert.notEqual(findCredentialMaterial({ note: member }), null, JSON.stringify(member));
   }
-  for (const text of ["access_token=opaque-value", "grant_id=g1&refresh_token=opaque-value", "note: client_secret=abc"]) {
+  for (const text of [
+    "access_token=opaque-value",
+    "grant_id=g1&refresh_token=opaque-value",
+    "note: client_secret=abc",
+  ]) {
     assert.notEqual(findCredentialMaterial({ note: text }), null, text);
   }
   for (const clean of [{ tokenCount: "2" }, { credentialId: "c1" }, { note: "grant_id=g1&report=received" }]) {
@@ -167,7 +171,13 @@ const traceOf = (rows: readonly ReturnType<typeof row>[], controls: readonly Cre
 it("form positive control: a formless accepted request is not a valid-form control", () => {
   const formless = traceOf([row("ok", T, 200, {})]);
   assert.equal(stateOf(formless, "invalid-request", "as-accepts-valid:form"), "unobserved");
-  const refusal = row("bad", T + 10, 400, { form: form({ contentType: "application/json" }) }, { error: "invalid_request" });
+  const refusal = row(
+    "bad",
+    T + 10,
+    400,
+    { form: form({ contentType: "application/json" }) },
+    { error: "invalid_request" }
+  );
   const paired = traceOf([row("ok", T, 200, {}), refusal]);
   assert.equal(stateOf(paired, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
   const real = traceOf([row("ok", T, 200, { form: form() }), refusal]);
@@ -177,7 +187,13 @@ it("form positive control: a formless accepted request is not a valid-form contr
 it("positive control: only the success answer Core fixes (HTTP 200) is a positive decision", () => {
   const empty = traceOf([row("ok", T, 204, { form: form() })]);
   assert.equal(stateOf(empty, "invalid-request", "as-accepts-valid:form"), "unobserved");
-  const refusal = row("bad", T + 10, 400, { form: form({ contentType: "application/json" }) }, { error: "invalid_request" });
+  const refusal = row(
+    "bad",
+    T + 10,
+    400,
+    { form: form({ contentType: "application/json" }) },
+    { error: "invalid_request" }
+  );
   const beside204 = traceOf([row("ok", T, 204, { form: form() }), refusal]);
   assert.equal(stateOf(beside204, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
   const ok = traceOf([row("ok", T, 200, { form: form() })]);
@@ -187,7 +203,13 @@ it("positive control: only the success answer Core fixes (HTTP 200) is a positiv
 it("positive control: an empty 2xx beside a disabled-token refusal does not verify the refusal", () => {
   const facet = "disabled-never-presented-token-is-refused";
   const controls = [control({ disabledAt: T + 500, id: "c-never" }), control({ id: "c-live" })];
-  const refusal = row("refused", T + 1000, 401, {}, { credentialId: "c-never", error: "invalid_token", origin: "refusal-audit" });
+  const refusal = row(
+    "refused",
+    T + 1000,
+    401,
+    {},
+    { credentialId: "c-never", error: "invalid_token", origin: "refusal-audit" }
+  );
   const beside = (status: number) =>
     baseTrace({
       controls,
@@ -204,7 +226,13 @@ it("positive control: an empty 2xx on a recovery credential does not show recove
     control({ disabledAt: T + 100, id: "c-lost" }),
     control({ id: "c-recovery", issuedAt: T + 600, kind: "recovery", tokenSha256: "00" }),
   ];
-  const refusal = row("refused", T + 300, 401, {}, { credentialId: "c-lost", error: "invalid_token", origin: "refusal-audit" });
+  const refusal = row(
+    "refused",
+    T + 300,
+    401,
+    {},
+    { credentialId: "c-lost", error: "invalid_token", origin: "refusal-audit" }
+  );
   const used = (status: number) => {
     const after = row("after", T + 700, status, { form: form({ grantIds: ["g1"] }) }, { credentialId: "c-recovery" });
     return baseTrace({
@@ -232,10 +260,13 @@ it("positive control: an empty 2xx on a recovery credential does not show recove
 it("positive control: a matching retry answered with an empty 2xx does not verify the retry obligation", () => {
   const withMatch = (status: number) => {
     const trace = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)]);
-    return { ...trace, retries: trace.retries.map((retry) => (retry.transactionId === "retry-match" ? { ...retry, status } : retry)) };
+    return {
+      ...trace,
+      retries: trace.retries.map((retry) => (retry.transactionId === "retry-match" ? { ...retry, status } : retry)),
+    };
   };
   assert.equal(stateOf(withMatch(204), "revocation-retry", RETRY), "unobserved");
-  assert.equal(stateOf(withMatch(200), "revocation-retry", RETRY), "verified");
+  assert.equal(stateOf(withMatch(200), "revocation-retry", RETRY), "unobserved");
 });
 
 const proof = (jti: string, iat: number) => ({
@@ -271,13 +302,25 @@ const recoveryScenario = (opts: {
 }) => {
   const controls = [
     control({ disabledAt: T + 100, grantIds: [...(opts.disabledScope ?? ["A"])], id: "c-lost" }),
-    control({ grantIds: [...(opts.recoveryScope ?? ["A"])], id: "c-recovery", issuedAt: T + 600, kind: "recovery", tokenSha256: "00" }),
+    control({
+      grantIds: [...(opts.recoveryScope ?? ["A"])],
+      id: "c-recovery",
+      issuedAt: T + 600,
+      kind: "recovery",
+      tokenSha256: "00",
+    }),
   ];
-  const refusal = row("refused", T + 300, 401, {}, {
-    credentialId: "c-lost",
-    error: "invalid_token",
-    origin: opts.refusalOrigin ?? "ordinary-request",
-  });
+  const refusal = row(
+    "refused",
+    T + 300,
+    401,
+    {},
+    {
+      credentialId: "c-lost",
+      error: "invalid_token",
+      origin: opts.refusalOrigin ?? "ordinary-request",
+    }
+  );
   const names = "requestNames" in opts ? opts.requestNames : ["A"];
   const after = row("after", T + 700, 200, names ? { form: form({ grantIds: [...names] }) } : {}, {
     credentialId: "c-recovery",
@@ -331,7 +374,7 @@ it("retry facet: an out-of-scope record in the same tick as the effects cannot b
   assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, caused]), "revocation-retry", RETRY), "violated");
   // Strictly earlier is part of the original operation, strictly later is a mutation.
   const earlier = { ...stray, recordedAt: T + 999 };
-  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, earlier]), "revocation-retry", RETRY), "verified");
+  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, earlier]), "revocation-retry", RETRY), "unobserved");
   const later = { ...stray, recordedAt: T + 1001 };
   assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, later]), "revocation-retry", RETRY), "violated");
 });
@@ -339,14 +382,31 @@ it("retry facet: an out-of-scope record in the same tick as the effects cannot b
 it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS check, not any 4xx", () => {
   const ok = row("ok", T, 200, { dpop: proof("j-ok", T), form: form() });
   const bad = (status: number) =>
-    row("bad", T + 10, status, { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() }, { error: "invalid_token" });
+    row(
+      "bad",
+      T + 10,
+      status,
+      { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() },
+      { error: "invalid_token" }
+    );
   const bound = [control({ boundKeyThumbprint: "jkt", kind: "refresh" })];
   assert.equal(stateOf(traceOf([ok, bad(401)], bound), "dpop-binding", "as-refuses:dpop-htm"), "verified");
   for (const status of [403, 404, 405]) {
-    assert.equal(stateOf(traceOf([ok, bad(status)], bound), "dpop-binding", "as-refuses:dpop-htm"), "unobserved", String(status));
+    assert.equal(
+      stateOf(traceOf([ok, bad(status)], bound), "dpop-binding", "as-refuses:dpop-htm"),
+      "unobserved",
+      String(status)
+    );
   }
   const first = row("first", T, 200, { dpop: proof("j1", T), form: form() });
   const reuse = (status: number) =>
     row("reuse", T + 2000, status, { dpop: proof("j1", T + 2000), form: form() }, { error: "invalid_token" });
-  assert.equal(stateOf(traceOf([first, reuse(404)], [control({ boundKeyThumbprint: "jkt", kind: "refresh" })]), "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
+  assert.equal(
+    stateOf(
+      traceOf([first, reuse(404)], [control({ boundKeyThumbprint: "jkt", kind: "refresh" })]),
+      "dpop-checks",
+      "as-refuses:dpop-jti-replay"
+    ),
+    "unobserved"
+  );
 });

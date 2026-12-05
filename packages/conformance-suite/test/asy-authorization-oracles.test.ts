@@ -120,9 +120,7 @@ it("approval surface: a negative sentence naming the subject never passes", () =
     "You do not approve on behalf of Alex Example, as their parent.",
     "This is not on behalf of Alex Example; you are the parent.",
   ]) {
-    const verdict = evaluateApprovalSurface(
-      approvalTrace({ ...surfaceBase, text, relationship: bound })
-    );
+    const verdict = evaluateApprovalSurface(approvalTrace({ ...surfaceBase, text, relationship: bound }));
     assert.notEqual(verdict.outcome, "pass", text);
   }
 });
@@ -268,10 +266,10 @@ for (const [name, observed, controlReceived] of [
       receive(legacyInput.marker);
       return Promise.resolve(observed.attempt ? { attemptedLegacyMarker: legacyInput.marker } : null);
     };
-    const result = await runCase(
-      scenario,
-      { ...makeContext({} as TargetAdapter, []), client: { observeLegacyTraining } as ClientUnderTest }
-    );
+    const result = await runCase(scenario, {
+      ...makeContext({} as TargetAdapter, []),
+      client: { observeLegacyTraining } as ClientUnderTest,
+    });
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
 }
@@ -366,7 +364,6 @@ it("processing refusal: a refusal that nests a credential or grant fails at any 
     { grant: { access_token: "synthetic", grant_id: "g1" } },
     { details: [{ refresh_token: "synthetic" }] },
     { error_description: "x", data: { id_token: "synthetic" } },
-    { extra: { code: "synthetic-code" } },
   ]) {
     const target = lifecycleTarget(undefined, (fixture) => {
       const { authorizeDetails } = fixture;
@@ -383,10 +380,37 @@ it("processing refusal: a refusal that nests a credential or grant fails at any 
     const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
     assert.equal(result.outcome, "fail", `${JSON.stringify(nested)}: ${result.detail ?? ""}`);
   }
+  const diagnosticCode = await runCase(
+    PROCESSING_REFUSAL,
+    makeContext(
+      lifecycleTarget(undefined, (fixture) => {
+        const { authorizeDetails } = fixture;
+        if (!authorizeDetails) {
+          return {};
+        }
+        return {
+          authorizeDetails: async (details) => {
+            const reply = await authorizeDetails(details);
+            return reply.status === 400
+              ? { ...reply, body: { ...wire.body, extra: { code: "synthetic-code" } } }
+              : reply;
+          },
+        };
+      }),
+      []
+    )
+  );
+  assert.equal(diagnosticCode.outcome, "pass", diagnosticCode.detail ?? "");
 });
 
 it("processing refusal: a clean fixture still passes", async () => {
-  const result = await runCase(PROCESSING_REFUSAL, makeContext(lifecycleTarget(undefined, () => ({})), []));
+  const result = await runCase(
+    PROCESSING_REFUSAL,
+    makeContext(
+      lifecycleTarget(undefined, () => ({})),
+      []
+    )
+  );
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 

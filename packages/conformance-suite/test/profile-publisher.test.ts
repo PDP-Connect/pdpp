@@ -81,7 +81,7 @@ test("7.3-11 detects swapped dispatch, source and client associations with overl
   };
   const check = (candidate: unknown) => evaluate("7.3-11", { package: issued, children: [first, candidate] }).status;
 
-  assert.equal(check(second), "pass");
+  assert.equal(check(second), "incomplete", "synthetic evidence cannot report a deployment pass");
   assert.equal(evaluate("7.3-11", { children: [first, second] }).status, "incomplete");
   assert.equal(
     check({ ...second, dispatch: { ...second.dispatch, dispatchedChild: first.approved.grantSha256 } }),
@@ -151,7 +151,7 @@ function readWindow() {
 test("7.8-2 independently detects a cached read or signed URL still allowed at the original deadline", () => {
   const evidence = readWindow();
   const result = evaluate("7.8-2", evidence);
-  assert.equal(result.status, "pass");
+  assert.equal(result.status, "incomplete");
   assert.deepEqual(
     result.findings.map(({ status }) => status),
     ["pass", "pass", "pass"]
@@ -233,7 +233,7 @@ test("8.17-2 compares the negotiated contract, projection and outside-grant refu
   const { companion, direct } = evidence;
   const check = (overrides: object) => evaluate("8.17-2", { ...evidence, ...overrides });
 
-  assert.equal(check({}).status, "pass");
+  assert.equal(check({}).status, "incomplete", "synthetic evidence cannot report a deployment pass");
   assert.equal(
     check({ companion: { ...companion, inside: { ...companion.inside, selectedCore: "1.0" } } }).status,
     "fail"
@@ -298,11 +298,12 @@ test("the standalone publisher command pins each observation file and emits only
   const fixture = observations("8.17-2", coreReads());
   const noEcho = "INERT-DO-NOT-ECHO";
   const run = invoke({ ...fixture, profile: { ...fixture.profile, binding: noEcho } });
-  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.status, 2, run.stderr);
   assert.ok(!run.stdout.includes(noEcho));
   const result = JSON.parse(run.stdout);
   assert.equal(result.actor, "profile-publisher");
   assert.equal(result.provenance, "synthetic");
+  assert.equal(result.status, "incomplete");
   assert.equal(result.clauseId, "8.17-2");
   assert.equal(result.checkId, "companion-core-contract");
   assert.equal(result.profile.bindingSha256, sha(noEcho));

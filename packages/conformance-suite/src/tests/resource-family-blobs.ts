@@ -157,8 +157,12 @@ function disclosesSubject(value: unknown, inPayload = false): boolean {
   if (value === null || typeof value !== "object") {
     return false;
   }
+  const record = value as Record<string, unknown>;
   return Object.entries(value).some(([name, member]) => {
-    const payload = inPayload || name === "data" || name === "schema";
+    const rowData = name === "data" && typeof record.id === "string" && typeof record.instance_id === "string";
+    const schemaProperties =
+      name === "schema" && typeof member === "object" && member !== null && Object.hasOwn(member, "properties");
+    const payload = inPayload || rowData || schemaProperties;
     return (!payload && SUBJECT_MEMBERS.has(memberKey(name))) || disclosesSubject(member, payload);
   });
 }
@@ -172,7 +176,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     ]);
     const clean = (label: string, response: PdppResponse) =>
       seen.expect(
-        !(response.text.includes("subject_id") || disclosesSubject(response.json, response.status === 200)),
+        !(response.text.includes("subject_id") || disclosesSubject(response.json)),
         `The ${label} named no subject.`,
         `The ${label} (${response.status}) disclosed a subject identifier.`
       );
