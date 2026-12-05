@@ -186,3 +186,22 @@ test("AS-24: a declined approval whose callback still carries a code fails", asy
   }));
   assert.equal(await outcome("AS-24a", family), "fail");
 });
+
+// P1-6 (AS-30a-c): an error that is no decision (server_error, temporarily_unavailable) is not a refusal.
+for (const error of ["server_error", "temporarily_unavailable"]) {
+  test(`AS-30a: refusals that end in error=${error} are not passed as refused`, async () => {
+    const family = reviewing((review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        const response = await review.finish(decision, revision);
+        return response.headers.get("location")?.includes("error=access_denied")
+          ? new Response(null, {
+              status: 302,
+              headers: { location: (response.headers.get("location") ?? "").replace("access_denied", error) },
+            })
+          : response;
+      },
+    }));
+    assert.equal(await outcome("AS-30a", family), "fail");
+  });
+}

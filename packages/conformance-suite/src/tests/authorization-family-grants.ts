@@ -30,6 +30,14 @@ const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
 /** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
 const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
+/** The authorization error codes that report a decision. server_error and temporarily_unavailable (RFC 6749
+ * Section 4.1.2.1) report that none was made, so a retry could still issue. */
+const REFUSAL_ERRORS: ReadonlySet<string> = new Set([
+  "access_denied",
+  "invalid_request",
+  "invalid_scope",
+  "invalid_authorization_details",
+]);
 const KEEP_DISCLOSURE = /keep using.+old grant.+outside the new grant/u;
 const DELETE_DISCLOSURE = /delete its old copy.+erasure exclusions.+reading it again/u;
 const expiration = "2026-12-02T00:00:00Z";
@@ -486,7 +494,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           ...MINIMUM_RANGE,
         }) &&
         // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
-        refusals.every(({ query, code }) => !!query?.get("error") && !code),
+        refusals.every(({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code),
       "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
       "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
     );
