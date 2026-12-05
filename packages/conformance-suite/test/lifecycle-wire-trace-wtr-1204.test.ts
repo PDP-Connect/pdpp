@@ -8,15 +8,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type {
+  AsDecision,
+  CredentialControl,
+  LifecycleForm,
   LifecycleWireTrace,
   RetainedRevocation,
+  WireClaims,
   WireGroup,
 } from "../src/harness/lifecycle-wire-trace.ts";
-import { evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
+import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 
 const ENDPOINT = "https://as.example/lifecycle";
 const EXPECTED = { endpoint: ENDPOINT, issuer: "https://as.example", proofWindowMs: 60_000 };
 const T = 1_000_000_000_000;
+const FORM_TYPE = "application/x-www-form-urlencoded";
 const RETRY = "retry-with-revoked-credential-authorizes-nothing-new";
 
 const baseTrace = (over: Partial<LifecycleWireTrace> = {}): LifecycleWireTrace => ({
@@ -119,4 +124,52 @@ it("credential scan: plural credential names and a bare form string are credenti
   for (const clean of [{ tokenCount: "2" }, { credentialId: "c1" }, { note: "grant_id=g1&report=received" }]) {
     assert.equal(findCredentialMaterial(clean), null, JSON.stringify(clean));
   }
+});
+
+const form = (over: Partial<LifecycleForm> = {}): LifecycleForm => ({
+  contentType: FORM_TYPE,
+  grantIdCount: 1,
+  instructionIdPresent: false,
+  ...over,
+});
+const control = (over: Partial<CredentialControl> = {}): CredentialControl => ({
+  clientId: "client",
+  clientType: "public",
+  grantIds: ["g1"],
+  id: "c1",
+  issuedAt: T - 1000,
+  kind: "access",
+  ...over,
+});
+const row = (
+  id: string,
+  at: number,
+  status: number,
+  claims: Omit<WireClaims, "method" | "operation" | "url">,
+  over: Partial<AsDecision> = {}
+) => {
+  const full: WireClaims = { method: "POST", operation: "query", url: ENDPOINT, ...claims };
+  const common = {
+    claims: full,
+    claimsSha256: claimsDigest(full),
+    clientId: "client",
+    credentialId: "c1",
+    transactionId: id,
+  };
+  return {
+    decision: { ...common, origin: "ordinary-request" as const, receivedAt: at, status, ...over },
+    sent: { ...common, sentAt: at },
+  };
+};
+const traceOf = (rows: readonly ReturnType<typeof row>[], controls: readonly CredentialControl[] = [control()]) =>
+  baseTrace({ controls, decisions: rows.map((r) => r.decision), egress: rows.map((r) => r.sent) });
+
+it("form positive control: a formless accepted request is not a valid-form control", () => {
+  const formless = traceOf([row("ok", T, 200, {})]);
+  assert.equal(stateOf(formless, "invalid-request", "as-accepts-valid:form"), "unobserved");
+  const refusal = row("bad", T + 10, 400, { form: form({ contentType: "application/json" }) }, { error: "invalid_request" });
+  const paired = traceOf([row("ok", T, 200, {}), refusal]);
+  assert.equal(stateOf(paired, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
+  const real = traceOf([row("ok", T, 200, { form: form() }), refusal]);
+  assert.equal(stateOf(real, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "verified");
 });

@@ -646,6 +646,10 @@ const usesProof = (family: Family) => (tx: Transaction) => {
   return family === "assertion" ? tx.control.kind === "client-assertion" : Boolean(tx.control.boundKeyThumbprint);
 };
 
+/** A form-family positive control needs a form: a request with none was never an accepted valid form. */
+const validControl = (family: Family) => (tx: Transaction) =>
+  tx.defects.length === 0 && (family !== "form" || tx.decision.claims.form !== undefined);
+
 const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => tx.decision.transactionId).join(", ");
 
 /**
@@ -674,7 +678,7 @@ function asFacet(
     pool.some(
       (other) =>
         accepted(other.decision.status) &&
-        other.defects.length === 0 &&
+        validControl(family)(other) &&
         live(other) &&
         other.decision.clientId === tx.decision.clientId &&
         other.control.id === tx.control.id
@@ -780,7 +784,7 @@ function asAcceptsValid(family: Family, transactions: readonly Transaction[], wi
   const reused = new Set<Transaction>(family === "form" ? [] : reuses(transactions, family, windowMs));
   const control = transactions
     .filter(usesProof(family))
-    .some((tx) => tx.defects.length === 0 && !reused.has(tx) && accepted(tx.decision.status));
+    .some((tx) => validControl(family)(tx) && !reused.has(tx) && accepted(tx.decision.status));
   return control
     ? verified(facet, "The AS accepted a request with conforming claims.")
     : unobserved(facet, "No accepted request with conforming claims was recorded.");
