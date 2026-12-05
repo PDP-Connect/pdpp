@@ -24,8 +24,35 @@ export const DISCLOSURE_SURFACE = {
   condition: "The client supports the disclosure surface under test.",
 } as const;
 
+const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
+const WORD = /[\p{L}\p{N}]+/gu;
+
+/** A source a reader can follow: an absolute http(s) URL, or a phrase of at least two words. */
+export function resolvableSource(source: string): boolean {
+  const text = source.trim();
+  if (ABSOLUTE_URL.test(text)) {
+    return true;
+  }
+  return text.length >= 8 && (text.match(WORD) ?? []).length >= 2;
+}
+
 const declaredAbsent = (claim: Claim): claim is { readonly supported: false; readonly source: string } =>
-  claim?.supported === false && claim.source.trim() !== "";
+  claim?.supported === false && resolvableSource(claim.source);
+
+/** The Core line whose condition each capability's absence can answer. */
+function triggerLine(name: Capability): number {
+  switch (name) {
+    case "processor":
+    case "backup":
+      return DOWNSTREAM_HOLDERS.coreLine;
+    case "client-disconnect":
+      return OWN_DISCONNECT.coreLine;
+    case "learned-parameters":
+      return 2707;
+    default:
+      return DISCLOSURE_SURFACE.coreLine;
+  }
+}
 
 const evidenceOf = (name: string, claim: { readonly source: string }): AssertionEvidence => ({
   source: `Client declaration: ${claim.source}`,
@@ -40,10 +67,20 @@ export function absentCapability(
   condition: { readonly coreLine: number; readonly condition: string }
 ): CaseVerdict | undefined {
   const own = deployment.capabilities?.[needs];
+  if (own?.supported === false && !resolvableSource(own.source)) {
+    return unverified(
+      `The client declares no ${needs}, but its source ${JSON.stringify(own.source)} does not point to claim or metadata evidence a reader can follow.`
+    );
+  }
   if (!declaredAbsent(own)) {
     return undefined;
   }
   const all = [needs, ...also];
+  if (all.some((name) => triggerLine(name) !== condition.coreLine)) {
+    return unverified(
+      `The client declares no ${needs} (${own.source}), but Core line ${condition.coreLine} is not the condition that capability answers.`
+    );
+  }
   const claims = all.map((name) => [name, deployment.capabilities?.[name]] as const);
   if (claims.every(([, claim]) => declaredAbsent(claim))) {
     const [first, ...rest] = claims.map(([name, claim]) => evidenceOf(name, claim as { readonly source: string }));

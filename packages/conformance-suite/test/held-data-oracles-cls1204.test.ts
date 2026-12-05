@@ -6,8 +6,15 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import type { HeldDataDeployment } from "../src/harness/held-data-deployment.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
+import {
+  absentCapability,
+  DISCLOSURE_SURFACE,
+  DOWNSTREAM_HOLDERS,
+  OWN_DISCONNECT,
+} from "../src/tests/held-data-absence.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 
 // ------------------------------------------------------------------ CL-5c
@@ -65,4 +72,63 @@ it("CL-5c stays Not verified when a later read is unavailable and no copy was wr
   };
   const result = await runFamilyCase(testCase, { families: { heldData: family } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+// ------------------------------------------------------------------ absence
+
+const deployment = (capabilities: NonNullable<HeldDataDeployment["capabilities"]>): HeldDataDeployment => ({
+  adapterId: "absence",
+  capabilities,
+  failureDomains: ["none"],
+  open: () => Promise.resolve(null),
+  operationSurfaces: ["lifecycle"],
+  storageSurfaces: ["database"],
+});
+
+const REVIEW = { supported: false, source: "client architecture review" } as const;
+
+it("a declaration of absence with a documented source is Not applicable", () => {
+  const verdict = absentCapability(
+    deployment({ processor: REVIEW, backup: REVIEW }),
+    "processor",
+    ["backup"],
+    DOWNSTREAM_HOLDERS
+  );
+  assert.equal(verdict?.outcome, "not-applicable");
+});
+
+for (const source of ["x", "n/a", "none", "  ", "todo"]) {
+  it(`a declaration of absence whose source is ${JSON.stringify(source)} is not Not applicable`, () => {
+    const bare = { supported: false, source } as const;
+    for (const capabilities of [
+      { processor: bare, backup: REVIEW },
+      { processor: REVIEW, backup: bare },
+    ]) {
+      const verdict = absentCapability(deployment(capabilities), "processor", ["backup"], DOWNSTREAM_HOLDERS);
+      assert.notEqual(verdict?.outcome, "not-applicable", JSON.stringify(verdict));
+    }
+  });
+}
+
+it("a declaration of absence cannot make a row not applicable under another capability's Core condition", () => {
+  for (const condition of [OWN_DISCONNECT, DISCLOSURE_SURFACE]) {
+    const verdict = absentCapability(
+      deployment({ processor: REVIEW, backup: REVIEW }),
+      "processor",
+      ["backup"],
+      condition
+    );
+    assert.notEqual(verdict?.outcome, "not-applicable", JSON.stringify(verdict));
+  }
+  const own = absentCapability(
+    deployment({ "client-disconnect": REVIEW }),
+    "client-disconnect",
+    [],
+    DOWNSTREAM_HOLDERS
+  );
+  assert.notEqual(own?.outcome, "not-applicable", JSON.stringify(own));
+  assert.equal(
+    absentCapability(deployment({ "client-disconnect": REVIEW }), "client-disconnect", [], OWN_DISCONNECT)?.outcome,
+    "not-applicable"
+  );
 });
