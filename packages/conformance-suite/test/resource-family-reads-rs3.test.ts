@@ -12,6 +12,7 @@ import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource
 const INSTANCE_PARAM = /instance_id=[^"&]+/u;
 const RECORDS = /\/streams\/[^/]+\/records$/u;
 const BLOB = /\/blobs?\//u;
+const BLOB_FETCH_PATH = /\/blobs\/[^/?]+/u;
 const isList = (exchange: Exchange) => RECORDS.test(exchange.url.pathname);
 const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
   let outcome = "";
@@ -133,6 +134,41 @@ test("RS-23e uses the record's named fixture blob when an instance holds multipl
     const result = await runFamilyCase(byId("RS-23e"), { families: { resources: withAnotherBlob } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
+});
+
+test("RS-23e fails when the seeded record is served with another blob from its instance", async () => {
+  const alternateId = "different-fixture-blob";
+  const alternateBytes = Buffer.from("different bytes from the seeded blob");
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.url.pathname.endsWith(`/blobs/${alternateId}`)
+          ? { status: 200, headers: { "content-type": "text/plain" }, body: alternateBytes.toString() }
+          : undefined,
+      edit: (exchange, answer) => {
+        if (!(exchange.url.pathname.includes("/records/") && answer.body.includes("fetch_url"))) {
+          return answer;
+        }
+        const body = JSON.parse(answer.body) as { data: { blob_ref: { blob_id: string; fetch_url: string } } };
+        body.data.blob_ref.blob_id = alternateId;
+        body.data.blob_ref.fetch_url = body.data.blob_ref.fetch_url.replace(BLOB_FETCH_PATH, `/blobs/${alternateId}`);
+        return { ...answer, body: JSON.stringify(body) };
+      },
+    },
+    async (family) => {
+      const [known] = family.fixture.blobs;
+      assert.ok(known);
+      const withAnotherBlob = {
+        ...family,
+        fixture: {
+          ...family.fixture,
+          blobs: [...family.fixture.blobs, { ...known, id: alternateId, bytes: alternateBytes }],
+        },
+      };
+      const result = await runFamilyCase(byId("RS-23e"), { families: { resources: withAnotherBlob } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
 });
 
 test("the unedited stand-in still passes the cases above", async () => {

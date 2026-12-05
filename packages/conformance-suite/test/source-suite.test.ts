@@ -278,9 +278,11 @@ test("a present empty primary key violates each primary-key oracle", () => {
 test("declaration checks report absent language-map and consent-time triggers as inapplicable with evidence", () => {
   const declaration = structuredClone(sourceDeclaration()) as unknown as {
     display: { name: unknown };
+    selection_presets?: unknown;
     streams: Record<string, unknown>[];
   };
   declaration.display.name = "Library";
+  declaration.selection_presets = undefined;
   declaration.streams = declaration.streams.map((stream) =>
     Object.fromEntries(
       Object.entries(stream).filter(([key]) => !["consent_time_field", "display", "description", "views"].includes(key))

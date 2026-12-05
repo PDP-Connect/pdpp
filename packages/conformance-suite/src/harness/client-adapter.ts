@@ -1072,7 +1072,15 @@ export async function createPdppClientUnderTest(
           status: response.status,
         };
       }
-      return actionResult(response, grantSourceKind);
+      const result = actionResult(response, grantSourceKind);
+      const pageBody = response.ok ? (response.body as { readonly data?: unknown }) : undefined;
+      if (!response.ok || response.status !== 200 || !Array.isArray(pageBody?.data)) {
+        return result;
+      }
+      const recordIds = pageBody.data.flatMap((row) =>
+        typeof row === "object" && row !== null && "id" in row && typeof row.id === "string" ? [row.id] : []
+      );
+      return { ...result, recordIds };
     },
     syncAgain: async (stream) => {
       const state = syncStates.get(stream);

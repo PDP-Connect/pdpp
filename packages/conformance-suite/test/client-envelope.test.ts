@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A client that answers its own caller in its own envelope still behaves correctly on the wire.
-// CL-2, CL-7 and CL-32 judge what it sends to the peer, so they must pass on it, fail under their
-// faults, and read Not verified only for a duty that concerns what it surfaces.
+// CL-2, CL-7 and CL-32 judge what it sends to the peer. The envelope hides decoded row identities,
+// so CL-32 cannot claim the app consumed the seeded record even when the request header is correct.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -56,7 +56,7 @@ test("CL-2, CL-7 and CL-32 never Fail a client that wraps errors in its own enve
   const outcome = (caseId: string) => results.find((result) => result.caseId === caseId)?.outcome;
   assert.equal(outcome("CL-2/grant-revocation-stops-further-requests"), "pass");
   assert.equal(outcome("CL-7/status-incompatible-code-does-not-override-status"), "pass");
-  assert.equal(outcome("CL-32/pins-http-version-on-record-read"), "pass");
+  assert.equal(outcome("CL-32/pins-http-version-on-record-read"), "not-verified");
   assert.equal(outcome("CL-32/pins-http-version-through-sync-pagination"), "pass");
   assert.equal(outcome("CL-32/refuses-data-from-unconfirmed-http-version"), "pass");
 });
@@ -88,6 +88,9 @@ for (const [fault, caseId] of WIRE_FAULTS) {
   test(`${caseId} still fails on the wire under the ${fault} fault, behind the envelope`, async () => {
     const testCase = cases.find((candidate) => candidate.caseId === caseId);
     assert.ok(testCase, caseId);
-    assert.equal((await run(testCase, fault)).outcome, "fail");
+    assert.equal(
+      (await run(testCase, fault)).outcome,
+      caseId === "CL-32/pins-http-version-on-record-read" ? "not-verified" : "fail"
+    );
   });
 }
