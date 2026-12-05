@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
@@ -15,6 +15,8 @@ const NOT_OWNED = /does not own|not empty/u;
 const TRAILING_SEMICOLON = /;$/u;
 const PORT_8421 = /^const PORT = 8421;$/mu;
 const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
+const UNEXPECTED_READY = /unexpectedly-ready/u;
+const CORRECTLY_NOT_READY = /correctly-not-ready/u;
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const SCRATCH = path.join(homedir(), ".tmp");
 
@@ -34,14 +36,19 @@ function ownedScratch(prefix: string): string {
 function identityOf(pid: number): string {
   const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  return `${boot} ${stat.slice(stat.lastIndexOf(")") + 1).trim().split(WHITESPACE)[19]}`;
+  return `${boot} ${
+    stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(WHITESPACE)[19]
+  }`;
 }
 
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync(
     "git",
     ["-c", "user.email=t@t.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
-    { cwd, encoding: "utf8" },
+    { cwd, encoding: "utf8" }
   );
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
@@ -152,7 +159,10 @@ test("the launch manifest matches the same request and not a different ref or me
   const { ps, base: a, moved: b } = composableFixture();
   try {
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps };
-    assert.equal(sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest", { ...env, PDPP_VANA_REF: a }).status, 0);
+    assert.equal(
+      sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest", { ...env, PDPP_VANA_REF: a }).status,
+      0
+    );
     assert.equal(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: a }).status, 0);
     assert.notEqual(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: b }).status, 0);
     assert.notEqual(
@@ -161,7 +171,7 @@ test("the launch manifest matches the same request and not a different ref or me
         PDPP_VANA_REF: a,
         PDPP_VANA_RS_REF: b,
       }).status,
-      0,
+      0
     );
   } finally {
     sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
@@ -196,7 +206,7 @@ test("a ref that moves after compose is neither recorded for the built head nor 
 git -C "$PDPP_VANA_PS" branch -f tip ${moved}
 write_launch_manifest || exit 12
 cat "$LAUNCH_FILE"`,
-      env,
+      env
     );
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, new RegExp(`^ref_sha=${base}$`, "mu"), "the manifest names the commit that was built");
@@ -215,7 +225,10 @@ test("a worktree whose HEAD is not the recorded built head is not reused", () =>
   const { ps, base, moved } = composableFixture();
   try {
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base };
-    const r = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12\nlaunch_manifest_matches", env);
+    const r = sourced(
+      "cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12\nlaunch_manifest_matches",
+      env
+    );
     assert.equal(r.status, 0, r.stderr);
     git(path.join(state, "tree"), "checkout", "-q", "--detach", moved);
     assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
@@ -230,10 +243,11 @@ test("the boot file carries a state directory with quotes and shell syntax as da
   const state = scratch("vsh-boot-state-");
   const hostile = path.join(state, 'a"b$(touch pwned)`x`\\y;z');
   try {
-    const r = sourced(
-      'mkdir -p "$RUN_DIR" || exit 11\nwrite_boot_file || exit 12\ncat "$RUN_DIR/$BOOT_FILE_NAME"',
-      { PDPP_VANA_STATE_DIR: hostile, PDPP_VANA_PS: "/nonexistent", PDPP_VANA_PORT: "8421" },
-    );
+    const r = sourced('mkdir -p "$RUN_DIR" || exit 11\nwrite_boot_file || exit 12\ncat "$RUN_DIR/$BOOT_FILE_NAME"', {
+      PDPP_VANA_STATE_DIR: hostile,
+      PDPP_VANA_PS: "/nonexistent",
+      PDPP_VANA_PORT: "8421",
+    });
     assert.equal(r.status, 0, r.stderr);
     const line = r.stdout.split("\n").find((l) => l.startsWith("const STATE = "));
     assert.ok(line, "boot file declares STATE");
@@ -271,6 +285,42 @@ test("the server log is created owner-only even in a group-readable state direct
     });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(statSync(path.join(state, "server.log")).mode.toString(8).slice(-3), "600");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("starting a server truncates stale readiness and a dead recorded PID cannot pass readiness", () => {
+  const state = scratch("vsh-stale-ready-");
+  try {
+    writeFileSync(path.join(state, "server.log"), '{"ready":true,"devToken":"stale"}\n');
+    const prepared = sourced('prepare_server_log && test ! -s "$LOG_FILE"', { PDPP_VANA_STATE_DIR: state });
+    assert.equal(prepared.status, 0, prepared.stderr);
+
+    writeFileSync(path.join(state, "server.log"), '{"ready":true,"devToken":"stale"}\n');
+    writeFileSync(path.join(state, "server.pid"), "2147483647\n");
+    const readiness = sourced(
+      "curl() { return 0; }\nREADY_TIMEOUT_SECONDS=1\nif wait_until_ready; then echo unexpectedly-ready; else echo correctly-not-ready; fi",
+      { PDPP_VANA_STATE_DIR: state }
+    );
+    assert.match(readiness.stdout, CORRECTLY_NOT_READY, readiness.stderr);
+    assert.doesNotMatch(readiness.stdout, UNEXPECTED_READY, readiness.stderr);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("readiness does not accept a stale ready line when its recorded PID is dead", () => {
+  const state = scratch("vsh-dead-ready-");
+  try {
+    writeFileSync(path.join(state, "server.log"), '{"ready":true,"devToken":"stale"}\n');
+    writeFileSync(path.join(state, "server.pid"), "2147483647\n");
+    const readiness = sourced(
+      "curl() { return 0; }\nREADY_TIMEOUT_SECONDS=1\nif wait_until_ready; then echo unexpectedly-ready; else echo correctly-not-ready; fi",
+      { PDPP_VANA_STATE_DIR: state }
+    );
+    assert.match(readiness.stdout, CORRECTLY_NOT_READY, readiness.stderr);
+    assert.doesNotMatch(readiness.stdout, UNEXPECTED_READY, readiness.stderr);
   } finally {
     rmSync(state, { force: true, recursive: true });
   }
@@ -398,7 +448,7 @@ async function launchFailure(blocked: "PID_FILE" | "PID_IDENTITY") {
       `RUN_DIR="${state}/tree"
 ln -s /nonexistent "$${blocked}"
 launch_server ${DUMMY(childPid)} || echo "status=$?"`,
-      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" }
     );
     assert.match(r.stdout, STATUS_ONE, r.stderr);
     await expectChildEnded(childPid, "left running with no record");
@@ -425,7 +475,7 @@ test("a recorded server that never becomes ready is ended and its record removed
 launch_server ${DUMMY(childPid)} || exit 11
 teardown_recorded_server
 test ! -e "$PID_FILE" && test ! -e "$PID_IDENTITY" && echo records-gone`,
-      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" }
     );
     assert.match(r.stdout, RECORDS_GONE, r.stderr);
     await expectChildEnded(childPid, "left running after a readiness failure");

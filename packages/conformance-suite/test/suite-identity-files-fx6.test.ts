@@ -22,3 +22,29 @@ test("suite identity input includes non-TypeScript files and rejects symlinks", 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("suite identity rejects a symlink at an input path or walked root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "suite-identity-root-fx8-"));
+  try {
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "fixture.json"), "{}");
+    await symlink("src/fixture.json", join(root, "direct.json"));
+    await symlink("src", join(root, "linked-src"));
+    assert.throws(() => collectSuiteFiles(root, ["direct.json"]), SYMLINK);
+    assert.throws(() => collectSuiteFiles(root, ["linked-src"]), SYMLINK);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("suite identity does not walk through a symlink directory root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "suite-identity-walked-root-fx8-"));
+  try {
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "fixture.json"), "{}");
+    await symlink("src", join(root, "linked-src"));
+    assert.throws(() => collectSuiteFiles(root, ["linked-src"]), SYMLINK);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -277,7 +277,7 @@ const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
 const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
 const NAME_VALUE_CREDENTIAL =
   /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credential)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
-const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
+const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^ES256K$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
   "apikey",
@@ -728,13 +728,23 @@ function asFacet(
   family: Family,
   defect: ProofDefect
 ): WireFinding {
+  let expectedError = "invalid_client";
+  if (defect.startsWith("form-")) {
+    expectedError = "invalid_request";
+  } else if (defect.startsWith("dpop-")) {
+    expectedError = "invalid_dpop_proof";
+  }
   const pool = transactions.filter(usesProof(family));
   const acceptedBad = pool.filter((tx) => accepted(tx.decision.status) && tx.defects.includes(defect));
   if (acceptedBad.length) {
     return violated(facet, `The AS accepted ${defect}: ${ids(acceptedBad)}.`);
   }
   const refusals = pool.filter(
-    (tx) => judged(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
+    (tx) =>
+      judged(tx.decision.status) &&
+      tx.decision.error === expectedError &&
+      tx.defects.length === 1 &&
+      tx.defects[0] === defect
   );
   const control = (tx: Transaction) =>
     live(tx) &&

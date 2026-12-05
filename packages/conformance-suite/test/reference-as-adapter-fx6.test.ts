@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GrantRequest, SourceDeclarationSubmission } from "../src/harness/adapter.ts";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { PreconditionFailed, redactCredentials } from "../src/harness/adapter.ts";
 import type { ReferenceAsConfig } from "../src/targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 
@@ -73,6 +73,14 @@ const declaration: SourceDeclarationSubmission = {
   streams: [{ name: "items", fields: ["id"], schema: { type: "object", properties: { id: { type: "string" } } } }],
 };
 
+test("refusal redaction removes full Basic auth, single-quoted credentials, and bare code parameters", () => {
+  const input = "Authorization: Basic dXNlcjpwYXNz access_token: 'secret-value' ?code=issued-code";
+  const output = redactCredentials(input);
+  for (const credential of ["dXNlcjpwYXNz", "secret-value", "issued-code"]) {
+    assert.equal(output.includes(credential), false, output);
+  }
+});
+
 test("declaration error and empty replies cannot pass from stream-name readback", async () => {
   await withFetch(
     (call) => {
@@ -139,6 +147,7 @@ test("review non-decisions are precondition failures, while a decoded refusal is
   for (const review of [
     new Response("", { status: 503 }),
     new Response("", { status: 200 }),
+    Response.json({}, { status: 400 }),
     Response.redirect("https://as.example/elsewhere", 302),
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh global fetch response.

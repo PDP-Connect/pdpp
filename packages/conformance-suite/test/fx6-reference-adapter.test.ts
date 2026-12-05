@@ -51,6 +51,23 @@ test("same declaration key refuses changes to parsed stream content", async () =
   assert.equal(presetResult.errorCode, "declaration_equivocation");
 });
 
+test("same declaration key refuses a change in source provenance", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  const connector: SourceDeclarationSubmission = {
+    ...baseDeclaration,
+    source: { kind: "connector", id: "https://rs.example/pdpp/reference" },
+  };
+  const providerNative: SourceDeclarationSubmission = {
+    ...connector,
+    source: { kind: "provider_native", id: "https://rs.example/pdpp/reference" },
+  };
+
+  assert.equal((await adapter.submitDeclaration(connector)).accepted, true);
+  const result = await adapter.submitDeclaration(providerNative);
+  assert.equal(result.accepted, false);
+  assert.equal(result.errorCode, "declaration_equivocation");
+});
+
 test("schema validation walks schema-valued keywords only", async () => {
   const adapter = new ReferenceTargetAdapter();
   const declaration: SourceDeclarationSubmission = {

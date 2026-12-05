@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CoreClientFixture } from "../src/harness/client-adapter.ts";
-import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import { createPdppClientUnderTest, startClientFixture } from "../src/harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 
 const STREAM = FIXTURE_SELECTION.streams[0]?.name ?? "";
@@ -52,6 +52,24 @@ describe("a synchronized stream is reported complete only on a Section 8 list en
       assert.equal(result.ok, false);
       assert.deepEqual(stored, []);
     });
+  }
+});
+
+it("captures form bodies as last-value fields and preserves the received form text", async () => {
+  const fixture = await startClientFixture({ access_token: "fixture-token" });
+  try {
+    const response = await fetch(`${fixture.url}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_id=first&grant_id=last",
+    });
+    await response.text();
+    const request = fixture.requestLog().find(({ path }) => path === "/token");
+    assert.ok(request);
+    assert.deepEqual(request.body, { grant_id: "last" });
+    assert.equal(request.rawBody, "grant_id=first&grant_id=last");
+  } finally {
+    await fixture.close();
   }
 });
 

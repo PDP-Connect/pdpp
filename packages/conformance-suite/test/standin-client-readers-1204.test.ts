@@ -30,7 +30,13 @@ const VALID = { type: "https://pdpp.dev/data-access", grant: GRANT };
 async function withToken(
   details: unknown[],
   run: (url: string) => Promise<void>,
-  options: { readonly refreshStatus?: number; readonly readStatus?: number; readonly emptyReadBody?: boolean } = {}
+  options: {
+    readonly refreshStatus?: number;
+    readonly readStatus?: number;
+    readonly emptyReadBody?: boolean;
+    readonly missingRefreshAccessToken?: boolean;
+    readonly requireBearer?: boolean;
+  } = {}
 ) {
   let tokenRequests = 0;
   const server = createServer((req, res) => {
@@ -38,9 +44,16 @@ async function withToken(
     if (req.url === "/token") {
       tokenRequests += 1;
       res.statusCode = tokenRequests > 1 ? (options.refreshStatus ?? 200) : 200;
-      res.end(JSON.stringify({ access_token: "t", refresh_token: "r", authorization_details: details }));
+      res.end(
+        JSON.stringify({
+          ...(tokenRequests > 1 && options.missingRefreshAccessToken ? {} : { access_token: "t" }),
+          refresh_token: "r",
+          authorization_details: details,
+        })
+      );
     } else {
-      res.statusCode = options.readStatus ?? 200;
+      res.statusCode =
+        options.requireBearer && req.headers.authorization !== "Bearer t" ? 401 : (options.readStatus ?? 200);
       res.end(options.emptyReadBody ? "" : JSON.stringify({ data: [] }));
     }
   });
@@ -63,6 +76,19 @@ it("does not accept a refresh response with a 5xx status even when it carries a 
       assert.equal((await reader.readPage("top_artists")).ok, true, "the original grant remains usable");
     },
     { refreshStatus: 500 }
+  );
+});
+
+it("does not accept or install a refresh response without an access token", async () => {
+  await withToken(
+    [VALID],
+    async (fixtureUrl) => {
+      const reader = await openResultReaderWith(new Set())({ fixtureUrl } as never);
+      assert.ok(reader.refresh);
+      assert.equal((await reader.refresh()).ok, false);
+      assert.equal((await reader.readPage("top_artists")).ok, true, "the original access token remains active");
+    },
+    { missingRefreshAccessToken: true, requireBearer: true }
   );
 });
 

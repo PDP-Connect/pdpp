@@ -243,6 +243,12 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
       }
       const next = (await response.json()) as ResultToken;
       const streams = resultStreams(next, defects);
+      const hasAccessToken = typeof next.access_token === "string" && next.access_token.trim().length > 0;
+      const allowsMissingGrant = has("ignore-missing-refresh-result") || has("ignore-malformed-refresh-result");
+      const malformedResult = !(hasAccessToken && (streams.length || allowsMissingGrant));
+      if (malformedResult) {
+        return { ok: false, status: response.status };
+      }
       const mixedResult =
         Array.isArray(next.authorization_details) && next.authorization_details.length === 2 && streams.length === 1;
       if (
