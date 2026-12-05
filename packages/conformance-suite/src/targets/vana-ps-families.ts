@@ -149,13 +149,17 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 );
               }
               // Only a structured 4xx that is not about the caller, route or load judges the document.
-              const refusal = (await response.json().catch(() => undefined)) as { error?: unknown } | null | undefined;
+              const refusal = (await response.json().catch(() => undefined)) as
+                | { error?: unknown; title?: unknown; detail?: unknown; type?: unknown }
+                | null
+                | undefined;
+              const refusalText = [refusal?.error, refusal?.title, refusal?.detail, refusal?.type]
+                .filter((value): value is string => typeof value === "string")
+                .join(" ");
               if (
-                response.status >= 400 &&
-                response.status < 500 &&
-                ![401, 403, 404, 405, 429].includes(response.status) &&
-                typeof refusal?.error === "string" &&
-                DOCUMENT_REFUSAL.test(refusal.error)
+                [400, 422].includes(response.status) &&
+                refusalText.length > 0 &&
+                DOCUMENT_REFUSAL.test(refusalText)
               ) {
                 return "rejected";
               }

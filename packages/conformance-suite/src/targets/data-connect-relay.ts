@@ -26,7 +26,7 @@ const BLOB_ROUTE = /^\/v1\/blobs?\//u;
 /** URL fields the product fills in; inside a record's `data` only `fetch_url` is the product's own. */
 const URL_FIELDS = new Set(["fetch_url", "next", "prev", "previous", "self", "href", "url"]);
 const HANDLE_FIELDS = new Set(["instance_id", "instance_ids"]);
-const REWRITTEN_HEADERS = ["link", "location", "www-authenticate"] as const;
+const REWRITTEN_HEADERS = ["content-location", "link", "location", "www-authenticate"] as const;
 const DROPPED_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 const DROPPED_REQUEST_HEADERS = new Set(["host", "connection", "content-length", "transfer-encoding"]);
 

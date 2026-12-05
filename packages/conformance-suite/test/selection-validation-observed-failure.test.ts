@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { SelectionOutcome, SelectionRequest, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { SeededStream, SelectionOutcome, SelectionRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
@@ -55,6 +55,24 @@ it("a positive control that answers 200 with an error code is not an accepted se
   const { adapter } = scripted((_request, index) =>
     index === 0 ? { status: 200, errorCode: "server_error" } : INVALID
   );
+  const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a PAR positive control needs a review handle before its negative case can pass", async () => {
+  const { adapter } = scripted((_request, index) => (index === 0 ? { status: 201, body: {} } : INVALID));
+  const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a negative selection refused by a redirect error is not reported as accepted", async () => {
+  const { adapter } = scripted((_request, index) => [ACCEPTED, REDIRECT_WITH_ERROR][index] ?? INVALID);
+  const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a redirect without a decision is not reported as acceptance", async () => {
+  const { adapter } = scripted((_request, index) => [ACCEPTED, { status: 302 }][index] ?? INVALID);
   const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

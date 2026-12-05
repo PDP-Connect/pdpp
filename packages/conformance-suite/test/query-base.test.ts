@@ -93,6 +93,57 @@ describe("endpoint paths follow the target's declared query base", () => {
     });
     assert.equal(makeContext(adapter, STREAMS).path("/streams"), "/api/streams");
   });
+
+  it("reads the query base from resource metadata when an HTTP target has no configured base", async (t) => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ resource: "http://example.test", pdpp_core_query_base: "/core" }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise<void>((done) => server.close(() => done())));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter = new HttpTargetAdapter({
+      targetId: "metadata-query-base",
+      targetVersion: "0",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      roles: ["resource-server"],
+      capabilities: new ReferenceTargetAdapter().capabilities,
+      streams: STREAMS,
+    });
+
+    await adapter.setup();
+
+    assert.equal(makeContext(adapter, STREAMS).path("/streams"), "/core/streams");
+  });
+
+  it("does not probe /v1 when HTTP metadata omits the required query base", async (t) => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ resource: "http://example.test" }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise<void>((done) => server.close(() => done())));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter = new HttpTargetAdapter({
+      targetId: "missing-metadata-query-base",
+      targetVersion: "0",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      roles: ["resource-server"],
+      capabilities: new ReferenceTargetAdapter().capabilities,
+      streams: STREAMS,
+    });
+
+    await adapter.setup();
+
+    assert.throws(
+      () => makeContext(adapter, STREAMS).path("/streams"),
+      (error: unknown) => error instanceof Error && error.message.includes("pdpp_core_query_base")
+    );
+  });
 });
 
 describe("ordinary RS behavior must be observed under the locked Core HTTP contract", () => {

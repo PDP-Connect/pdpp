@@ -9,7 +9,7 @@
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { AssertionOutcome, CaseApplicability } from "../report/result.ts";
+import type { AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
 
 export const PEER_LOG = "Peer fixture request log and client readback";
@@ -24,18 +24,32 @@ export interface LegacyBinding {
 const triggersOn = (requirements: CaseRecords, condition: { readonly coreLine: number }): boolean =>
   requirements.some(({ trigger }) => "coreLine" in trigger && trigger.coreLine === condition.coreLine);
 
-function outcomeOf(
+export function outcomeOf(
   requirements: CaseRecords,
   assertion: string,
   result: {
     readonly outcome: string;
     readonly detail?: string;
+    readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
   }
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   switch (result.outcome) {
     case "pass":
+      if (result.evidence?.length) {
+        const [first, ...rest] = result.evidence.map(({ request, response }) => ({
+          source: "Captured peer exchange",
+          observation: `${request.method} ${request.url} returned HTTP ${response.status}.`,
+        }));
+        if (!first) {
+          return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+        }
+        return { outcome: "pass", evidence: [first, ...rest] };
+      }
+      if ("detail" in result && !detail.trim()) {
+        return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+      }
       return { outcome: "pass", evidence: [{ source: PEER_LOG, observation: assertion }] };
     case "fail":
       return {

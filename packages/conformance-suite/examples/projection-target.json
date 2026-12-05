@@ -2,6 +2,7 @@
   "targetId": "projection-exercise",
   "targetVersion": "exercise",
   "baseUrl": "http://127.0.0.1:4863",
+  "queryBase": "/v1",
   "roles": ["resource-server"],
   "capabilities": {},
   "streams": [

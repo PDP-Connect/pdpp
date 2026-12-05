@@ -51,7 +51,7 @@ function sourceRerunError(originalPath: string, target: SourceTarget): string | 
   if (Object.entries(expected).some(([field, value]) => original[field] !== value)) {
     return "The original report identifies a different Source target. Use the original manifest.";
   }
-  return undefined;
+  return "Exact reruns require an observed immutable deployment revision; this Source target has only a manifest-declared revision.";
 }
 
 function sourceOutputError(targetPath: string, reportPath?: string, originalPath?: string): string | undefined {

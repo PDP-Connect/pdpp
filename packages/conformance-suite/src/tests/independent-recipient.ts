@@ -231,6 +231,9 @@ const nonIdentifiableException = heldDataCase(
     const input = { ...record("source"), retention: { days: 1, onExpiry: "anonymize" as const } };
     await fixture.acquire(input);
     await fixture.derive("aggregate", [input.id], "aggregate");
+    if (!(await canExercise(fixture, "aggregate", "summary", input.marker))) {
+      return unverified("No successful owner-directed summary delivery was observed.");
+    }
     await fixture.advanceTo(T0 + DAY);
     const state = await fixture.observe();
     if (

@@ -7,12 +7,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
-import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
-import { notApplicable } from "../src/harness/runner.ts";
+import { notApplicable, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { DISCLOSURE_SURFACE, DOWNSTREAM_HOLDERS } from "../src/tests/held-data-absence.ts";
-import { legacyFamilyCase } from "../src/tests/held-data-family-legacy.ts";
+import { legacyFamilyCase, outcomeOf } from "../src/tests/held-data-family-legacy.ts";
 import { heldDataRecords } from "../src/tests/held-data-family-records.ts";
 
 const EVIDENCE = [{ source: "Client declaration: fixture docs", observation: "The client declares it has no backup." }];
@@ -45,4 +44,9 @@ test("a legacy Not applicable with an unrelated condition is Not verified for ev
   for (const result of results) {
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   }
+});
+
+test("a legacy pass without observed evidence remains Not verified", () => {
+  const result = outcomeOf(heldDataRecords("C8-1"), "synthetic", { outcome: "pass", detail: "" });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });

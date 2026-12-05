@@ -93,4 +93,11 @@ describe("grant-schema URI rows", () => {
     g.purpose_description = "described";
     assert.deepEqual(paths(g), []);
   });
+
+  it("requires a parseable expiry for the AI-training permission", () => {
+    const g = grant();
+    g.processing_permissions = ["https://pdpp.dev/processing/ai_training"];
+    g.expires_at = "never";
+    assert.ok(paths(g).includes("expires_at"));
+  });
 });

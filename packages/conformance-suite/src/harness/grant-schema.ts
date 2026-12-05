@@ -413,7 +413,7 @@ function processingPermissionViolations(
         message: "Processing permissions must be absent or a non-empty array of unique absolute URIs.",
       });
     } else if (permissions.includes(AI_TRAINING)) {
-      if (!isTemporalScalar(expiresAt)) {
+      if (temporalOrderKey("date-time", expiresAt) === undefined) {
         violations.push({ path: "expires_at", message: "The AI training permission requires a grant expiry." });
       }
       if (typeof description !== "string" || !description.trim()) {

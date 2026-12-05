@@ -14,6 +14,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 // must reach them through the authorization endpoint.
 const PRODUCTION_DEPLOYMENT = /production deployment/u;
 const OWNER_REVIEW = /owner review/u;
+const SOURCE_PATTERN = /source/u;
 const PAR_RECOMMENDATION = "S10-grant-integrity-2";
 const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
   requirements.every(({ id }) => id !== PAR_RECOMMENDATION)
@@ -95,10 +96,23 @@ test("a claimed test deployment is Not applicable for the PAR recommendation, wi
   const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
   assert.ok(recommendation);
   const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: "test" });
+  Object.assign(authorization, {
+    deployment: { purpose: "test", source: "https://fixture.invalid/deployment.json" },
+  });
   const [result] = await runFamilyAssertions(recommendation, { families: { authorization } });
   assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
   assert.ok(result?.outcome === "not-applicable" && result.condition.coreLine === 2751);
   assert.ok(result?.outcome === "not-applicable" && result.evidence.length > 0);
+});
+
+test("an unresolvable test-deployment source cannot waive the PAR recommendation", async () => {
+  const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+  assert.ok(recommendation);
+  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false, deploymentPurpose: "test" });
+  Object.assign(authorization, { deployment: { purpose: "test", source: "trust me" } });
+  const result = await runFamilyCase(recommendation, { families: { authorization } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), SOURCE_PATTERN);
 });
 
 test("with no deployment claim the PAR recommendation is Not verified and names the claim", async () => {

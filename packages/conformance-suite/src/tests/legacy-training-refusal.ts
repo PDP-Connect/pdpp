@@ -27,7 +27,20 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
           controlMarker,
           legacyInput: {
             marker: legacyMarker,
-            grant: { purpose_code: "https://pdpp.dev/purpose/ai_training", processing_permissions: [] },
+            grant: {
+              version: "0.1",
+              grant_id: randomUUID(),
+              issued_at: new Date().toISOString(),
+              subject: { id: "legacy-training-subject" },
+              client: { client_id: "legacy-training-client" },
+              source: { kind: "api", id: "legacy-training-source" },
+              source_declaration: { version: "fixture-v1" },
+              purpose_code: "https://pdpp.dev/purpose/ai_training",
+              purpose_description: "Synthetic legacy training grant",
+              processing_permissions: [],
+              access_mode: "continuous",
+              streams: [{ name: "legacy-training-stream", fields: ["marker"] }],
+            },
           },
           receive: (marker) => {
             received.add(marker);

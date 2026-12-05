@@ -141,7 +141,8 @@ const eligibility = lifecycleCase(
       return unverified("Requires observed continuous refresh support and a single-use-only Core exchange.");
     }
     // A refresh token on a single-use-only response is observed whether or not the control supports refresh.
-    if ("refresh_token" in object(first.tokenResponseBody)) {
+    const refreshToken = object(first.tokenResponseBody).refresh_token;
+    if (typeof refreshToken === "string" && refreshToken.length > 0) {
       return fail("The single-use-only token response included a refresh token.");
     }
     return control?.refreshToken && object(control.tokenResponseBody).refresh_token === control.refreshToken
@@ -177,7 +178,7 @@ const dispositions = lifecycleCase(
       return unverified("No independently confirmed RFC 7009 endpoint for this fixture.");
     }
     let revokedAt = T0;
-    for (const value of ["keep", "delete", "unknown-choice"]) {
+    for (const value of ["keep", "delete", "unknown-choice"] as const) {
       // biome-ignore-start lint/performance/noAwaitInLoops: Each disposition uses a fresh, live public-client family.
       revokedAt += 2 * HOUR;
       await fixture.advanceTo(revokedAt);
@@ -213,10 +214,41 @@ const dispositions = lifecycleCase(
       ) {
         return fail("Revocation did not accept the current family's disposition and apply it to the grant.");
       }
+      const refreshVerdict = await dispositionRefreshVerdict(fixture, grant, value);
+      if (refreshVerdict) {
+        return refreshVerdict;
+      }
     }
     return pass();
   }
 );
+
+async function dispositionRefreshVerdict(
+  fixture: LifecycleFixture,
+  grant: LifecycleGrantFixture,
+  value: "keep" | "delete" | "unknown-choice"
+): Promise<CaseVerdict | undefined> {
+  const refresh = await fixture.exchangeRefresh?.(grant.refreshToken ?? "");
+  if (!refresh) {
+    return unverified(`No refresh exchange is available to confirm that ${value} leaves the expected family state.`);
+  }
+  const active = refresh.status === 200 && typeof refresh.accessToken === "string" && Boolean(refresh.accessToken);
+  const refused = refresh.status === 400 && object(refresh.tokenResponseBody).error === "invalid_grant";
+  if (value === "unknown-choice") {
+    if (refused) {
+      return fail("An unknown disposition refused the request but also revoked its refresh-token family.");
+    }
+    return active
+      ? undefined
+      : unverified("The refresh exchange after an unknown disposition did not produce a decoded active token.");
+  }
+  if (active) {
+    return fail(`The ${value} disposition left its refresh-token family usable.`);
+  }
+  return refused
+    ? undefined
+    : unverified(`The ${value} disposition did not produce a decoded invalid_grant refresh refusal.`);
+}
 
 async function readable(fixture: LifecycleFixture, grant: LifecycleGrantFixture) {
   return (

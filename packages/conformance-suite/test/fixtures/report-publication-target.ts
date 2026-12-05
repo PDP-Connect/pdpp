@@ -101,6 +101,7 @@ export default async function target(): Promise<TargetAdapter> {
     baseUrl,
     targetId: syn.targetId,
     targetVersion: syn.targetVersion,
+    queryBase: "/v1",
     reviewIdentity,
     roles: ["resource-server"],
     capabilities,

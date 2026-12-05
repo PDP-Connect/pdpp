@@ -1378,6 +1378,8 @@ export interface TargetAdapter {
    * spec. Defaults to "/v1" when a target does not say otherwise.
    */
   readonly queryBase?: string | undefined;
+  /** The target requires an advertised query base rather than the local reference default. */
+  readonly queryBaseRequired?: boolean;
   /** Provision the approved disposable owner instance through the deployment's ordinary write interface. */
   recordOperatorFixture?: (semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>;
 

@@ -21,11 +21,14 @@ function caseNamed<T extends { readonly caseId: string }>(cases: readonly T[], i
   return found;
 }
 
-function viewAdapter(outcome: SelectionOutcome): TargetAdapter {
+function viewAdapter(
+  outcome: SelectionOutcome,
+  views = [{ stream: "items", view: "summary", fields: ["id"] }]
+): TargetAdapter {
   return {
     baseUrl: "http://127.0.0.1:1",
     capabilities: { views: true },
-    declaredViews: () => Promise.resolve([{ stream: "items", view: "summary", fields: ["id"] }]),
+    declaredViews: () => Promise.resolve(views),
     submitSelection: () => Promise.resolve(outcome),
   } as unknown as TargetAdapter;
 }
@@ -44,5 +47,39 @@ describe("AS-12 selected-view support judges the authorization outcome", () => {
   it("a 200 acceptance still passes", async () => {
     const result = await run({ status: 200 });
     assert.equal(result.outcome, "pass");
+  });
+
+  it("fails when a later declared view includes a field outside its stream schema", async () => {
+    const adapter = viewAdapter({ status: 200 }, [
+      { stream: "items", view: "summary", fields: ["id"] },
+      { stream: "items", view: "extended", fields: ["private"] },
+    ]);
+    const result = await runCase(viewCase, makeContext(adapter, [STREAM]));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+});
+
+describe("AS-2 view and fields treats authorization redirects as decisions", () => {
+  const caseWithBoth = caseNamed(VIEW_CASES, "AS-2/view-and-fields-mutually-exclusive");
+  const acceptedPar = { status: 201, body: { request_uri: "urn:request:review" } };
+  const run = (outcomes: readonly SelectionOutcome[]) => {
+    let index = 0;
+    const adapter = viewAdapter({ status: 200 });
+    adapter.submitSelection = () => {
+      const outcome = outcomes[index] ?? { status: 0 };
+      index += 1;
+      return Promise.resolve(outcome);
+    };
+    return runCase(caseWithBoth, makeContext(adapter, [STREAM]));
+  };
+
+  it("passes when the invalid combination redirects with the required error", async () => {
+    const result = await run([acceptedPar, { status: 302, errorCode: "invalid_authorization_details" }]);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("does not fail a redirect with no authorization outcome", async () => {
+    const result = await run([acceptedPar, { status: 302 }]);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });

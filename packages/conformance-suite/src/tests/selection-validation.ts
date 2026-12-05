@@ -58,7 +58,10 @@ export function reachedReview(outcome: SelectionOutcome): boolean {
  * Status 0, 1xx, a redirect, or any response carrying an error code is a non-decision or a refusal.
  */
 const isAccepted = (outcome: SelectionOutcome) =>
-  outcome.status >= 200 && outcome.status < 300 && outcome.errorCode === undefined;
+  outcome.status >= 200 &&
+  outcome.status < 300 &&
+  outcome.errorCode === undefined &&
+  (outcome.status !== 201 || reachedReview(outcome));
 const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcome.errorCode !== undefined;
 
 /**
@@ -123,11 +126,20 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared stream", outcome)];
-      if (outcome.status < 400) {
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming an undeclared stream was accepted (${outcome.status}). Section 9 AS item 2 requires validation against the retained SourceDeclaration snapshot: a server that accepts an undeclared stream issues a grant for data the declaration never described.`,
           evidence
         );
+      }
+      if (outcome.status >= 300 && outcome.status < 400) {
+        if (outcome.errorCode === SELECTION_ERROR) {
+          return pass(evidence);
+        }
+        return unverified("The selection request redirected without a decoded refusal decision.", evidence);
+      }
+      if (outcome.status >= 500 || outcome.status === 0) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
       if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(

@@ -49,6 +49,9 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
   readonly family: Kind;
   readonly requirements: CaseRecords;
+  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
+  readonly unjudged?: Readonly<Record<string, string>>;
   /**
    * A case that cites several records says how its verdict reaches them. `every-record` declares
    * that one verdict judges each cited record, except those named in `unjudged`, which stay Not
@@ -57,9 +60,6 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    * neither is a suite error.
    */
   readonly verdict?: "every-record" | "per-record";
-  /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
-  readonly unjudged?: Readonly<Record<string, string>>;
-  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
 }
 
 /** A case's outcome for each record it cites, keyed by record id. A cited record left out was not observed. */
@@ -627,7 +627,14 @@ export function makeContext(adapter: TargetAdapter, streams: readonly SeededStre
     adapter,
     streams,
     streamWith: (semantics) => streams.find((s) => s.semantics === semantics),
-    path: (suffix) => `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`,
+    path: (suffix) => {
+      const queryEndpoint =
+        suffix === "/streams" || suffix.startsWith("/streams/") || suffix === "/blobs" || suffix.startsWith("/blobs/");
+      if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
+        throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
+      }
+      return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
+    },
     wellKnownPath: () => adapter.wellKnownPath ?? "/.well-known/oauth-protected-resource",
   };
 }

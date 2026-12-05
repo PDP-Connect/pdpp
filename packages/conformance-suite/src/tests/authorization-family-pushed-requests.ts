@@ -20,6 +20,14 @@ function usableEndpoint(value: unknown): boolean {
   return new URL(value).protocol === "https:";
 }
 
+function usableDeploymentSource(value: string): boolean {
+  if (!URL.canParse(value)) {
+    return false;
+  }
+  const source = new URL(value);
+  return source.protocol === "https:" && source.hostname !== "" && !source.username && !source.password;
+}
+
 /**
  * Core Section 10 ("Grant integrity"): "Production deployments SHOULD use Pushed Authorization
  * Requests (PAR, RFC 9126)." Every other authorization case starts its request the way the
@@ -40,6 +48,11 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
       );
     }
     if (family.deployment.purpose === "test") {
+      if (!usableDeploymentSource(family.deployment.source)) {
+        throw new MissingFamilyInput(
+          "A resolvable HTTPS deployment source for the test-deployment claim that makes the production PAR recommendation not applicable"
+        );
+      }
       const { trigger } = requirementRecord("S10-grant-integrity-2");
       if (trigger.kind === "unconditional") {
         throw new Error("S10-grant-integrity-2 must carry its production-deployment condition.");
