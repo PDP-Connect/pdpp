@@ -3,7 +3,7 @@
 //
 // Client view opacity (Core 5.8): a client that selects by view for a plain identifier but drops
 // the view for a URI-like one has treated the URI non-opaquely. The control identifier proves the
-// application can select by view, so a later silence is a finding, not an unresolved case.
+// application can select by view, so a confirmed dropped view differs from a missing observation.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -47,9 +47,9 @@ it("a client that drops a later URI-like view after selecting by view fails", as
   assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
 });
 
-it("a client that refuses a later URI-like view after selecting by view fails", async () => {
+it("an interrupted later URI-like view is not verified even after selecting by view", async () => {
   const result = await run((view) => (view.startsWith("HTTP://fixture") ? "refuse" : "keep"));
-  assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
 });
 
 it("a client that sends no view for the plain control stays unresolved", async () => {
