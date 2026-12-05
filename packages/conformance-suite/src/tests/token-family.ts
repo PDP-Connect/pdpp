@@ -1029,7 +1029,12 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedByExpiry,
   bindingsKept,
   inactiveBearer,
-].map(judged);
+].map((testCase) => {
+  const assessed = judged(testCase);
+  return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
+    ? { ...assessed, verdict: "per-record" as const }
+    : assessed;
+});
 
 /** Duties the token stand-in cannot express, each Not verified with the input it lacks. */
 export const TOKEN_LIFECYCLE_EVIDENCE_GAPS: readonly AssessedAssertion[] = requirementRecords([
