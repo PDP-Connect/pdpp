@@ -72,3 +72,46 @@ test("not-applicable needs a sourced, nonblank observation; blank evidence leave
   );
   assert.equal(accepted.records.at(0)?.outcome, "not-applicable");
 });
+
+const ordinary: AssertionPlanItem = {
+  caseId: "AS-9/par-always",
+  requirement: {
+    id: "AS-9",
+    role: "authorization-server",
+    coreLine: 100,
+    text: "The AS MUST do the thing.",
+    level: "must",
+    evidenceMethod: "exchange",
+    trigger: { kind: "unconditional" },
+  },
+};
+type Evidence = readonly [{ source: string; observation: string }, ...{ source: string; observation: string }[]];
+const judged = (outcome: "pass" | "fail", evidence: Evidence): AssertionResult =>
+  outcome === "pass"
+    ? { caseId: ordinary.caseId, outcome, evidence }
+    : { caseId: ordinary.caseId, outcome, detail: "The AS did not.", evidence };
+const assessOrdinary = (result: AssertionResult) =>
+  buildAssessmentReport({ subject: { id: "as", version: "1", limits: [] }, plan: [ordinary], results: [result] });
+
+test("a pass or fail needs a sourced, nonblank observation; blank evidence leaves the requirement not verified", () => {
+  for (const outcome of ["pass", "fail"] as const) {
+    const blank: readonly Evidence[] = [
+      [{ source: "", observation: "   " }],
+      [{ source: "metadata", observation: "  " }],
+      [{ source: " ", observation: "Observed." }],
+    ];
+    for (const evidence of blank) {
+      const report = assessOrdinary(judged(outcome, evidence));
+      const [record] = report.records;
+      assert.equal(record?.outcome, "not-verified", `${outcome} ${JSON.stringify(evidence)}`);
+      assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+      assert.notEqual(report.exitCode, 0);
+    }
+  }
+  const sourced: Evidence = [{ source: "response", observation: "Status 400." }];
+  assert.equal(assessOrdinary(judged("pass", sourced)).records.at(0)?.outcome, "pass");
+  assert.equal(assessOrdinary(judged("fail", sourced)).records.at(0)?.outcome, "fail");
+  // One blank item beside a sourced one is still sourced evidence.
+  const mixed: Evidence = [{ source: "", observation: " " }, ...sourced];
+  assert.equal(assessOrdinary(judged("fail", mixed)).records.at(0)?.outcome, "fail");
+});

@@ -496,8 +496,8 @@ describe("production attribution", () => {
     assert.match(result.reason, CONFIGURATION_REASON);
   });
 
-  it("attributes production only when artifacts and configuration both match", () => {
+  it("says the pins match the supplied production release only when artifacts and configuration both match", () => {
     const release = { artifactSha256: [...tested.artifactSha256], configSha256: tested.configSha256 };
-    assert.equal(deploymentScope(tested, release).scope, "production");
+    assert.equal(deploymentScope(tested, release).scope, "matches-supplied-production");
   });
 });
