@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { HOUR, T0, unverified } from "./held-data.ts";
 import { capabilityAbsent, entry, lifecycleCase, object } from "./lifecycle-case.ts";
@@ -11,9 +12,40 @@ async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrant
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
 }
 
-function refusedIssuance(status: number, body: unknown): boolean {
-  const response = object(body);
-  return status >= 400 && response.access_token === undefined && response.refresh_token === undefined;
+/**
+ * What a token-endpoint reply decided about a credential. A credential in the body is issuance whatever
+ * the status. A refusal is a decoded OAuth error on a client-error status, or the explicit
+ * temporarily-unavailable answer. An empty 5xx, a blank 2xx or an undecodable body decides nothing.
+ */
+export type TokenDecision = "issued" | "refused" | "undecided";
+
+export function tokenDecision(status: number, body: unknown): TokenDecision {
+  const reply = object(body);
+  if (
+    (typeof reply.access_token === "string" && reply.access_token !== "") ||
+    (typeof reply.refresh_token === "string" && reply.refresh_token !== "")
+  ) {
+    return "issued";
+  }
+  const named = typeof reply.error === "string" && reply.error !== "";
+  const clientError = status >= 400 && status < 500 && status !== 408 && status !== 429;
+  return (clientError && named) || (status === 503 && reply.error === "temporarily_unavailable")
+    ? "refused"
+    : "undecided";
+}
+
+/** A status-only read refusal: a client error other than a timeout or throttle. */
+export const refusedByStatus = (status: number): boolean =>
+  status >= 400 && status < 500 && status !== 408 && status !== 429;
+
+function exchangeVerdict(after: { readonly status: number; readonly body: unknown }, issued: string): CaseVerdict {
+  const decision = tokenDecision(after.status, after.body);
+  if (decision === "issued") {
+    return fail(issued);
+  }
+  return decision === "refused"
+    ? pass()
+    : unverified("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
 const restoredIssuance = (path: IssuancePath) =>
@@ -50,9 +82,7 @@ const restoredIssuance = (path: IssuancePath) =>
       }
       await fixture.restoreMain(snapshot);
       const after = await paused();
-      return refusedIssuance(after.status, after.body)
-        ? pass()
-        : fail("A staged exchange issued a credential from the restored pre-revocation snapshot.");
+      return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     }
   );
 
@@ -79,15 +109,20 @@ const restoredRefresh = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const after = await fixture.exchangeRefresh(rotated.refreshToken);
+    const introspection = object(await fixture.introspect(rotated.accessToken));
     if (
-      after.status < 400 ||
       after.accessToken !== undefined ||
       after.refreshToken !== undefined ||
-      object(await fixture.introspect(rotated.accessToken)).active === true
+      tokenDecision(after.status, after.tokenResponseBody) === "issued" ||
+      introspection.active === true
     ) {
       return fail("A restored family returned credentials or active introspection for the revoked grant.");
     }
-    return pass();
+    // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
+    const introspected = introspection.active === false || introspection.error === "temporarily_unavailable";
+    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && introspected
+      ? pass()
+      : unverified("The refresh refusal or the introspection result was not a decoded decision.");
   }
 );
 
@@ -110,10 +145,19 @@ const restoredWrite = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const attempt = await query(grant, { pdpp_disposition: "delete" });
-    const { error } = entry(attempt, grant);
-    return attempt.status >= 400 || error === "current_authentication_required"
+    const answer = entry(attempt, grant);
+    const rows = object(attempt.json).grants;
+    const row = object(Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined);
+    if (answer.error === undefined && typeof object(answer.erasure).instruction_id === "string") {
+      return fail("A credential made current only by restoration authenticated a new lifecycle write.");
+    }
+    const refused =
+      row.error === "current_authentication_required" ||
+      ((attempt.status === 401 || attempt.status === 403) && typeof object(attempt.json).error === "string") ||
+      (attempt.status === 503 && object(attempt.json).error === "temporarily_unavailable");
+    return refused
       ? pass()
-      : fail("A credential made current only by restoration authenticated a new lifecycle write.");
+      : unverified("The lifecycle write after the restore returned no decoded authentication refusal.");
   }
 );
 
@@ -143,9 +187,13 @@ const restoredPackageFanout = lifecycleCase(
       return unverified("The child revocation was not acknowledged.");
     }
     await fixture.restoreMain(snapshot);
-    return (await fixture.readPackageChild(bundle.accessToken, child.grantId)) >= 400
+    const status = await fixture.readPackageChild(bundle.accessToken, child.grantId);
+    if (status >= 200 && status < 300) {
+      return fail("Direct fan-out revived a child's revoked read authority.");
+    }
+    return refusedByStatus(status)
       ? pass()
-      : fail("Direct fan-out revived a child's revoked read authority.");
+      : unverified("The fan-out read after the restore was neither served nor refused with a client error.");
   }
 );
 
@@ -170,9 +218,7 @@ const restoredSingleUse = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const after = await redeem();
-    return refusedIssuance(after.status, after.body)
-      ? pass()
-      : fail("The consumed grant or redeemed code opened another read window after restoration.");
+    return exchangeVerdict(after, "The consumed grant or redeemed code opened another read window after restoration.");
   }
 );
 
