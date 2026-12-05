@@ -423,3 +423,89 @@ it("processing refusal: a failed ordinary control with only refusals stays Not v
   const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+// Sibling of finding 1 in lifecycle-recovery.ts: an observed binding change survives a missing operations
+// statement or a missing retained record.
+const reviewBinding = LIFECYCLE_RECOVERY_EVIDENCE_CASES.find(({ caseId }) =>
+  caseId.endsWith("/recovery-review-and-retained-approval-bind-exact-scope")
+);
+type StageResult = Awaited<ReturnType<NonNullable<LifecycleFixture["recoveryProbe"]>["stage"]>>;
+type Approval = NonNullable<Awaited<ReturnType<NonNullable<StageResult["approve"]>>>>;
+
+function recoveryWith(change: {
+  readonly dropOperations?: boolean;
+  readonly approval?: (approval: Approval) => Approval;
+}): TargetAdapter {
+  return lifecycleTarget(undefined, (fixture) => {
+    const probe = fixture.recoveryProbe;
+    if (!probe) {
+      return {};
+    }
+    return {
+      recoveryProbe: {
+        ...probe,
+        stage: async (clientId, ownerId, details) => {
+          const staged = await probe.stage(clientId, ownerId, details);
+          const { approve, review } = staged;
+          if (!(approve && review)) {
+            return staged;
+          }
+          const { operations: _operations, ...withoutOperations } = review;
+          return {
+            ...staged,
+            review: change.dropOperations ? withoutOperations : review,
+            approve: async () => {
+              const approval = await approve();
+              return change.approval ? change.approval(approval) : approval;
+            },
+          };
+        },
+      },
+    };
+  });
+}
+
+it("recovery review: a changed approved binding fails although the operations statement was not captured", async () => {
+  assert.ok(reviewBinding);
+  const result = await runCase(
+    reviewBinding,
+    makeContext(
+      recoveryWith({
+        dropOperations: true,
+        approval: (approval) =>
+          approval.approved ? { ...approval, approved: { ...approval.approved, grantIds: [] } } : approval,
+      }),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("recovery review: a changed approved binding fails although the retained record was not captured", async () => {
+  assert.ok(reviewBinding);
+  const result = await runCase(
+    reviewBinding,
+    makeContext(
+      recoveryWith({
+        approval: ({ retained: _retained, ...rest }) => ({
+          ...rest,
+          ...(rest.approved && { approved: { ...rest.approved, clientId: "someone-else" } }),
+        }),
+      }),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("recovery review: a correct binding with the operations statement or retained record missing stays Not verified", async () => {
+  assert.ok(reviewBinding);
+  for (const change of [
+    { dropOperations: true },
+    { approval: ({ retained: _retained, ...rest }: Approval): Approval => rest },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each variant needs its own fixture.
+    const result = await runCase(reviewBinding, makeContext(recoveryWith(change), []));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  }
+});

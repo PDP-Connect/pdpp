@@ -133,23 +133,29 @@ const reviewBinding = lifecycleCase(
       return fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
     }
     const { operations } = staged.review;
+    // A statement that is wrong is a failure; one that was not captured only limits the verdict, so the
+    // approval is still observed and judged.
+    if (operations && !isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
+      return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
+    }
+    const approval = await staged.approve();
+    const binding = { clientId: live.clientId, grantIds: sorted(ids) };
+    const changed = [approval.approved, approval.retained].some(
+      (observed) =>
+        observed !== undefined && !isDeepStrictEqual({ clientId: observed.clientId, grantIds: sorted(observed.grantIds) }, binding)
+    );
+    if (changed) {
+      return fail("The approved revision or retained consent changed the recovery client or granted set.");
+    }
     if (!operations) {
       return unverified(
         "This adapter does not capture structured recovery operation statements on the review surface."
       );
     }
-    if (!isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
-      return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
-    }
-    const approval = await staged.approve();
     if (!(approval.approved && approval.retained)) {
       return unverified("No observation of both the immutable approval and retained consent bindings.");
     }
-    const binding = { clientId: live.clientId, grantIds: sorted(ids) };
-    return approval.status === 200 &&
-      [approval.approved, approval.retained].every(({ clientId, grantIds }) =>
-        isDeepStrictEqual({ clientId, grantIds: sorted(grantIds) }, binding)
-      )
+    return approval.status === 200
       ? pass()
       : fail("The approved revision or retained consent changed the recovery client or granted set.");
   }
