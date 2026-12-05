@@ -94,7 +94,8 @@ export type LifecycleDefect =
   | "commit-interrupted-child-write"
   | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
-  | "discard-recorded-grants-on-partial-write";
+  | "discard-recorded-grants-on-partial-write"
+  | "retry-rewrites-recorded-erasure";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -673,6 +674,10 @@ export function createLifecycleDeployment(
               accepted_at: iso(erasure.accepted),
               effective_at: iso(erasure.effective),
               stop_use_by: iso(erasure.effective + 2 * DAY),
+              // A retry that rewrites a member of the recorded instruction beyond its four stated times.
+              ...(defect === "retry-rewrites-recorded-erasure" && {
+                disposition_basis: now > erasure.effective ? "retry" : "initial",
+              }),
             },
           }),
         });

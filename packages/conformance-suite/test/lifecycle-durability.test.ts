@@ -383,3 +383,14 @@ it("recovery isolation needs a healthy same-surface read and contract-specific d
   const reopened = await runCase(scenario, makeContext(createTarget("recovery-token-reads"), []));
   assert.equal(reopened.outcome, "fail", reopened.detail ?? "");
 });
+
+it("a retried multi-grant action fails when it rewrites any member of a recorded erasure instruction", async () => {
+  const scenario = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P1a-partial-multi-grant-action-records-each-grant")
+  );
+  assert.ok(scenario);
+  const clean = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  const rewritten = await runCase(scenario, makeContext(createTarget("retry-rewrites-recorded-erasure"), []));
+  assert.equal(rewritten.outcome, "fail", rewritten.detail ?? "");
+});

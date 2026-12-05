@@ -8,6 +8,7 @@
 // declared restore and write-interruption controls. A missing control is an
 // Not verified result, never a pass.
 
+import { isDeepStrictEqual } from "node:util";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
@@ -335,8 +336,8 @@ const multiGrantResults = lifecycleCase(
         const previouslyCommitted = recovered.committed[i];
         return (
           recordedResult(result, previouslyCommitted ? endedAt : retryAt) &&
-          (!previouslyCommitted ||
-            object(result.answer.erasure).instruction_id === object(original[i]?.answer.erasure).instruction_id)
+          // A recorded instruction is immutable: the retry returns the whole prior erasure record unchanged.
+          (!previouslyCommitted || isDeepStrictEqual(result.answer.erasure, original[i]?.answer.erasure))
         );
       })
       ? pass()
