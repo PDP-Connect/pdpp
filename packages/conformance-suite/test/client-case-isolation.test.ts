@@ -162,3 +162,26 @@ it("read-only application fixtures issue fresh credentials and require them on r
     await Promise.all(fixtures.map((fixture) => fixture.close()));
   }
 });
+
+const pins = (id: string, config = "1") => ({
+  artifactSha256: ["a".repeat(64)],
+  configSha256: config.repeat(64),
+  party: { id },
+});
+const release = (config: string) => ({ artifactSha256: ["a".repeat(64)], configSha256: config.repeat(64) });
+const withFields = (fields: object) => () => Object.assign(example(), fields);
+
+it("an isolated client case runs only on a factory target that names the same subject, production and roles", async () => {
+  const base = { subject: pins("acme"), production: release("1") };
+  const run = async (factory: () => TargetAdapter) => {
+    const report = await runSuite(Object.assign(example(), base), [selection], { createClientTarget: factory });
+    return report.clauseCases[0]?.outcome;
+  };
+  assert.equal(await run(withFields(base)), "pass");
+  assert.equal(await run(withFields({ ...base, subject: pins("other") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, subject: pins("acme", "2") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, subject: undefined })), "not-verified");
+  assert.equal(await run(withFields({ ...base, production: release("2") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, production: undefined })), "not-verified");
+  assert.equal(await run(withFields({ ...base, roles: ["client", "authorization-server"] })), "not-verified");
+});
