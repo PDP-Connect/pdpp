@@ -410,7 +410,7 @@ test("a run on another port hands the suite its base URL instead of the committe
     const config = JSON.parse(
       readFileSync(fileURLToPath(new URL("../targets/vana-personal-server.json", import.meta.url)), "utf8"),
     ) as { baseUrl: string };
-    assert.equal(config.baseUrl, "${PDPP_VANA_BASE_URL}");
+    assert.equal(config.baseUrl, ["$", "{PDPP_VANA_BASE_URL}"].join(""));
   } finally {
     rmSync(state, { force: true, recursive: true });
   }
