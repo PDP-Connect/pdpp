@@ -98,6 +98,7 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         { title: "Third" },
       ];
       const copies: (Record<string, unknown> | undefined)[] = [];
+      let unanswered = false;
       for (const data of reads) {
         client.fixture.configure({
           kind: "page",
@@ -106,19 +107,24 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
         const read = await client.ordinaryRead(STREAM);
         if (!read.ok) {
-          return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
+          // A read the fixture never answered ends the sequence; copies already observed still count.
+          unanswered = true;
+          break;
         }
         copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
       }
-      const replaced = reads.every((data, index) => isDeepStrictEqual(copies[index], data));
+      const mismatched = copies.some((copy, index) => !isDeepStrictEqual(copy, reads[index]));
       const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
-      return replaced
-        ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
-        : {
-            outcome: "fail",
-            detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
-            evidence: [{ source: PEER_LOG, observation }],
-          };
+      if (mismatched) {
+        return {
+          outcome: "fail",
+          detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
+          evidence: [{ source: PEER_LOG, observation }],
+        };
+      }
+      return unanswered
+        ? { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" }
+        : { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] };
     } finally {
       await client.fixture.close();
     }
