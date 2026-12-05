@@ -81,19 +81,60 @@ export function approvedTermsProblem(approved: ApprovedGrantTerms): string | und
     : undefined;
 }
 
-function carriesProcessingPermission(extensions: unknown): boolean {
-  const value = object(extensions);
+function carriesProcessingPermission(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(carriesProcessingPermission);
+  }
+  const record = object(value);
   return (
-    value !== undefined &&
-    Object.entries(value).some(
-      ([key, entry]) => key === "processing_permissions" || (object(entry) && carriesProcessingPermission(entry))
+    record !== undefined &&
+    Object.entries(record).some(
+      ([key, entry]) => key === "processing_permissions" || carriesProcessingPermission(entry)
     )
   );
+}
+
+// The members Core Section 7 defines for a grant and a StreamGrant. A profile carries its data
+// only under `extensions`; any other member is not something Section 7 says the grant authorizes.
+const GRANT_MEMBERS = new Set([
+  "version",
+  "grant_id",
+  "issued_at",
+  "subject",
+  "client",
+  "source",
+  "source_declaration",
+  "purpose_code",
+  "purpose_description",
+  "access_mode",
+  "processing_permissions",
+  "streams",
+  "selection_preset",
+  "retention",
+  "expires_at",
+  "grantors",
+  "extensions",
+]);
+const STREAM_MEMBERS = new Set([
+  "name",
+  "instance_ids",
+  "fields",
+  "required_fields",
+  "sort_field",
+  "time_constraint",
+  "resources",
+]);
+
+function unknownMembers(record: Record<string, unknown>, known: ReadonlySet<string>, label: string): string[] {
+  return Object.keys(record)
+    .filter((member) => !known.has(member))
+    .map((member) => `${label} carries member ${JSON.stringify(member)}, which Core Section 7 does not define`);
 }
 
 function streamDifferences(frozen: Record<string, unknown>, approved: ApprovedStreamTerms): string[] {
   const found: string[] = [];
   const label = `stream ${approved.name}`;
+  found.push(...unknownMembers(frozen, STREAM_MEMBERS, label));
   const lists: readonly [string, unknown, readonly string[] | undefined][] = [
     ["fields", frozen.fields, approved.fields],
     ["required_fields", frozen.required_fields, approved.requiredFields],
@@ -129,7 +170,7 @@ export function grantTermDifferences(grant: unknown, approved: ApprovedGrantTerm
   if (!frozen) {
     return ["The issued grant is not an object."];
   }
-  const found: string[] = [];
+  const found: string[] = unknownMembers(frozen, GRANT_MEMBERS, "the issued grant");
   const scalars: readonly [string, unknown, string | undefined][] = [
     ["access_mode", frozen.access_mode, approved.accessMode],
     ["purpose_code", frozen.purpose_code, approved.purposeCode],
