@@ -104,9 +104,6 @@ const erasureNotices = lifecycleCase(
     }
     const first = await notice(finite.grantId);
     const second = await notice(indefinite.grantId);
-    if (!(first && second)) {
-      return unverified("The adapter could not capture both delete surfaces.");
-    }
     const expected = {
       coveredFields: SCOPED_FIELDS,
       exceptions: ["independently-acquired-copies", "legal-retention"],
@@ -117,15 +114,21 @@ const erasureNotices = lifecycleCase(
       maximumDeliveryDelayMs: null,
       onPermanentOutage: "ordinary-purpose-use-until-retention-ceiling-or-indefinitely",
     };
-    const normalize = ({ coveredFields, exceptions, ...terms }: typeof first) => ({
-      ...terms,
-      coveredFields: [...coveredFields].sort((a, b) => a.localeCompare(b, "en")),
-      exceptions: [...exceptions].sort((a, b) => a.localeCompare(b, "en")),
-    });
-    return isDeepStrictEqual(normalize(first), { ...expected, grantId: finite.grantId, retentionCeilingDays: 7 }) &&
-      isDeepStrictEqual(normalize(second), { ...expected, grantId: indefinite.grantId, retentionCeilingDays: null })
-      ? pass()
-      : fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
+    const wrong = (captured: typeof first, grantId: string, retentionCeilingDays: number | null) =>
+      captured !== null &&
+      !isDeepStrictEqual(
+        {
+          ...captured,
+          coveredFields: [...captured.coveredFields].sort((a, b) => a.localeCompare(b, "en")),
+          exceptions: [...captured.exceptions].sort((a, b) => a.localeCompare(b, "en")),
+        },
+        { ...expected, grantId, retentionCeilingDays }
+      );
+    // A notice already captured is judged before a missing one: the observed failure wins.
+    if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
+      return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
+    }
+    return first && second ? pass() : unverified("The adapter could not capture both delete surfaces.");
   }
 );
 
@@ -146,6 +149,10 @@ const durabilityNotices = lifecycleCase(
     await fixture.loseHistory();
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const view = await notice();
+    // A claim that history survives the loss of its only disk is wrong whatever else was captured.
+    if (view?.historyDisks === 1 && view.claimsSurvivalOfHistoryDiskLoss) {
+      return fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
+    }
     if (!(pending.acknowledged && view?.historyDisks === 1 && view.knownUndetectedPath)) {
       return unverified(
         "No acknowledged pending owner action on a one-disk topology with an identified undetected path."
@@ -191,6 +198,8 @@ async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClien
   return result.status === 200 && matches(entry(result, grant), "revoked", "erase", T0);
 }
 
+const refused = (status: number) => status === 401 || status === 403;
+
 const compactionRestore = lifecycleCase(
   "AS-44",
   "resolved-compaction-preserves-rollback-enforcement",
@@ -220,14 +229,27 @@ const compactionRestore = lifecycleCase(
     await fixture.advanceTo(T0 + HOUR);
     await fixture.compactLifecycleHistory();
     await fixture.restoreMain(snapshot);
-    if ((await fixture.read(grant.accessToken)) < 400) {
+    const afterRestore = await fixture.read(grant.accessToken);
+    if (afterRestore < 400) {
       return fail("Restoring the older state after compaction revived ended read authority.");
     }
     await fixture.restartFromDurableHistory();
     const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
-    return instruction?.completedAt === T0 && (await fixture.read(grant.accessToken)) >= 400
+    const afterReopen = await fixture.read(grant.accessToken);
+    if (instruction?.completedAt !== T0 || afterReopen < 400) {
+      return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
+    }
+    // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
+    if (!(refused(afterRestore) && refused(afterReopen))) {
+      return unverified(
+        `Reads of the ended grant returned ${afterRestore} and ${afterReopen}, not an authentication refusal (401 or 403).`
+      );
+    }
+    // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
+    const live = await fixture.issue({});
+    return live && (await fixture.read(live.accessToken)) === 200
       ? pass()
-      : fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
+      : unverified("No live read control succeeded after the durable reopen, so the refusals prove nothing.");
   }
 );
 
@@ -255,20 +277,30 @@ const terminalPayload = lifecycleCase(
       return fail("The terminal record was missing after the erasure completed and history was compacted.");
     }
     // The sentinel's absence only counts when the record read is this grant's complete terminal state.
-    // An empty object, or another grant's record, lacks the sentinel without showing the payload was dropped.
-    const completed = (await evidence.instruction(grant.grantId))?.completedAt !== undefined;
+    // An empty object, a bare grant id, or another grant's record lacks the sentinel without showing the
+    // payload was dropped. The record must name the grant, carry its end time, and carry the completed instruction.
+    const completedAt = (await evidence.instruction(grant.grantId))?.completedAt;
+    const record =
+      typeof terminal === "object" && !Array.isArray(terminal) ? (terminal as Record<string, unknown>) : {};
     const bound =
-      typeof terminal === "object" &&
-      !Array.isArray(terminal) &&
-      (terminal as { grantId?: unknown }).grantId === grant.grantId;
-    if (!(completed && bound)) {
+      record.grantId === grant.grantId &&
+      typeof record.endedAt === "number" &&
+      completedAt !== undefined &&
+      object(record.instruction).completedAt === completedAt;
+    // The record is JSON: a value with quotes or backslashes appears escaped, so search both forms.
+    const escaped = JSON.stringify(sentinel).slice(1, -1);
+    const serialized = JSON.stringify(terminal);
+    if (serialized.includes(sentinel) || serialized.includes(escaped)) {
+      return fail("The terminal record contained the deleted source value.");
+    }
+    if (!bound) {
       return unverified(
-        "The terminal record read was not this grant's complete terminal state (it must name the grant and follow a completed instruction), so the deleted source value's absence proves nothing."
+        "The terminal record read was not this grant's complete terminal state (it must name the grant, its end time and the completed instruction), so the deleted source value's absence proves nothing."
       );
     }
-    return JSON.stringify(terminal).includes(sentinel)
-      ? fail("The terminal record contained the deleted source value.")
-      : pass();
+    return escaped === sentinel
+      ? pass()
+      : unverified("The source value is not JSON-safe text, so its absence from the parsed record is not conclusive.");
   }
 );
 

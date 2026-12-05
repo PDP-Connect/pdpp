@@ -164,6 +164,12 @@ function statements(variant: "with-retention" | "without-retention", defect?: st
   if (defect === "quoted-prevention") {
     list.push({ language: "en", text: `The following claim is false: ${PREVENTION}` });
   }
+  if (defect === "extra-unknown-statement") {
+    list.push({ language: "en", text: "Deletion is not actually available." });
+  }
+  if (defect === "extra-other-language-statement") {
+    list.push({ language: "fr", text: "La suppression n'est pas vraiment disponible." });
+  }
   if (defect === "client-has-no-deletion-control") {
     return list.filter(({ facet }) => facet !== "offered-deletion-instruction");
   }
@@ -295,6 +301,11 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.recipient, "recipient-only-in-explanation", "fail"],
   [ID.recipient, "inaccurate", "fail"],
   [ID.recipient, "other-language", "not-verified"],
+  [ID.recipient, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
+  [ID.recipient, "extra-other-language-statement", "not-verified", /Wording needs human review/u],
+  [ID.processor, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
+  [ID.held, "extra-unknown-statement", "not-verified", /Wording needs human review/u],
+  [ID.held, "extra-other-language-statement", "not-verified", /Wording needs human review/u],
   [ID.processor, undefined, "pass"],
   [ID.processor, "combined-recipient-wording", "pass"],
   [ID.processor, "omit-processor", "fail", /omits processor-acting-for-client/u],
