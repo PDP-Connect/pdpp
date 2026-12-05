@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, type CaseResult } from "../src/report/result.ts";
+import type { CaseResult } from "../src/report/result.ts";
+import { buildReport, } from "../src/report/result.ts";
 import { shareableReport } from "../src/report/shareable.ts";
 import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, SUITE } from "../src/suite.ts";
