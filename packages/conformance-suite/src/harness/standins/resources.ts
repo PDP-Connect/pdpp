@@ -107,21 +107,27 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     if (!code) {
       throw new Error("The stand-in authorization server did not approve the requested selection.");
     }
-    const token = object(
-      await (
-        await post(metadata.token_endpoint, {
-          grant_type: "authorization_code",
-          client_id: client.id,
-          redirect_uri: client.redirectUri,
-          code,
-          code_verifier: verifier,
-        })
-      ).json()
-    );
-    const accessToken = String(token.access_token);
+    const tokenResponse = await post(metadata.token_endpoint, {
+      grant_type: "authorization_code",
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      code,
+      code_verifier: verifier,
+    });
+    const token = object(await tokenResponse.json());
     const grant = object(
       object(Array.isArray(token.authorization_details) ? token.authorization_details[0] : {}).grant
     );
+    if (
+      !tokenResponse.ok ||
+      typeof token.access_token !== "string" ||
+      !token.access_token.trim() ||
+      typeof grant.grant_id !== "string" ||
+      !grant.grant_id.trim()
+    ) {
+      throw new Error("The stand-in token response did not include an issued grant.");
+    }
+    const accessToken = token.access_token;
     issued.set(accessToken, streams);
     return { token: accessToken, grantId: String(grant.grant_id) };
   }
@@ -252,7 +258,12 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     let reply: Reply;
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
       reply = applyOwnerDelete(exchange);
-    } else if (exchange.method === "DELETE" && RECORD_PATH.test(exchange.path) && presented !== undefined) {
+    } else if (
+      exchange.method === "DELETE" &&
+      RECORD_PATH.test(exchange.path) &&
+      presented !== undefined &&
+      issued.has(presented)
+    ) {
       reply = jsonReply(
         403,
         { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } },

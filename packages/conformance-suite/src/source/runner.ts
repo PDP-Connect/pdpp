@@ -10,8 +10,8 @@ import type { DeclarationCheck, Issue } from "./declaration.ts";
 import { checkDeclaration, isObject } from "./declaration.ts";
 import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
 import { declarationEvidence } from "./declaration-evidence.ts";
-import type { SourceTarget } from "./target.ts";
 import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
+import type { SourceTarget } from "./target.ts";
 import { parseJson, readTarget, sha256 } from "./target.ts";
 
 type Status = "pass" | "fail" | "not-tested";
@@ -52,11 +52,11 @@ const MAX_RECORD_PAGES = 20;
 const PAGE_SIZE = "25";
 const trailingSlash = /\/$/u;
 
-function outcome(checks: readonly Check[]): Status {
+export function outcome(checks: readonly Check[]): Status {
   if (checks.some(({ status }) => status === "fail")) {
     return "fail";
   }
-  return checks.every(({ status }) => status === "pass") ? "pass" : "not-tested";
+  return checks.length > 0 && checks.every(({ status }) => status === "pass") ? "pass" : "not-tested";
 }
 
 function checkRecord(

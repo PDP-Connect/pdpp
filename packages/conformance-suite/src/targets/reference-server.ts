@@ -708,8 +708,8 @@ function viewKey(stream: string, view: string): string {
 }
 
 /** Map key for a record's version history. Same separator rationale as `viewKey`. */
-function recordKey(stream: string, recordId: string): string {
-  return `${stream}\n${recordId}`;
+function recordKey(stream: string, recordId: string, instanceId = SEEDED_INSTANCE): string {
+  return `${stream}\n${instanceId}\n${recordId}`;
 }
 
 /**
@@ -855,7 +855,7 @@ export class ReferenceServer {
    * WHICH fields it touched, or the server cannot tell an in-projection change
    * from an out-of-projection one and the clause has nothing to act on.
    */
-  private readonly changedFields = new Map<string, Set<string>>();
+  private readonly changedFields = new Map<string, { version: number; fields: Set<string> }[]>();
 
   /**
    * Deleted records, retained so a sync session whose cursor predates the
@@ -953,11 +953,10 @@ export class ReferenceServer {
       // stream, because that is the baseline the client has yet to receive.
       for (const record of stream.records) {
         this.versionClock += 1;
-        this.recordVersions.set(recordKey(stream.name, record.id), this.versionClock);
-        this.recordSnapshots.set(recordKey(stream.name, record.id), [
-          { version: this.versionClock, record: { ...record } },
-        ]);
-        this.changedFields.set(recordKey(stream.name, record.id), new Set(stream.fields));
+        const key = recordKey(stream.name, record.id, String(record._instance ?? SEEDED_INSTANCE));
+        this.recordVersions.set(key, this.versionClock);
+        this.recordSnapshots.set(key, [{ version: this.versionClock, record: { ...record } }]);
+        this.changedFields.set(key, [{ version: this.versionClock, fields: new Set(stream.fields) }]);
       }
     }
   }
@@ -971,17 +970,22 @@ export class ReferenceServer {
    * whole-record write could never express that distinction.
    */
   writeField(stream: string, recordId: string, field: string, value: unknown): boolean {
-    const fixture = this.streams.find((s) => s.name === stream);
-    const record = fixture?.records.find((r) => r.id === recordId);
+    const fixture = this.findStream(stream);
+    if (field === "id" || field === "_instance") {
+      return false;
+    }
+    const record = fixture?.records.find((r) => this.canonicalKey(fixture, r) === recordId);
     if (!(fixture && record)) {
       return false;
     }
     (record as Record<string, unknown>)[field] = value;
     this.versionClock += 1;
-    const key = recordKey(stream, recordId);
+    const key = recordKey(stream, recordId, String(record._instance ?? SEEDED_INSTANCE));
     this.recordVersions.set(key, this.versionClock);
     this.recordSnapshots.get(key)?.push({ version: this.versionClock, record: { ...record } });
-    this.changedFields.set(key, new Set([field]));
+    const changed = this.changedFields.get(key) ?? [];
+    changed.push({ version: this.versionClock, fields: new Set([field]) });
+    this.changedFields.set(key, changed);
     return true;
   }
 
@@ -1024,14 +1028,15 @@ export class ReferenceServer {
     }
     (fixture.records as Record_[]).splice(index, 1);
     this.versionClock += 1;
-    this.tombstones.set(recordKey(stream, recordId), {
+    const tombstoneKey = recordKey(stream, recordId, String(previous._instance ?? SEEDED_INSTANCE));
+    this.tombstones.set(tombstoneKey, {
       stream,
       recordId,
       previous,
       version: this.versionClock,
       deletedAt: new Date().toISOString(),
     });
-    this.recordVersions.set(recordKey(stream, recordId), this.versionClock);
+    this.recordVersions.set(tombstoneKey, this.versionClock);
     return true;
   }
 
@@ -1103,9 +1108,10 @@ export class ReferenceServer {
       });
       for (const record of records) {
         this.versionClock += 1;
-        this.recordVersions.set(recordKey(name, record.id), this.versionClock);
-        this.recordSnapshots.set(recordKey(name, record.id), [{ version: this.versionClock, record: { ...record } }]);
-        this.changedFields.set(recordKey(name, record.id), new Set(["id", "label", cursorField]));
+        const key = recordKey(name, record.id, String(record._instance ?? SEEDED_INSTANCE));
+        this.recordVersions.set(key, this.versionClock);
+        this.recordSnapshots.set(key, [{ version: this.versionClock, record: { ...record } }]);
+        this.changedFields.set(key, [{ version: this.versionClock, fields: new Set(["id", "label", cursorField]) }]);
       }
     }
     return { stream: name, cursorField, instanceIds, records: seeded };
@@ -1584,6 +1590,11 @@ export class ReferenceServer {
     // headers of a real, successful, token-bearing HTTP response are observable
     // over the wire rather than asserted about an in-process return value.
     if (path === "/oauth/token") {
+      const expectedClientAuth = `Basic ${Buffer.from(`${CLIENT_ID}:s3cr3t-must-not-be-published`).toString("base64")}`;
+      if (headers.authorization !== expectedClientAuth) {
+        error(401, "invalid_client", "authentication_error", "Client authentication failed.");
+        return;
+      }
       const grantId = parsed.searchParams.get("grant_id") ?? "";
       const issuedToken = this.tokenForGrant(grantId);
       if (!issuedToken) {
@@ -1723,6 +1734,10 @@ export class ReferenceServer {
 
     // --- GET /v1/streams (RS-1) ---
     if (path === "/v1/streams") {
+      if (method !== "GET" && method !== "HEAD") {
+        error(405, "method_not_allowed", "invalid_request_error", "Use GET or HEAD for this resource.");
+        return;
+      }
       const visible = this.streams.filter((s) => {
         if (principal.kind === "owner") {
           return subjectScoped;
@@ -1741,9 +1756,24 @@ export class ReferenceServer {
     const recordsMatch = RECORDS_PATH.exec(path);
     const singleMatch = SINGLE_RECORD_PATH.exec(path);
     const metadataMatch = METADATA_PATH.exec(path);
-    const streamName = decodeURIComponent(
-      recordsMatch?.groups?.stream ?? singleMatch?.groups?.stream ?? metadataMatch?.groups?.stream ?? ""
-    );
+    if (
+      (recordsMatch || metadataMatch) &&
+      method !== "GET" &&
+      method !== "HEAD" &&
+      !(singleMatch && method === "DELETE")
+    ) {
+      error(405, "method_not_allowed", "invalid_request_error", "Use GET or HEAD for this resource.");
+      return;
+    }
+    let streamName: string;
+    try {
+      streamName = decodeURIComponent(
+        recordsMatch?.groups?.stream ?? singleMatch?.groups?.stream ?? metadataMatch?.groups?.stream ?? ""
+      );
+    } catch {
+      error(400, "invalid_request", "invalid_request_error", "Malformed path encoding.");
+      return;
+    }
     const fixture = this.findStream(streamName);
 
     if (!fixture) {
@@ -1790,7 +1820,13 @@ export class ReferenceServer {
         error(403, "access_denied", "permission_error", "Deletion requires an owner token.");
         return;
       }
-      const recordId = decodeURIComponent(singleMatch.groups?.record ?? "");
+      let recordId: string;
+      try {
+        recordId = decodeURIComponent(singleMatch.groups?.record ?? "");
+      } catch {
+        error(400, "invalid_request", "invalid_request_error", "Malformed path encoding.");
+        return;
+      }
       const selected = parsed.searchParams.get("instance_id");
       const ownerInstances = new Set(fixture.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
       if (ownerInstances.size > 1 && selected === null && !this.has("allow-owner-fan-in-delete-without-instance")) {
@@ -1862,8 +1898,14 @@ export class ReferenceServer {
         );
         return;
       }
-      const decodedId = decodeURIComponent(singleMatch.groups?.record ?? "");
-      const recordId = this.has("decode-record-path-twice") ? decodeURIComponent(decodedId) : decodedId;
+      let recordId: string;
+      try {
+        const decodedId = decodeURIComponent(singleMatch.groups?.record ?? "");
+        recordId = this.has("decode-record-path-twice") ? decodeURIComponent(decodedId) : decodedId;
+      } catch {
+        error(400, "invalid_request", "invalid_request_error", "Malformed path encoding.");
+        return;
+      }
       const record = fixture.records.find((entry) => {
         const instance = String(entry._instance ?? SEEDED_INSTANCE);
         return (
@@ -1923,7 +1965,11 @@ export class ReferenceServer {
       // query shape. Coercing it (`abc` -> default, `1.5` -> 1, `1junk` -> 1)
       // answers a question the client did not ask.
       const rawLimit = parsed.searchParams.get("limit");
-      if (rawLimit !== null && !this.has("coerce-invalid-limit") && !LIMIT_PATTERN.test(rawLimit)) {
+      if (
+        rawLimit !== null &&
+        !this.has("coerce-invalid-limit") &&
+        (!LIMIT_PATTERN.test(rawLimit) || Number(rawLimit) < 1)
+      ) {
         error(400, "invalid_request", "invalid_request_error", `limit '${rawLimit}' is not an integer.`);
         return;
       }
@@ -2053,7 +2099,7 @@ export class ReferenceServer {
         if (syncHorizon === null) {
           return true;
         }
-        const key = recordKey(fixture.name, record.id);
+        const key = recordKey(fixture.name, record.id, String(record._instance ?? SEEDED_INSTANCE));
         const version = this.recordVersions.get(key) ?? 0;
         if (!(version > syncHorizon && version <= sessionHorizon)) {
           return false;
@@ -2066,14 +2112,19 @@ export class ReferenceServer {
         if (this.has("ignore-projection-for-sync-eligibility")) {
           return true;
         }
-        const touched = this.changedFields.get(key);
+        const touched = this.changedFields
+          .get(key)
+          ?.filter((change) => change.version > syncHorizon && change.version <= sessionHorizon);
         // An owner session's projection is its effective `fields` or resolved `view` (Section 8 "Incremental
         // sync"), which this server derives below from the same request.
         const eligibility =
           principal.kind === "owner" && !this.has("ignore-owner-session-projection-for-sync-eligibility")
             ? ownerSessionFields()
             : projection;
-        return touched === undefined || [...touched].some((field) => eligibility.includes(field));
+        return (
+          touched === undefined ||
+          touched.some((change) => [...change.fields].some((field) => eligibility.includes(field)))
+        );
       };
 
       // Sparse fieldset (Section 8 `fields`): the request narrows what the
@@ -2199,7 +2250,9 @@ export class ReferenceServer {
                   return false;
                 }
                 const atStart = this.recordSnapshots
-                  .get(recordKey(fixture.name, tombstone.recordId))
+                  .get(
+                    recordKey(fixture.name, tombstone.recordId, String(tombstone.previous._instance ?? SEEDED_INSTANCE))
+                  )
                   ?.findLast((entry) => entry.version <= syncHorizon)?.record;
                 return (
                   atStart &&
@@ -2378,7 +2431,14 @@ export class ReferenceServer {
     return [
       { id: "basic", label: "Basic", fields: corrupt ? [fixture.fields[0]] : [...fixture.fields] },
       // The stream's named views are also owner-readable, so an owner session can resolve a strict subset of fields.
-      ...(fixture.views ?? []).map(({ id, fields }) => ({ id, label: id, fields: [...fields] })),
+      ...[
+        ...(fixture.views ?? []).map(({ id }) => id),
+        ...[...this.views.keys()]
+          .filter((key) => key.startsWith(`${fixture.name}\n`))
+          .map((key) => key.slice(fixture.name.length + 1)),
+      ]
+        .filter((id, index, ids) => ids.indexOf(id) === index)
+        .map((id) => ({ id, label: id, fields: [...(this.views.get(viewKey(fixture.name, id)) ?? [])] })),
     ];
   }
 

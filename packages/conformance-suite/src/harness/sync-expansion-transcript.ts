@@ -184,7 +184,7 @@ function compare(
     );
   }
   if (error.param !== undefined && error.param !== null && !expansionParamMatches(error.param, key)) {
-    return unobserved(facet, "The recorded refusal identifies a different request parameter.");
+    return violated(facet, `The refusal names ${String(error.param)} instead of the added ${key} parameter.`);
   }
   return verified(facet, "The recorded sync refusal matched the required status and structured error.");
 }

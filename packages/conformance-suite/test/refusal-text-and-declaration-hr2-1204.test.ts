@@ -5,6 +5,7 @@
 // decoded decision (or the target's own readback), not just a 2xx status.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -39,9 +40,9 @@ describe("describeRefusedStep never prints credential material the target echoes
 });
 
 interface Reply {
+  body: string;
   detail?: { status: number; body: string };
   status: number;
-  body: string;
 }
 let reply: Reply = { status: 200, body: "" };
 let server: Server;
@@ -108,19 +109,20 @@ describe("ReferenceAsAdapter.submitDeclaration needs a decision before it report
     const outcome = await adapter().submitDeclaration(submission);
     assert.equal(hasDecision(outcome) && outcome.accepted, false);
   });
-  it("a 2xx with a structured body is accepted", async () => {
-    reply = { status: 201, body: '{"connector_key":"stub"}' };
+  it("a decoded positive registration envelope tied to the submitted source is accepted", async () => {
+    const key = `conformance-${createHash("sha256").update(submission.source.id).digest("hex").slice(0, 16)}`;
+    reply = { status: 201, body: JSON.stringify({ connector_id: key, connector_key: key }) };
     const outcome = await adapter().submitDeclaration(submission);
     assert.ok(hasDecision(outcome) && outcome.accepted);
   });
-  it("a 2xx with no body is accepted when the target's own readback holds the declared streams", async () => {
+  it("a 2xx with no body is not accepted from a stream-name-only readback", async () => {
     reply = {
       status: 200,
       body: "",
       detail: { status: 200, body: '{"streams":[{"name":"items","schema":{"properties":{"id":{},"title":{}}}}]}' },
     };
     const outcome = await adapter().submitDeclaration(submission);
-    assert.ok(hasDecision(outcome) && outcome.accepted);
+    assert.equal(hasDecision(outcome) && outcome.accepted, false);
   });
   it("a structured 5xx stays unavailable", async () => {
     reply = { status: 503, body: '{"error":{"code":"unavailable"}}' };

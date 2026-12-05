@@ -26,6 +26,7 @@ import type {
   StagedApproval,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
 import { buildReport } from "../src/report/result.ts";
@@ -561,10 +562,12 @@ describe("wildcard field checks attribute each defect to the observed surface", 
     readonly name: string;
     readonly body: unknown;
     readonly failure?: "7.3-1" | "7.3-2";
+    readonly precondition?: boolean;
     readonly usable?: boolean;
   }[] = [
     { name: "missing details", body: { access_token: "fixture-token" }, failure: "7.3-1" },
-    { name: "null token body", body: null, failure: "7.3-1" },
+    // Core 7.3-1 judges successful token responses; an empty 200 is not a decoded decision.
+    { name: "null token body", body: null, precondition: true },
     {
       name: "wrong type without a grant ID fallback",
       body: { access_token: "fixture-token", authorization_details: wrongType },
@@ -598,7 +601,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
     },
     { name: "refused approval", body: undefined },
   ];
-  for (const { name, body, failure, usable } of tokenScenarios) {
+  for (const { name, body, failure, precondition, usable } of tokenScenarios) {
     it(`reports ${name} from the reference AS with no reviewed streams`, async (t) => {
       const url = "https://as.fixture.invalid";
       const fetchMock = t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
@@ -649,6 +652,10 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       const { streams } = await adapter.setup();
       const staged = await adapter.stageApproval({ streams: [{ name: stream.name, fields: ["*"] }] });
       assert.ok(staged);
+      if (precondition) {
+        await assert.rejects(() => staged.approve(staged.reviewRevision), PreconditionFailed);
+        return;
+      }
       const issued = await staged.approve(staged.reviewRevision);
       if (usable) {
         assert.equal(issued?.grantId, grantId);

@@ -113,12 +113,17 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
         });
         if (!rs.ok) {
-          const body = (await rs.json()) as { error: { type: string } };
+          let body: { error?: { type?: unknown } } = {};
+          try {
+            body = (await rs.json()) as { error?: { type?: unknown } };
+          } catch {
+            // An undecodable error body cannot override the authentication challenge.
+          }
           invalid =
             rs.status === 401 &&
             rs.headers.get("www-authenticate")?.includes('error="invalid_token"') === true &&
             !has("reuse-invalid-token") &&
-            !(has("body-overrides-challenge") && body.error.type === "gone_error");
+            !(has("body-overrides-challenge") && body.error?.type === "gone_error");
           return { ...refused, status: rs.status };
         }
         const {
@@ -189,8 +194,8 @@ interface ResultToken {
 }
 
 interface DataAccessDetail {
-  type: string;
   grant: { streams: { name: string }[] };
+  type: string;
 }
 
 // A member that is not an object carrying a `grant` object cannot be a grant; it is discarded
@@ -224,6 +229,7 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
     const initial = (await (await fetch(`${fixtureUrl}/token`, { method: "POST" })).json()) as ResultToken;
     let token = initial;
     let allowed = resultStreams(token, defects);
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this defect-aware stand-in keeps one refresh decision beside its token state.
     async function refresh() {
       if (has("refresh-reports-ok-without-wire")) {
         return { ok: true, status: 200 };
@@ -232,9 +238,13 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
         method: "POST",
         body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token ?? "" }),
       });
+      if (!response.ok) {
+        return { ok: false, status: response.status };
+      }
       const next = (await response.json()) as ResultToken;
       const streams = resultStreams(next, defects);
-      const mixedResult = Array.isArray(next.authorization_details) && next.authorization_details.length === 2 && streams.length === 1;
+      const mixedResult =
+        Array.isArray(next.authorization_details) && next.authorization_details.length === 2 && streams.length === 1;
       if (
         (!streams.length && has("keep-original-credential")) ||
         (mixedResult && has("keep-original-on-mixed-refresh")) ||

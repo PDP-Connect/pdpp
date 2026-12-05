@@ -14,20 +14,32 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import { DataConnectFamilies } from "./data-connect-families.ts";
 import type { ReferenceAsAdapter, ReferenceAsConfig } from "./reference-as-adapter.ts";
 
+const wrappedTargets = new WeakMap<object, TargetAdapter>();
+
 export function withDataConnectFamilies(
   adapter: ReferenceAsAdapter,
   config: ReferenceAsConfig,
   send?: typeof fetch
 ): TargetAdapter {
+  const existing = wrappedTargets.get(adapter);
+  if (existing) {
+    return existing;
+  }
   const setup = adapter.setup.bind(adapter);
   const teardown = adapter.teardown.bind(adapter);
   let supply: DataConnectFamilies | null = null;
   let families: Partial<FamilyAdapters> | undefined;
-  return Object.defineProperties(adapter, {
+  let isSetup = false;
+  let setupResult: Awaited<ReturnType<typeof setup>>;
+  const wrapped = Object.defineProperties(adapter, {
     families: { enumerable: true, get: () => families },
     setup: {
       value: async () => {
-        const result = await setup();
+        if (families) {
+          return setupResult;
+        }
+        setupResult = await setup();
+        isSetup = true;
         supply = new DataConnectFamilies({
           asUrl: config.asUrl,
           rsUrl: config.rsUrl,
@@ -37,16 +49,51 @@ export function withDataConnectFamilies(
           ...(send ? { fetch: send } : {}),
           ...(config.introspectionCredentials ? { introspectionCredentials: config.introspectionCredentials } : {}),
         });
-        families = await supply.start();
-        return result;
+        try {
+          families = await supply.start();
+          return setupResult;
+        } catch (error) {
+          const failedSupply = supply;
+          supply = null;
+          families = undefined;
+          try {
+            await failedSupply.stop();
+          } finally {
+            isSetup = false;
+            await teardown();
+          }
+          throw error;
+        }
       },
     },
     teardown: {
       value: async () => {
-        await supply?.stop();
+        if (!(isSetup || supply || families)) {
+          return;
+        }
+        const activeSupply = supply;
         supply = null;
-        await teardown();
+        families = undefined;
+        isSetup = false;
+        let stopError: unknown;
+        try {
+          await activeSupply?.stop();
+        } catch (error) {
+          stopError = error;
+        }
+        try {
+          await teardown();
+        } catch (error) {
+          if (stopError === undefined) {
+            throw error;
+          }
+        }
+        if (stopError !== undefined) {
+          throw stopError;
+        }
       },
     },
   });
+  wrappedTargets.set(adapter, wrapped);
+  return wrapped;
 }

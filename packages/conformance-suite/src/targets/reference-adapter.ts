@@ -235,14 +235,21 @@ const URL_HOSTED_TRUSTED_HOSTS: readonly string[] = ["127.0.0.1", "localhost"];
  * a reordered field list as equivocation would refuse a legitimate idempotent
  * resubmission.
  */
-function sameStreams(a: readonly SourceDeclarationStream[], b: readonly SourceDeclarationStream[]): boolean {
-  const normalize = (streams: readonly SourceDeclarationStream[]) =>
-    JSON.stringify(
-      [...streams]
-        .map((s) => ({ name: s.name, fields: [...s.fields].sort((x, y) => x.localeCompare(y)) }))
-        .sort((x, y) => x.name.localeCompare(y.name))
-    );
-  return normalize(a) === normalize(b);
+function sameDeclarationContent(a: SourceDeclarationSubmission, b: SourceDeclarationSubmission): boolean {
+  const normalizeStreams = (streams: readonly SourceDeclarationStream[]) =>
+    [...streams]
+      .map((stream) => ({ ...stream, fields: [...stream.fields].sort((x, y) => x.localeCompare(y)) }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  return isDeepStrictEqual(
+    {
+      selectionPresets: a.selectionPresets,
+      streams: normalizeStreams(a.streams),
+    },
+    {
+      selectionPresets: b.selectionPresets,
+      streams: normalizeStreams(b.streams),
+    }
+  );
 }
 
 /**
@@ -324,29 +331,106 @@ function schemaKeyViolation(key: string, child: unknown, childPath: string): str
  * point here is that the oracle can tell a target that checks from one that
  * does not, and each defect is a document a metaschema genuinely rejects.
  */
-function schemaViolation(schema: unknown, path: string): string | undefined {
-  if (schema === null || typeof schema !== "object") {
-    return `${path} is not a JSON Schema object`;
-  }
-  if (Array.isArray(schema)) {
-    for (const [index, child] of schema.entries()) {
-      const nested = schemaViolation(child, `${path}/${index}`);
-      if (nested) {
-        return nested;
+const SCHEMA_VALUED_KEYWORDS = new Set([
+  "$defs",
+  "additionalProperties",
+  "additionalItems",
+  "contains",
+  "contentSchema",
+  "definitions",
+  "else",
+  "if",
+  "items",
+  "not",
+  "oneOf",
+  "anyOf",
+  "allOf",
+  "patternProperties",
+  "properties",
+  "propertyNames",
+  "then",
+  "prefixItems",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "dependentSchemas",
+]);
+
+const SCHEMA_MAP_KEYWORDS = new Set(["$defs", "definitions", "dependentSchemas", "patternProperties", "properties"]);
+
+function schemaChildrenViolation(key: string, child: unknown, path: string): string | undefined {
+  if (Array.isArray(child)) {
+    for (const [index, nestedSchema] of child.entries()) {
+      const violation = schemaViolation(nestedSchema, `${path}/${index}`);
+      if (violation) {
+        return violation;
       }
     }
     return undefined;
   }
+  if (SCHEMA_MAP_KEYWORDS.has(key) && child !== null && typeof child === "object") {
+    for (const [name, nestedSchema] of Object.entries(child)) {
+      const violation = schemaViolation(nestedSchema, `${path}/${name}`);
+      if (violation) {
+        return violation;
+      }
+    }
+    return undefined;
+  }
+  return (child !== null && typeof child === "object") || typeof child === "boolean"
+    ? schemaViolation(child, path)
+    : undefined;
+}
+
+function schemaViolation(schema: unknown, path: string): string | undefined {
+  if (typeof schema === "boolean") {
+    return undefined;
+  }
+  if (schema === null || typeof schema !== "object") {
+    return `${path} is not a JSON Schema object`;
+  }
+  if (Array.isArray(schema)) {
+    return `${path} is not a JSON Schema object`;
+  }
   for (const [key, child] of Object.entries(schema as Record<string, unknown>)) {
     const childPath = `${path}/${key}`;
-    const violation =
-      schemaKeyViolation(key, child, childPath) ??
-      (child !== null && typeof child === "object" ? schemaViolation(child, childPath) : undefined);
-    if (violation) {
-      return violation;
+    const keyViolation = schemaKeyViolation(key, child, childPath);
+    if (keyViolation) {
+      return keyViolation;
+    }
+    if (!SCHEMA_VALUED_KEYWORDS.has(key)) {
+      continue;
+    }
+    const nestedViolation = schemaChildrenViolation(key, child, childPath);
+    if (nestedViolation) {
+      return nestedViolation;
     }
   }
   return undefined;
+}
+
+const MAX_URL_HOSTED_CLIENT_DOCUMENT_BYTES = 64 * 1024;
+const URL_HOSTED_CLIENT_FETCH_TIMEOUT_MS = 5000;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let result = await reader.read();
+  while (!result.done) {
+    const { value } = result;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error(`client_id document exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+    // biome-ignore lint/performance/noAwaitInLoops: Streaming reads enforce the byte cap before retaining the next chunk.
+    result = await reader.read();
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /** One stream of a request, after view resolution. */
@@ -381,10 +465,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * Declarations accepted so far, keyed by the accepted authority binding,
    * `source.id` and `declaration_version` — exactly the key Core Section 5
    * names. Clause 5.8-4's obligation is stated against this key, and holding
-   * the retained CONTENT (not merely the key) is what lets a case check that a
-   * refused equivocation left the previous content in place.
+   * the retained parsed content (streams and selection presets) is what lets a
+   * case check that a refused equivocation left the previous content in place.
    */
-  private readonly acceptedDeclarations = new Map<string, readonly SourceDeclarationStream[]>();
+  private readonly acceptedDeclarations = new Map<string, SourceDeclarationSubmission>();
   private readonly acceptedDeclarationDocuments = new Map<string, Readonly<Record<string, unknown>>>();
 
   constructor(
@@ -544,7 +628,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     const key = `${ACCEPTED_AUTHORITY}\u0000${declaration.source.id}\u0000${declaration.declarationVersion}`;
     const retained = () => {
       const held = this.acceptedDeclarations.get(key);
-      return held === undefined ? {} : { retainedContent: held };
+      return held === undefined ? {} : { retainedContent: held.streams };
     };
     const refuse = (errorCode: string, message: string): DeclarationOutcome => ({
       accepted: false,
@@ -591,9 +675,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     }
 
     const held = this.acceptedDeclarations.get(key);
-    if (held !== undefined && !sameStreams(held, declaration.streams)) {
+    if (held !== undefined && !sameDeclarationContent(held, declaration)) {
       if (this.defects.has("accept-declaration-equivocation")) {
-        this.acceptedDeclarations.set(key, declaration.streams);
+        this.acceptedDeclarations.set(key, structuredClone(declaration));
         return { accepted: true, status: 200, retainedContent: declaration.streams };
       }
       return refuse(
@@ -602,7 +686,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       );
     }
 
-    this.acceptedDeclarations.set(key, declaration.streams);
+    this.acceptedDeclarations.set(key, structuredClone(declaration));
     return { accepted: true, status: 200, retainedContent: declaration.streams };
   }
 
@@ -851,7 +935,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     grantId: string
   ): Promise<{ headers: Record<string, string>; body: unknown } | null> {
     try {
-      const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`);
+      const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`, {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${CLIENT_IDENTITY}:s3cr3t-must-not-be-published`).toString("base64")}`,
+        },
+      });
       if (!response.ok) {
         return null;
       }
@@ -1018,10 +1106,14 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     if (!hasTimeRange || this.defects.has("accept-time-range-without-consent-time-field")) {
       return null;
     }
-    for (const wanted of wantedStreams) {
-      const declared = this.fixtures.find((f) => f.name === wanted.name);
-      if (declared && declared.consentTimeField === undefined) {
-        return `stream '${wanted.name}' declares no consent_time_field, so time_range is not applicable to it`;
+    const expanded = wantedStreams.some(({ name }) => name === "*")
+      ? this.fixtures
+      : wantedStreams
+          .map(({ name }) => this.fixtures.find((fixture) => fixture.name === name))
+          .filter((fixture): fixture is StreamFixture => fixture !== undefined);
+    for (const declared of expanded) {
+      if (declared.consentTimeField === undefined) {
+        return `stream '${declared.name}' declares no consent_time_field, so time_range is not applicable to it`;
       }
     }
     return null;
@@ -1152,6 +1244,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // keeps `firstUndeclaredReason` below from refusing a lone `"*"` as
     // undeclared for the wrong reason.
     const wanted = request.streams ?? [];
+    if (
+      hasStreams &&
+      (wanted.length === 0 || wanted.some((stream) => stream.fields !== undefined && stream.fields.length === 0))
+    ) {
+      return reject("invalid_authorization_details", "streams and fields must be non-empty");
+    }
     const malformedListReason = this.malformedStreamListReason(wanted);
     if (malformedListReason) {
       return reject("invalid_authorization_details", malformedListReason);
@@ -1386,10 +1484,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     let body: string;
     let status: number;
     try {
-      const { status: fetched, text } = await fetch(parsed.toString()).then(async (response) => ({
-        status: response.status,
-        text: await response.text(),
-      }));
+      const response = await fetch(parsed.toString(), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(URL_HOSTED_CLIENT_FETCH_TIMEOUT_MS),
+      });
+      const fetched = response.status;
+      const text = fetched === 200 ? await readBoundedText(response, MAX_URL_HOSTED_CLIENT_DOCUMENT_BYTES) : "";
       status = fetched;
       body = text;
     } catch (error) {
