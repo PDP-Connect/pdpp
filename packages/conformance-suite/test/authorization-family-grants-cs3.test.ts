@@ -116,3 +116,26 @@ test("AS-51d: an introspected floor widened by a declaration revision fails even
   };
   assert.equal(await outcome("AS-51d", family), "fail");
 });
+
+// P1-2 (AS-29): identifiers shared across clients fail the record, even when the first grant lacks a token.
+test("AS-29: a subject shared across clients fails even when the first client's token is missing", async () => {
+  const base = standIn("AS-29a");
+  let redeemed = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      const response = await base.request(request);
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      redeemed += 1;
+      if (redeemed > 1) {
+        return response;
+      }
+      const body = (await response.json()) as Record<string, unknown>;
+      body.access_token = undefined;
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal(await outcome("AS-29a", family), "fail");
+});

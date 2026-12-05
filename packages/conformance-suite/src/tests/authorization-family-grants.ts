@@ -403,9 +403,28 @@ export const AUTHORIZATION_GRANT_CASES = [
     async (family) => {
       const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
       const introspect = input(family.introspect, "Authenticated RS grant observation");
-      const first = await issue(family, selection());
-      const again = await issue(family, selection());
-      const separate = await issue(family, selection(), undefined, other);
+      const first = await attempt(family, selection());
+      const again = await attempt(family, selection());
+      const separate = await attempt(family, selection(), undefined, other);
+      // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
+      const sharedWithOther = (grant: Detail) =>
+        !!text(record(grant.subject).id) &&
+        (record(grant.subject).id === record(separate.grant.subject).id ||
+          (Array.isArray(stream(grant).instance_ids) &&
+            isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
+      if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
+        return observed(
+          "Two client-facing grant series",
+          false,
+          "",
+          "A client identifier changed, was shared with another client, or revealed the internal subject."
+        );
+      }
+      for (const result of [first, again, separate]) {
+        if (result.response && !result.issued) {
+          throw new MissingFamilyInput("Successful token exchange for the issued grant");
+        }
+      }
       const token = input(text(first.body.access_token), "First client's OAuth access token");
       const resourceResult = record(await introspect(token));
       const subjectId = record(first.grant.subject).id;
