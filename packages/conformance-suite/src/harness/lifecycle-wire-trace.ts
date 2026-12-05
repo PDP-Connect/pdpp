@@ -277,6 +277,8 @@ const FORBIDDEN_KEYS = new Set([
 const CREDENTIAL_PARAMETERS = new Set([...FORBIDDEN_KEYS, "assertion", "authorization", "idtoken", "sessionid"]);
 const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
+const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
+
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 function compareKeys(a: string, b: string): number {
@@ -306,7 +308,7 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
   if (JWT_SHAPE.test(key)) {
     return parentPath;
   }
-  const field = key.toLowerCase().replaceAll(/[-_]/gu, "");
+  const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
   return FORBIDDEN_KEYS.has(field) ||
     (typeof value === "string" && (STRUCTURED_EVIDENCE_KEYS.has(field) || namesCredentialComponent(key)))
     ? memberPath
@@ -374,7 +376,7 @@ function carriesCredential(text: string): boolean {
   for (const match of text.matchAll(QUERY_OR_FRAGMENT)) {
     for (const pair of (match.groups?.query ?? "").split(PARAMETER_SEPARATOR)) {
       const name = pair.split("=", 1)[0] ?? "";
-      if (pair.includes("=") && CREDENTIAL_PARAMETERS.has(safeDecode(name).toLowerCase().replaceAll(/[-_]/gu, ""))) {
+      if (pair.includes("=") && CREDENTIAL_PARAMETERS.has(safeDecode(name).toLowerCase().replaceAll(NON_ALPHANUMERIC, ""))) {
         return true;
       }
     }

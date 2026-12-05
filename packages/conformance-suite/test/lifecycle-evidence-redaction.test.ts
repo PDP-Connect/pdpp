@@ -40,6 +40,20 @@ test("rejects an opaque token in a URL query or fragment, whatever the parameter
   assert.equal(findCredentialMaterial({ url: "https://example.invalid/tokens?page=2&limit=5" }), null);
 });
 
+test("rejects a credential key whatever punctuation separates its words", () => {
+  for (const key of ["access.token", "access token", "refresh.token", "client secret"]) {
+    assert.equal(findCredentialMaterial({ nested: { [key]: 7 } }), `trace.nested.${key}`, key);
+    assert.equal(findCredentialMaterial({ nested: { [key]: { inner: 1 } } }), `trace.nested.${key}`, key);
+  }
+  for (const url of [
+    "https://example.invalid/query?access.token=opaque123",
+    "https://example.invalid/query?refresh%20token=opaque123",
+    "/relative?client+secret=opaque123",
+  ]) {
+    assert.equal(findCredentialMaterial({ claims: { url } }), "trace.claims.url", url);
+  }
+});
+
 test("rejects a Bearer value in any member, not only a JWT-shaped one", () => {
   assert.equal(findCredentialMaterial({ note: "Authorization: Bearer abc123opaqueXYZ" }), "trace.note");
   assert.equal(findCredentialMaterial({ note: "uses the bearer scheme" }), null);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,9 @@ import { test } from "node:test";
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
 const ALREADY = /already running/u;
+const TRAILING_SEMICOLON = /;$/u;
+const PORT_8421 = /^const PORT = 8421;$/mu;
+const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const SCRATCH = path.join(homedir(), ".tmp");
 
@@ -157,6 +160,110 @@ test("a branch name that moves to a new commit no longer matches the recorded la
   }
 });
 
+/** Like fixturePs, with the file `compose` requires, and a branch `tip` at A. */
+function composableFixture() {
+  const fx = fixturePs();
+  mkdirSync(path.join(fx.ps, "packages/server/src/routes"), { recursive: true });
+  writeFileSync(path.join(fx.ps, "packages/server/src/routes/pdpp-auth.ts"), "");
+  git(fx.ps, "add", ".");
+  git(fx.ps, "commit", "-q", "-m", "auth");
+  const base = git(fx.ps, "rev-parse", "HEAD");
+  git(fx.ps, "branch", "tip", base);
+  writeFileSync(path.join(fx.ps, "packages/server/f"), "moved");
+  git(fx.ps, "commit", "-q", "-am", "moved");
+  return { ps: fx.ps, base, moved: git(fx.ps, "rev-parse", "HEAD") };
+}
+
+test("a ref that moves after compose is neither recorded for the built head nor reused for the new commit", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, base, moved } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: "tip" };
+    const r = sourced(
+      `cmd_compose >/dev/null 2>&1 || exit 11
+git -C "$PDPP_VANA_PS" branch -f tip ${moved}
+write_launch_manifest || exit 12
+cat "$LAUNCH_FILE"`,
+      env,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^ref_sha=${base}$`, "mu"), "the manifest names the commit that was built");
+    assert.match(r.stdout, new RegExp(`^head=${base}$`, "mu"));
+    // A later request for the moved ref is a different build.
+    assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("a worktree whose HEAD is not the recorded built head is not reused", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, base, moved } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base };
+    const r = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12\nlaunch_manifest_matches", env);
+    assert.equal(r.status, 0, r.stderr);
+    git(path.join(state, "tree"), "checkout", "-q", "--detach", moved);
+    assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the boot file carries a state directory with quotes and shell syntax as data, not code", () => {
+  const state = scratch("vsh-boot-state-");
+  const hostile = path.join(state, 'a"b$(touch pwned)`x`\\y;z');
+  try {
+    const r = sourced(
+      'mkdir -p "$RUN_DIR" || exit 11\nwrite_boot_file || exit 12\ncat "$RUN_DIR/$BOOT_FILE_NAME"',
+      { PDPP_VANA_STATE_DIR: hostile, PDPP_VANA_PS: "/nonexistent", PDPP_VANA_PORT: "8421" },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const line = r.stdout.split("\n").find((l) => l.startsWith("const STATE = "));
+    assert.ok(line, "boot file declares STATE");
+    assert.equal(JSON.parse(line.slice("const STATE = ".length).replace(TRAILING_SEMICOLON, "")), hostile);
+    assert.match(r.stdout, PORT_8421);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("a port that is not a plain decimal port number is refused before anything is generated", () => {
+  for (const port of ["1;process.exit(1)", "0", "65536", "08", "0x10", "8420 ", "-1"]) {
+    const state = scratch("vsh-port-state-");
+    try {
+      const r = spawnSync("bash", [SCRIPT, "status"], {
+        env: { ...process.env, PDPP_VANA_STATE_DIR: state, PDPP_VANA_PORT: port },
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      assert.notEqual(r.status, 0, `port ${JSON.stringify(port)} accepted`);
+      assert.match(r.stderr, PORT_ENV_NAME, port);
+    } finally {
+      rmSync(state, { force: true, recursive: true });
+    }
+  }
+});
+
+test("the server log is created owner-only even in a group-readable state directory", () => {
+  const state = scratch("vsh-log-state-");
+  try {
+    const r = spawnSync("bash", ["-c", `umask 022; chmod 755 "${state}"; source "${SCRIPT}"; prepare_server_log`], {
+      env: { ...process.env, PDPP_VANA_STATE_DIR: state },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(statSync(path.join(state, "server.log")).mode & 0o777, 0o600);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
 test("an empty recorded identity with a failing lookup is not a live owned process", async () => {
   const state = scratch("vsh-launch-state-");
   try {
@@ -179,7 +286,7 @@ test("a whitespace-only recorded identity is not a live owned process", async ()
     await withSleeper((pid) => {
       writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
       writeFileSync(path.join(state, "server.identity"), "\n");
-      const r = sourced("process_identity() { printf '\\n'; }\nrecorded_process_alive", {
+      const r = sourced("process_identity() { printf '\n'; }\nrecorded_process_alive", {
         PDPP_VANA_STATE_DIR: state,
       });
       assert.notEqual(r.status, 0);
