@@ -95,6 +95,14 @@ const refreshFamily = deploymentCase(
     }
     const issued = first.refreshToken ?? object(first.tokenResponseBody).refresh_token;
     if (typeof issued === "string" && issued.length > 0 && issued !== first.accessToken) {
+      if (fixture.exchangeRefresh) {
+        const renewed = await fixture.exchangeRefresh(issued);
+        if (renewed.status !== 200 || typeof renewed.accessToken !== "string" || renewed.accessToken.length === 0) {
+          return advisory(
+            "The AS issued a refresh token for a continuous grant, but the ordinary refresh exchange did not return a new access token, so the client cannot renew without fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
+          );
+        }
+      }
       return pass();
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);

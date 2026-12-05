@@ -756,3 +756,12 @@ test("AS-38: the operator's own training use stays a review and no case can pass
   const recipient = EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes("6.9-5"));
   assert.equal(recipient?.id, "training-recipient-restriction");
 });
+
+test("AS-35: a refresh token that does not renew is advisory, a renewing one passes", async () => {
+  assert.equal(
+    await outcomeOf(family, { successor: { status: 200, accessToken: "access-2", tokenResponseBody: {} } }),
+    "pass"
+  );
+  assert.equal(await outcomeOf(family, { successor: { status: 400 } }), "advisory");
+  assert.equal(await outcomeOf(family, { successor: { status: 200 } }), "advisory");
+});
