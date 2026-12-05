@@ -1420,7 +1420,7 @@ export function createLifecycleDeployment(
             if (defect === "replay-ends-grant") {
               grant.ended = now;
             }
-            return { status: 400 };
+            return { status: 400, tokenResponseBody: { error: "invalid_grant" } };
           }
           nextId += 1;
           const accessToken = `access-${nextId}`;

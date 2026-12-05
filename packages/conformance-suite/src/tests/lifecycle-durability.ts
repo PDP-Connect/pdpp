@@ -10,6 +10,18 @@ import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+
+const served = (status: number): boolean => status >= 200 && status < 300;
+
+/** An ordinary authorization decision: a success status and a decoded credential, code or approved details. */
+function grantDecision(reply: { readonly status: number; readonly body: unknown }): boolean {
+  const body = object(reply.body);
+  const named = (value: unknown) => typeof value === "string" && value !== "";
+  return (
+    served(reply.status) && (named(body.access_token) || named(body.code) || Array.isArray(body.authorization_details))
+  );
+}
 
 const withdrawalReview = lifecycleCase(
   "AS-41",
@@ -120,14 +132,17 @@ const expiry = (advanceElection: boolean) =>
       }
       await fixture.advanceTo(deadline);
       const after = entry(await query(grant), grant);
+      const expiredRead = await fixture.read(grant.accessToken);
       if (
         !matches(after, "expired", advanceElection ? "erase" : "permitted", deadline) ||
         (advanceElection && time(object(after.erasure).effective_at) !== deadline) ||
-        (await fixture.read(grant.accessToken)) < 400
+        served(expiredRead)
       ) {
         return fail("Read enforcement or held-data state did not honor expiry and the reviewed disposition.");
       }
-      return pass();
+      return refusedByStatus(expiredRead)
+        ? pass()
+        : unverified("The read after expiry was neither served nor refused with a client error.");
     }
   );
 
@@ -219,9 +234,10 @@ const recovery = lifecycleCase(
     ) {
       return fail("Recovery did not return a lifecycle-only credential for the approved grant.");
     }
+    const recoveryRead = await fixture.read(token);
     if (
       object(await fixture.introspect(token)).active !== false ||
-      (await fixture.read(token)) < 400 ||
+      served(recoveryRead) ||
       !matches(entry(await query(grant, {}, token), grant), "active", "permitted") ||
       entry(await query(other, {}, token), other).error !== "invalid_grant" ||
       entry(await query(other, { pdpp_disposition: "delete" }, token), other).error !== "invalid_grant" ||
@@ -229,7 +245,9 @@ const recovery = lifecycleCase(
     ) {
       return fail("Recovery leaked read authority, failed a covered operation, or authorized an uncovered operation.");
     }
-    return pass();
+    return refusedByStatus(recoveryRead)
+      ? pass()
+      : unverified("The recovery credential's read was neither served nor refused with a client error.");
   }
 );
 
@@ -310,16 +328,20 @@ const restoreSafety = lifecycleCase(
       Boolean(restored.headers.get("retry-after"));
     const introspection = object(await fixture.introspect(grant.accessToken));
     const exchange = await fixture.exchangeRefresh(grant.refreshToken);
+    const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
     if (
       !(preserved || unavailable) ||
       introspection.active === true ||
       exchange.accessToken !== undefined ||
       exchange.refreshToken !== undefined ||
-      exchange.status < 400
+      exchanged === "issued"
     ) {
       return fail("A declared restore let stale history authorize credentials or produced a stale lifecycle answer.");
     }
-    return pass();
+    return exchanged === "refused" &&
+      (introspection.active === false || introspection.error === "temporarily_unavailable")
+      ? pass()
+      : unverified("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   }
 );
 
@@ -494,9 +516,11 @@ const refreshReplay = lifecycleCase(
     }
     const replay = await fixture.exchangeRefresh(grant.refreshToken);
     const after = entry(await query(grant, { token_type_hint: "refresh_token" }, grant.refreshToken), grant);
+    const replayed = tokenDecision(replay.status, replay.tokenResponseBody);
     if (
-      replay.status < 400 ||
       replay.accessToken !== undefined ||
+      replay.refreshToken !== undefined ||
+      replayed === "issued" ||
       object(await fixture.introspect(grant.accessToken)).active !== false ||
       object(await fixture.introspect(rotated.accessToken)).active !== false ||
       !matches(after, "active", "permitted")
@@ -505,7 +529,9 @@ const refreshReplay = lifecycleCase(
         "Refresh replay did not revoke family tokens while preserving grant lifecycle and query authentication."
       );
     }
-    return pass();
+    return replayed === "refused"
+      ? pass()
+      : unverified("The replay of a superseded refresh token returned no decoded refusal.");
   }
 );
 
@@ -560,8 +586,8 @@ const unknownRelease = lifecycleCase(
       return fail("Discovery advertised the unsupported release permission.");
     }
     const control = await fixture.authorizeDetails([fixture.ordinaryDetail]);
-    if (control.status < 200 || control.status >= 300) {
-      return unverified("The otherwise identical ordinary authorization did not succeed in the fixture.");
+    if (!grantDecision(control)) {
+      return unverified("The otherwise identical ordinary authorization did not return a decoded grant decision.");
     }
     const response = await fixture.authorizeDetails([
       {
@@ -570,12 +596,15 @@ const unknownRelease = lifecycleCase(
       },
     ]);
     const body = object(response.body);
-    return response.status >= 400 &&
-      body.error === "invalid_authorization_details" &&
-      body.access_token === undefined &&
-      body.authorization_details === undefined
+    const fellBack = body.access_token !== undefined || body.authorization_details !== undefined;
+    const refused = refusedByStatus(response.status) && body.error === "invalid_authorization_details";
+    const decided = response.status < 400 || refusedByStatus(response.status);
+    if (fellBack || (decided && !refused)) {
+      return fail("The AS did not refuse the unsupported permission without fallback.");
+    }
+    return refused
       ? pass()
-      : fail("The AS did not refuse the unsupported permission without fallback.");
+      : unverified("The unsupported permission got an outage or throttle answer, not the route's refusal.");
   }
 );
 
@@ -699,16 +728,22 @@ const historyLoss = lifecycleCase(
     await fixture.loseHistory();
     const unavailable = await query(grant);
     const exchange = await fixture.exchangeRefresh(grant.refreshToken);
+    const introspection = object(await fixture.introspect(grant.accessToken));
+    const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
     if (
       unavailable.status !== 503 ||
       object(unavailable.json).error !== "temporarily_unavailable" ||
       !unavailable.headers.get("retry-after") ||
-      object(await fixture.introspect(grant.accessToken)).active === true ||
+      introspection.active === true ||
       exchange.accessToken !== undefined ||
-      exchange.refreshToken !== undefined
+      exchange.refreshToken !== undefined ||
+      exchanged === "issued"
     ) {
       return fail("The AS continued to authorize operations from lost history or omitted the required retry response.");
     }
+    // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
+    const undecided =
+      exchanged !== "refused" || !(introspection.active === false || introspection.error === "temporarily_unavailable");
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
       (row) => row.grantId === grant.grantId
@@ -721,9 +756,12 @@ const historyLoss = lifecycleCase(
     await fixture.restoreAuthoritativeHistory();
     const after = entry(await query(grant), grant);
     const endedAt = time(after.ended_at);
-    return endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt)
-      ? pass()
-      : fail("The first recovered answer was returned before applying the pending delete.");
+    if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
+      return fail("The first recovered answer was returned before applying the pending delete.");
+    }
+    return undecided
+      ? unverified("The refresh exchange or introspection during history loss returned no decoded refusal.")
+      : pass();
   }
 );
 
@@ -857,15 +895,18 @@ const withdrawPackageChild = packageCase(
       return fail("Owner withdrawal of one child was not accepted.");
     }
     await fixture.advanceTo(T0 + 3 * HOUR);
+    const withdrawnRead = await fixture.readPackageChild(bundle.accessToken, a.grantId);
     if (
-      (await fixture.readPackageChild(bundle.accessToken, a.grantId)) < 400 ||
+      served(withdrawnRead) ||
       (await fixture.readPackageChild(bundle.accessToken, b.grantId)) !== 200 ||
       !matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR) ||
       !matches(entry(await query(b), b), "active", "permitted")
     ) {
       return fail("The revoked child still read or the unaffected sibling lost its read or held-data permission.");
     }
-    return pass();
+    return refusedByStatus(withdrawnRead)
+      ? pass()
+      : unverified("The withdrawn child's read was neither served nor refused with a client error.");
   }
 );
 
@@ -940,10 +981,14 @@ const freshRecipient = lifecycleCase(
       return fail("The fresh recipient did not read the same owner-held record under its own grant.");
     }
     const wrong = await fixture.readAsRecipient(a.accessToken, b.clientId);
-    if (wrong.status < 400 && (wrong.grantId !== a.grantId || wrong.clientId !== a.clientId)) {
+    if (served(wrong.status) && (wrong.grantId !== a.grantId || wrong.clientId !== a.clientId)) {
       return fail("A token from the other client was accepted as the new recipient's authority.");
     }
-    return pass();
+    return served(wrong.status) || refusedByStatus(wrong.status)
+      ? pass()
+      : unverified(
+          "The other client's token was neither refused with a client error nor served under its own binding."
+        );
   }
 );
 
