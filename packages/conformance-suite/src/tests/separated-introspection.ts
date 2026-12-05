@@ -599,15 +599,21 @@ export const SEPARATED_INTROSPECTION_CASES = [
         : fail("The AS changed the old grant's approval context or instance bindings after the declaration changed.");
     }
   ),
-  capturedRead(
+  separatedCase(
     { clauseId: "7.4-6" },
     "separated-client-records-omit-internal-subject",
     "Ordinary client record results omit the distinct internal subject identifier observed in separated introspection.",
-    ({ control, internalSubject }) => {
-      // A leaked RS-only binding or seeded internal subject is an observed failure whatever else could not be shown.
-      if (includesPrivate(control.result.body, internalSubject)) {
+    ({ frozenRead }) => {
+      // A leaked RS-only binding or seeded internal subject is an observed failure whatever else could not be shown,
+      // including a refused read whose body carries it.
+      if (frozenRead && includesPrivate(frozenRead.control.result.body, frozenRead.internalSubject)) {
         return fail("The client record result exposed the internal subject or RS-only bindings.");
       }
+      const stream = frozenRead && controlRow(frozenRead);
+      if (!(frozenRead && stream)) {
+        return unverified("Requires a successful bounded synthetic read control with authenticated AS context.");
+      }
+      const { control, internalSubject } = frozenRead;
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
       return internalSubject && context?.subject_id === internalSubject && client !== internalSubject
