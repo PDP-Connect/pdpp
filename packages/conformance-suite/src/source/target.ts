@@ -101,6 +101,15 @@ function checkContract(version: string | null): ContractIssue | undefined {
   return version === CORE_HTTP_CONTRACT ? undefined : "mismatched-pdpp-version";
 }
 
+/**
+ * Core API versioning: once the RS selects the requested contract it puts PDPP-Version on every response it
+ * generates for the operation, errors included. A 401 is the authentication outcome, which the version rules do
+ * not override, and a 5xx may come from a layer that never selected a contract; neither is held to the field.
+ */
+function selectsContract(status: number): boolean {
+  return status !== 401 && status < 500;
+}
+
 /** Fetch only the supplied URL. Response contents never become request addresses. */
 export async function readTarget(
   url: URL,
@@ -122,7 +131,7 @@ export async function readTarget(
               "PDPP-Version": CORE_HTTP_CONTRACT,
             },
     });
-    if (options.ownerToken !== undefined && response.status === 200) {
+    if (options.ownerToken !== undefined && selectsContract(response.status)) {
       const contractIssue = checkContract(response.headers.get("pdpp-version"));
       if (contractIssue) {
         await response.body?.cancel().catch(() => undefined);

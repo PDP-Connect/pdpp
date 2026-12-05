@@ -1151,3 +1151,36 @@ test("one page that lists the same owner record twice fails instead of reading a
   assert.equal(books?.status, "fail");
   assert.equal(books?.code, "repeated-record-identity-in-page");
 });
+
+test("an owner read error that omits or mismatches the Core contract fails instead of reading as unavailable", async (t) => {
+  // Core API versioning: after selecting a contract the RS includes PDPP-Version on every response it
+  // generates for the operation, errors included. A 401 is the authentication outcome and is left alone.
+  const controls = [
+    { label: "404 without the version", status: 404, version: null, code: "missing-pdpp-version" },
+    { label: "403 with a mismatched version", status: 403, version: "0.1.0", code: "mismatched-pdpp-version" },
+    { label: "403 with the exact version", status: 403, version: "0.1", code: undefined },
+    { label: "401 without the version", status: 401, version: null, code: undefined },
+  ];
+  for (const { label, status, version, code } of controls) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequence loopback fixtures and their test output.
+    await t.test(label, async (context) => {
+      const fixture = await sourceFixture(context, {
+        recordVersion: () => version,
+        serve(_request, response, url) {
+          if (url.pathname !== "/core/streams/books/records") {
+            return false;
+          }
+          if (version !== null) {
+            response.setHeader("PDPP-Version", version);
+          }
+          response.writeHead(status).end();
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      const [books] = report.records.streams;
+      assert.equal(books?.status, code ? "fail" : "not-tested", JSON.stringify(books));
+      assert.equal(books?.code, code ?? "owner-read-unavailable");
+    });
+  }
+});

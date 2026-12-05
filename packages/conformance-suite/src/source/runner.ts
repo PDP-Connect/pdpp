@@ -122,11 +122,14 @@ async function readRecordPage(url: URL, ownerToken: string) {
   if (read.kind === "unavailable") {
     return { status: "not-tested", code: read.code } as const;
   }
+  // An observed contract fault wins over an unavailable read: the response was decoded far enough to judge it.
+  if (read.contractIssue) {
+    return read.status === 200
+      ? ({ status: "fail", code: read.contractIssue } as const)
+      : ({ status: "fail", code: read.contractIssue, http_status: read.status } as const);
+  }
   if (read.status !== 200) {
     return { status: "not-tested", code: "owner-read-unavailable", http_status: read.status } as const;
-  }
-  if (read.contractIssue) {
-    return { status: "fail", code: read.contractIssue } as const;
   }
   const body = parseJson(read.body);
   const list = isObject(body) ? validateListEnvelope<unknown>(body) : undefined;
