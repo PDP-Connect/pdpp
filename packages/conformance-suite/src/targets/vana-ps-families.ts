@@ -65,6 +65,11 @@ function introspector(config: VanaFamilyConfig, http: Fetch) {
       headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token }).toString(),
     });
+    if (!response.ok) {
+      throw new MissingFamilyInput(
+        `An introspection answer from the server (POST /pdpp/v1/introspect answered ${response.status})`
+      );
+    }
     return await response.json();
   };
 }
@@ -116,7 +121,18 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 headers: { authorization: `Bearer ${config.operatorToken}`, "content-type": "application/json" },
                 body: JSON.stringify(document),
               });
-              return response.ok ? "accepted" : "rejected";
+              if (response.ok) {
+                return "accepted";
+              }
+              // Only the server judging the document is a refusal. A wrong operator credential (401/403),
+              // an absent route (404), a server fault or an unstructured body says nothing about the document.
+              const refusal = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+              if ((response.status === 400 || response.status === 422) && typeof refusal?.error === "string") {
+                return "rejected";
+              }
+              throw new MissingFamilyInput(
+                `A declaration decision from the server (POST /pdpp/declarations answered ${response.status} without a structured document refusal)`
+              );
             },
             read: notRead,
             fetch: notRead,

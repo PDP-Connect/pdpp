@@ -101,6 +101,42 @@ export function vanaResourcesScopes(sourceId: string = VANA_RESOURCES_SOURCE_ID)
   return resourceData().streamFixtures.map((stream) => `${connector}.${stream.name}`);
 }
 
+/**
+ * Why the server's review does not show exactly the requested streams, or `undefined` when it does.
+ * The review is the artifact the owner approves (Core 7.2: stream names, fields, resolved instance handles),
+ * so a grant is issued for what it shows; a review that cannot be read cannot vouch for the grant.
+ */
+function reviewShowsSelection(reviewed: Json, requested: readonly Json[]): string | undefined {
+  const shown = object(reviewed.data).streams;
+  if (!Array.isArray(shown)) {
+    return "the review named no streams";
+  }
+  if (shown.length !== requested.length) {
+    return `the review shows ${shown.length} streams, ${requested.length} requested`;
+  }
+  const same = (a: unknown, b: unknown) =>
+    Array.isArray(a) &&
+    Array.isArray(b) &&
+    a.length === b.length &&
+    [...a].sort((x, y) => String(x).localeCompare(String(y))).join("\n") ===
+      [...b].sort((x, y) => String(x).localeCompare(String(y))).join("\n");
+  for (const want of requested) {
+    const got = shown.map(object).find((stream) => stream.name === want.name);
+    if (!got) {
+      return `the review does not show stream ${String(want.name)}`;
+    }
+    const required = Array.isArray(got.required_fields) ? got.required_fields : [];
+    const wantFields = [...new Set([...(want.fields as unknown[]), ...required])];
+    if (!(same(got.fields, wantFields) || same(got.fields, want.fields))) {
+      return `the review shows other fields for ${String(want.name)}`;
+    }
+    if (!same(got.instance_ids, want.instance_ids)) {
+      return `the review shows other instances for ${String(want.name)}`;
+    }
+  }
+  return undefined;
+}
+
 async function s256(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return Buffer.from(digest).toString("base64url");
@@ -120,7 +156,8 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   let owner: string | undefined;
   let data: ReturnType<typeof resourceData> | undefined;
   let blobId: string | undefined;
-  let addedWritten = false;
+  // Keys (stream, instance, id) a case wrote that the seeded fixture does not hold; a reseed deletes them.
+  const strayWrites = new Map<string, { stream: string; instance: string; key: string }>();
   const blobs: { id: string; instanceId: string; contentType: string }[] = [];
 
   const need = <T>(value: T | undefined, name: string): T => {
@@ -211,6 +248,7 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   };
 
   const now = () => new Date().toISOString();
+  const strayKey = (stream: string, instance: string, id: string) => JSON.stringify([stream, instance, id]);
 
   const upsertEnvelope = (record: ClientFixtureRecord): Json => ({
     instance: record.instance_id,
@@ -235,12 +273,13 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       // biome-ignore lint/performance/noAwaitInLoops: one ingest at a time keeps the store's write order stable
       await ingest(stream, records.map(upsertEnvelope));
     }
-    if (addedWritten) {
-      const { cast } = need(data, "The fixture seeded");
-      await ingest(cast.streams.primary, [
-        { instance: cast.instances.first, key: cast.records.added, emitted_at: now(), op: "delete" },
-      ]);
-      addedWritten = false;
+    const heldByFixture = new Set(fixture.map(({ stream, instance_id, id }) => strayKey(stream, instance_id, id)));
+    for (const [key, stray] of [...strayWrites]) {
+      if (!heldByFixture.has(key)) {
+        // biome-ignore lint/performance/noAwaitInLoops: one delete at a time keeps the store's write order stable
+        await ingest(stray.stream, [{ instance: stray.instance, key: stray.key, emitted_at: now(), op: "delete" }]);
+      }
+      strayWrites.delete(key);
     }
   };
 
@@ -289,6 +328,10 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       throw new MissingFamilyInput(`A client grant the server issues for this selection (${session.failed})`);
     }
     const reviewed = await review(session.sessionId, bearer);
+    const shown = reviewShowsSelection(reviewed, streams);
+    if (shown !== undefined) {
+      throw new MissingFamilyInput(`A client grant whose review matches the selection requested (${shown})`);
+    }
     const approved = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(session.sessionId)}/approve`, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
@@ -321,9 +364,13 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   };
 
   const write = async (change: ResourceWrite): Promise<void> => {
-    const { cast } = need(data, "The fixture seeded");
-    if (change.kind === "upsert" && change.id === cast.records.added) {
-      addedWritten = true;
+    need(data, "The fixture seeded");
+    if (change.kind !== "remove") {
+      strayWrites.set(strayKey(change.stream, change.instanceId, change.id), {
+        stream: change.stream,
+        instance: change.instanceId,
+        key: change.id,
+      });
     }
     if (change.kind === "remove") {
       await ingest(change.stream, [{ instance: change.instanceId, key: change.id, emitted_at: now(), op: "delete" }]);
@@ -337,6 +384,11 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
         `${base}/v1/streams/${encodeURIComponent(change.stream)}/records/${encodeURIComponent(change.id)}`,
         { headers: { authorization: `Bearer ${need(owner, "An owner bearer")}` } }
       );
+      if (!read.ok) {
+        throw new MissingFamilyInput(
+          `The current record to patch (${change.stream}/${change.id} read answered ${read.status})`
+        );
+      }
       existing = object(object(await read.json().catch(() => undefined)).data);
     }
     await ingest(change.stream, [
