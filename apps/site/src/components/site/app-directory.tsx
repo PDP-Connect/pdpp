@@ -3,10 +3,13 @@
 
 "use client";
 
+import { CircleCheck, CircleMinus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Text } from "@/components/typography/text.tsx";
-import { appName, type DirectoryEntry, searchDirectory } from "@/lib/app-directory.ts";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip.tsx";
+import type { DirectoryEntry } from "@/lib/app-directory.ts";
+import { appName, searchDirectory } from "@/lib/app-directory.ts";
 import { cn } from "@/lib/utils.ts";
 
 // The app search on /apps.
@@ -17,8 +20,8 @@ import { cn } from "@/lib/utils.ts";
 // anywhere, stored, or put in the URL.
 
 const fieldClassName = cn(
-  "w-full border border-border bg-background px-3 py-2",
-  "font-sans text-[15px] text-foreground",
+  "border-border bg-background w-full border px-3 py-2",
+  "text-foreground font-sans text-[15px]",
   "focus-visible:border-primary focus-visible:outline-none"
 );
 
@@ -30,9 +33,33 @@ function countLine(count: number, searching: boolean): string {
 }
 
 // Same card as the participate page: a 1px ring, so cards in a gap-px grid share borders.
-const CARD = cn("flex flex-col gap-2 bg-background p-6", "shadow-[0_0_0_1px_var(--border)]");
+const CARD = cn("bg-background flex flex-col gap-2 p-6", "shadow-[0_0_0_1px_var(--border)]");
 
-function AppCard({ entry }: { entry: DirectoryEntry }) {
+function TestEvidenceLink({ name, evidence }: { name: string; evidence: NonNullable<DirectoryEntry["testEvidence"]> }) {
+  const label = evidence.summary?.label ?? "View test evidence";
+  const Icon = evidence.summary?.outcome === "passed" ? CircleCheck : CircleMinus;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <a
+            aria-label={`${label} for ${name}`}
+            className="text-primary hover:text-foreground inline-flex items-center gap-1.5"
+            href={evidence.url}
+            rel="noopener"
+            target="_blank"
+          />
+        }
+      >
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        <span>{label}</span>
+      </TooltipTrigger>
+      <TooltipContent className="font-sans">{evidence.run} · View individual checks</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function AppCard({ entry, showMissingEvidence }: { entry: DirectoryEntry; showMissingEvidence: boolean }) {
   return (
     <li className={cn(CARD, "max-w-none!")}>
       <div className="flex items-baseline justify-between gap-4">
@@ -60,17 +87,24 @@ function AppCard({ entry }: { entry: DirectoryEntry }) {
           {entry.status}
         </Text>
       )}
-      {entry.sourceUrl && (
-        <Text as="p" className="mt-auto pt-2" size="small">
-          <a
-            aria-label={`Source code for the ${entry.name} connector on GitHub`}
-            className="text-primary hover:text-foreground"
-            href={entry.sourceUrl}
-            rel="noopener"
-            target="_blank"
-          >
-            Source on GitHub ↗
-          </a>
+      {(entry.sourceUrl || entry.testEvidence || showMissingEvidence) && (
+        <Text as="p" className="mt-auto flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-2" size="small">
+          {entry.sourceUrl && (
+            <a
+              aria-label={`Source code for the ${entry.name} connector on GitHub`}
+              className="text-primary hover:text-foreground"
+              href={entry.sourceUrl}
+              rel="noopener"
+              target="_blank"
+            >
+              Source on GitHub ↗
+            </a>
+          )}
+          {entry.testEvidence ? (
+            <TestEvidenceLink evidence={entry.testEvidence} name={entry.name} />
+          ) : (
+            showMissingEvidence && <span className="text-muted-foreground">No test evidence</span>
+          )}
         </Text>
       )}
     </li>
@@ -92,6 +126,7 @@ export function PdppAppDirectory({ entries }: { entries: readonly DirectoryEntry
   const trimmed = query.trim();
   const shown = searchDirectory(entries, query);
   const showsDevelopment = shown.some((entry) => entry.tier === "development");
+  const hasEvidence = entries.some((entry) => entry.testEvidence);
 
   return (
     <div className="flex flex-col gap-6">
@@ -127,7 +162,7 @@ export function PdppAppDirectory({ entries }: { entries: readonly DirectoryEntry
       ) : (
         <ul className="grid grid-cols-1 gap-px md:grid-cols-2 xl:grid-cols-3">
           {shown.map((entry) => (
-            <AppCard entry={entry} key={entry.id} />
+            <AppCard entry={entry} key={entry.id} showMissingEvidence={hasEvidence && entry.kind === "connector"} />
           ))}
         </ul>
       )}

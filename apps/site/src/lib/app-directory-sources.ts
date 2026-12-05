@@ -10,10 +10,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
-import type { ConnectorSnapshot, RegisterEntry } from "./app-directory.ts";
-import { loadConnectorSnapshot } from "./connector-catalog.mjs";
+import type { ConnectorSnapshot, ConnectorTestEvidence, RegisterEntry } from "./app-directory.ts";
+import { CONNECTOR_ARTIFACT_DIGEST, loadConnectorSnapshot, readConnectorRelease } from "./connector-catalog.mjs";
+import { readConnectorReport, requiredChecksSummary } from "./connector-evidence.ts";
 
 const SNAPSHOT_PATH = ["src", "data", "connector-catalog.json"] as const;
+const EVIDENCE_PATH = ["public", "conformance", "connector-evidence", "index.json"] as const;
 const REGISTER_PATH = ["public", "register", "index.json"] as const;
 // The catalogue changes when a connector is published, a few times a week at
 // most. An hour keeps the page close to it at about 60 requests an hour.
@@ -21,19 +23,34 @@ const CATALOGUE_REVALIDATE_SECONDS = 3600;
 
 const snapshotSchema = z.object({
   connectors: z.array(
-    z.object({
-      display_name: z.string(),
-      key: z.string(),
-      labels: z.array(z.string()),
-      source_path: z.string().nullable(),
-      tier: z.enum(["supported", "preview", "development"]),
-    })
+    z
+      .object({
+        display_name: z.string(),
+        key: z.string(),
+        labels: z.array(z.string()),
+        release: z.unknown().optional(),
+        source_path: z.string().nullable(),
+        tier: z.enum(["supported", "preview", "development"]),
+      })
+      .transform(({ release, ...connector }) => {
+        const identity = readConnectorRelease(release);
+        return identity ? { ...connector, release: identity } : connector;
+      })
   ),
   generated_at: z.string(),
   layer_digest: z.string(),
   manifest_digest: z.string(),
   source: z.string(),
   source_commit: z.string(),
+});
+
+const connectorEvidenceSchema = z.object({
+  artifact_digest: z.string().regex(CONNECTOR_ARTIFACT_DIGEST),
+  collection_profile_version: z.string().min(1),
+  connector_key: z.string().min(1),
+  environment: z.enum(["fixture", "provider-live"]),
+  report_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  run_date: z.iso.date(),
 });
 
 const registerSchema = z.array(
@@ -49,6 +66,7 @@ const registerSchema = z.array(
 
 interface ReadConnectorSnapshotOptions {
   loadLive?: () => Promise<unknown>;
+  pinnedRevision?: string;
   readBundled?: () => Promise<ConnectorSnapshot>;
 }
 
@@ -71,6 +89,13 @@ const loadLiveCached = unstable_cache(() => loadConnectorSnapshot(), ["connector
 // copy in the repo: the page always renders.
 export async function readConnectorSnapshot(options: ReadConnectorSnapshotOptions = {}): Promise<ConnectorSnapshot> {
   const readBundled = options.readBundled ?? readBundledConnectorSnapshot;
+  if (options.pinnedRevision !== undefined) {
+    const pinned = await readBundled();
+    if (pinned.source_commit !== options.pinnedRevision) {
+      throw new Error("Pinned connector catalogue revision does not match the bundled snapshot.");
+    }
+    return pinned;
+  }
   try {
     const live = snapshotSchema.parse(await (options.loadLive ?? loadLiveCached)());
     if (live.connectors.length === 0) {
@@ -81,6 +106,39 @@ export async function readConnectorSnapshot(options: ReadConnectorSnapshotOption
     // Same rule as the Supporters reader: no payloads or messages in the log.
     console.warn("Unable to load the live connector catalogue; using the copy in the repo.");
     return await readBundled();
+  }
+}
+
+/** Optional index generated with the published, digest-named reports. */
+export async function readConnectorEvidence(siteRoot = process.cwd()): Promise<readonly ConnectorTestEvidence[]> {
+  try {
+    const file = await readFile(path.join(siteRoot, ...EVIDENCE_PATH), "utf8");
+    const rows = z.array(z.unknown()).parse(JSON.parse(file));
+    const evidence = await Promise.all(
+      rows.map(async (row) => {
+        const parsed = connectorEvidenceSchema.safeParse(row);
+        if (!parsed.success) {
+          return null;
+        }
+        const entry = parsed.data;
+        const report = await readConnectorReport(entry.report_sha256, siteRoot);
+        if (
+          !report ||
+          report.connector_key !== entry.connector_key ||
+          report.artifact_digest !== entry.artifact_digest ||
+          report.collection_profile_version !== entry.collection_profile_version ||
+          report.run_date !== entry.run_date ||
+          report.environment !== entry.environment
+        ) {
+          return null;
+        }
+        const summary = requiredChecksSummary(report);
+        return summary ? { ...entry, summary } : entry;
+      })
+    );
+    return evidence.filter((entry) => entry !== null);
+  } catch {
+    return [];
   }
 }
 
