@@ -10,6 +10,7 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
+const COMMIT = /^[0-9a-f]{40}$/u;
 /** The neutral label an import gives a case this suite does not register. */
 const UNREGISTERED_CASE = /^unregistered-case-\d{4}$/u;
 
@@ -95,6 +96,10 @@ export function inspectReportClassification(bytes: Uint8Array) {
     return inspectMigrated(document, bytes);
   }
   const { roles } = object(document.target);
+  const suite = object(document.suite);
+  if (suite.dirty !== false || typeof suite.revision !== "string" || !COMMIT.test(suite.revision)) {
+    throw new Error("Supply a report from a clean suite checkout with a known revision.");
+  }
   if (
     document.disclosure !== "shareable" ||
     object(document.spec).sha256 !== SPEC_SOURCE.sha256 ||
