@@ -7,6 +7,7 @@ import type {
   LifecycleGrantFixture,
   PersistedReaderObservation,
 } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
@@ -24,6 +25,18 @@ function firstGrant(grant: LifecycleGrantFixture) {
   return detail.type === dataAccess && issued.access_mode === "single_use" && issued.grant_id === grant.grantId
     ? issued
     : undefined;
+}
+
+/** Equivalent spellings of one URL (scheme or host case, default port, dot segments) name one endpoint. */
+function sameUrl(advertised: unknown, configured: string): boolean {
+  if (typeof advertised !== "string") {
+    return false;
+  }
+  try {
+    return new URL(advertised).href === new URL(configured).href;
+  } catch {
+    return false;
+  }
 }
 
 const singleOptions = { accessMode: "single_use", expiresAt: T0 + DAY } as const;
@@ -96,11 +109,18 @@ const window = lifecycleCase(
       return fail("A repeated read of the single-use grant was refused before the first token expired.");
     }
     await fixture.advanceTo(exp * 1000);
-    if ((await fixture.read(control.accessToken)) !== 200) {
-      return unverified("The independent continuous grant could not read at the boundary.");
-    }
+    const controlReads = (await fixture.read(control.accessToken)) === 200;
     const after = object(await fixture.introspect(first.accessToken));
     const read = await fixture.read(first.accessToken);
+    // A first token still live at its deadline is a failure whether or not the control answers there.
+    if (after.active === true || (read >= 200 && read < 300)) {
+      return fail(
+        "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
+      );
+    }
+    if (!controlReads) {
+      return unverified("The independent continuous grant could not read at the boundary.");
+    }
     return after.active === false && read === 401
       ? pass()
       : fail(
@@ -117,19 +137,16 @@ const eligibility = lifecycleCase(
   async (fixture) => {
     const control = await fixture.issue({ refresh: true, accessMode: "continuous" });
     const first = await fixture.issue({ ...singleOptions, refresh: true });
-    if (
-      !(
-        control?.refreshToken &&
-        object(control.tokenResponseBody).refresh_token === control.refreshToken &&
-        first &&
-        firstGrant(first)
-      )
-    ) {
+    if (!(first && firstGrant(first))) {
       return unverified("Requires observed continuous refresh support and a single-use-only Core exchange.");
     }
-    return "refresh_token" in object(first.tokenResponseBody)
-      ? fail("The single-use-only token response included a refresh token.")
-      : pass();
+    // A refresh token on a single-use-only response is observed whether or not the control supports refresh.
+    if ("refresh_token" in object(first.tokenResponseBody)) {
+      return fail("The single-use-only token response included a refresh token.");
+    }
+    return control?.refreshToken && object(control.tokenResponseBody).refresh_token === control.refreshToken
+      ? pass()
+      : unverified("Requires observed continuous refresh support and a single-use-only Core exchange.");
   }
 );
 
@@ -143,7 +160,7 @@ const discovery = lifecycleCase(
       return Promise.resolve(unverified("No independently configured RFC 7009 endpoint."));
     }
     return Promise.resolve(
-      metadata.revocation_endpoint === fixture.revocationUrl
+      sameUrl(metadata.revocation_endpoint, fixture.revocationUrl)
         ? pass()
         : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.")
     );
@@ -156,7 +173,7 @@ const dispositions = lifecycleCase(
   "The advertised endpoint accepts keep and delete and refuses an unknown disposition with invalid_request.",
   "protocol-visible",
   async (fixture, query, _deployment, metadata) => {
-    if (!fixture.revocationUrl || metadata.revocation_endpoint !== fixture.revocationUrl) {
+    if (!(fixture.revocationUrl && sameUrl(metadata.revocation_endpoint, fixture.revocationUrl))) {
       return unverified("No independently confirmed RFC 7009 endpoint for this fixture.");
     }
     let revokedAt = T0;
@@ -279,7 +296,7 @@ const upgrade = lifecycleCase(
       fresh.accessToken !== missing.accessToken &&
       (await readable(fixture, fresh))
       ? pass()
-      : unverified("No independent successful fresh-consent control under the upgraded reader.");
+      : fail("A fresh authorization after the upgrade did not produce an independent working grant.");
   }
 );
 
@@ -315,6 +332,10 @@ async function checkReaderSurface(
   if (disclosed) {
     return fail("The current reader authorized a persisted input outside its supported contract.");
   }
+  // The candidate's own counters show the caller continuing whether or not the control was measurable.
+  if (candidateBefore && candidateAfter && candidateAfter.continuations !== candidateBefore.continuations) {
+    return fail("The caller continued with a persisted authorization record its reader could not validate.");
+  }
   if (
     !(
       allowed &&
@@ -328,9 +349,6 @@ async function checkReaderSurface(
     )
   ) {
     return unverified("The control or candidate did not exercise the observed persisted-state path.");
-  }
-  if (candidateAfter.continuations !== candidateBefore.continuations) {
-    return fail("The caller continued with a persisted authorization record its reader could not validate.");
   }
   if (!refused) {
     // Deployments can reject during loading and expose a service-unavailable response.
@@ -384,13 +402,17 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
       ) {
         return unverified("The store did not expose the expected valid and independently varied persisted inputs.");
       }
+      // Both callers are probed; a failure on either wins over an unresolved other surface.
+      const verdicts: CaseVerdict[] = [];
       for (const surface of ["introspection", "records"] as const) {
         // biome-ignore-start lint/performance/noAwaitInLoops: Bracket each actual request with counters at the reader and its caller.
-        const verdict = await checkReaderSurface(fixture, reader, control, candidate, surface);
+        verdicts.push(await checkReaderSurface(fixture, reader, control, candidate, surface));
         // biome-ignore-end lint/performance/noAwaitInLoops: Check one caller at a time.
-        if (verdict.outcome !== "pass") {
-          return verdict;
-        }
+      }
+      const settled =
+        verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass");
+      if (settled) {
+        return settled;
       }
       const fresh = await fixture.issue({ client: candidate.clientId });
       return fresh &&
@@ -398,7 +420,7 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
         fresh.accessToken !== candidate.accessToken &&
         (await readable(fixture, fresh))
         ? pass()
-        : unverified("No fresh consent produced a usable independent grant under the current reader.");
+        : fail("A fresh authorization under the current reader did not produce an independent working grant.");
     }
   );
 
