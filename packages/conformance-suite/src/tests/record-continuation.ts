@@ -508,9 +508,19 @@ async function followToTerminal(
       return "A continuation after a mid-session deletion was refused or malformed.";
     }
     collected.push(...data);
-    cursor = envelope?.has_more === true && typeof envelope.next_cursor === "string" ? envelope.next_cursor : undefined;
-    if (envelope?.has_more === false && typeof envelope.next_changes_since !== "string") {
-      return "The terminal page did not carry next_changes_since.";
+    if (envelope?.has_more === true) {
+      // A page that says more follow must say where: a missing cursor is not the end of the session.
+      if (typeof envelope.next_cursor !== "string" || envelope.next_cursor === "") {
+        return "A continuation page said more records follow and carried no next_cursor.";
+      }
+      cursor = envelope.next_cursor;
+    } else if (envelope?.has_more === false) {
+      if (typeof envelope.next_changes_since !== "string") {
+        return "The terminal page did not carry next_changes_since.";
+      }
+      cursor = undefined;
+    } else {
+      return "A continuation page carried no boolean has_more.";
     }
   }
   return cursor === undefined ? collected : "The session did not terminate within the number of seeded records.";

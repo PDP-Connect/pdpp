@@ -46,6 +46,8 @@ type Defect =
   | "accept-invalid-update"
   | "mutate-then-reject"
   | "serve-deleted-later"
+  | "cursor-missing-later"
+  | "cursor-missing-later-no-flag"
   | "first-row-unseeded"
   | "first-row-tombstone"
   | "ignore-required"
@@ -214,6 +216,13 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     }
     const more = state.offset + limit < state.items.length;
     const last = page.at(-1)?.row;
+    if (defect === "cursor-missing-later" && state.offset > 0 && more) {
+      // A later page that says more follow, and carries no cursor to follow.
+      return reply(200, { object: "list", data, has_more: true });
+    }
+    if (defect === "cursor-missing-later-no-flag" && state.offset > 0 && more) {
+      return reply(200, { object: "list", data });
+    }
     if (defect === "sync-token-key-bare" && state.sync && state.items.length > 0) {
       // A reply that carries only its token: no records and no has_more.
       return reply(200, { object: "list", ...(!more && { next_changes_since: syncToken(state.horizon) }) });
@@ -493,6 +502,14 @@ describe("record continuation cases", () => {
         const result = await runCaseWith(DELETION(semantics), defect, semantics);
         assert.equal(result.outcome, "fail", `${semantics} ${defect}: ${result.detail ?? result.outcome}`);
       }
+    }
+  });
+
+  it("fails a continuation that says more follow and gives no cursor, instead of taking it as the end", async () => {
+    for (const defect of ["cursor-missing-later", "cursor-missing-later-no-flag"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+      const result = await runCaseWith(DELETION("mutable_state"), defect, "mutable_state");
+      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
     }
   });
 
