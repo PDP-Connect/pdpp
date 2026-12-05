@@ -316,12 +316,20 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
     replayResponse.type === "invalid_request_error" &&
     replayResponse.recordCount === 0 &&
     replayResponse.checkpointSha256 === undefined;
-  const result = rejected
-    ? verified("old-checkpoint-rejection", "The changed view refuses the original checkpoint with 400 invalid_cursor.")
-    : violated(
-        "old-checkpoint-rejection",
-        `The old checkpoint returned HTTP ${replayResponse.status} without a clean invalid_cursor refusal.`
-      );
+  let result: Finding;
+  if (replayResponse.version !== "0.1") {
+    result = unobserved("old-checkpoint-rejection", "The replay response does not establish the Core 0.1 contract.");
+  } else if (rejected) {
+    result = verified(
+      "old-checkpoint-rejection",
+      "The changed view refuses the original checkpoint with 400 invalid_cursor."
+    );
+  } else {
+    result = violated(
+      "old-checkpoint-rejection",
+      `The old checkpoint returned HTTP ${replayResponse.status} without a clean invalid_cursor refusal.`
+    );
+  }
   return { problems: [], findings: settle(controls, [result]) };
 }
 
