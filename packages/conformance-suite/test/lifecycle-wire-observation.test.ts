@@ -314,6 +314,7 @@ const fixtureTrace = (): LifecycleWireTrace => {
         effectsAppliedAt: T + 101_000,
         reportedAt: T + 90_000,
         requestId: "rev-1",
+        retainedInstructions: [{ grantId: "grant-1", instructionId: "ins-1", recordedAt: T + 100_000 }],
         scopeGrantIds: ["grant-1"],
       },
     ],
@@ -521,6 +522,30 @@ it("leaves each facet unobserved when its isolated refusal was never recorded", 
     });
     assert.equal(states(trace, group)[facet], "unobserved", facet);
   }
+});
+
+it("credits no isolated refusal made with a credential the valid control did not use, or one disabled at receipt", () => {
+  const onOther = (disabledAt?: number) =>
+    edit((t) => {
+      t.controls.push({
+        id: "pub-other-bound",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T - 1000,
+        boundKeyThumbprint: "jkt-bound",
+        tokenSha256: sha("sentinel-access-token"),
+        ...(disabledAt === undefined ? {} : { disabledAt }),
+      });
+      for (const row of [...t.decisions, ...t.egress]) {
+        if (row.transactionId === "r-htm") {
+          Object.assign(row, { credentialId: "pub-other-bound" });
+        }
+      }
+    });
+  assert.equal(states(onOther(), "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
+  assert.equal(states(onOther(T + 5000), "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
 });
 
 it("credits no refusal that carries two departures, or that is only a rate limit or outage", () => {
@@ -798,6 +823,33 @@ it("fails a retry with a revoked credential that recorded a new scope, dispositi
   assert.equal(states(newReport, "revocation-retry")[retry], "violated");
 });
 
+it("fails a matching retry that replaces a retained instruction or restarts its clock, and cannot judge one with no retained snapshot", () => {
+  const retry = "retry-with-revoked-credential-authorizes-nothing-new";
+  const replaced = edit((t) => {
+    t.instructions.push({
+      credentialId: "rev-refresh",
+      disposition: "delete",
+      grantId: "grant-1",
+      instructionId: "ins-2",
+      recordedAt: T + 111_000,
+      reportedAt: T + 90_000,
+      transactionId: "retry-match",
+    });
+  });
+  assert.equal(states(replaced, "revocation-retry")[retry], "violated");
+  const restarted = edit((t) => {
+    Object.assign(t.instructions.at(-1) ?? {}, { recordedAt: T + 111_000 });
+  });
+  assert.equal(states(restarted, "revocation-retry")[retry], "violated");
+  const noSnapshot = edit((t) => {
+    const [kept] = t.revocations;
+    assert.ok(kept);
+    const { retainedInstructions: _snapshot, ...bare } = kept;
+    t.revocations[0] = bare;
+  });
+  assert.equal(states(noSnapshot, "revocation-retry")[retry], "unobserved");
+});
+
 it("leaves the retry obligation unobserved without its matching control or a differing retry", () => {
   const retry = "retry-with-revoked-credential-authorizes-nothing-new";
   const noControl = edit((t) => {
@@ -817,7 +869,21 @@ it("leaves the retry obligation unobserved without its matching control or a dif
 it("treats a retry that repeats one grant and drops another as changed scope", () => {
   const facet = "retry-with-revoked-credential-authorizes-nothing-new";
   const trace = edit((t) => {
-    Object.assign(t.revocations[0] ?? {}, { scopeGrantIds: ["grant-1", "grant-2"] });
+    Object.assign(t.revocations[0] ?? {}, {
+      scopeGrantIds: ["grant-1", "grant-2"],
+      retainedInstructions: [
+        { grantId: "grant-1", instructionId: "ins-1", recordedAt: T + 100_000 },
+        { grantId: "grant-2", instructionId: "ins-1b", recordedAt: T + 100_000 },
+      ],
+    });
+    t.instructions.push({
+      credentialId: "rev-refresh",
+      disposition: "delete",
+      grantId: "grant-2",
+      instructionId: "ins-1b",
+      recordedAt: T + 100_000,
+      reportedAt: T + 90_000,
+    });
     Object.assign(t.retries[0] ?? {}, { grantIds: ["grant-1", "grant-1"] });
   });
   assert.equal(states(trace, "revocation-retry")[facet], "violated");
@@ -829,7 +895,8 @@ it("needs both retry controls on the same retained operation", () => {
   const trace = edit((t) => {
     const [retained] = t.revocations;
     assert.ok(retained);
-    t.revocations.push({ ...retained, credentialId: "other-refresh", requestId: "rev-2" });
+    const { retainedInstructions: _own, ...unsnapshotted } = retained;
+    t.revocations.push({ ...unsnapshotted, credentialId: "other-refresh", requestId: "rev-2" });
     Object.assign(t.retries[1] ?? {}, { credentialId: "other-refresh" });
   });
   assert.equal(states(trace, "revocation-retry")["retry-with-revoked-credential-authorizes-nothing-new"], "unobserved");

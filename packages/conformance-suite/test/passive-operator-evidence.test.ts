@@ -507,6 +507,17 @@ it("fails a live read that asks upstream for, or returns, data outside the upstr
   }
 });
 
+it("reports a known excluded marker as a violation even when the same reply holds an unseeded marker", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) =>
+      Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1", "m-unknown"] })
+    )
+  );
+  assert.deepEqual(evaluation.problems, []);
+  assert.deepEqual(only(evaluation, "violated"), ["wideRead-reply-scope"]);
+  assert.ok(only(evaluation, "unobserved").includes("wideRead-reply"));
+});
+
 const withoutFirstRequest = (d: LiveUpstreamScopeEvidence) =>
   Object.assign(d.log, { firstSeq: 2, entries: d.log.entries.slice(1) });
 

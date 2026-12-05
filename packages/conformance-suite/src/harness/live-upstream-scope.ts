@@ -169,10 +169,6 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
     controls.push(unobserved(`${name}-reply`, `The ${name} ended with HTTP ${read.status}, not a complete reply.`));
   } else if (unknownMarker === undefined) {
     controls.push(verified(`${name}-reply`, `The ${name} received a classifiable reply.`));
-  } else {
-    controls.push(
-      unobserved(`${name}-reply`, "The reply carries a marker that was not seeded, so it cannot be classified.")
-    );
   }
   if (name === "wideRead") {
     const excluded = seed.markers.filter(({ label }) => !seed.granted.includes(label)).map(({ label }) => label);
@@ -217,11 +213,15 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
   }
   const returned = new Set(read.markersReturned.flatMap((marker) => labelOf.get(marker) ?? []));
   const leaked = [...returned].filter((label) => !seed.granted.includes(label));
-  if (unknownMarker === undefined) {
+  // A known excluded marker is a violation whatever else the reply holds; an unseeded marker only blocks a pass.
+  if (leaked.length) {
+    checks.push(violated(`${name}-reply-scope`, `The ${name} reply carries data outside the upstream grant.`));
+  } else if (unknownMarker === undefined) {
+    checks.push(verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`));
+  }
+  if (unknownMarker !== undefined && read.status < 500 && read.status >= 200) {
     checks.push(
-      leaked.length
-        ? violated(`${name}-reply-scope`, `The ${name} reply carries data outside the upstream grant.`)
-        : verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`)
+      unobserved(`${name}-reply`, "The reply carries a marker that was not seeded, so it cannot be classified.")
     );
   }
   if (name === "allowedRead") {

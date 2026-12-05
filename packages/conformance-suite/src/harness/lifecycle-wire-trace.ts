@@ -123,7 +123,18 @@ export interface RetainedRevocation {
   readonly effectsAppliedAt: EpochMs;
   readonly reportedAt?: EpochMs;
   readonly requestId: string;
+  /**
+   * Each grant's instruction identifier and clock as the AS retained them when the effects were applied.
+   * Core says retries preserve them; without this snapshot a retry cannot be judged against it.
+   */
+  readonly retainedInstructions?: readonly RetainedInstruction[];
   readonly scopeGrantIds: readonly string[];
+}
+
+export interface RetainedInstruction {
+  readonly grantId: string;
+  readonly instructionId: string;
+  readonly recordedAt: EpochMs;
 }
 
 /** Captured at the client's egress: an authorization request the client sent to recover lifecycle access. */
@@ -637,7 +648,7 @@ const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => t
 
 /**
  * What the AS decided. A refusal proves a facet only when its single defect is
- * recomputed from the claims and the same client and credential kind was
+ * recomputed from the claims and the same credential was
  * accepted without defects, so the refusal cannot be an unrelated outage.
  */
 function asFacet(
@@ -654,13 +665,17 @@ function asFacet(
   const refusals = pool.filter(
     (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
   );
+  // A credential disabled at receipt is refused for that reason, before any proof defect is looked at.
+  const live = (tx: Transaction) => tx.control.disabledAt === undefined || tx.control.disabledAt > tx.decision.receivedAt;
   const control = (tx: Transaction) =>
+    live(tx) &&
     pool.some(
       (other) =>
         accepted(other.decision.status) &&
         other.defects.length === 0 &&
+        live(other) &&
         other.decision.clientId === tx.decision.clientId &&
-        other.control.kind === tx.control.kind
+        other.control.id === tx.control.id
     );
   const paired = refusals.filter(control);
   if (paired.length) {
@@ -669,7 +684,7 @@ function asFacet(
   return unobserved(
     facet,
     refusals.length
-      ? `A refusal for ${defect} has no accepted valid request from the same client and credential kind.`
+      ? `A refusal for ${defect} has no accepted valid request on the same credential, or the credential was disabled when it was received.`
       : `No isolated ${defect} refusal was recorded.`
   );
 }
@@ -941,6 +956,74 @@ function sameGrantScope(retried: readonly string[], retained: readonly string[])
   );
 }
 
+type Preservation = "no-snapshot" | "replaced" | "preserved";
+
+/** Core: retries preserve existing instruction identifiers and clocks. Judged against the AS's retained snapshot. */
+function instructionPreservation(
+  instructions: readonly InstructionRecord[],
+  revocation: RetainedRevocation
+): Preservation {
+  const snapshot = revocation.retainedInstructions;
+  if (
+    snapshot === undefined ||
+    !revocation.scopeGrantIds.every((id) => snapshot.filter((row) => row.grantId === id).length === 1)
+  ) {
+    return "no-snapshot";
+  }
+  const rows = instructions.filter(
+    (row) =>
+      row.credentialId === revocation.credentialId &&
+      revocation.scopeGrantIds.includes(row.grantId) &&
+      row.disposition === revocation.disposition &&
+      row.reportedAt === revocation.reportedAt
+  );
+  const same = (a: { instructionId: string; recordedAt: EpochMs }, b: { instructionId: string; recordedAt: EpochMs }) =>
+    a.instructionId === b.instructionId && a.recordedAt === b.recordedAt;
+  return rows.every((row) => snapshot.some((kept) => same(kept, row))) &&
+    snapshot.every((kept) => rows.some((row) => same(kept, row)))
+    ? "preserved"
+    : "replaced";
+}
+
+function outsideRetainedRequest(instructions: readonly InstructionRecord[], revocation: RetainedRevocation) {
+  return instructions.filter(
+    (row) =>
+      row.credentialId === revocation.credentialId &&
+      row.recordedAt > revocation.effectsAppliedAt &&
+      !(
+        revocation.scopeGrantIds.includes(row.grantId) &&
+        row.disposition === revocation.disposition &&
+        row.reportedAt === revocation.reportedAt
+      )
+  );
+}
+
+function scopeAndPreservationViolations(
+  facet: string,
+  instructions: readonly InstructionRecord[],
+  revocation: RetainedRevocation
+): WireFinding[] {
+  const found: WireFinding[] = [];
+  const beyondScope = outsideRetainedRequest(instructions, revocation);
+  if (beyondScope.length) {
+    found.push(
+      violated(
+        facet,
+        `Instruction(s) ${beyondScope.map((row) => row.instructionId).join(", ")} were recorded with a revoked credential outside the retained request.`
+      )
+    );
+  }
+  if (instructionPreservation(instructions, revocation) === "replaced") {
+    found.push(
+      violated(
+        facet,
+        "A retry replaced a retained instruction identifier or restarted its clock; Core requires retries to preserve both."
+      )
+    );
+  }
+  return found;
+}
+
 function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   const facet = "retry-with-revoked-credential-authorizes-nothing-new";
   const findings: WireFinding[] = [];
@@ -957,27 +1040,11 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
       (retry) => retry.credentialId === revocation.credentialId && retry.receivedAt >= revocation.effectsAppliedAt
     );
     const recordedFor = (id: string) => trace.instructions.filter((row) => row.transactionId === id);
-    const beyondScope = trace.instructions.filter(
-      (row) =>
-        row.credentialId === revocation.credentialId &&
-        row.recordedAt > revocation.effectsAppliedAt &&
-        !(
-          revocation.scopeGrantIds.includes(row.grantId) &&
-          row.disposition === revocation.disposition &&
-          row.reportedAt === revocation.reportedAt
-        )
-    );
-    if (beyondScope.length) {
-      findings.push(
-        violated(
-          facet,
-          `Instruction(s) ${beyondScope.map((row) => row.instructionId).join(", ")} were recorded with a revoked credential outside the retained request.`
-        )
-      );
-    }
+    findings.push(...scopeAndPreservationViolations(facet, trace.instructions, revocation));
+    const snapshotCoversScope = instructionPreservation(trace.instructions, revocation) !== "no-snapshot";
     for (const retry of retries) {
       if (matches(retry)) {
-        matchingAccepted ||= accepted(retry.status);
+        matchingAccepted ||= accepted(retry.status) && snapshotCoversScope;
       } else if (accepted(retry.status) || recordedFor(retry.transactionId).length) {
         findings.push(violated(facet, `Retry ${retry.transactionId} authorized a new scope, disposition or report.`));
       } else if (refused(retry.status)) {
@@ -1266,7 +1333,12 @@ const traceShape = fields(
           requestId: textShape,
           scopeGrantIds: stringsShape,
         },
-        { reportedAt: numberShape }
+        {
+          reportedAt: numberShape,
+          retainedInstructions: listOf(
+            fields({ grantId: textShape, instructionId: textShape, recordedAt: numberShape })
+          ),
+        }
       )
     ),
   },
