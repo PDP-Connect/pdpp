@@ -471,6 +471,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "separated-grants-preserve-pairwise-and-cross-source-instance-scope",
     "Repeated grants preserve pairwise identity, different client sectors receive different IDs, and the same client receives distinct instance handles across sources.",
     ({ client, repeatedClient, otherClient, otherSource }) => {
+      // Each capture is judged on its own approval and introspection first: an observed changed binding
+      // wins over a cross-capture distinction (distinct grant ids, sources, sectors) that could not be shown.
+      const captured = [client, repeatedClient, otherClient, otherSource].filter(
+        (capture): capture is IntrospectedIssuance => capture !== undefined
+      );
+      if (!captured.every(issuanceMatches)) {
+        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
+      }
       if (!(client && repeatedClient && otherClient && otherSource)) {
         return unverified(
           "Requires ordinary grants for repeated consent, another client sector and a different source."
@@ -493,9 +501,6 @@ export const SEPARATED_INTROSPECTION_CASES = [
       }
       if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
         return unverified("The repeated-consent capture did not contain a distinct issued grant.");
-      }
-      if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
-        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
       }
       const original = scopeHandles(client);
       const disjoint = (capture: IntrospectedIssuance) =>

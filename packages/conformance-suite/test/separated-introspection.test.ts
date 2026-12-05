@@ -364,3 +364,29 @@ it("a refused read is not credited if the captured AS context omitted the intend
   );
   assert.equal(mismatched.outcome, "not-verified", mismatched.detail ?? "");
 });
+
+it("AS-29 judges a changed binding even when two captures carry the same issued grant id", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-grants-preserve-pairwise-and-cross-source-instance-scope")
+  );
+  assert.ok(testCase);
+  const baseline = fixture();
+  assert.ok(baseline.client && baseline.otherSource);
+  const sameId = { ...baseline, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
+  // Equal ids alone leave the distinction unresolved.
+  const unresolved = await runCase(testCase, makeContext(adapterWith(sameId), []));
+  assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
+  // The other source's introspection names a different client than the approval: an observed changed binding.
+  const changed = {
+    ...sameId,
+    otherSource: {
+      ...baseline.otherSource,
+      introspection: {
+        status: 200,
+        body: { ...(baseline.otherSource.introspection.body as object), client_id: "tampered-client" },
+      },
+    },
+  };
+  const result = await runCase(testCase, makeContext(adapterWith(changed), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
