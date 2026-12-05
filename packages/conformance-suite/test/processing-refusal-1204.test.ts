@@ -85,6 +85,13 @@ test("AS-14 rejects duplicate callback query members and credentials in the frag
   assert.equal(duplicateError.outcome, "not-verified", duplicateError.detail ?? "");
 });
 
+test("AS-14 fails when a malformed permission request redirects with a fragment-issued token", async () => {
+  const result = await judge((_permissions, has) =>
+    has ? { status: 302, body: "https://client.example/callback#access_token=issued" } : undefined
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
 test("AS-14 ignores empty credential members and echoed authorization details in a refusal", async () => {
   const result = await judge((permissions) =>
     permissions === unknown
