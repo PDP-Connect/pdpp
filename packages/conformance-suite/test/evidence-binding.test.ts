@@ -485,19 +485,31 @@ describe("production attribution", () => {
   });
 
   it("keeps the test-deployment scope when a production artifact differs", () => {
-    const result = deploymentScope(tested, { artifactSha256: [hex("image-b")], configSha256: tested.configSha256 });
+    const result = deploymentScope(tested, {
+      party: tested.party,
+      artifactSha256: [hex("image-b")],
+      configSha256: tested.configSha256,
+    });
     assert.equal(result.scope, "test-deployment");
     assert.match(result.reason, ARTIFACT_REASON);
   });
 
   it("keeps the test-deployment scope when the production configuration differs", () => {
-    const result = deploymentScope(tested, { artifactSha256: tested.artifactSha256, configSha256: hex("prod") });
+    const result = deploymentScope(tested, {
+      party: tested.party,
+      artifactSha256: tested.artifactSha256,
+      configSha256: hex("prod"),
+    });
     assert.equal(result.scope, "test-deployment");
     assert.match(result.reason, CONFIGURATION_REASON);
   });
 
   it("says the pins match the supplied production release only when artifacts and configuration both match", () => {
-    const release = { artifactSha256: [...tested.artifactSha256], configSha256: tested.configSha256 };
+    const release = {
+      party: tested.party,
+      artifactSha256: [...tested.artifactSha256],
+      configSha256: tested.configSha256,
+    };
     assert.equal(deploymentScope(tested, release).scope, "matches-supplied-production");
   });
 });
