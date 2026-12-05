@@ -115,3 +115,20 @@ test("a pass or fail needs a sourced, nonblank observation; blank evidence leave
   const mixed: Evidence = [{ source: "", observation: " " }, ...sourced];
   assert.equal(assessOrdinary(judged("fail", mixed)).records.at(0)?.outcome, "fail");
 });
+
+test("an empty-evidence pass is downgraded without hiding another case's observed failure", () => {
+  const emptyPass = { caseId: ordinary.caseId, outcome: "pass" } as AssertionResult;
+  const observedFailure = {
+    caseId: "AS-10/other",
+    outcome: "fail",
+    detail: "bad",
+    evidence: [{ source: "wire", observation: "400" }],
+  } as AssertionResult;
+  const report = buildAssessmentReport({
+    subject: { id: "as", version: "1", limits: [] },
+    plan: [ordinary, { ...ordinary, caseId: "AS-10/other" }],
+    results: [emptyPass, observedFailure],
+  });
+  assert.equal(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome, "not-verified");
+  assert.equal(report.required.find(({ caseId }) => caseId === "AS-10/other")?.outcome, "fail");
+});

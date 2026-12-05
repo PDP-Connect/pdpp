@@ -148,7 +148,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
     if (!scopeMatches || invalid.length) {
       status = "fail";
     }
-    return { clauseId, status, scenariosChecked: group.length, invalid };
+    return { clauseId, status, basis: "taxonomy-structure-only", scenariosChecked: group.length, invalid };
   });
   return {
     actor: "conformance-report-publisher",

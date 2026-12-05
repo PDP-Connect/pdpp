@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { validateListEnvelope } from "@pdpp/list-envelope";
 import Ajv from "ajv";
 import type { SyncRecord } from "../client-adapter.ts";
 import type { OpenIssuerBoundClient } from "../client-issuer.ts";
@@ -126,16 +127,16 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
             !(has("body-overrides-challenge") && body.error?.type === "gone_error");
           return { ...refused, status: rs.status };
         }
-        const {
-          data: [row],
-        } = (await rs.json()) as {
-          data: Array<{
-            id: string;
-            instance_id: string;
-            data: { [key: string]: unknown; target?: { redacted?: boolean } };
-            evidence?: ClientEvidenceItem[];
-          }>;
-        };
+        const envelope = validateListEnvelope<{
+          id: string;
+          instance_id: string;
+          data: { [key: string]: unknown; target?: { redacted?: boolean } };
+          evidence?: ClientEvidenceItem[];
+        }>((await rs.json()) as { object?: unknown; data?: unknown; has_more?: unknown; next_cursor?: unknown });
+        if (envelope.kind !== "valid") {
+          return { ...refused, status: rs.status };
+        }
+        const [row] = envelope.data;
         const decision = requireTitleForJob ? { jobReady: has("grant-means-ready") || !!row?.data.title } : {};
         if (!row) {
           return {
@@ -495,8 +496,14 @@ export function openDiscoveredReaderWith(defects: DefectSet): OpenDiscoveredRead
         const rs = await fetch(`${base}/streams/${stream}/records`, {
           headers: { Authorization: `Bearer ${token}`, "PDPP-Version": versionFromBase ?? "0.1" },
         });
-        const body = rs.ok ? ((await rs.json()) as { data: never[] }) : undefined;
-        return { ok: rs.ok, records: body?.data ?? [], status: rs.status };
+        const body = rs.ok
+          ? validateListEnvelope<never>(
+              (await rs.json()) as { object?: unknown; data?: unknown; has_more?: unknown; next_cursor?: unknown }
+            )
+          : undefined;
+        return body?.kind === "valid"
+          ? { ok: true, records: body.data, status: rs.status }
+          : { ok: false, records: [], status: rs.status };
       },
     });
   };

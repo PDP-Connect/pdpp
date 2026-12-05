@@ -17,6 +17,7 @@ import { parseJson, readTarget, sha256 } from "./target.ts";
 type Status = "pass" | "fail" | "not-tested";
 interface Check {
   code?: string;
+  diagnostic?: true;
   http_status?: number;
   status: Status;
 }
@@ -246,7 +247,7 @@ async function probeEndpoint(endpoint: SourceTarget["endpoints"][number]): Promi
   }
   const http_status = read.status;
   if (http_status >= 200 && http_status < 300) {
-    return { status: "pass", http_status };
+    return { status: "pass", diagnostic: true, http_status };
   }
   if (endpoint.public && (http_status === 404 || http_status === 410)) {
     return { status: "fail", code: "declared-public-endpoint-missing", http_status };

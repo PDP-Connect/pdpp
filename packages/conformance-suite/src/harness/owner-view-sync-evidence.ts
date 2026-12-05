@@ -328,6 +328,11 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
   let result: Finding;
   if (replayResponse.version !== "0.1") {
     result = unobserved("old-checkpoint-rejection", "The replay response does not establish the Core 0.1 contract.");
+  } else if (replayResponse.status === 200 && replayResponse.recordCount > 0) {
+    result = violated(
+      "old-checkpoint-rejection",
+      "The old checkpoint replay emitted records under the changed view, even though its terminal checkpoint was not captured."
+    );
   } else if (rejected) {
     result = verified(
       "old-checkpoint-rejection",

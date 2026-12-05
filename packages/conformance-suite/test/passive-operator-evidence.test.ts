@@ -27,6 +27,7 @@ import { evaluateLiveUpstreamScope } from "../src/harness/live-upstream-scope.ts
 import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "../src/harness/owner-view-sync-evidence.ts";
 import { evaluateOwnerViewSync } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
+import { settle, verified } from "../src/harness/passive-findings.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
 import {
@@ -44,6 +45,15 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+it("does not credit a verified dependent comparison when its required control is unavailable", () => {
+  const findings = settle(
+    [{ facet: "control", state: "unobserved", detail: "control missing" }],
+    [verified("comparison", "dependent comparison")],
+    { comparison: ["control"] }
+  );
+  assert.equal(findings.find(({ facet }) => facet === "comparison")?.state, "unobserved");
+});
 const WRONG_SYNC_REFUSAL_PARAM = /PDPP-Version/u;
 const REVOKED = sha("synthetic-token-revoked");
 const CONTROL = sha("synthetic-token-control");
@@ -560,7 +570,7 @@ it("passes a live read whose upstream requests and reply stay inside the upstrea
   assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
 });
 
-it("checks provable out-of-grant requests across overlapping read windows without attributing reads", () => {
+it("leaves unbound requests in overlapping read windows unobserved without voiding the log", () => {
   const evidence = live((d) => {
     Object.assign(d.allowedRead, { sentAt: R0 + 25, completedAt: R0 + 75 });
     const [entry] = d.log.entries;
@@ -570,9 +580,19 @@ it("checks provable out-of-grant requests across overlapping read windows withou
   const evaluation = evaluateLiveUpstreamScope(evidence);
   assert.deepEqual(evaluation.problems, []);
   assert.ok(only(evaluation, "verified").includes("complete-log"));
-  assert.ok(only(evaluation, "violated").includes("overlapping-upstream-requests"));
+  assert.ok(only(evaluation, "unobserved").includes("overlapping-upstream-requests"));
   assert.ok(!only(evaluation, "verified").includes("wideRead-upstream-requests"));
   assert.ok(!only(evaluation, "verified").includes("allowedRead-upstream-requests"));
+});
+
+it("judges an overlapping upstream operation when its log entry is bound to the tested read", () => {
+  const evidence = live((d) => {
+    Object.assign(d.allowedRead, { sentAt: R0 + 25, completedAt: R0 + 75 });
+    const [entry] = d.log.entries;
+    assert.ok(entry);
+    Object.assign(entry, { requestId: d.allowedRead.requestId, labels: ["items:body"] });
+  });
+  assert.ok(only(evaluateLiveUpstreamScope(evidence), "violated").includes("overlapping-upstream-requests"));
 });
 
 it("does not verify the seeded scope when the upstream grant lists a duplicate label in place of a granted one", () => {
@@ -843,6 +863,11 @@ it("fails a role that accepts or serves the corrupted record beyond the original
   assert.deepEqual(only(evaluateAsGrantIntegrity(rsServes), "violated"), []);
   const leakInRefusal = grant((d) => Object.assign(d.rs.decisions[1], { status: 403, disclosed: ["items:secret"] }));
   assert.deepEqual(only(evaluateRsGrantIntegrity(leakInRefusal), "violated"), ["corrupted-not-served"]);
+});
+
+it("keeps a wider-control disclosure violation even when that control is itself broken", () => {
+  const evidence = grant((d) => Object.assign(d.rs.decisions[2], { disclosed: [...WIDER.scope, "items:outside"] }));
+  assert.ok(only(evaluateRsGrantIntegrity(evidence), "violated").includes("wider-control-not-exceeded"));
 });
 
 it("does not credit a grant trial whose controls or digests do not hold", () => {

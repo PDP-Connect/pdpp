@@ -97,3 +97,13 @@ test("published HTTP evidence redacts credential query values, headers, and body
     nested: { client_secret: "<redacted>", kept: "visible" },
   });
 });
+
+test("single-quoted credential values are absent from every captured report string", async (t) => {
+  const secret = "synthetic-secret-7731";
+  const { base } = await serve(t, (_req, res) => {
+    res.writeHead(400, { "Content-Type": "text/plain" });
+    res.end(`client_secret: '${secret}' and password: '${secret}'`);
+  });
+  const response = await request(base, "/diagnostic");
+  assert.equal(JSON.stringify(response.evidence).includes(secret), false, JSON.stringify(response.evidence));
+});

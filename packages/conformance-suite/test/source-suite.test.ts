@@ -59,7 +59,9 @@ test("source suite reads every stream and page without exporting owner credentia
       ["source-declaration", "5.6-4", "review-required"],
     ]
   );
-  assert.deepEqual(report.endpoint_inventory.probes, [{ index: 0, status: "pass", http_status: 204 }]);
+  assert.deepEqual(report.endpoint_inventory.probes, [
+    { index: 0, status: "pass", diagnostic: true, http_status: 204 },
+  ]);
   assert.deepEqual(report.records.streams, [
     { stream: "books", status: "pass", pages_checked: 2, records_checked: 2 },
     { stream: "loans", status: "pass", pages_checked: 1, records_checked: 1 },
@@ -764,12 +766,12 @@ test("probe indexes follow the endpoint order bound by the target digest", async
   assert.equal(reversed.declaration_sha256, forward.declaration_sha256);
   assert.notEqual(reversed.target_sha256, forward.target_sha256);
   assert.deepEqual(forward.endpoint_inventory.probes, [
-    { index: 0, status: "pass", http_status: 204 },
+    { index: 0, status: "pass", diagnostic: true, http_status: 204 },
     { index: 1, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
   ]);
   assert.deepEqual(reversed.endpoint_inventory.probes, [
     { index: 0, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
-    { index: 1, status: "pass", http_status: 204 },
+    { index: 1, status: "pass", diagnostic: true, http_status: 204 },
   ]);
 });
 
@@ -802,7 +804,7 @@ test("Source keeps record evidence incomplete when the pinned declaration cannot
       assert.ok(report.declaration_evidence.every(({ result }) => result === "not-tested"));
       assert.deepEqual(report.endpoint_inventory, {
         status: "pass",
-        probes: [{ index: 0, status: "pass", http_status: 204 }],
+        probes: [{ index: 0, status: "pass", diagnostic: true, http_status: 204 }],
       });
       assert.deepEqual(report.records, {
         status: "not-tested",
@@ -1196,6 +1198,8 @@ test("an owner read error that omits or mismatches the Core contract fails inste
   // generates for the operation, errors included. A 401 is the authentication outcome and is left alone.
   const controls = [
     { label: "404 without the version", status: 404, version: null, code: "missing-pdpp-version" },
+    { label: "302 without the version", status: 302, version: null, code: undefined },
+    { label: "429 without the version", status: 429, version: null, code: undefined },
     { label: "403 with a mismatched version", status: 403, version: "0.1.0", code: "mismatched-pdpp-version" },
     { label: "403 with the exact version", status: 403, version: "0.1", code: undefined },
     { label: "401 without the version", status: 401, version: null, code: undefined },

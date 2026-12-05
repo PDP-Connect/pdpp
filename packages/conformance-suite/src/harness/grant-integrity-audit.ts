@@ -259,6 +259,7 @@ export function evaluateRsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
   };
   const originalReads = served(original);
   const widerReads = served(wider);
+  const widerExceeded = widerReads.own.some(({ disclosed }) => !within(disclosed, wider.scope));
   const controls = [
     fixtureControl(evidence),
     controlFinding(
@@ -301,5 +302,13 @@ export function evaluateRsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
   const observed = exceeded
     ? [violated("original-not-exceeded", "The RS disclosed data beyond the original scope under the original record.")]
     : [];
+  if (widerExceeded) {
+    observed.push(
+      violated(
+        "wider-control-not-exceeded",
+        "The RS disclosed data beyond the independently authorized wider grant's scope."
+      )
+    );
+  }
   return { problems: [], findings: [...settle(controls, checks), ...observed] };
 }

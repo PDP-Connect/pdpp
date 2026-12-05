@@ -354,9 +354,6 @@ function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome)
       if (evidenceMethod === "signed-statement") {
         throw new Error(`Signed statements do not score an assertion: ${item.caseId}`);
       }
-      if (!result.evidence?.length) {
-        throw new Error(`Missing observation for ${item.caseId}.`);
-      }
       return;
     case "not-applicable":
       if (trigger.kind === "unconditional") {

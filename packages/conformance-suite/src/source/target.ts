@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { isNonDecision } from "../harness/http.ts";
 import { isObject } from "./declaration.ts";
 
 export interface SourceTarget {
@@ -131,7 +132,7 @@ export async function readTarget(
               "PDPP-Version": CORE_HTTP_CONTRACT,
             },
     });
-    if (options.ownerToken !== undefined && selectsContract(response.status)) {
+    if (options.ownerToken !== undefined && !isNonDecision(response.status) && selectsContract(response.status)) {
       const contractIssue = checkContract(response.headers.get("pdpp-version"));
       if (contractIssue) {
         await response.body?.cancel().catch(() => undefined);

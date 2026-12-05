@@ -36,6 +36,7 @@ async function withToken(
     readonly emptyReadBody?: boolean;
     readonly missingRefreshAccessToken?: boolean;
     readonly requireBearer?: boolean;
+    readonly malformedReadBody?: boolean;
   } = {}
 ) {
   let tokenRequests = 0;
@@ -54,7 +55,11 @@ async function withToken(
     } else {
       res.statusCode =
         options.requireBearer && req.headers.authorization !== "Bearer t" ? 401 : (options.readStatus ?? 200);
-      res.end(options.emptyReadBody ? "" : JSON.stringify({ data: [] }));
+      res.end(
+        options.emptyReadBody
+          ? ""
+          : JSON.stringify(options.malformedReadBody ? { records: [] } : { object: "list", data: [] })
+      );
     }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -102,6 +107,19 @@ it("returns an empty 503 as a refused read instead of throwing while decoding it
       assert.equal(result.status, 503);
     },
     { readStatus: 503, emptyReadBody: true }
+  );
+});
+
+it("does not convert a malformed 200 list body into an empty successful read", async () => {
+  await withToken(
+    [VALID],
+    async (fixtureUrl) => {
+      const reader = await openRecordReaderWith(new Set())({ fixtureUrl } as never);
+      const result = await reader.readPage("top_artists");
+      assert.equal(result.ok, false);
+      assert.equal(result.status, 200);
+    },
+    { malformedReadBody: true }
   );
 });
 
