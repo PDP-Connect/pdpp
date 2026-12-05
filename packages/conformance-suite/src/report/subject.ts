@@ -30,7 +30,11 @@ export interface ProductionRelease {
   readonly configSha256: string;
 }
 
-export type DeploymentScope = "test-deployment" | "production";
+/**
+ * `matches-supplied-production` states only that the tested pins equal the production release the caller
+ * supplied. Nothing in the run observes what production serves, so the label never says "production".
+ */
+export type DeploymentScope = "test-deployment" | "matches-supplied-production";
 
 export class SubjectPinError extends Error {}
 
@@ -115,8 +119,9 @@ export function subjectMismatches(expected: SubjectPins, claimed: SubjectPins): 
 }
 
 /**
- * Production attribution needs the tested artifacts and configuration to equal the active
- * production release. Anything less keeps the test-deployment scope.
+ * The tested artifacts and configuration must equal the production release the caller supplied.
+ * Anything less keeps the test-deployment scope. Equality with a supplied record does not show that
+ * production runs those pins, so the label stays qualified.
  */
 export function deploymentScope(
   tested: SubjectPins,
@@ -136,5 +141,9 @@ export function deploymentScope(
       reason: "The tested configuration digest differs from the production configuration.",
     };
   }
-  return { scope: "production", reason: "Artifact and configuration digests match the production release." };
+  return {
+    scope: "matches-supplied-production",
+    reason:
+      "Artifact and configuration digests match the supplied production release. Production itself was not observed.",
+  };
 }

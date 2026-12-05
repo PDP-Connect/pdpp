@@ -42,7 +42,7 @@ export type ReviewEvidence = ReviewScope & {
   readonly reviewedBy: string;
   readonly reviewedOn: string;
   readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
-  /** Production only when the run names a production release whose pins equal the reviewed subject's. */
+  /** Matches the supplied production release only when its pins equal the reviewed subject's; production is not observed. */
   readonly deploymentScope: DeploymentScope;
 };
 

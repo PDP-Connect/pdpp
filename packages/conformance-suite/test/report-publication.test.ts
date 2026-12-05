@@ -120,11 +120,11 @@ describe("the run's subject pins reach the report path", () => {
     assert.equal(report.reviewEvidence[0]?.deploymentScope, "test-deployment");
   });
 
-  it("attributes the review to production only when the production release equals the tested pins", () => {
+  it("labels a review as matching the supplied production release, never as an observed production deployment, only when the supplied pins equal the tested pins", () => {
     const pinned = { ...target, roles: [...target.roles], subject: SUBJECT };
     assert.equal(
       build({ ...pinned, production: PRODUCTION }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope,
-      "production"
+      "matches-supplied-production"
     );
     const drifted = { artifactSha256: [hex("image-b")], configSha256: hex("config") };
     assert.equal(

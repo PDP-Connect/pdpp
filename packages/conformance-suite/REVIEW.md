@@ -105,7 +105,7 @@ A packet describes one subject: one app or client, one set of deployed builds an
 
 List every workload the finding covers; the order does not matter. A packet is refused when any field differs from the run's subject, when it names a subject the run does not pin, or when the run pins one and the packet leaves it out. The refusal names the field that differs.
 
-The report keeps the test-deployment scope. It claims production only when the run also names the active production release and that release's artifact digests and configuration digest equal the tested ones. A source commit or a manifest hash does not identify a running build.
+The report keeps the test-deployment scope. It reports `matches-supplied-production` only when the run also supplies a production release record whose artifact digests and configuration digest equal the tested ones. That label says the supplied record matches; the suite does not observe what production serves, so it never reports `production`. A source commit or a manifest hash does not identify a running build.
 
 ## Sign a statement for a duty the suite cannot observe
 
