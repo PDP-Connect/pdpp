@@ -587,7 +587,12 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         );
       }
       const body = asList(response.json);
-      const records = body?.data ?? [];
+      if (!Array.isArray(body?.data)) {
+        return fail("The clamped response was a 200 that did not carry a list page with a data array.", [
+          response.evidence,
+        ]);
+      }
+      const records = body.data;
       if (records.length > 100) {
         return fail(`A request for limit=500 returned ${records.length} records. Section 8 caps a page at 100.`, [
           response.evidence,
