@@ -144,6 +144,7 @@ const refusal = (id: string, claims: WireClaims, at = T + 10_000, credentialId =
   credentialId,
   claims,
   status: 401,
+  error: credentialId.startsWith("conf") ? "invalid_client" : "invalid_dpop_proof",
   at,
 });
 const invalid = (id: string, formOver: Partial<NonNullable<WireClaims["form"]>>, jti: string): Row => ({

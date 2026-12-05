@@ -299,8 +299,11 @@ const KNOWN_MEMBERS = new Set([
   "pdpp_provider_connect_version",
 ]);
 
-export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
+export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = false): OpenIssuerBoundClient {
   const has = (name: string) => defects.has(name);
+  const lifecycleHeaders = () => ({
+    Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
+  });
   interface StoredGrant {
     accessToken: string;
     grantId: string;
@@ -328,6 +331,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
     };
     const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
       method: "POST",
+      ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
       body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
     });
     const body = (await response.json()) as { grants?: { held_data?: string }[] };
@@ -346,6 +350,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
         };
         const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
           method: "POST",
+          ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
           body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
         });
         const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
@@ -370,6 +375,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
         const retained = has("report-retained");
         const response = await fetch(destination, {
           method: "POST",
+          ...(confidentialLifecycle && !has("report-with-retired-token") ? { headers: lifecycleHeaders() } : {}),
           body: new URLSearchParams({
             grant_id: grant.grantId,
             token: has("report-with-retired-token") ? grant.accessToken : grant.refreshToken,
