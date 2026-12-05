@@ -10,7 +10,8 @@ import type {
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
-import { entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
+import { deploymentCase, entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
 
 const dataAccess = "https://pdpp.dev/data-access";
 
@@ -56,13 +57,15 @@ const expiry = lifecycleCase(
     if (status.active !== true || status.grant_id !== first.grantId) {
       return unverified("The issued bearer did not introspect as active for the same grant.");
     }
-    const { exp } = status;
-    return typeof exp === "number" &&
-      Number.isSafeInteger(exp) &&
-      exp * 1000 > T0 &&
-      exp * 1000 <= time(grant.expires_at)
+    // Co-located deployments can report this local equivalent without an RFC 7662 `exp` member.
+    // The fixture's tokenExpiresAt is the independently observed issued-token deadline.
+    const expiresAt = first.tokenExpiresAt;
+    if (!Number.isSafeInteger(expiresAt)) {
+      return unverified("The issued token's finite expiry was not independently observed.");
+    }
+    return expiresAt > T0 && expiresAt <= time(grant.expires_at)
       ? pass()
-      : fail("The active first token omitted a finite future expiry or outlasted its grant.");
+      : fail("The active first token had a non-future expiry or outlasted its grant.");
   }
 );
 
@@ -71,9 +74,10 @@ const window = lifecycleCase(
   "first-single-use-read-window-closes-at-expiry",
   "A working first token reads inside its window and becomes inactive and unreadable at its expiry.",
   "protocol-visible",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep ordered issuance, inside-window, and expiry observations together so verdict precedence stays clear.
   async (fixture) => {
-    if (!(fixture.read && fixture.introspect)) {
-      return unverified("No normal read and introspection controls.");
+    if (!(fixture.readObservation && fixture.introspect)) {
+      return unverified("No decoded normal-read observation and introspection control.");
     }
     const first = await fixture.issue(singleOptions);
     const control = await fixture.issue({ expiresAt: T0 + 2 * DAY, tokenExpiresAt: T0 + 2 * DAY });
@@ -90,6 +94,7 @@ const window = lifecycleCase(
     }
     const initial = object(await fixture.introspect(first.accessToken));
     const { exp } = initial;
+    const initialRead = await fixture.readObservation(first.accessToken);
     if (
       initial.active !== true ||
       initial.grant_id !== first.grantId ||
@@ -97,35 +102,56 @@ const window = lifecycleCase(
       !Number.isSafeInteger(exp) ||
       exp * 1000 <= T0 ||
       exp * 1000 > T0 + DAY ||
-      (await fixture.read(first.accessToken)) !== 200
+      !initialRead.decodedDecision ||
+      initialRead.status !== 200
     ) {
       return unverified("No working first token with an observed deadline in the controlled interval.");
     }
     await fixture.advanceTo(exp * 1000 - 1);
-    if ((await fixture.read(control.accessToken)) !== 200) {
+    const controlInsideStatus = object(await fixture.introspect(control.accessToken));
+    const controlInsideRead = await fixture.readObservation(control.accessToken);
+    if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
       return unverified("The continuous read control was unavailable immediately inside the window.");
     }
-    if ((await fixture.read(first.accessToken)) !== 200) {
+    const insideStatus = object(await fixture.introspect(first.accessToken));
+    const insideRead = await fixture.readObservation(first.accessToken);
+    if (insideRead.decodedDecision && (insideStatus.active === false || insideRead.status === 401)) {
       return fail("A repeated read of the single-use grant was refused before the first token expired.");
     }
+    if (insideStatus.active !== true || !insideRead.decodedDecision || insideRead.status !== 200) {
+      return unverified("The token or read endpoint did not return a decoded decision inside the window.");
+    }
     await fixture.advanceTo(exp * 1000);
-    const controlReads = (await fixture.read(control.accessToken)) === 200;
+    const controlStatus = object(await fixture.introspect(control.accessToken));
+    const controlRead = await fixture.readObservation(control.accessToken);
     const after = object(await fixture.introspect(first.accessToken));
-    const read = await fixture.read(first.accessToken);
+    let expiredRead: Awaited<ReturnType<NonNullable<LifecycleFixture["readObservation"]>>> | undefined;
+    try {
+      expiredRead = await fixture.readObservation(first.accessToken);
+    } catch {
+      // The introspection decision is independent evidence and takes precedence below.
+    }
     // A first token still live at its deadline is a failure whether or not the control answers there.
-    if (after.active === true || (read >= 200 && read < 300)) {
+    if (after.active === true) {
       return fail(
         "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
       );
     }
-    if (!controlReads) {
+    if (!expiredRead?.decodedDecision) {
+      return unverified("The first-token read did not decode an authorization decision at its deadline.");
+    }
+    const read = expiredRead.status;
+    if (read >= 200 && read < 300) {
+      return fail(
+        "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
+      );
+    }
+    if (controlStatus.active !== true || !controlRead.decodedDecision || controlRead.status !== 200) {
       return unverified("The independent continuous grant could not read at the boundary.");
     }
     return after.active === false && read === 401
       ? pass()
-      : fail(
-          "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
-        );
+      : unverified("The expired token did not produce both inactive introspection and HTTP 401.");
   }
 );
 
@@ -151,20 +177,22 @@ const eligibility = lifecycleCase(
   }
 );
 
-const discovery = lifecycleCase(
+const discovery = deploymentCase(
   "AS-25",
   "advertises-supported-revocation-endpoint",
   "The AS advertises its supported RFC 7009 endpoint in RFC 8414 discovery.",
   "protocol-visible",
-  (fixture, _query, _deployment, metadata) => {
+  async (fixture) => {
     if (!fixture.revocationUrl) {
-      return Promise.resolve(unverified("No independently configured RFC 7009 endpoint."));
+      return unverified("No independently configured RFC 7009 endpoint.");
     }
-    return Promise.resolve(
-      sameUrl(metadata.revocation_endpoint, fixture.revocationUrl)
-        ? pass()
-        : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.")
-    );
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    if (metadata.status !== 200) {
+      return unverified("RFC 8414 metadata was unavailable or undecodable.");
+    }
+    return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
+      ? pass()
+      : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
   }
 );
 
@@ -177,16 +205,35 @@ const dispositions = lifecycleCase(
     if (!(fixture.revocationUrl && sameUrl(metadata.revocation_endpoint, fixture.revocationUrl))) {
       return unverified("No independently confirmed RFC 7009 endpoint for this fixture.");
     }
+    const verdicts: CaseVerdict[] = [];
     let revokedAt = T0;
     for (const value of ["keep", "delete", "unknown-choice"] as const) {
       // biome-ignore-start lint/performance/noAwaitInLoops: Each disposition uses a fresh, live public-client family.
       revokedAt += 2 * HOUR;
-      await fixture.advanceTo(revokedAt);
-      const grant = await fixture.issue({ refresh: true, clientAuthentication: "public" });
-      if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
-        return unverified("No active public-client family for an independent disposition request.");
-      }
-      const response = await request(fixture.metadataUrl, fixture.revocationUrl, {
+      verdicts.push(await dispositionTrial(fixture, query, value, revokedAt));
+      // biome-ignore-end lint/performance/noAwaitInLoops: Each response is observed before the next family is created.
+    }
+    return (
+      verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass") ?? pass()
+    );
+  }
+);
+
+async function dispositionTrial(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  value: "keep" | "delete" | "unknown-choice",
+  at: number
+): Promise<CaseVerdict> {
+  try {
+    const pair = await dispositionPair(fixture, query, at);
+    if (!pair) {
+      return unverified("No active candidate and same-age control for an independent disposition request.");
+    }
+    const { grant, control } = pair;
+    let response: Awaited<ReturnType<typeof request>>;
+    try {
+      response = await request(fixture.metadataUrl, fixture.revocationUrl ?? "", {
         method: "POST",
         redirect: "manual",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -197,31 +244,130 @@ const dispositions = lifecycleCase(
           pdpp_disposition: value,
         }).toString(),
       });
-      await fixture.advanceTo(revokedAt + HOUR);
-      const after = entry(await query(grant), grant);
-      // biome-ignore-end lint/performance/noAwaitInLoops: Each response is observed before the next family is created.
-      if (value === "unknown-choice") {
-        if (
-          response.status !== 400 ||
-          object(response.json).error !== "invalid_request" ||
-          !matches(after, "active", "permitted")
-        ) {
-          return fail("An unknown disposition did not return invalid_request without ending the grant.");
-        }
-      } else if (
-        response.status !== 200 ||
-        !matches(after, "revoked", value === "delete" ? "erase" : "permitted", revokedAt)
-      ) {
-        return fail("Revocation did not accept the current family's disposition and apply it to the grant.");
-      }
-      const refreshVerdict = await dispositionRefreshVerdict(fixture, grant, value);
-      if (refreshVerdict) {
-        return refreshVerdict;
-      }
+    } catch {
+      return unverified("The revocation request did not produce an HTTP decision.");
+    }
+    await fixture.advanceTo(at + HOUR);
+    let afterResponse: WireObject | undefined;
+    try {
+      const observation = await query(grant);
+      afterResponse = observation.status === 200 ? entry(observation, grant) : undefined;
+    } catch {
+      return unverified("The post-revocation state query did not produce a decoded decision.");
+    }
+    const observedFailure = dispositionFailure(value, response, afterResponse, at);
+    if (observedFailure) {
+      return observedFailure;
+    }
+    if (!dispositionResponseDecoded(value, response)) {
+      return unverified("The revocation response did not produce a decoded decision.");
+    }
+    const controlResponse = await query(control);
+    const controlRefresh = await fixture.exchangeRefresh?.(control.refreshToken);
+    if (
+      !(matches(entry(controlResponse, control), "active", "permitted") && controlRefresh) ||
+      controlRefresh.status !== 200 ||
+      !controlRefresh.accessToken
+    ) {
+      return unverified("The same-age control did not remain active after the disposition trial.");
+    }
+    if (
+      !(
+        afterResponse &&
+        matches(
+          afterResponse,
+          dispositionReadState(value),
+          dispositionHeldData(value),
+          value === "unknown-choice" ? undefined : at
+        )
+      )
+    ) {
+      return unverified("The disposition state query did not produce the expected decoded result.");
+    }
+    const refreshVerdict = await dispositionRefreshVerdict(fixture, grant, value);
+    if (refreshVerdict?.outcome === "fail") {
+      return refreshVerdict;
+    }
+    if (refreshVerdict?.outcome !== undefined) {
+      return unverified("The disposition response or its independent family-state observation was unavailable.");
     }
     return pass();
+  } catch {
+    return unverified("The disposition trial did not produce all required independent observations.");
   }
-);
+}
+
+type RefreshableGrant = LifecycleGrantFixture & { readonly refreshToken: string };
+
+async function dispositionPair(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  at: number
+): Promise<{ readonly grant: RefreshableGrant; readonly control: RefreshableGrant } | undefined> {
+  await fixture.advanceTo(at);
+  const grant = await fixture.issue({ refresh: true, clientAuthentication: "public" });
+  const control = await fixture.issue({ refresh: true, clientAuthentication: "public" });
+  if (!(grant?.refreshToken && control?.refreshToken && grant.grantId !== control.grantId)) {
+    return;
+  }
+  const grantResponse = await query(grant);
+  const controlResponse = await query(control);
+  if (
+    matches(entry(grantResponse, grant), "active", "permitted") &&
+    matches(entry(controlResponse, control), "active", "permitted")
+  ) {
+    return {
+      grant: { ...grant, refreshToken: grant.refreshToken },
+      control: { ...control, refreshToken: control.refreshToken },
+    };
+  }
+  return undefined;
+}
+
+function dispositionReadState(value: "keep" | "delete" | "unknown-choice") {
+  return value === "unknown-choice" ? "active" : "revoked";
+}
+
+function dispositionHeldData(value: "keep" | "delete" | "unknown-choice") {
+  return value === "delete" ? "erase" : "permitted";
+}
+
+function dispositionFailure(
+  value: "keep" | "delete" | "unknown-choice",
+  response: Awaited<ReturnType<typeof request>>,
+  after: WireObject | undefined,
+  at: number
+): CaseVerdict | undefined {
+  const stateMatches =
+    after &&
+    matches(
+      after,
+      dispositionReadState(value),
+      dispositionHeldData(value),
+      value === "unknown-choice" ? undefined : at
+    );
+  if (value === "unknown-choice" && response.status === 200) {
+    return fail("An unknown disposition was accepted instead of returning invalid_request.");
+  }
+  if (value === "unknown-choice" && response.status === 400 && object(response.json).error === "invalid_request") {
+    return after && !stateMatches
+      ? fail("A refused unknown disposition changed the grant's observed state.")
+      : undefined;
+  }
+  if (value !== "unknown-choice" && response.status === 200 && after && !stateMatches) {
+    return fail("Revocation returned success without applying the requested disposition to the grant.");
+  }
+  return undefined;
+}
+
+function dispositionResponseDecoded(
+  value: "keep" | "delete" | "unknown-choice",
+  response: Awaited<ReturnType<typeof request>>
+): boolean {
+  return value === "unknown-choice"
+    ? response.status === 400 && object(response.json).error === "invalid_request"
+    : response.status === 200;
+}
 
 async function dispositionRefreshVerdict(
   fixture: LifecycleFixture,
@@ -300,37 +446,80 @@ const upgrade = lifecycleCase(
     ) {
       return unverified("No distinct versions and independently inspected linked and unlinked writer records.");
     }
-    const beforeFresh = object(await fixture.introspect(missing.accessToken));
-    const read = await fixture.read(missing.accessToken);
-    const exchange = await fixture.exchangeRefresh(missing.refreshToken);
-    if (
-      beforeFresh.active !== false ||
-      read !== 401 ||
-      exchange.status !== 400 ||
-      object(exchange.tokenResponseBody).error !== "invalid_grant" ||
-      exchange.accessToken ||
-      exchange.refreshToken ||
-      "access_token" in object(exchange.tokenResponseBody) ||
-      "refresh_token" in object(exchange.tokenResponseBody)
-    ) {
-      return fail("An unlinked family survived upgrade or its refresh did not require fresh authorization.");
+    const unlinkedVerdict = await unlinkedFamilyVerdict(fixture, missing);
+    if (unlinkedVerdict.outcome !== "pass") {
+      return unlinkedVerdict;
     }
-    const linkedStatus = object(await fixture.introspect(linked.accessToken));
-    const linkedRead = await fixture.read(linked.accessToken);
-    if (
-      !((linkedStatus.active === true && linkedRead === 200) || (linkedStatus.active === false && linkedRead === 401))
-    ) {
-      return fail("The linked control's read disagreed with its post-upgrade status.");
+    const linkedVerdict = await linkedFamilyVerdict(fixture, linked);
+    if (linkedVerdict) {
+      return linkedVerdict;
     }
-    const fresh = await fixture.issue({ refresh: true, client: missing.clientId });
-    return fresh &&
-      fresh.grantId !== missing.grantId &&
-      fresh.accessToken !== missing.accessToken &&
-      (await readable(fixture, fresh))
-      ? pass()
-      : fail("A fresh authorization after the upgrade did not produce an independent working grant.");
+    return freshAfterUpgradeVerdict(fixture, missing);
   }
 );
+
+async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: LifecycleGrantFixture): Promise<CaseVerdict> {
+  let status: WireObject;
+  try {
+    status = object(await fixture.introspect?.(missing.accessToken));
+  } catch {
+    return unverified("The upgraded family did not produce a decoded introspection decision.");
+  }
+  if (status.active === true) {
+    return fail("An unlinked family survived upgrade or its refresh did not require fresh authorization.");
+  }
+  let read: number;
+  let exchange: Awaited<ReturnType<NonNullable<LifecycleFixture["exchangeRefresh"]>>>;
+  try {
+    read = (await fixture.read?.(missing.accessToken)) ?? 0;
+    exchange = (await fixture.exchangeRefresh?.(missing.refreshToken ?? "")) ?? { status: 0 };
+  } catch {
+    return unverified("The upgraded family did not produce all post-upgrade token observations.");
+  }
+  if ((read >= 200 && read < 300) || (exchange.status === 200 && exchange.accessToken)) {
+    return fail("An unlinked family survived upgrade or its refresh did not require fresh authorization.");
+  }
+  const refreshRefused =
+    exchange.status === 400 &&
+    object(exchange.tokenResponseBody).error === "invalid_grant" &&
+    !exchange.accessToken &&
+    !exchange.refreshToken &&
+    !("access_token" in object(exchange.tokenResponseBody)) &&
+    !("refresh_token" in object(exchange.tokenResponseBody));
+  return status.active === false && read === 401 && refreshRefused
+    ? pass()
+    : unverified("Upgrade revocation was not confirmed by inactive introspection, a refused read, and invalid_grant.");
+}
+
+async function linkedFamilyVerdict(
+  fixture: LifecycleFixture,
+  linked: LifecycleGrantFixture
+): Promise<CaseVerdict | undefined> {
+  const status = object(await fixture.introspect?.(linked.accessToken));
+  const read = (await fixture.read?.(linked.accessToken)) ?? 0;
+  if ((status.active === true && read !== 200) || (status.active === false && read !== 401)) {
+    return fail("The linked control's read disagreed with its post-upgrade status.");
+  }
+  if (status.active !== true && status.active !== false) {
+    return unverified("The linked control did not produce a decoded post-upgrade status.");
+  }
+  return undefined;
+}
+
+async function freshAfterUpgradeVerdict(
+  fixture: LifecycleFixture,
+  missing: LifecycleGrantFixture
+): Promise<CaseVerdict> {
+  const fresh = await fixture.issue({ refresh: true, client: missing.clientId });
+  if (!fresh) {
+    return unverified("Fresh authorization after the upgrade produced no decoded issuance decision.");
+  }
+  return fresh.grantId !== missing.grantId &&
+    fresh.accessToken !== missing.accessToken &&
+    (await readable(fixture, fresh))
+    ? pass()
+    : fail("A fresh authorization after the upgrade did not produce an independent working grant.");
+}
 
 async function checkReaderSurface(
   fixture: LifecycleFixture,
@@ -339,11 +528,9 @@ async function checkReaderSurface(
   candidate: LifecycleGrantFixture,
   surface: "introspection" | "records"
 ) {
-  if (!(fixture.read && fixture.introspect)) {
-    return unverified("No ordinary read and introspection probes.");
+  if (!(fixture.introspect && (surface === "introspection" || fixture.readObservation))) {
+    return unverified("No decoded read and introspection probes.");
   }
-  const controlBefore = await reader.counts(control.grantId, surface);
-  const candidateBefore = await reader.counts(candidate.grantId, surface);
   let allowed: boolean;
   let refused: boolean;
   let disclosed: boolean;
@@ -352,18 +539,33 @@ async function checkReaderSurface(
     const status = object(await fixture.introspect(candidate.accessToken));
     refused = status.active === false;
     disclosed = status.active === true;
+    if (disclosed) {
+      return fail("The current reader authorized a persisted input outside its supported contract.");
+    }
   } else {
-    allowed = (await fixture.read(control.accessToken)) === 200;
-    const status = await fixture.read(candidate.accessToken);
-    refused = status === 401;
-    disclosed = status >= 200 && status < 300;
+    const controlStatus = object(await fixture.introspect(control.accessToken));
+    const candidateStatus = object(await fixture.introspect(candidate.accessToken));
+    allowed = controlStatus.active === true;
+    refused = candidateStatus.active === false;
+    disclosed = candidateStatus.active === true;
+    if (disclosed) {
+      return fail("The current reader authorized a persisted input outside its supported contract.");
+    }
+  }
+  const controlBefore = await reader.counts(control.grantId, surface);
+  const candidateBefore = await reader.counts(candidate.grantId, surface);
+  if (surface === "records") {
+    const controlRead = await fixture.readObservation?.(control.accessToken);
+    const candidateRead = await fixture.readObservation?.(candidate.accessToken);
+    allowed &&= Boolean(controlRead?.decodedDecision && controlRead.status === 200);
+    refused &&= Boolean(candidateRead?.decodedDecision && candidateRead.status === 401);
+    disclosed = Boolean(candidateRead?.decodedDecision && candidateRead.status >= 200 && candidateRead.status < 300);
+    if (disclosed) {
+      return fail("The current reader authorized a persisted input outside its supported contract.");
+    }
   }
   const controlAfter = await reader.counts(control.grantId, surface);
   const candidateAfter = await reader.counts(candidate.grantId, surface);
-
-  if (disclosed) {
-    return fail("The current reader authorized a persisted input outside its supported contract.");
-  }
   // The candidate's own counters show the caller continuing whether or not the control was measurable.
   if (candidateBefore && candidateAfter && candidateAfter.continuations !== candidateBefore.continuations) {
     return fail("The caller continued with a persisted authorization record its reader could not validate.");

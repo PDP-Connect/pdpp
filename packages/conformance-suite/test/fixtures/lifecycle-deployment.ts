@@ -1102,6 +1102,10 @@ export function createLifecycleDeployment(
           }
           return active(token) ? 200 : 401;
         },
+        async readObservation(token) {
+          const status = (await operations.read?.(token)) ?? 0;
+          return { status, decodedDecision: status === 200 || status === 401 };
+        },
         async readPackageChild(accessToken, grantId) {
           const grant = history.get(grantId);
           return grant && packages.get(accessToken)?.includes(grantId) && current() && readState(grant) === "active"

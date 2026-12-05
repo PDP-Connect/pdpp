@@ -196,6 +196,12 @@ export interface PersistedReaderObservation {
   readonly supportedVersions: readonly string[];
 }
 
+export interface LifecycleReadObservation {
+  /** True only when the response body established an authorization decision for this read. */
+  readonly decodedDecision: boolean;
+  readonly status: number;
+}
+
 export interface FrozenLifecycleReplica {
   readonly endpoint: string;
   readonly instanceId?: string;
@@ -324,6 +330,8 @@ export interface LifecycleFixture {
     readonly clientId?: string;
     readonly recordIds?: readonly string[];
   }>;
+  /** The normal read's status and whether its decoded response established an authorization decision. */
+  readObservation?: (accessToken: string) => Promise<LifecycleReadObservation>;
   /** Use the normal package behavior. Confirm Core 0.1 on any successful Core RS read. */
   readPackageChild?: (accessToken: string, grantId: string) => Promise<number>;
   /** Exercise the normal recovery authorization request and owner review. Return the raw token JSON for local assertions only. */
