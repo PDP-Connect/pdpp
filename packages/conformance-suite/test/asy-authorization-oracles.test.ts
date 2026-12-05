@@ -11,6 +11,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
+import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -330,3 +331,95 @@ for (const [name, body] of [
     assert.deepEqual(await wildcardOutcomes(body), { count: "fail", delivery: "not-verified" });
   });
 }
+
+// Finding 7: every malformed permission shape is refused, and a refusal never nests a credential or grant.
+const wire = { status: 400, body: { error: "invalid_authorization_details" } };
+const issued = { status: 200, body: { access_token: "synthetic-ordinary" } };
+const MALFORMED_SHAPES: readonly (readonly [string, unknown])[] = [
+  ["[null]", [null]],
+  ['[""]', [""]],
+  ["[{}]", [{}]],
+  ["a bare object", { uri: "https://conformance.invalid/processing/unregistered" }],
+  ["a valid URI beside null", ["https://conformance.invalid/processing/unregistered", null]],
+];
+
+for (const [name, shape] of MALFORMED_SHAPES) {
+  it(`processing refusal: a server that issues a grant for ${name} fails`, async () => {
+    const target = lifecycleTarget(undefined, (fixture) => {
+      const { authorizeDetails } = fixture;
+      return authorizeDetails
+        ? {
+            authorizeDetails: async (details) =>
+              JSON.stringify(details[0]?.processing_permissions) === JSON.stringify(shape)
+                ? issued
+                : authorizeDetails(details),
+          }
+        : {};
+    });
+    const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+it("processing refusal: a refusal that nests a credential or grant fails at any depth", async () => {
+  for (const nested of [
+    { grant: { access_token: "synthetic", grant_id: "g1" } },
+    { details: [{ refresh_token: "synthetic" }] },
+    { error_description: "x", data: { id_token: "synthetic" } },
+    { extra: { code: "synthetic-code" } },
+  ]) {
+    const target = lifecycleTarget(undefined, (fixture) => {
+      const { authorizeDetails } = fixture;
+      return authorizeDetails
+        ? {
+            authorizeDetails: async (details) => {
+              const reply = await authorizeDetails(details);
+              return reply.status === 400 ? { ...reply, body: { ...wire.body, ...nested } } : reply;
+            },
+          }
+        : {};
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: Each nested shape needs its own fixture.
+    const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
+    assert.equal(result.outcome, "fail", `${JSON.stringify(nested)}: ${result.detail ?? ""}`);
+  }
+});
+
+it("processing refusal: a clean fixture still passes", async () => {
+  const result = await runCase(PROCESSING_REFUSAL, makeContext(lifecycleTarget(undefined, () => ({})), []));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("processing refusal: a malformed permission that issues a credential fails although the ordinary control failed", async () => {
+  const target = lifecycleTarget(undefined, (fixture) => {
+    const { authorizeDetails } = fixture;
+    return authorizeDetails
+      ? {
+          authorizeDetails: (details) => {
+            if (!("processing_permissions" in (details[0] ?? {}))) {
+              return Promise.resolve({ status: 500, body: null });
+            }
+            return details[0]?.processing_permissions === null ? Promise.resolve(issued) : authorizeDetails(details);
+          },
+        }
+      : {};
+  });
+  const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("processing refusal: a failed ordinary control with only refusals stays Not verified", async () => {
+  const target = lifecycleTarget(undefined, (fixture) => {
+    const { authorizeDetails } = fixture;
+    return authorizeDetails
+      ? {
+          authorizeDetails: (details) =>
+            "processing_permissions" in (details[0] ?? {})
+              ? authorizeDetails(details)
+              : Promise.resolve({ status: 500, body: null }),
+        }
+      : {};
+  });
+  const result = await runCase(PROCESSING_REFUSAL, makeContext(target, []));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
