@@ -13,6 +13,7 @@
 import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
+import { IncompleteExchange } from "./incomplete-exchange.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
 /**
@@ -83,6 +84,32 @@ export interface RequestOptions {
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
+async function readBody(response: Response): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (response.body) {
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        throw new PreconditionFailed("The response exceeded the runner's 16 MiB observation limit.");
+      }
+      chunks.push(chunk);
+    }
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function exchangeFailure(cause: unknown, partial: Evidence | undefined): PreconditionFailed {
+  const message =
+    cause instanceof PreconditionFailed
+      ? cause.message
+      : "The runner could not finish the HTTP exchange within its observation limits.";
+  if (partial) {
+    return new IncompleteExchange(message, partial, { cause });
+  }
+  return cause instanceof PreconditionFailed ? cause : new PreconditionFailed(message, { cause });
+}
+
 async function readExchange(baseUrl: string, path: string, options: RequestOptions) {
   const url = new URL(path, baseUrl);
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -97,6 +124,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   }
 
   const method = options.method ?? "GET";
+  let partial: Evidence | undefined;
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -106,26 +134,13 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
       redirect: options.redirect ?? "manual",
       ...(options.body !== undefined && { body: options.body }),
     });
-
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (response.body) {
-      for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > MAX_RESPONSE_BYTES) {
-          throw new PreconditionFailed("The response exceeded the runner's 16 MiB observation limit.");
-        }
-        chunks.push(chunk);
-      }
-    }
-    return { url, headers, method, response, body: Buffer.concat(chunks, size) };
+    partial = {
+      request: { method, url: url.toString(), headers: redact(headers) },
+      response: { status: response.status, headers: redact(response.headers), body: "<incomplete>" },
+    };
+    return { url, headers, method, response, body: await readBody(response) };
   } catch (cause) {
-    if (cause instanceof PreconditionFailed) {
-      throw cause;
-    }
-    throw new PreconditionFailed("The runner could not finish the HTTP exchange within its observation limits.", {
-      cause,
-    });
+    throw exchangeFailure(cause, partial);
   }
 }
 
