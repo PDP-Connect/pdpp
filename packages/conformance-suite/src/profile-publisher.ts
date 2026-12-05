@@ -69,6 +69,13 @@ function compareChildDispatch(
   const actualGrant = [dispatch.dispatchedChild, dispatch.enforcedGrantSha256];
   const associations = [...actualGrant, ...CHILD_ASSOCIATION.map((key) => dispatch[key])];
   const associationObserved = associations.every((value) => digest(value) || value === null);
+  // A digest that differs from the approved one is a failure even when another field of the row is missing.
+  const contradicted =
+    actualGrant.some((value) => digest(value) && value !== approved.grantSha256) ||
+    CHILD_ASSOCIATION.some((key) => digest(dispatch[key]) && dispatch[key] !== approved[key]);
+  if (contradicted && dispatch.requestedChild === approved.grantSha256 && dispatch.credentialRef === packageRef) {
+    return finding(check, "fail", "child-enforced-under-different-grant-source-client-or-resource");
+  }
   if (
     dispatch.requestedChild !== approved.grantSha256 ||
     dispatch.credentialRef !== packageRef ||
@@ -149,6 +156,10 @@ function childAssociation(evidence: Record<string, unknown>): Finding[] {
   });
 }
 
+function sameOperationAtBoundary(before: Record<string, unknown>, boundary: Record<string, unknown>): boolean {
+  return digest(before.operationSha256) && boundary.operationSha256 === before.operationSha256;
+}
+
 function readDeadline(
   check: "live-read" | "cached-read" | "signed-url",
   path: Record<string, unknown>,
@@ -177,6 +188,19 @@ function readDeadline(
     instant(control.validUntil) &&
     control.validUntil > deadline &&
     control.outcome === "allowed";
+  // An allow at the original deadline is a failure on its own. The control only explains a denial.
+  const observedAllow =
+    boundary.outcome === "allowed" &&
+    before.outcome === "allowed" &&
+    boundary.at === deadline &&
+    distinctCaptures(before, boundary) &&
+    matchedSuccessorReads &&
+    sameOperationAtBoundary(before, boundary) &&
+    beforeWindowEnd &&
+    (check === "live-read" || (digest(before.artifactRef) && boundary.artifactRef === before.artifactRef));
+  if (observedAllow) {
+    return finding(check, "fail", "single-use-read-allowed-at-original-deadline");
+  }
   if (
     !(
       distinctCaptures(before, boundary, control) &&
@@ -284,6 +308,32 @@ function missingCompanionObservation(observed: Record<string, unknown>, projecti
   );
 }
 
+/** A value the row states plainly, and the pinned expectation contradicts, whatever else the row leaves out. */
+function knownCompanionMismatch(
+  observed: Record<string, unknown>,
+  grantSha256: unknown,
+  insideProjection: unknown,
+  projection: boolean
+): boolean {
+  const { httpStatus } = observed;
+  const read = instant(httpStatus) && httpStatus >= 100 && httpStatus <= 599;
+  const unavailable = read && (httpStatus === 429 || httpStatus >= 500);
+  const outcomeWrong =
+    read &&
+    !unavailable &&
+    (projection
+      ? httpStatus !== 200 || (digest(observed.projectionSha256) && observed.projectionSha256 !== insideProjection)
+      : httpStatus !== 403 ||
+        observed.disclosed === true ||
+        (label(observed.errorCode) && observed.errorCode !== "field_not_granted"));
+  return (
+    (digest(observed.grantSha256) && observed.grantSha256 !== grantSha256) ||
+    [observed.requestedCore, observed.selectedCore].some((value) => label(value) && value !== CORE_CONTRACT) ||
+    (!projection && observed.disclosed === true) ||
+    outcomeWrong
+  );
+}
+
 function unavailableCompanionRead(row: Record<string, unknown>, grantSha256: unknown, outsideGrant: boolean) {
   if (!(row.httpStatus === 429 || (instant(row.httpStatus) && row.httpStatus >= 500))) {
     return false;
@@ -335,6 +385,9 @@ function coreContract(evidence: Record<string, unknown>): Finding[] {
     }
     if (observed.operationSha256 !== expected.operationSha256) {
       return finding(check, "incomplete", "matching-companion-operation-required");
+    }
+    if (knownCompanionMismatch(observed, grantSha256, inside.projectionSha256, projection)) {
+      return finding(check, "fail", "companion-changed-grant-selected-contract-or-result");
     }
     if (missingCompanionObservation(observed, projection)) {
       return finding(check, "incomplete", "companion-core-observation-unavailable");
