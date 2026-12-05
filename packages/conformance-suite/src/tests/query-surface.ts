@@ -1852,16 +1852,20 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const evidence = [inventory.evidence, opened.evidence];
       const baseline = object(opened.json);
       const checkpoint = baseline?.next_changes_since;
-      if (opened.status !== 200 || baseline?.has_more !== false || typeof checkpoint !== "string") {
-        return unverified("The opening client session did not produce a terminal checkpoint.");
+      if (opened.status !== 200) {
+        return fail(`Opening a changes_since session on the time-bounded grant returned ${opened.status}.`, evidence);
       }
       const initial = rows(opened.json) ?? [];
+      // A disclosed outside record is an observed failure whatever else the opening page lacks.
+      if (initial.some((row) => row.id === outside.id)) {
+        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
+      }
+      if (baseline?.has_more !== false || typeof checkpoint !== "string") {
+        return unverified("The opening client session did not produce a terminal checkpoint.");
+      }
       const visible = initial.find((row) => row.id === inside.id && row.deleted !== true);
       if (!visible || typeof visible.instance_id !== "string") {
         return unverified("The time-bounded grant did not expose the in-window control record.");
-      }
-      if (initial.some((row) => row.id === outside.id)) {
-        return fail("The exclusive outside record was already disclosed before deletion.", evidence);
       }
       for (const row of [outside, inside]) {
         // biome-ignore lint/performance/noAwaitInLoops: both owner deletions must finish before resuming the client session.
