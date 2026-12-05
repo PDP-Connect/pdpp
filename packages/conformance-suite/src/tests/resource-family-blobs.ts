@@ -14,6 +14,7 @@ import {
   input,
   instanceQuery,
   Observation,
+  object,
 } from "./resource-family-kit.ts";
 
 const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], async (family) => {
@@ -33,10 +34,21 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     return seen.outcome();
   }
   const served = await seen.raw(family, url, { token: full.token });
+  // A 200 is a served blob only when it carries the bytes the store holds: an empty or other body is not one.
+  const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+  const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
   seen.expect(
-    served.status === 200,
+    served.status === 200 && (known === undefined || Buffer.from(served.body).equals(Buffer.from(known))),
     "A token that reads the referencing field fetched the blob.",
-    `A token that reads the referencing field got ${served.status}.`
+    served.status === 200
+      ? `A token that reads the referencing field got ${served.body.length} bytes that differ from the stored blob.`
+      : `A token that reads the referencing field got ${served.status}.`
+  );
+  const anonymous = await seen.raw(family, url);
+  seen.expect(
+    anonymous.status >= 400 && anonymous.status < 500,
+    "A fetch that presented no token was refused.",
+    `A fetch that presented no token got ${anonymous.status}.`
   );
   const hidden = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -63,6 +75,10 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     "After the referencing record was removed the blob was refused as blob_not_found.",
     `After the referencing record was removed the blob got ${gone.status}.`
   );
+  // A missing witness only limits the byte comparison; a failure already observed outranks it.
+  if (!(known || seen.failed)) {
+    throw new MissingFamilyInput("The known bytes of the fixture blob, to compare the blob fetch with");
+  }
   return seen.outcome();
 });
 
