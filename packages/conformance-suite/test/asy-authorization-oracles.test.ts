@@ -9,6 +9,8 @@ import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -158,6 +160,91 @@ it("approval surface: wording plus a structured relationship bound to the approv
     })
   );
   assert.equal(verdict.outcome, "pass");
+});
+
+// Finding 4: a credential in an unauthenticated response is judged even when the authenticated control failed.
+const missingOwner = {
+  status: 302,
+  headers: {},
+  body: null,
+  callback: { error: "login_required" },
+  transactionStates: [],
+};
+const leakedCode = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
+const privacyAdapter = (fixture: object): TargetAdapter => {
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.authorizationPrivacyFixture = () => Promise.resolve(fixture);
+  return adapter;
+};
+const noninteractive = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+  caseId.includes("/noninteractive-captures-")
+);
+
+it("noninteractive captures: a credential without an owner session fails although the authenticated control failed", async () => {
+  assert.ok(noninteractive);
+  const failedControl = missingOwner;
+  const result = await runCase(
+    noninteractive,
+    makeContext(
+      privacyAdapter({
+        noninteractive: {
+          eligible: missingOwner,
+          ineligible: missingOwner,
+          withHint: leakedCode,
+          authenticatedControl: failedControl,
+        },
+      }),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("noninteractive captures: a failed control with only interaction errors stays Not verified", async () => {
+  assert.ok(noninteractive);
+  const result = await runCase(
+    noninteractive,
+    makeContext(
+      privacyAdapter({
+        noninteractive: {
+          eligible: missingOwner,
+          ineligible: missingOwner,
+          withHint: missingOwner,
+          authenticatedControl: missingOwner,
+        },
+      }),
+      []
+    )
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+// Sibling: a private marker leaked in a captured variant is judged even when the baseline refusal is missing.
+it("matched refusal: a leaked private marker fails although the decline capture is blank", async () => {
+  const comparison = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ requirementId }) => requirementId === "AS-57");
+  assert.ok(comparison);
+  const digest = "5".repeat(64);
+  const refusal = { status: 302, headers: {}, body: null, callback: { error: "access_denied" }, transactionStates: [] };
+  const leaking = { ...refusal, body: { note: "Synthetic owner-only label" } };
+  const receipt = (response: object) => ({ channelsComplete: true, publicContextSha256: digest, response });
+  const archive = {
+    supportedEntryPoints: ["authorization"],
+    published: [],
+    observations: [
+      {
+        entryPoint: "authorization",
+        decline: { channelsComplete: false, publicContextSha256: digest, response: refusal },
+        unapprovedDiagnostics: ["Synthetic owner-only label"],
+        variants: {
+          "declaration-acceptance": receipt(leaking),
+          "temporal-capability": receipt(refusal),
+          "view-availability": receipt(refusal),
+        },
+      },
+    ],
+  };
+  const result = await runCase(comparison, makeContext(privacyAdapter({ archive }), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
 // Finding 5: a legacy marker the inert sink positively captured fails whatever else was not observed.
