@@ -189,11 +189,60 @@ function compare(
   return verified(facet, "The recorded sync refusal matched the required status and structured error.");
 }
 
+/**
+ * A trial that succeeded with a decoded list is a failure on its own evidence. It needs the sync control only to be
+ * credited as a refusal, so a missing control cannot hide it. Only a trial at the configured endpoint, for this
+ * credential kind, carrying one well-formed expansion parameter and a Core 0.1 reply is judged.
+ */
+function observedSuccess(
+  kind: CredentialKind,
+  trial: RecordedListExchange | undefined,
+  parameter: typeof EXPAND | RegExp,
+  streamsUrl: URL
+): Finding | undefined {
+  const url = trial && listUrl(trial, kind);
+  if (!(trial && url) || new URL("../", url).href !== streamsUrl.href || !coreResponse(trial)) {
+    return;
+  }
+  const keys = [...new Set(url.searchParams.keys())].filter((name) =>
+    parameter === EXPAND ? name === EXPAND : parameter.test(name)
+  );
+  const [key] = keys;
+  const values = key ? url.searchParams.getAll(key) : [];
+  const { status } = trial.response;
+  const page = parseBody(trial);
+  if (
+    keys.length !== 1 ||
+    values.length !== 1 ||
+    !values[0]?.trim() ||
+    (parameter !== EXPAND && !POSITIVE_INTEGER.test(values[0])) ||
+    status < 200 ||
+    status > 299 ||
+    !page ||
+    validateListEnvelope(page).kind !== "valid"
+  ) {
+    return;
+  }
+  return violated(
+    `${kind} ${parameter === EXPAND ? EXPAND : "expand_limit[...]"}`,
+    `Expected HTTP 400 invalid_request (invalid_request_error) without list data. Recorded HTTP ${status} with a list.`
+  );
+}
+
 function expansionParamMatches(param: unknown, key: string): boolean {
   if (param === key || param === "changes_since") {
     return true;
   }
   return key === EXPAND ? param === "expand" || param === "expand[0]" : param === "expand_limit";
+}
+
+/** A relation value decodes when it is one related record or a list of them, each an object with an `id` string. */
+function decodesAsRelation(value: unknown): boolean {
+  const rows = Array.isArray(value) ? value : [value];
+  return rows.every((row) => {
+    const id = object(row)?.id;
+    return typeof id === "string" && id.length > 0;
+  });
 }
 
 function ordinaryControl(
@@ -239,7 +288,10 @@ function ordinaryControl(
   const envelope = page && validateListEnvelope(page);
   const expanded =
     envelope?.kind === "valid" &&
-    envelope.data.some((row) => Object.hasOwn(object(object(row)?.expanded) ?? {}, relation));
+    envelope.data.some((row) => {
+      const members = object(object(row)?.expanded) ?? {};
+      return Object.hasOwn(members, relation) && decodesAsRelation(members[relation]);
+    });
   return ordinary.response.status === 200 && expanded
     ? verified(facet, "The ordinary owner list returned the requested relation.")
     : unobserved(facet, "The ordinary owner list did not show the requested relation or a structured refusal.");
@@ -261,6 +313,15 @@ export function evaluateSyncExpansion(transcript: SyncExpansionTranscript, strea
           "No working same-credential changes_since list without expansion at the target query base."
         )
       );
+      // An observed successful expansion stands without the control; only a refusal needs it.
+      for (const found of [
+        observedSuccess(kind, comparison?.withExpand, EXPAND, streamsUrl),
+        observedSuccess(kind, comparison?.withExpandLimit, EXPAND_LIMIT, streamsUrl),
+      ]) {
+        if (found) {
+          findings.push(found);
+        }
+      }
       continue;
     }
     findings.push(
