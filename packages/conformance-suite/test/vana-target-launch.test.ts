@@ -157,6 +157,60 @@ test("a branch name that moves to a new commit no longer matches the recorded la
   }
 });
 
+/** Like fixturePs, with the file `compose` requires, and a branch `tip` at A. */
+function composableFixture() {
+  const fx = fixturePs();
+  mkdirSync(path.join(fx.ps, "packages/server/src/routes"), { recursive: true });
+  writeFileSync(path.join(fx.ps, "packages/server/src/routes/pdpp-auth.ts"), "");
+  git(fx.ps, "add", ".");
+  git(fx.ps, "commit", "-q", "-m", "auth");
+  const base = git(fx.ps, "rev-parse", "HEAD");
+  git(fx.ps, "branch", "tip", base);
+  writeFileSync(path.join(fx.ps, "packages/server/f"), "moved");
+  git(fx.ps, "commit", "-q", "-am", "moved");
+  return { ps: fx.ps, base, moved: git(fx.ps, "rev-parse", "HEAD") };
+}
+
+test("a ref that moves after compose is neither recorded for the built head nor reused for the new commit", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, base, moved } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: "tip" };
+    const r = sourced(
+      `cmd_compose >/dev/null 2>&1 || exit 11
+git -C "$PDPP_VANA_PS" branch -f tip ${moved}
+write_launch_manifest || exit 12
+cat "$LAUNCH_FILE"`,
+      env,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^ref_sha=${base}$`, "mu"), "the manifest names the commit that was built");
+    assert.match(r.stdout, new RegExp(`^head=${base}$`, "mu"));
+    // A later request for the moved ref is a different build.
+    assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("a worktree whose HEAD is not the recorded built head is not reused", () => {
+  const state = scratch("vsh-launch-state-");
+  const { ps, base, moved } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base };
+    const r = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12\nlaunch_manifest_matches", env);
+    assert.equal(r.status, 0, r.stderr);
+    git(path.join(state, "tree"), "checkout", "-q", "--detach", moved);
+    assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
 test("an empty recorded identity with a failing lookup is not a live owned process", async () => {
   const state = scratch("vsh-launch-state-");
   try {
@@ -179,7 +233,7 @@ test("a whitespace-only recorded identity is not a live owned process", async ()
     await withSleeper((pid) => {
       writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
       writeFileSync(path.join(state, "server.identity"), "\n");
-      const r = sourced("process_identity() { printf '\\n'; }\nrecorded_process_alive", {
+      const r = sourced("process_identity() { printf '\n'; }\nrecorded_process_alive", {
         PDPP_VANA_STATE_DIR: state,
       });
       assert.notEqual(r.status, 0);

@@ -298,9 +298,17 @@ cmd_compose() {
   before_head=$("${git[@]}" rev-parse HEAD) || die "cannot read HEAD in $PDPP_VANA_PS"
   before_branch=$("${git[@]}" symbolic-ref --quiet HEAD || echo "DETACHED")
 
-  "${git[@]}" rev-parse --verify --quiet "$VANA_REF^{commit}" >/dev/null ||
+  # Resolve each requested ref to a commit ONCE. Checkout, merge and the launch
+  # manifest all use these exact SHAs: a branch that moves while the build runs
+  # must not turn the manifest into a record of a commit that was never built.
+  RESOLVED_REF_SHA=$("${git[@]}" rev-parse --verify --quiet "$VANA_REF^{commit}") ||
     die "ref $VANA_REF not found in $PDPP_VANA_PS. Fetch it first:
   git -C $PDPP_VANA_PS fetch origin waspflow/pdpp-integrated-journey-0917"
+  RESOLVED_RS_SHA=""
+  if [ -n "$EXTRA_REF" ]; then
+    RESOLVED_RS_SHA=$("${git[@]}" rev-parse --verify --quiet "$EXTRA_REF^{commit}") ||
+      die "extra ref $EXTRA_REF not found in $PDPP_VANA_PS."
+  fi
 
   # Uncommitted work in the caller's tree is no longer an obstacle — we do not
   # touch that tree — but it IS a correctness warning: those edits are not in
@@ -323,7 +331,7 @@ cmd_compose() {
   # The composed branch NAME is deliberately gone from the supported path; the
   # ref under test is identified by its sha, which is what the report records.
   log "checking out $VANA_REF into a private worktree"
-  "${git[@]}" worktree add --detach "$RUN_DIR" "$VANA_REF" >/dev/null 2>&1 ||
+  "${git[@]}" worktree add --detach "$RUN_DIR" "$RESOLVED_REF_SHA" >/dev/null 2>&1 ||
     die "could not create a worktree for $VANA_REF under $RUN_DIR"
   stat -c '%d:%i' -- "$RUN_DIR" > "$TREE_IDENTITY"
 
@@ -333,12 +341,10 @@ cmd_compose() {
     log "WARNING: merging $EXTRA_REF on top of $VANA_REF."
     log "WARNING: the result is a tree that exists only on this machine."
     log "WARNING: any report from this run must say so."
-    "${git[@]}" rev-parse --verify --quiet "$EXTRA_REF^{commit}" >/dev/null ||
-      die "extra ref $EXTRA_REF not found in $PDPP_VANA_PS."
     # Merged inside OUR worktree, onto a detached HEAD. The merge commit lands
     # on no branch and disappears with the worktree.
     "${run_git[@]}" -c user.email=conformance@pdpp.invalid -c user.name=conformance \
-      merge --no-edit "$EXTRA_REF" >/dev/null 2>&1 ||
+      merge --no-edit "$RESOLVED_RS_SHA" >/dev/null 2>&1 ||
       die "merging $EXTRA_REF into $VANA_REF conflicts. Resolve it by hand and
 re-run with PDPP_VANA_REF pointed at your merge commit, so the ref under test
 names exactly what was tested."
@@ -790,10 +796,13 @@ recorded_process_alive() {
 # commits they resolve to now. A branch name that has moved is a different
 # build, so the name alone is not an identity.
 launch_request() {
-  local ref_sha rs_sha=""
-  ref_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$VANA_REF^{commit}")" || return 1
-  if [ -n "$EXTRA_REF" ]; then
-    rs_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$EXTRA_REF^{commit}")" || return 1
+  # After compose, the SHAs it resolved and built; before it, the refs resolved now.
+  local ref_sha="${RESOLVED_REF_SHA:-}" rs_sha="${RESOLVED_RS_SHA:-}"
+  if [ -z "$ref_sha" ]; then
+    ref_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$VANA_REF^{commit}")" || return 1
+    if [ -n "$EXTRA_REF" ]; then
+      rs_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$EXTRA_REF^{commit}")" || return 1
+    fi
   fi
   printf 'ref=%s\nref_sha=%s\nrs_ref=%s\nrs_sha=%s\n' "$VANA_REF" "$ref_sha" "$EXTRA_REF" "$rs_sha"
 }
@@ -810,12 +819,17 @@ write_launch_manifest() {
 # True only if the recorded launch is for exactly the refs and commits now
 # requested. No record, an unreadable request or any difference is a mismatch.
 launch_manifest_matches() {
-  local request recorded
+  local request recorded recorded_head
   [ -f "$LAUNCH_FILE" ] && [ ! -L "$LAUNCH_FILE" ] || return 1
   request="$(launch_request)" || return 1
   [ -n "$request" ] || return 1
   recorded="$(grep -v '^head=' -- "$LAUNCH_FILE")" || return 1
-  [ "$recorded" = "$request" ]
+  [ "$recorded" = "$request" ] || return 1
+  # The tree on disk must still be the commit that was recorded as built.
+  recorded_head="$(sed -n 's/^head=//p' -- "$LAUNCH_FILE")"
+  if [ -n "$recorded_head" ]; then
+    [ "$(git -C "$RUN_DIR" rev-parse HEAD 2>/dev/null)" = "$recorded_head" ] || return 1
+  fi
 }
 
 # target.env is meant for `eval`, so every value goes through printf %q: a token
