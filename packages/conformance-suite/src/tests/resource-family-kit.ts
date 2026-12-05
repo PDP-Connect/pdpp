@@ -1,0 +1,174 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
+
+import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse, RequestOptions } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
+
+export const object = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+export const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+/** Collects exchanges and the first thing that did not match, then decides. */
+export class Observation {
+  private readonly exchanges: Evidence[] = [];
+  private readonly problems: string[] = [];
+  private readonly observed: string[] = [];
+  private readonly unresolvedLegs: string[] = [];
+
+  private readonly source: string;
+
+  constructor(source: string) {
+    this.source = source;
+  }
+
+  async get(
+    family: ResourcesFamily,
+    path: string,
+    options: RequestOptions & { readonly query?: Record<string, string | undefined> } = {}
+  ): Promise<PdppResponse> {
+    const response = await request(family.queryBase, `${family.queryBase}${path}`, options);
+    this.exchanges.push(response.evidence);
+    return response;
+  }
+
+  /** An exchange against any URL, for metadata and challenges. */
+  async raw(family: ResourcesFamily, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
+    const response = await request(family.queryBase, url, options);
+    this.exchanges.push(response.evidence);
+    return response;
+  }
+
+  expect(matches: boolean, success: string, failure: string): void {
+    if (matches) {
+      this.observed.push(success);
+    } else {
+      this.problems.push(failure);
+    }
+  }
+
+  /** Judge a response only when it carries a protocol decision. */
+  expectResponse(
+    response: PdppResponse,
+    matches: boolean,
+    success: string,
+    failure: string,
+    missingInput: string
+  ): void {
+    if (isNonDecision(response.status)) {
+      this.unresolved(missingInput);
+      return;
+    }
+    this.expect(matches, success, failure);
+  }
+
+  /** Record a needed leg whose response did not decide the protocol question. */
+  unresolved(missingInput: string): void {
+    this.unresolvedLegs.push(missingInput);
+  }
+
+  /** True once any expectation has failed. */
+  get failed(): boolean {
+    return this.problems.length > 0;
+  }
+
+  /**
+   * The case cannot go on for want of an input. A failure already observed still decides it; with
+   * none, the case is Not verified for that input. A missing input never hides what was seen.
+   */
+  unobservable(missingInput: string): AssertionOutcome {
+    if (this.failed) {
+      return this.outcome();
+    }
+    throw new MissingFamilyInput(missingInput);
+  }
+
+  outcome(): AssertionOutcome {
+    let observation = this.observed.join(" ") || "Observed.";
+    if (this.unresolvedLegs.length > 0) {
+      observation = `Unresolved: ${this.unresolvedLegs.join("; ")}`;
+    }
+    if (this.problems.length > 0) {
+      observation = this.problems.join(" ");
+    }
+    const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
+      {
+        source: this.source,
+        observation,
+      },
+    ];
+    if (this.problems.length > 0) {
+      return { outcome: "fail", detail: this.problems.join(" "), evidence };
+    }
+    if (this.unresolvedLegs.length > 0) {
+      return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
+    }
+    return { outcome: "pass", evidence };
+  }
+}
+
+export function input<T>(value: T | undefined | null | false, name: string): T {
+  if (value === undefined || value === null || value === false) {
+    throw new MissingFamilyInput(name);
+  }
+  return value;
+}
+
+export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
+  rows(object(response.json).data).map(object);
+export const idsOf = (response: PdppResponse): readonly string[] =>
+  dataOf(response).map((row) => `${row.instance_id}/${row.id}`);
+
+/**
+ * The `instance_id` query for a single-record read or delete (Core 2336, 2345). Core requires it when the query
+ * context covers more than one instance of the stream and makes it OPTIONAL otherwise. When the store holds one
+ * instance, no query context can cover more, so a case that is not about `instance_id` leaves it out and a target
+ * that does not take the optional parameter is judged on the case's own subject. A store that holds several
+ * instances gets it, as before. The cases for the parameter itself always send it.
+ */
+export function instanceQuery(
+  family: ResourcesFamily,
+  instance: string
+): { readonly instance_id: string } | Record<string, never> {
+  const { cast, storedInstances = [cast.instances.first, cast.instances.second] } = family.fixture;
+  return storedInstances.length > 1 ? { instance_id: instance } : {};
+}
+
+/**
+ * The absolute URL of a `blob_ref.fetch_url`. Core types it as a string (2918), so a relative reference is
+ * resolved against the URL of the response that carried it (RFC 3986 Section 5).
+ */
+export function fetchUrlOf(response: PdppResponse): string | undefined {
+  const value = object(object(object(response.json).data).blob_ref).fetch_url;
+  return typeof value === "string" ? resolveFetchUrl(value, response.evidence.request.url) : undefined;
+}
+
+export function resolveFetchUrl(reference: string, responseUrl: string): string | undefined {
+  return URL.parse(reference, responseUrl)?.href;
+}
+
+export const errorOf = (response: PdppResponse) => object(object(response.json).error);
+
+/** The grant a case needs, or the named missing input. */
+export async function grantOf(family: ResourcesFamily, streams: readonly ResourceStreamSelection[]) {
+  try {
+    return await family.grant(streams);
+  } catch (error) {
+    throw new MissingFamilyInput("An approved client grant for the case's synthetic selection", { cause: error });
+  }
+}
+
+/** A case over the inventory records it observes. The first id keys the case and its fault. */
+export function defineCase(
+  slug: string,
+  ids: readonly [string, ...string[]],
+  run: FamilyCase<"resources">["run"]
+): FamilyCase<"resources"> {
+  return { caseId: `${ids[0]}/${slug}`, family: "resources", requirements: requirementRecords(ids), run };
+}

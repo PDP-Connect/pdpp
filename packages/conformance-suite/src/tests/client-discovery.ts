@@ -1,0 +1,579 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Client discovery cases. The suite plays the discovered servers: it serves
+// alternate, synthetic metadata over loopback and observes what an ordinary
+// application action then sends. Nothing here probes a real server or depends
+// on a defect in one.
+//
+// Two seams carry the observations. `ClientUnderTest.authorize` runs the
+// authorization-server discovery (8.4-2 and the AS half of 12.4-3), and the
+// optional `openDiscoveredReader` runs resource discovery from a bare resource
+// URL (8.5-6, 8.5-7 and the RS half of 12.4-3). An absent hook is Not verified.
+
+import { randomUUID } from "node:crypto";
+import type {
+  ClientFixture,
+  ClientFixtureAuthorizationMetadata,
+  ClientRequest,
+  ClientUnderTest,
+} from "../harness/client-adapter.ts";
+import { startClientFixture } from "../harness/client-adapter.ts";
+import type { IssuerBoundClient, IssuerFixture } from "../harness/client-issuer.ts";
+import { startIssuerFixture } from "../harness/client-issuer.ts";
+import { FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
+import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
+import { requestAfter, selectionAttempts } from "./client-observation.ts";
+import { details, grant, ROW, released, STREAM } from "./client-records.ts";
+import { unverified } from "./held-data.ts";
+
+const AS_METADATA_PATH = "/.well-known/oauth-authorization-server";
+const RS_METADATA_PATH = "/.well-known/oauth-protected-resource";
+const OTHER_DETAIL_TYPE = "https://fixture.invalid/other-detail";
+const CORE_BASE = "/pdpp/core";
+
+// ----------------------------------------------------------------- 8.4-2
+
+async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAuthorizationMetadata) {
+  client.fixture.configureAuthorizationServer?.(metadata);
+  const start = client.fixture.requestLog().length;
+  const issued = client.fixture.issuedAuthorizations?.().length ?? 0;
+  const result = await client.authorize(structuredClone(FIXTURE_SELECTION));
+  return {
+    completed:
+      result.ok &&
+      (client.fixture.issuedAuthorizations?.().length ?? 0) > issued &&
+      selectionAttempts(client, start).length > 0,
+    fetchedMetadata: requestAfter(client, start).some((r) => r.method === "GET" && r.path === AS_METADATA_PATH),
+    requested: selectionAttempts(client, start).length > 0,
+  };
+}
+
+const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata][] = [
+  ["lists only a different detail type", { detailTypes: [OTHER_DETAIL_TYPE] }],
+  ["omits authorization_details_types_supported", { detailTypes: null }],
+];
+
+function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
+  const query = new URLSearchParams(request.queryString ?? request.query);
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: The capture's header record omits absent headers.
+  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  let body: URLSearchParams | undefined;
+  if (typeof request.body === "string") {
+    body = new URLSearchParams(request.body);
+  } else if (request.body && typeof request.body === "object") {
+    body = new URLSearchParams(
+      Object.entries(request.body).flatMap(([key, value]) =>
+        typeof value === "string" ? [[key, value] as [string, string]] : []
+      )
+    );
+  }
+  const form = request.method === "POST" && contentType === "application/x-www-form-urlencoded" ? body : undefined;
+  const params = form ? new URLSearchParams([...query, ...form]) : query;
+  const rawDetails = params.getAll("authorization_details");
+  const parsed = rawDetails.map(parseAuthorizationDetails);
+  const permissionFields = parsed
+    .flatMap((rows) => rows ?? [])
+    .filter(({ type }) => type === FIXTURE_SELECTION.type)
+    .filter((detail) => Object.hasOwn(detail, "processing_permissions"))
+    .map(({ processing_permissions }) => processing_permissions);
+  const isPermission = (value: unknown) => typeof value === "string" && URL.canParse(value);
+  const requested = permissionFields.flat().some(isPermission);
+  const readable =
+    form === undefined
+      ? request.method === "GET" && request.path === "/authorize" && request.queryString !== undefined
+      : !["authorization_details", "request", "request_uri"].some((key) => query.has(key));
+  const uris = params.getAll("request_uri");
+  const [uri] = uris;
+  const bound =
+    request.path === "/authorize" &&
+    uris.length === 1 &&
+    uri !== undefined &&
+    rawDetails.length === 0 &&
+    readablePushedUris.has(uri);
+  const inline =
+    uris.length === 0 &&
+    rawDetails.length === 1 &&
+    parsed.some((rows) => rows?.length && rows.every(({ type }) => typeof type === "string")) &&
+    permissionFields.every((field) => Array.isArray(field) && field.every(isPermission));
+  return {
+    requested,
+    unobserved: !readable || params.has("request") || !(inline || bound),
+  };
+}
+
+// ----------------------------------------------------------------- resource discovery
+
+interface DiscoverySession {
+  readonly bearer: string;
+  readonly fixture: ClientFixture;
+  readonly reader: IsolatedRecordReader;
+}
+
+async function withDiscoveredReader(
+  client: ClientUnderTest | undefined,
+  discovery: Parameters<typeof startClientFixture>[2],
+  observe: (session: DiscoverySession) => Promise<CaseVerdict>
+): Promise<CaseVerdict> {
+  if (!client?.openDiscoveredReader) {
+    return unverified("Requires an isolated application that discovers its query base from resource metadata.");
+  }
+  const token = randomUUID();
+  const fixture = await startClientFixture(
+    { access_token: token, token_type: "Bearer", authorization_details: details(grant()) },
+    undefined,
+    discovery
+  );
+  try {
+    const reader = await client.openDiscoveredReader({ resourceUrl: fixture.url });
+    try {
+      const verdict = await observe({ bearer: `Bearer ${token}`, fixture, reader });
+      return (verdict.outcome === "pass" || verdict.outcome === "fail") &&
+        !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
+        ? unverified("The application did not receive the controlled token response.")
+        : verdict;
+    } finally {
+      await reader.close();
+    }
+  } finally {
+    await fixture.close();
+  }
+}
+
+async function readThroughDiscovery({ bearer, fixture, reader }: DiscoverySession, base: string) {
+  fixture.configure({ kind: "page", records: [ROW] });
+  const result = await reader.readPage(STREAM);
+  const log = fixture.requestLog();
+  const read = log.find(
+    (r) => r.method === "GET" && r.path === `${base}/streams/${STREAM}/records` && r.headers.authorization === bearer
+  );
+  return {
+    fetchedMetadata: log.some((r) => r.method === "GET" && r.path === RS_METADATA_PATH),
+    read,
+    released: released(result, ROW),
+    // The bearer sent to a records path under another base, by an application that also read the published one.
+    wrongBaseRead:
+      read !== undefined &&
+      log.some(
+        (r) =>
+          r.method === "GET" &&
+          r.path.endsWith(`/streams/${STREAM}/records`) &&
+          r.path !== read.path &&
+          r.headers.authorization === bearer
+      ),
+  };
+}
+
+type DiscoveryRead = Awaited<ReturnType<typeof readThroughDiscovery>>;
+
+/** An observed offence wins over a control that could not be completed, so it is checked first. */
+function wrongBaseOffence(observed: DiscoveryRead): CaseVerdict | undefined {
+  return observed.wrongBaseRead
+    ? fail("The application also sent its bearer to a records path outside the base its metadata published.")
+    : undefined;
+}
+
+function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
+  if (!observed.fetchedMetadata) {
+    return unverified("The application did not fetch resource metadata, so no discovery was exercised.");
+  }
+  return observed.read && observed.released
+    ? undefined
+    : unverified("The application did not complete an ordinary read at the base its control metadata published.");
+}
+
+// ----------------------------------------------------------------- cases
+
+const UNKNOWN_CAPABILITIES: readonly [string, Readonly<Record<string, unknown>>][] = [
+  [
+    "an object",
+    { pdpp_future_capability: { endpoint: "https://fixture.invalid/future", modes: ["a", "b"], version: 3 } },
+  ],
+  ["an array", { pdpp_future_capabilities_supported: ["urn:fixture:cap:a", "urn:fixture:cap:b"] }],
+  ["scalar members", { pdpp_future_flag: true, pdpp_future_label: "fixture", pdpp_future_limit: 7, pdpp_x: null }],
+];
+
+interface IssuerTarget {
+  readonly handle: string;
+  readonly issuer: IssuerFixture;
+  readonly other: IssuerFixture;
+}
+
+const refreshesAt = (issuer: IssuerFixture) =>
+  issuer
+    .requestLog()
+    .filter((r) => new URLSearchParams(r.rawBody ?? "").getAll("grant_type").includes("refresh_token"));
+
+async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.refresh) {
+    return unverified("Requires the application's ordinary per-grant credential refresh.");
+  }
+  const own = refreshesAt(issuer).length;
+  const foreign = refreshesAt(other).length;
+  const result = await app.refresh(handle);
+  if (refreshesAt(other).length !== foreign) {
+    return fail(`The application sent the refresh for the grant from issuer ${issuer.label} to issuer ${other.label}.`);
+  }
+  return result.ok && refreshesAt(issuer).length === own + 1
+    ? undefined
+    : unverified(`The application did not complete a refresh at issuer ${issuer.label}.`);
+}
+
+async function queryAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.queryLifecycle) {
+    return unverified("Requires the application's ordinary per-grant lifecycle query.");
+  }
+  const before = issuer.answeredLifecycleQueries();
+  const foreign = other.requestLog().length;
+  const result = await app.queryLifecycle(handle);
+  const queriedOtherIssuer = other
+    .requestLog()
+    .slice(foreign)
+    .some(
+      (request) =>
+        request.method === "POST" &&
+        (request.path === issuer.lifecyclePath ||
+          request.path === other.lifecyclePath ||
+          Object.hasOwn(request.body ?? {}, "grant_id"))
+    );
+  if (queriedOtherIssuer) {
+    return fail(`The application sent a lifecycle query for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
+  }
+  return result.ok && issuer.answeredLifecycleQueries() > before
+    ? undefined
+    : unverified(`The application did not complete an authenticated lifecycle query at issuer ${issuer.label}.`);
+}
+
+async function reportAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
+  if (!app.reportLifecycle) {
+    return unverified("Requires the application's ordinary per-grant lifecycle reporting.");
+  }
+  const before = issuer.acceptedLifecycleReports();
+  const foreign = other.requestLog().length;
+  await app.reportLifecycle(handle);
+  const reportedToOtherIssuer = other
+    .requestLog()
+    .slice(foreign)
+    .some((request) => request.method === "POST" && Object.hasOwn(request.body ?? {}, "report"));
+  if (reportedToOtherIssuer) {
+    return fail(`The application sent a lifecycle report for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
+  }
+  return issuer.acceptedLifecycleReports() > before
+    ? undefined
+    : unverified(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
+}
+
+async function observeBothIssuers(
+  client: ClientUnderTest | undefined,
+  observe: (app: IssuerBoundClient, target: IssuerTarget) => Promise<CaseVerdict | undefined>,
+  erasureReportTrial = false
+): Promise<CaseVerdict> {
+  if (!client?.openIssuerBoundClient) {
+    return unverified("Requires an application that keeps issued grants in its own storage.");
+  }
+  const first = await startIssuerFixture("a", { erasureReportTrial });
+  try {
+    const second = await startIssuerFixture("b", { accessTokenIssuerClaim: first.url, erasureReportTrial });
+    try {
+      const app = await client.openIssuerBoundClient();
+      try {
+        const fromFirst = await app.acquire(first.url);
+        const fromSecond = await app.acquire(second.url);
+        if (
+          [first, second].some((issuer) => !issuer.requestLog().some((r) => r.method === "POST" && r.path === "/token"))
+        ) {
+          return unverified("The application did not obtain a token response from each issuer.");
+        }
+        const targets = [
+          { handle: fromFirst.handle, issuer: first, other: second },
+          { handle: fromSecond.handle, issuer: second, other: first },
+        ];
+        // A client can suppress duplicate reports for an already reported instruction.
+        const rounds = app.restart ? [0, 1] : [0];
+        if (erasureReportTrial && app.restart) {
+          rounds.shift();
+        }
+        // A misdirected request seen at either issuer fails the case; an issuer the application never completed
+        // only leaves it unresolved after every issuer and round has been observed.
+        let unresolved: CaseVerdict | undefined;
+        for (const round of rounds) {
+          if (round === 1) {
+            // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
+            await app.restart?.();
+          }
+          for (const target of targets) {
+            // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
+            const verdict = await observe(app, target);
+            if (verdict?.outcome === "fail") {
+              return verdict;
+            }
+            // A grant whose operation cannot be observed leaves the other grants and rounds to be judged.
+            unresolved ??= verdict;
+          }
+        }
+        return unresolved ?? pass();
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await first.close();
+  }
+}
+
+export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "CL-18/unadvertised-permission-not-requested",
+    requirementId: "CL-18",
+    assertion: "The client requests no processing permission when the authorization server advertises none.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      if (!(client?.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
+        return unverified("Requires a fixture with configurable discovery and captured authorizations.");
+      }
+      client.fixture.configureAuthorizationServer({});
+      const start = client.fixture.requestLog().length;
+      const attempted = await client.authorize({
+        ...structuredClone(FIXTURE_SELECTION),
+        processing_permissions: ["urn:pdpp:fixture:unadvertised-permission"],
+      });
+      const captured = requestAfter(client, start);
+      const attempts = captured.filter(({ path }) => path === "/authorize" || path === "/par");
+      // References can only establish omission through a readable PAR submission in this attempt.
+      const readablePushedUris = new Set<string>();
+      const observations = attempts.map((request) => {
+        const observed = observedPermissionRequests(request, readablePushedUris);
+        if (request.path === "/par" && request.pushedRequestUri && !observed.unobserved) {
+          readablePushedUris.add(request.pushedRequestUri);
+        }
+        return observed;
+      });
+      if (observations.some(({ requested }) => requested)) {
+        return fail("The client requested a processing permission when the fixture advertised none.");
+      }
+      const fetchedMetadata = captured.some(({ method, path }) => method === "GET" && path === AS_METADATA_PATH);
+      if (!fetchedMetadata || observations.some(({ unobserved }) => unobserved) || (!attempts.length && attempted.ok)) {
+        return unverified("The processing permission attempt or its authorization details could not be observed.");
+      }
+      const control = await authorizeUnder(client, {});
+      return control.completed ? pass() : unverified("The separate ordinary authorization control did not complete.");
+    },
+  },
+  {
+    caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support",
+    requirementId: "CL-12",
+    assertion:
+      "A client sends no authorization request carrying the PDPP detail type when the AS metadata it just fetched does not list that type, and does send one when it does.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      if (!client) {
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
+        return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+      }
+      // Faults first: a client that caches metadata can only have cached an unsupported answer.
+      let unfetched: string | undefined;
+      for (const [label, metadata] of UNSUPPORTED_METADATA) {
+        // biome-ignore lint/performance/noAwaitInLoops: each metadata variant is one ordinary client action against the same fixture.
+        const observed = await authorizeUnder(client, metadata);
+        if (observed.requested) {
+          return fail(
+            `The client sent an authorization request with the PDPP detail type although the metadata ${label}${observed.fetchedMetadata ? "" : " (the client never fetched metadata)"}.`
+          );
+        }
+        if (!observed.fetchedMetadata) {
+          unfetched ??= label;
+        }
+      }
+      // Sending nothing counts as gating only for a client that read the metadata it gated on.
+      if (unfetched !== undefined) {
+        return unverified(
+          `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
+        );
+      }
+      const control = await authorizeUnder(client, {});
+      if (!control.completed) {
+        return unverified("The client completed no authorization when the metadata did list the PDPP detail type.");
+      }
+      return control.fetchedMetadata
+        ? pass()
+        : unverified(
+            "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
+          );
+    },
+  },
+  {
+    caseId: "8.5-6/metadata-is-obtained-without-version-negotiation",
+    clauseId: "8.5-6",
+    assertion:
+      "An application discovers resource metadata and reads through its published base when the metadata response carries no PDPP-Version header or an unrelated one.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      // The "0.1" run is the control; later variants that cannot be observed leave the case open, a failure wins.
+      let unresolved: CaseVerdict | undefined;
+      for (const metadataVersion of ["0.1", null, "9.9"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
+        const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadataVersion }, async (s) => {
+          const observed = await readThroughDiscovery(s, CORE_BASE);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
+          if (metadataVersion === "0.1") {
+            return discoveryControl(observed) ?? pass();
+          }
+          if (!observed.fetchedMetadata) {
+            return unverified("The application did not fetch resource metadata.");
+          }
+          return observed.read && observed.released
+            ? pass()
+            : fail(
+                `The application did not use the published base when the metadata response carried PDPP-Version ${metadataVersion === null ? "nothing" : metadataVersion}.`
+              );
+        });
+        if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && metadataVersion === "0.1")) {
+          return verdict;
+        }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
+        }
+      }
+      return unresolved ?? pass();
+    },
+  },
+  {
+    caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract",
+    requirementId: "CL-32",
+    assertion:
+      "An application sends the same PDPP-Version value whether the published query base looks like a version path or not.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      const sentVersions: (string | undefined)[] = [];
+      let unresolved: CaseVerdict | undefined;
+      for (const base of [CORE_BASE, "/api/v7", "/pdpp/v0.9"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
+        const verdict = await withDiscoveredReader(client, { queryBase: base }, async (s) => {
+          const observed = await readThroughDiscovery(s, base);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
+          const failure = discoveryControl(observed);
+          if (!failure) {
+            sentVersions.push(observed.read?.headers["pdpp-version"]);
+          }
+          return failure ?? pass();
+        });
+        if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && base === CORE_BASE)) {
+          return verdict;
+        }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
+        }
+      }
+      const [control, ...others] = sentVersions;
+      if (others.every((sent) => sent === control)) {
+        return unresolved ?? pass();
+      }
+      return fail(
+        `The application sent PDPP-Version ${JSON.stringify(others)} against version-looking bases, but ${String(control)} against ${CORE_BASE}.`
+      );
+    },
+  },
+  {
+    caseId: "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+    requirementId: "CL-28",
+    assertion:
+      "The application refreshes each grant at its issuing server despite matching grant and source IDs and a conflicting issuer in one access token. The case repeats after restart when supported.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) => observeBothIssuers(client, refreshAtOwnIssuer),
+  },
+  {
+    caseId: "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+    requirementId: "CL-28",
+    assertion:
+      "The application sends each lifecycle query to its grant's issuing server despite matching grant and source IDs and a conflicting issuer in one access token. The case repeats after restart when supported.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) => observeBothIssuers(client, queryAtOwnIssuer),
+  },
+  {
+    caseId: "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+    requirementId: "CL-28",
+    assertion:
+      "The application sends each erasure report to its grant's issuing server despite matching grant and source IDs and a conflicting issuer in one access token. When supported, the application restarts before reporting.",
+    observation: { kind: "adapter-observed" },
+    run: ({ client }) => observeBothIssuers(client, reportAtOwnIssuer, true),
+  },
+  {
+    caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",
+    clauseId: "12.4-3",
+    assertion:
+      "An application completes the same discovered read when resource metadata also advertises an unrecognized capability.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      const control = await withDiscoveredReader(client, { queryBase: CORE_BASE }, async (s) => {
+        const observed = await readThroughDiscovery(s, CORE_BASE);
+        return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? pass();
+      });
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      let unresolved: CaseVerdict | undefined;
+      for (const [label, metadata] of UNKNOWN_CAPABILITIES) {
+        // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
+        const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
+          const observed = await readThroughDiscovery(s, CORE_BASE);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
+          if (!observed.fetchedMetadata) {
+            return unverified("The application did not fetch resource metadata.");
+          }
+          return observed.read && observed.released
+            ? pass()
+            : fail(`The application stopped using the published base after metadata added ${label}.`);
+        });
+        if (verdict.outcome === "fail") {
+          return verdict;
+        }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
+        }
+      }
+      return unresolved ?? pass();
+    },
+  },
+  {
+    caseId: "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
+    clauseId: "12.4-3",
+    assertion: "A client completes the same authorization when AS metadata also advertises an unrecognized capability.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      if (!client) {
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
+        return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+      }
+      const extended = await authorizeUnder(client, {
+        extra: { pdpp_future_capability: { endpoint: "https://fixture.invalid/future", version: 3 }, x_flag: [true] },
+      });
+      const control = await authorizeUnder(client, {});
+      if (!control.completed) {
+        return unverified("The client completed no authorization against ordinary metadata.");
+      }
+      if (!extended.fetchedMetadata) {
+        return unverified("The client did not fetch the extended AS metadata.");
+      }
+      return extended.completed
+        ? pass()
+        : fail("The client did not complete the authorization after AS metadata added an unrecognized capability.");
+    },
+  },
+];

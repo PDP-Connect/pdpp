@@ -1,0 +1,91 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The one path from an assessment to a reader. Every signed statement is screened first, so
+// a statement shows only after its signature, scope, subject and freshness check out, and a
+// refused one shows with its reason. A statement never changes an outcome or the exit code.
+
+import type { AttestationContext, AttestedStatement } from "./attestation.ts";
+import { ed25519Verifier, screenAttestations } from "./attestation.ts";
+import type { AssessmentReport } from "./result.ts";
+import type { SubjectPins } from "./subject.ts";
+
+export class PublishInputError extends Error {}
+const SHA256_DIGEST = /^[a-f0-9]{64}$/u;
+
+function record(value: unknown, what: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new PublishInputError(`${what} must be a JSON object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function keyTable(value: unknown, what: string): Record<string, string> {
+  const table = record(value ?? {}, what);
+  if (!Object.values(table).every((pem) => typeof pem === "string")) {
+    throw new PublishInputError(`${what} must map each party to a PEM public key.`);
+  }
+  return table as Record<string, string>;
+}
+
+/** Read a statements file: an array, or `{ "statements": [...] }`. Shape is checked by screening, not here. */
+export function readStatements(value: unknown): AttestedStatement[] {
+  const list = Array.isArray(value) ? value : record(value, "The statements file").statements;
+  if (!Array.isArray(list)) {
+    throw new PublishInputError("The statements file must hold an array of statements.");
+  }
+  return list as AttestedStatement[];
+}
+
+/**
+ * Build the screening context from files the caller supplies. The trust root is
+ * `{ "signers": {party: pem}, "reviewers"?: {party: pem} }` and the revocation list is an
+ * array of statement digests. This function holds no trust-root policy: no key is built in.
+ */
+export function buildAttestationContext(input: {
+  readonly now: Date;
+  readonly revocations?: unknown;
+  readonly subject: SubjectPins;
+  readonly trustRoot: unknown;
+}): AttestationContext {
+  const root = record(input.trustRoot, "The trust root");
+  const signers = keyTable(root.signers, "The trust root signers");
+  if (Object.keys(signers).length === 0) {
+    throw new PublishInputError("The trust root must name at least one signer.");
+  }
+  const reviewers = root.reviewers === undefined ? undefined : keyTable(root.reviewers, "The trust root reviewers");
+  const revoked = input.revocations === undefined ? [] : input.revocations;
+  if (
+    !(Array.isArray(revoked) && revoked.every((digest) => typeof digest === "string" && SHA256_DIGEST.test(digest)))
+  ) {
+    throw new PublishInputError("The revocation list must be an array of lowercase SHA-256 statement digests.");
+  }
+  return {
+    now: input.now,
+    revokedStatementSha256: new Set(revoked),
+    subject: input.subject,
+    verifier: ed25519Verifier(signers, reviewers),
+  };
+}
+
+/** Screen `statements` against `report`. The result carries accepted statements, refusals and closed slots. */
+export function screenAssessment(
+  report: AssessmentReport,
+  statements: readonly AttestedStatement[],
+  context: AttestationContext
+): AssessmentReport {
+  const screened = screenAttestations(report, statements, context);
+  const closed = new Set(screened.slots.map(({ requirementId }) => requirementId));
+  return {
+    ...screened.report,
+    counts: { ...report.counts, attested: report.records.filter((entry) => closed.has(entry.record.id)).length },
+    // A statement accepted for some slots still shows why it could not close the others.
+    refused: [
+      ...screened.refused,
+      ...screened.accepted.flatMap(({ statement, refusedSlots }) =>
+        refusedSlots.length > 0 ? [{ statement, refusals: refusedSlots }] : []
+      ),
+    ],
+    slots: screened.slots,
+  };
+}

@@ -17,40 +17,54 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SPEC_SOURCE } from "../requirements/catalog.ts";
-import { CLAUSE_MATRIX, type ClauseEntry, type ClauseRole, type Observable } from "../requirements/matrix.ts";
-import { clauseFragments, makeSpecLocator } from "../requirements/spec-scan.ts";
-import type { ConformanceReport, Outcome } from "./result.ts";
+import { profilePublisherCheckId } from "../profile-publisher.ts";
+import type { Role } from "../requirements/catalog.ts";
+import { isCoreRole, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
+import {
+  EVIDENCE_DECISIONS,
+  EVIDENCE_PROCEDURES,
+  evidenceGapNote,
+  evidenceProcedureFor,
+} from "../requirements/evidence-plans.ts";
+import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById } from "../requirements/matrix.ts";
+import { makeSpecLocator } from "../requirements/spec-scan.ts";
+import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
+import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
+import type { ReportView } from "./shareable.ts";
 
-export const REQUIREMENTS_REPORT_VERSION = "1";
+export const REQUIREMENTS_REPORT_VERSION = "2";
 
-/**
- * The result for one clause. Exactly one of:
- *
- * - `pass`: every case that ran for the clause passed (advisory counts as pass).
- * - `fail`: at least one case for the clause failed.
- * - `not-applicable`: the target declared the capability absent (every case
- *   `unsupported`), or does not claim the clause's role.
- * - `untestable`: the clause is `review-only`; black-box observation cannot reach it.
- * - `skip`: a case exists but could not be arranged in this run.
- * - `not-tested`: no case exists in this suite version.
- */
-export type ClauseResult = "pass" | "partial" | "fail" | "not-applicable" | "untestable" | "skip" | "not-tested";
+/** A clause result reflects the evidence for all of the target's roles that it binds. */
+export type ClauseResult = "pass" | "advisory" | "fail" | "not-applicable" | "not-verified";
 
-/** A case outcome as it appears under a clause; `not-run` marks a case whose role the target does not claim. */
+/** Only cases for an unclaimed role are marked `not-run`. */
 export type ClauseCaseOutcome = Outcome | "not-run";
 
 export interface ClauseCaseEntry {
   readonly caseId: string;
+  readonly httpStatuses?: readonly number[];
+  readonly observation?: CaseObservation;
   readonly outcome: ClauseCaseOutcome;
 }
 
 export interface RequirementEntry {
+  readonly applicability: string;
+  readonly applicableByRole: readonly RequirementRoleEntry[];
   readonly cases: readonly ClauseCaseEntry[];
   readonly clauseId: string;
+  /** Procedure for obligations outside the Core implementer verdicts, such as publishing profiles. */
+  readonly externalActorEvidence?: {
+    readonly actors: readonly ExternalClauseActor[];
+    readonly evidenceProcedureId: string;
+    readonly profilePublisherCheckId?: string;
+    readonly sourceCheckId?: string;
+  };
   /** What the matrix says this clause's evidence does NOT establish; present even on a pass. */
   readonly gapNote?: string;
   readonly level: "must" | "should";
+  readonly observable: Observable;
   /** Why the result is what it is: the gap note, or the detail of the deciding case. Absent for a plain pass. */
   readonly reason?: string;
   readonly result: ClauseResult;
@@ -58,41 +72,45 @@ export interface RequirementEntry {
   /** Section number of spec-core.md ("A" for Appendix A). */
   readonly section: string;
   readonly sectionNineItems: readonly string[];
+  readonly specAnchor: string;
   /** 1-indexed line of spec-core.md the clause text starts on. */
   readonly specLine: number;
   readonly text: string;
 }
 
 export interface RequirementsReport {
+  readonly evidenceDecisions: typeof EVIDENCE_DECISIONS;
+  /** Procedures for unresolved claimed roles and obligations that bind external actors. */
+  readonly evidenceProcedures: readonly EvidenceProcedure[];
   readonly header: {
+    readonly disclosure?: "shareable";
     readonly reportVersion: typeof REQUIREMENTS_REPORT_VERSION;
     readonly runAt: string;
     readonly specFile: string;
     readonly specSha256: string;
     readonly specVersion: string;
     readonly suiteVersion: string;
+    readonly suiteSha256: string;
     readonly targetId: string;
+    readonly targetVersion: string;
+    readonly targetBaseUrl: string;
+    readonly targetReviewIdentity?: ConformanceReport["target"]["reviewIdentity"];
+    readonly targetRoles: ConformanceReport["target"]["roles"];
   };
+  /** One entry per v0.1 MUST clause. */
+  readonly must: readonly RequirementEntry[];
+  /** Scoped human findings stay separate from case outcomes. */
+  readonly reviewEvidence: ReportView["reviewEvidence"];
+  /** One entry per v0.1 SHOULD clause. A SHOULD result never counts toward conformance. */
+  readonly should: readonly RequirementEntry[];
   /** MUST clauses and SHOULD clauses counted per result value, kept apart. */
   readonly summary: {
     readonly must: Readonly<Record<ClauseResult, number>>;
     readonly should: Readonly<Record<ClauseResult, number>>;
   };
-  /** One entry per v0.1 MUST clause. */
-  readonly must: readonly RequirementEntry[];
-  /** One entry per v0.1 SHOULD clause. A SHOULD result never counts toward conformance. */
-  readonly should: readonly RequirementEntry[];
 }
 
-export const CLAUSE_RESULTS: readonly ClauseResult[] = [
-  "pass",
-  "partial",
-  "fail",
-  "not-applicable",
-  "untestable",
-  "skip",
-  "not-tested",
-];
+export const CLAUSE_RESULTS: readonly ClauseResult[] = ["pass", "advisory", "fail", "not-applicable", "not-verified"];
 
 export interface ClauseRollUp {
   readonly reason?: string;
@@ -100,123 +118,236 @@ export interface ClauseRollUp {
 }
 
 /**
- * Roll the outcomes of a clause's cases up to one clause result.
- *
- * Precedence, first match wins:
- *  1. any case `fail`                      -> `fail` (a failure is evidence even on a review-only clause)
- *  2. clause is `review-only`              -> `untestable`
- *  3. the clause names no case             -> `not-tested`
- *  4. every named case is `not-run` or `unsupported` -> `not-applicable`
- *  5. any case `skip` or `not-tested`      -> `skip` (incomplete evidence never reads as a pass)
- *  6. every case passed but the clause is `partial` -> `partial`, reason = the gap
- *     (the cases exercised only part of the clause, so a pass would overstate it;
- *     `skip` would wrongly say the run could not arrange a case)
- *  7. otherwise (pass / advisory)          -> `pass`
- *
- * `advisory` means every MUST the case checks was met and only a SHOULD was
- * not, so for a MUST clause it is a pass. `unsupported` and `not-run` are
- * absence of obligation, ignored once another case supplied evidence.
+ * A failure remains visible even if other evidence is absent. Absent evidence is Not verified,
+ * never a pass. A clause whose every case is Not applicable (each shown by evidence) is Not
+ * applicable. A gap note describes what the evidence does not establish; it never lowers a pass.
  */
 export function rollUpClauseResult(input: {
   readonly caseOutcomes: readonly ClauseCaseOutcome[];
   readonly gapNote?: string;
+  readonly level?: ClauseEntry["level"];
   readonly observable: Observable;
-  readonly partial?: boolean;
 }): ClauseRollUp {
-  const { caseOutcomes, gapNote, observable, partial } = input;
+  const { caseOutcomes, gapNote, level, observable } = input;
   const gap = gapNote?.trim() || undefined;
-  const withReason = (result: ClauseResult, reason: string | undefined): ClauseRollUp =>
+  const withReason = (result: ClauseResult, reason?: string): ClauseRollUp =>
     reason ? { result, reason } : { result };
 
   if (caseOutcomes.includes("fail")) {
     return { result: "fail" };
   }
-  if (observable === "review-only") {
-    return withReason("untestable", gap);
+  const scopedCases = caseOutcomes.filter((outcome) => outcome !== "not-run");
+  if (observable === "review-only" || scopedCases.length === 0) {
+    return withReason("not-verified", gap);
   }
-  if (caseOutcomes.length === 0) {
-    return withReason("not-tested", gap);
+  if (scopedCases.includes("not-verified")) {
+    return { result: "not-verified" };
   }
-  const evidence = caseOutcomes.filter((o) => o !== "not-run" && o !== "unsupported");
-  if (evidence.length === 0) {
+  if (scopedCases.every((outcome) => outcome === "not-applicable")) {
     return { result: "not-applicable" };
   }
-  if (evidence.some((o) => o === "skip" || o === "not-tested")) {
-    return { result: "skip" };
-  }
-  if (partial) {
-    return withReason("partial", gap ?? "The cases exercise only part of this clause.");
-  }
-  return { result: "pass" };
+  return { result: level === "should" && scopedCases.includes("advisory") ? "advisory" : "pass" };
 }
 
-/** The roll-up for one clause given the outcomes of the cases a run produced. */
-export function rollUpClause(
+export interface ClauseRoleRollUp extends ClauseRollUp {
+  readonly role: Role;
+}
+
+interface RequirementRoleEntry extends ClauseRoleRollUp {
+  /** Look up the procedure in the report's evidenceProcedures. The expected behavior is this entry's clause. */
+  readonly evidenceProcedureId?: string;
+}
+
+interface ClauseAssessment extends ClauseRollUp {
+  readonly applicableByRole: readonly ClauseRoleRollUp[];
+  readonly cases: readonly ClauseCaseEntry[];
+}
+
+const RESULT_PRECEDENCE: readonly ClauseResult[] = ["fail", "not-verified", "advisory", "pass", "not-applicable"];
+
+type CaseFinding = Pick<CaseResult, "detail" | "httpStatuses" | "observation" | "outcome">;
+
+export function caseRole(caseId: string): Role | undefined {
+  const scope = caseId.split("/")[0] ?? "";
+  const roles = clauseById(scope)?.role.filter(isCoreRole);
+  return requirementById(scope)?.role ?? (roles?.length === 1 ? roles[0] : undefined);
+}
+
+/** Scoped review findings by `<clauseId>/<role>`. A review closes only the slot assigned to review. */
+export type ReviewFindings = ReadonlyMap<string, string>;
+
+/**
+ * Close the clause's remaining required slots over a passing executable roll-up.
+ *
+ * A mixed-evidence clause has two slots: the executable observations and a scoped review of
+ * what they cannot establish. It passes once both pass.
+ * A review-only clause has no executable slot: a failed review fails it, and a passing review is
+ * counted as reviewed, not as a tested pass. Any other clause the matrix marks
+ * partial has an open executable slot (its gap note) and stays Not verified, naming it. A
+ * failed review is a failure; a missing review leaves the clause Not verified.
+ */
+function closeSlots(
+  rollUp: ClauseRollUp,
   clause: ClauseEntry,
-  results: ReadonlyMap<string, { readonly outcome: Outcome }>
+  review: string | undefined,
+  gapNote: string | undefined
 ): ClauseRollUp {
-  return rollUpClauseResult({
-    caseOutcomes: clause.caseIds.map((caseId) => results.get(caseId)?.outcome ?? "not-run"),
-    ...(clause.gapNote ? { gapNote: clause.gapNote } : {}),
-    ...(clause.partial ? { partial: true } : {}),
-    observable: clause.observable,
+  // A review-only clause has no executable slot. A failed scoped review is an observed failure.
+  // A passing review stays "reviewed" in the readiness counts (clauseEvidenceOutcome); it is not a tested pass.
+  if (clause.observable === "review-only" && review === "fail" && rollUp.result !== "fail") {
+    return { result: "fail", reason: "A scoped review found this clause unmet." };
+  }
+  const mixed = evidenceProcedureFor(clause)?.method === "mixed-evidence" && clause.observable !== "review-only";
+  // A failed review is an observed failure. It stands even when the executable slot is open or inapplicable.
+  if (mixed && review === "fail" && rollUp.result !== "fail") {
+    return {
+      result: "fail",
+      reason: "A scoped review found the part of this clause the cases cannot observe unmet.",
+    };
+  }
+  if (rollUp.result !== "pass" && rollUp.result !== "advisory") {
+    return rollUp;
+  }
+  const gap = gapNote?.trim() || undefined;
+  if (mixed) {
+    return review === "pass" || review === "not-applicable"
+      ? rollUp
+      : {
+          result: "not-verified",
+          reason: gap ?? "A scoped review of the part the cases cannot observe is missing.",
+        };
+  }
+  return clause.partial
+    ? { result: "not-verified", reason: gap ?? "The cases exercise only part of this clause." }
+    : rollUp;
+}
+
+export function assessClause(
+  clause: ClauseEntry,
+  results: ReadonlyMap<string, CaseFinding>,
+  scopedRoles: ReadonlySet<Role>,
+  reviews: ReviewFindings = new Map()
+): ClauseAssessment {
+  const roles = clause.role.filter((role): role is Role => isCoreRole(role) && scopedRoles.has(role));
+  const gapNote = evidenceGapNote(clause);
+  const cases: ClauseCaseEntry[] = clause.caseIds.map((caseId) => {
+    const role = caseRole(caseId);
+    const result = results.get(caseId);
+    return {
+      caseId,
+      outcome: role && !scopedRoles.has(role) ? "not-run" : (result?.outcome ?? "not-verified"),
+      ...(result?.httpStatuses ? { httpStatuses: result.httpStatuses } : {}),
+      ...(result?.observation ? { observation: result.observation } : {}),
+    };
   });
+  const applicableByRole = roles.map((role) => {
+    const roleCases = cases.filter(({ caseId }) => {
+      const caseBinding = caseRole(caseId);
+      const finding = results.get(caseId);
+      return caseBinding === role || (caseBinding === undefined && finding?.outcome === "fail");
+    });
+    const executable = rollUpClauseResult({
+      caseOutcomes: roleCases.map(({ outcome }) => outcome),
+      level: clause.level,
+      observable: clause.observable,
+      ...(gapNote ? { gapNote } : {}),
+    });
+    const rollUp = closeSlots(executable, clause, reviews.get(`${clause.clauseId}/${role}`), gapNote);
+    const reason = decidingDetail(rollUp.result, roleCases, results) ?? rollUp.reason;
+    return { role, result: rollUp.result, ...(reason ? { reason } : {}) };
+  });
+
+  for (const result of RESULT_PRECEDENCE) {
+    const match = applicableByRole.find((entry) => entry.result === result);
+    if (match) {
+      return { result, ...(match.reason ? { reason: match.reason } : {}), applicableByRole, cases };
+    }
+  }
+  return {
+    result: "not-applicable",
+    reason: "The target claims none of the roles this clause binds.",
+    applicableByRole,
+    cases,
+  };
 }
 
 function sectionOf(clause: ClauseEntry): string {
   return clause.clauseId.split(".")[0] ?? "";
 }
 
-const DECIDING_OUTCOMES: Partial<Record<ClauseResult, readonly Outcome[]>> = {
+const DECIDING_OUTCOMES: Partial<Record<ClauseResult, readonly ClauseCaseOutcome[]>> = {
   fail: ["fail"],
-  skip: ["skip", "not-tested"],
-  "not-applicable": ["unsupported"],
+  advisory: ["advisory"],
+  "not-verified": ["not-verified"],
+  "not-applicable": ["not-applicable"],
 };
 
-/** The detail a case recorded for the outcome that decided the clause, prefixed by its id. */
+/** Point to the case that prevented a complete judgment, even if it produced no result. */
 function decidingDetail(
   result: ClauseResult,
-  caseIds: readonly string[],
-  results: ReadonlyMap<string, { outcome: Outcome; detail?: string }>
+  cases: readonly ClauseCaseEntry[],
+  results: ReadonlyMap<string, CaseFinding>
 ): string | undefined {
   const wanted = DECIDING_OUTCOMES[result];
-  for (const id of caseIds) {
-    const r = results.get(id);
-    if (r?.detail && wanted?.includes(r.outcome)) {
-      return `${id}: ${r.detail}`;
+  for (const { caseId, outcome } of cases) {
+    if (wanted?.includes(outcome)) {
+      const detail = results.get(caseId)?.detail;
+      return `${caseId}: ${detail ?? outcome}`;
     }
   }
-  return result === "not-applicable" ? "The target does not claim the role this clause binds." : undefined;
+  return undefined;
 }
 
 function entryFor(
   clause: ClauseEntry,
-  locate: (fragment: string) => number | undefined,
-  results: ReadonlyMap<string, { outcome: Outcome; detail?: string }>
+  locate: ReturnType<typeof makeSpecLocator>,
+  results: ReadonlyMap<string, CaseFinding>,
+  scopedRoles: ReadonlySet<Role>,
+  reviews: ReviewFindings
 ): RequirementEntry {
-  const first = clauseFragments(clause.text)[0] ?? clause.text;
-  const specLine = locate(first);
+  const section = sectionOf(clause);
+  const specLine = locate(clause.text, section, clause.specAnchor);
   if (specLine === undefined) {
-    throw new Error(`Clause ${clause.clauseId} text is not found in the spec; the matrix and spec have drifted.`);
+    throw new Error(`Clause ${clause.clauseId} text is not found in the spec. Check the matrix against the spec.`);
   }
-  const cases: ClauseCaseEntry[] = clause.caseIds.map((caseId) => ({
-    caseId,
-    outcome: results.get(caseId)?.outcome ?? "not-run",
-  }));
-  const rolled = rollUpClause(clause, results);
-  const reason = rolled.reason ?? decidingDetail(rolled.result, clause.caseIds, results);
+  const assessment = assessClause(clause, results, scopedRoles, reviews);
+  const procedure = evidenceProcedureFor(clause);
+  const externalActors = clause.role.filter((role): role is ExternalClauseActor => !isCoreRole(role));
+  const sourceCheckId = externalActors.includes("source-declaration")
+    ? sourceDeclarationCheckId(clause.clauseId)
+    : undefined;
+  const publisherCheckId = externalActors.includes("profile-publisher")
+    ? profilePublisherCheckId(clause.clauseId)
+    : undefined;
+  const gapNote = evidenceGapNote(clause);
   return {
     clauseId: clause.clauseId,
     level: clause.level as "must" | "should",
     role: clause.role,
-    section: sectionOf(clause),
+    applicability: clause.applicability,
+    observable: clause.observable,
+    specAnchor: clause.specAnchor,
+    section,
     specLine,
     text: clause.text,
     sectionNineItems: clause.requirementIds,
-    cases,
-    result: rolled.result,
-    ...(reason ? { reason } : {}),
-    ...(clause.gapNote ? { gapNote: clause.gapNote } : {}),
+    ...assessment,
+    ...(procedure && externalActors.length > 0
+      ? {
+          externalActorEvidence: {
+            actors: externalActors,
+            evidenceProcedureId: procedure.id,
+            ...(publisherCheckId && { profilePublisherCheckId: publisherCheckId }),
+            ...(sourceCheckId && { sourceCheckId }),
+          },
+        }
+      : {}),
+    applicableByRole: assessment.applicableByRole.map((entry) =>
+      procedure && entry.result !== "pass" && entry.result !== "fail"
+        ? { ...entry, evidenceProcedureId: procedure.id }
+        : entry
+    ),
+    ...(gapNote ? { gapNote } : {}),
   };
 }
 
@@ -230,29 +361,60 @@ function countResults(entries: readonly RequirementEntry[]): Record<ClauseResult
 
 /** Builds the per-requirement result from a finished run and the spec text it was judged against. */
 export function buildRequirementsReport(
-  report: ConformanceReport,
+  report: ReportView,
   specText: string,
   clauses: readonly ClauseEntry[] = CLAUSE_MATRIX
 ): RequirementsReport {
+  const specSha256 = createHash("sha256").update(specText).digest("hex");
+  if (report.spec.sha256 !== specSha256) {
+    throw new Error("The requirements report requires the same Core snapshot as the run.");
+  }
   const locate = makeSpecLocator(specText);
-  const results = new Map<string, { outcome: Outcome; detail?: string }>();
-  for (const requirement of report.requirements) {
-    for (const c of requirement.cases) {
-      results.set(c.caseId, { outcome: c.outcome, ...(c.detail ? { detail: c.detail } : {}) });
+  const cases = [...report.requirements.flatMap((requirement) => requirement.cases), ...report.clauseCases];
+  const results = new Map<string, CaseFinding>();
+  for (const found of cases) {
+    // A failure stands whichever copy of the case comes last.
+    if (results.get(found.caseId)?.outcome !== "fail") {
+      results.set(found.caseId, found);
     }
   }
-  const must = clauses.filter((c) => c.level === "must").map((c) => entryFor(c, locate, results));
-  const should = clauses.filter((c) => c.level === "should").map((c) => entryFor(c, locate, results));
+  const scopedRoles = new Set(report.target.roles);
+  const reviews = new Map<string, string>();
+  for (const { clauseId, role, outcome } of report.reviewEvidence) {
+    const key = `${clauseId}/${role}`;
+    if (clauseId !== undefined && reviews.get(key) !== "fail") {
+      reviews.set(key, outcome);
+    }
+  }
+  const must = clauses.filter((c) => c.level === "must").map((c) => entryFor(c, locate, results, scopedRoles, reviews));
+  const should = clauses
+    .filter((c) => c.level === "should")
+    .map((c) => entryFor(c, locate, results, scopedRoles, reviews));
+  const evidenceProcedureIds = new Set(
+    must.flatMap(({ applicableByRole, externalActorEvidence }) => [
+      ...applicableByRole.map(({ evidenceProcedureId }) => evidenceProcedureId),
+      externalActorEvidence?.evidenceProcedureId,
+    ])
+  );
   return {
     header: {
+      ...("disclosure" in report ? { disclosure: report.disclosure } : {}),
       reportVersion: REQUIREMENTS_REPORT_VERSION,
       specFile: SPEC_SOURCE.path,
-      specSha256: createHash("sha256").update(specText).digest("hex"),
+      specSha256,
       specVersion: report.specVersion,
       suiteVersion: report.suite.version,
+      suiteSha256: report.suite.sha256,
       targetId: report.target.id,
+      targetVersion: report.target.version,
+      targetBaseUrl: report.target.baseUrl,
+      ...(report.target.reviewIdentity && { targetReviewIdentity: report.target.reviewIdentity }),
+      targetRoles: report.target.roles,
       runAt: report.run.startedAt,
     },
+    reviewEvidence: report.reviewEvidence,
+    evidenceDecisions: EVIDENCE_DECISIONS,
+    evidenceProcedures: EVIDENCE_PROCEDURES.filter(({ id }) => evidenceProcedureIds.has(id)),
     summary: { must: countResults(must), should: countResults(should) },
     must,
     should,
@@ -262,5 +424,9 @@ export function buildRequirementsReport(
 /** Reads spec-core.md from the repository this package lives in. */
 export function readSpecText(): string {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-  return readFileSync(join(repoRoot, SPEC_SOURCE.path), "utf8");
+  const text = readFileSync(join(repoRoot, SPEC_SOURCE.path), "utf8");
+  if (createHash("sha256").update(text).digest("hex") !== SPEC_SOURCE.sha256) {
+    throw new Error("Core fixture differs from the locked specification digest.");
+  }
+  return text;
 }

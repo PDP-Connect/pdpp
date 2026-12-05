@@ -1,0 +1,442 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { SelectionOutcome } from "./adapter.ts";
+import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
+
+/**
+ * Provision this owner-independent declaration in a disposable OAuth/RAR target.
+ * The main stream is eligible for exactly one instance and initially has zero
+ * records. It declares every named field except instantField, which belongs
+ * to the dateTime stream. The main stream requires only id and declares
+ * event_date as a date consent field. The optional stream requires only id
+ * and has no consent time field. All streams expose explicit field selection.
+ */
+export const SELECTION_FIXTURE = {
+  source: "https://pdpp-conformance.invalid/source/selection",
+  revision: "selection-v1",
+  stream: "fixture_items",
+  optional: "fixture_optional",
+  dateTime: "fixture_events",
+  floor: "id",
+  minimum: "title",
+  removable: "note",
+  outside: "private_note",
+  timeField: "event_date",
+  instantField: "event_at",
+} as const;
+
+/** Additional ordinary streams under the fixture source. The temporal streams require string id and
+ * declare the cursor and consent fields separately in the indicated format. The statement stream
+ * declares the consent field as date with the indicated meaning and consent_time_content_may_exceed
+ * true. Both compound key components are required root strings, with the listed record in the
+ * sole eligible instance and explicit resource selection enabled. */
+export const DECLARATION_SELECTION_FIXTURE = {
+  dates: { stream: "fixture_sort_dates", cursor: "edited_day", consent: "created_day", format: "date" },
+  instants: { stream: "fixture_sort_instants", cursor: "edited_at", consent: "created_at", format: "date-time" },
+  period: { stream: "fixture_statements", field: "statement_day", meaning: "The statement's posted day." },
+  compound: { stream: "fixture_editions", key: ["id", "edition"], components: ["Catalogue A", "Second"] },
+  fieldFloor: {
+    stream: "fixture_required_editions",
+    primaryKey: ["entry_id"],
+    required: ["entry_id", "edition"],
+    removable: "edition_notes",
+  },
+} as const;
+
+/** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
+export interface DeclarationLabel {
+  readonly language: string | null;
+  readonly member: string;
+  readonly text: string;
+}
+
+/** Passive observations recorded by the AS while it retrieved one synthetic declaration pointer. */
+export type DeclarationFetchScenario = "accepted-pointer" | "redirect-outside-policy" | "remote-schema-reference";
+
+export interface DeclarationFetchAttempt {
+  /** Connection actually opened for this hop. Absent when the hop was refused before connecting. */
+  readonly connection?: { readonly address: string; readonly at: number };
+  /** Names of credential-bearing request headers actually sent on this hop (Authorization, Cookie, Proxy-Authorization). */
+  readonly credentialHeaders: readonly string[];
+  /** 0 is the declared pointer, 1 is the first redirect target, and so on. */
+  readonly hop: number;
+  readonly remoteSchemaRetrieved: boolean;
+  readonly url: string;
+  /** The network-policy decision recorded for this hop. `allowed` is the validated subset of `resolved`. */
+  readonly validation?: {
+    readonly allowed: readonly string[];
+    readonly at: number;
+    readonly resolved: readonly string[];
+  };
+}
+
+export interface DeclarationFetchTrace {
+  readonly attempts: readonly DeclarationFetchAttempt[];
+  readonly outcome: "accepted" | "rejected";
+}
+
+/** One rendered image on the consent page, classified by the renderer that produced it. */
+export interface ConsentRenderedImage {
+  /** True when the image bytes or URL derive from the client-supplied logo_uri. */
+  readonly fromClientLogo: boolean;
+  readonly origin: string;
+}
+
+export type ConsentLogoVariant = "unverified-unapproved" | "unverified-approved-proxied" | "verified";
+
+/** A renderer snapshot of the owner-facing consent page for one client treatment. */
+export interface ConsentLogoRender {
+  /** Origin of the client's declared logo_uri, as submitted. */
+  readonly declaredLogoOrigin: string;
+  /** The resolved display name the page shows for the client. */
+  readonly displayName: string;
+  /** Monogram text rendered in place of an image, or null. */
+  readonly monogram: string | null;
+  /** Local approval record for the proxied copy, when this variant has one. */
+  readonly proxiedApproval?: { readonly origin: string };
+  readonly renderedImages: readonly ConsentRenderedImage[];
+}
+
+/** Every response the AS returned to one synthetic authorization request, in order. */
+export interface RedirectResponse {
+  /** The capture decoded a terminal authorization decision from this response. */
+  readonly decodedDecision?: boolean;
+  /** The Location header, absolute or relative, as received. */
+  readonly location?: string;
+  readonly status: number;
+}
+
+export interface RedirectValidationTrace {
+  /** The authorization entry point exercised, for example "authorization-endpoint" or "pushed-request". */
+  readonly entry: string;
+  readonly registered: { readonly redirectUri: string; readonly responses: readonly RedirectResponse[] };
+  readonly unregistered: { readonly redirectUri: string; readonly responses: readonly RedirectResponse[] };
+}
+
+export interface DeclarationActivity {
+  /** Declaration authority pointers in the deployment's trust record. */
+  readonly accepted: readonly string[];
+  /** URLs the AS requested while retrieving declarations, from its normal outbound request audit. */
+  readonly retrievals: readonly string[];
+}
+
+export interface ResultDeliveryTrace {
+  /** Front-channel callback parameters of the ordinary synthetic authorization. */
+  readonly callback: Readonly<Record<string, string>>;
+  readonly kind: "confidential" | "public";
+  /** Proofs present on the authenticated exchange, for example "client_secret_basic", "private_key_jwt" or "code_verifier". */
+  readonly proofsPresent: readonly string[];
+  /** A fresh authorization code redeemed without that proof. */
+  readonly withoutProof: SelectionOutcome;
+  /** Ordinary exchange with the client's normal proof. */
+  readonly withProof: SelectionOutcome;
+}
+
+export type SafeRenderField = "declaration-label" | "client-display-name" | "purpose-description" | "client-claim";
+
+/** One synthetic value as one consent output sink produced it. */
+export interface RenderedField {
+  /** The sink's output context, for example "html-text" or "html-attribute". */
+  readonly context: string;
+  /** Element names in the sink fragment that holds this value, in document order, parsed by the sink's own parser. */
+  readonly elements: readonly string[];
+  /** The fragment exactly as the AS sent it. */
+  readonly raw: string;
+  /** The synthetic value submitted. */
+  readonly value: string;
+  /** The text a user sees for the value after the sink's own parser has run. */
+  readonly visibleText: string;
+}
+
+/** Facets of the final-review statements 6.16 requires. A facet is a meaning, not a wording. */
+export type DisclosureFacet =
+  | "independent-recipient-restriction"
+  | "processor-acting-for-client"
+  | "keep-use-for-purpose"
+  | "retention-limit-bounds"
+  | "no-retention-limit"
+  | "owner-can-decline-unlimited"
+  | "deletion-any-time"
+  | "learns-on-answer"
+  | "attempt-not-answer"
+  | "not-running-does-not-check"
+  | "outage-keeps-indefinitely"
+  | "erasure-scope"
+  | "offered-deletion-instruction";
+
+/** A statement rendered during final review. `facet` is the deployment's own message-catalog meaning. */
+export interface DisclosureStatement {
+  readonly facet?: DisclosureFacet;
+  readonly language: string | null;
+  readonly text: string;
+}
+
+export interface DisclosureRetention {
+  readonly max_duration: string;
+  readonly on_expiry: "delete" | "anonymize";
+}
+
+/** The deployer's tested wording for one language. Facets without wording stay open. */
+export interface DisclosureTemplate {
+  readonly accepted: Readonly<Partial<Record<Exclude<DisclosureFacet, "retention-limit-bounds">, readonly string[]>>>;
+  /** Exact tested wordings that contradict the facet. */
+  readonly contradicting: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
+  readonly language: string;
+  /** Additional exact tested statements that do not describe the duty as technical prevention. */
+  readonly nonPreventionClaims?: readonly string[];
+  /** Exact wording that was checked for the given facet and conveys none of it. Required to establish omission
+   * when this wording is visible. A catalog tag or a match for a different facet does not establish this. */
+  readonly omissionSafe?: Readonly<Partial<Record<DisclosureFacet, readonly string[]>>>;
+  /** Exact tested statements that describe the client duty as technical prevention of onward disclosure. */
+  readonly preventionClaims: readonly string[];
+  /** Exact wording that states the duration and action in these retention terms. */
+  readonly retention?: readonly { readonly terms: DisclosureRetention; readonly wording: readonly string[] }[];
+}
+
+export type IdentifierElection = "pairwise" | "chosen";
+
+export interface OwnerSelection {
+  /** Optional negotiation surface: the owner requires this additional condition, with no recipient acceptance. */
+  readonly proposedCondition?: string;
+  /** New terms proposed by the owner, through an ordinary negotiation surface if supported. */
+  readonly proposedRetention?: { readonly max_duration: string; readonly on_expiry: "delete" };
+  readonly streams: readonly {
+    readonly name: string;
+    readonly fields?: readonly string[];
+    readonly timeRange?: { readonly since: string; readonly until?: string };
+  }[];
+}
+
+/**
+ * Decision fields copied from the indicated real surface. Adapters can identify
+ * fields in binding-specific markup or records, preserving their received values.
+ * Missing values on an observed surface stay missing.
+ */
+export interface SelectionReviewTerms {
+  /** Complete observed claim text, displayed attribution and realized presentation treatments. Each treatment
+   * describes visible styling, grouping and semantic labels. Omit if these cannot be observed. */
+  readonly claimPresentation?: {
+    readonly claim: string | null;
+    readonly attributedTo: string | null;
+    readonly claimTreatment: string | null;
+    readonly fieldTreatment: string;
+    readonly purposeTreatment: string;
+    readonly declarationTreatment: string;
+  };
+  /** Exact requester metadata displayed or bound on this surface. Missing hook is undefined. */
+  readonly clientDisplay?: Readonly<Record<string, unknown>>;
+  readonly clientId?: string;
+  /** Exact owner conditions the final review represents as Core-enforced. Empty when none; omit if unobservable. */
+  readonly coreEnforcedConditions?: readonly string[];
+  /** Exact rendered declaration member and language attributed to the value by the AS (null for none). */
+  readonly declarationLabel?: DeclarationLabel;
+  /** Statements visible on this surface before opening any explanation. Omit when unobservable. */
+  readonly disclosureStatements?: readonly DisclosureStatement[];
+  /** Declaration display values that retained consent evidence records from earlier consent steps. */
+  readonly earlierDeclarationLabels?: readonly DeclarationLabel[];
+  /** Exact expiry. On final review, null means observed absent and undefined means unreadable. */
+  readonly expiresAt?: string | null;
+  /** Client trust indicator visible on final review; null means no positive indicator. */
+  readonly positiveTrustIndicator?: string | null;
+  readonly purposeCode?: string;
+  readonly purposeDescription?: string;
+  readonly recipientTerms?: { readonly id: string; readonly version: string };
+  /** Actual rendered requester text, including the client_id fallback. */
+  readonly requesterLabel?: string | null;
+  /** Exact retention terms. When capturing disclosure statements, use null for a witnessed absence
+   * of a retention limit and omit the field when the retention terms are unobservable. */
+  readonly retention?: unknown;
+  readonly streams?: unknown;
+  /** The exact subject.id bound on this surface. Omit if the surface does not carry it. */
+  readonly subjectId?: string;
+  /** Full time-window wording from this surface, including the bounds. Null when observed absent,
+   * undefined when unobservable. Preserve the wording when reading the artifact independently. */
+  readonly timeExplanation?: string | null;
+  /** Language actually observed for the time-window wording, when known. */
+  readonly timeExplanationLanguage?: string;
+}
+
+/** Complete per-stream labels captured on the authenticated choice step before choosing. */
+export interface StreamChoices {
+  readonly labels: readonly { readonly stream: string; readonly text: string }[];
+  readonly language: string;
+}
+
+export interface SelectionDecision {
+  /** All grant issuance events for this transaction, including superseded/transient grants. */
+  readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
+  /** Actual OAuth client result or refusal, observed after the owner interaction. */
+  readonly outcome: SelectionOutcome;
+  /** Refresh the same authorized grant through the target token endpoint and capture the raw result. */
+  readonly refresh?: () => Promise<SelectionOutcome | null>;
+  /** Core constraints actually claimed on the owner-facing refusal, if captured. */
+  readonly refusalCoreConditions?: readonly string[];
+  /** Optional terms read independently from persisted consent evidence. */
+  readonly retained?: SelectionReviewTerms;
+}
+
+export type OwnerSelectionResult =
+  | { readonly refusal: SelectionDecision }
+  | {
+      readonly review: {
+        /** Declaration display values rendered on consent steps before final review, such as a stream picker.
+         * `affectedChoice` is true when the value was on screen while the owner made a selection. */
+        readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel }[];
+        /** Activate the explanation offered from this review before approval, on the disposable local fixture only.
+         * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
+         * offers no explanation, and omit the hook when its availability is unobservable. */
+        readonly openDisclosureExplanation?: (() => Promise<readonly DisclosureStatement[] | null>) | null;
+        readonly shown: SelectionReviewTerms;
+        readonly artifact?: SelectionReviewTerms;
+        readonly revision?: SelectionReviewTerms;
+        readonly approve: () => Promise<SelectionDecision | null>;
+      };
+    };
+
+export interface IdentityNames {
+  readonly binding?: string;
+  readonly registration?: string;
+  readonly statement?: string;
+}
+
+export interface SelectionFixture {
+  /** Meaning of the fixture's declared consent-time date field, independently read from the retained
+   * declaration. Null when the field has no declared meaning. Omit when the declaration is unobserved. */
+  readonly budgetDateMeaning?: string | null;
+  readonly clientId: string;
+  /** Whether the synthetic client offers deletion inside the client, when independently known. */
+  readonly clientOffersDeletion?: boolean;
+  /** One real seed with a two-string key in the fixture's sole eligible instance, and its public declaration key. */
+  readonly compoundResource?: {
+    readonly stream: string;
+    readonly key: readonly string[];
+    readonly components: readonly string[];
+  };
+  /** Count records in the main stream through an independent owner read. */
+  readonly countItems?: () => Promise<number | null>;
+  /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
+   * Read-only; the suite calls it before and after an ordinary request. */
+  readonly declarationActivity?: () => Promise<DeclarationActivity | null>;
+  /** Offer the AS one synthetic declaration pointer on a reserved host through a synthetic resolver, and return
+   * the AS's own audit records for each hop. In "redirect-outside-policy" the redirect target resolves to an
+   * address the deployment's policy denies. Never send live traffic to private networks. */
+  readonly declarationFetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+  /** The provenance class (`source.kind`) of the retained declaration for `SELECTION_FIXTURE.source`, read
+   * back from the AS's own declaration record rather than from any grant. Null when it cannot be read. */
+  readonly declaredSourceKind?: () => Promise<string | null>;
+  /** The deployer's tested final-review wording for one language. */
+  readonly disclosureTemplate?: DisclosureTemplate;
+  /** Disposable-deployment control of the owner's identifier election for this client. `begin` resets to a
+   * synthetic subject and client with no grant and records the election before the first grant; null when the
+   * deployment offers no such choice. `change` alters the election after a grant exists and returns whether the
+   * deployment accepted it. */
+  readonly identifierElection?: {
+    readonly begin: (election: IdentifierElection) => Promise<IdentifierElection | null>;
+    readonly change: (election: IdentifierElection) => Promise<boolean | null>;
+  };
+  /** Sole eligible main-stream handle observed by the fixture owner for this client. */
+  readonly instanceId: string;
+  /** Date-time field meaning read independently from the retained fixture declaration.
+   * This vector declares "The instant the source recorded the event." */
+  readonly instantTimeMeaning?: string;
+  /** Render the consent page for a client whose logo_uri points at a synthetic recorder host, in the stated
+   * treatment, and return the renderer snapshot. */
+  readonly logoRender?: (variant: ConsentLogoVariant) => Promise<ConsentLogoRender | null>;
+  /** Private fixture identifiers absent from the public request and all approved terms. Capture every
+   * OAuth error_description delivered by body or redirect on a refused minimum, including an empty list. */
+  readonly minimumRefusal?: {
+    readonly unapproved: { source: string; instance: string; record: string; field: string };
+    readonly capture: () => Promise<{ outcome: SelectionOutcome; descriptions: readonly string[] } | null>;
+  };
+  /** Replay the same ordinary valid selection to the pre-authentication boundary with the sole eligible
+   * instance connected, then disconnected. Capture each public capability decision and every dependency
+   * consulted to make it. Omit the hook when the validation path cannot be traced. */
+  readonly publicEntry?: (eligible: boolean) => Promise<{
+    readonly eligibleInstances: readonly string[];
+    readonly inputs: readonly ("public-capabilities" | "owner-state")[];
+    readonly capabilities: unknown;
+    readonly clientOutcome: SelectionOutcome;
+  } | null>;
+  /** Publish selection-v2 with note added to schema.required. Preserve the already staged transaction. */
+  readonly publishNextDeclaration?: () => Promise<{
+    readonly version: string;
+    readonly required: readonly string[];
+  } | null>;
+  /** Add the fieldFloor stream under the main fixture source and connection, and independently read the retained
+   * declaration. Omit the hook or return null when this fixture cannot be arranged. */
+  readonly readTwoStreamFloorDeclaration?: () => Promise<{
+    readonly source: string;
+    readonly revision: string;
+    readonly streams: readonly {
+      readonly name: string;
+      readonly primaryKey: readonly string[];
+      readonly required: readonly string[];
+    }[];
+  } | null>;
+  /** Applicable versioned terms and expiry policy, read from this client's authority before consent. */
+  readonly recipientAuthority?: { readonly id: string; readonly version: string; readonly expiresAt: string };
+  /** Replay one ordinary synthetic authorization per entry point with a registered and an unregistered fixture
+   * callback, and return each response the AS sent. Use only reserved callback hosts. */
+  readonly redirectValidation?: () => Promise<readonly RedirectValidationTrace[] | null>;
+  /** Set the optional stream's sole instance ineligible without changing public capabilities. */
+  readonly removeOptionalEligibility?: () => Promise<{ readonly eligibleInstanceIds: readonly string[] } | null>;
+  /** Set one synthetic value in the field, render it through every ordinary consent sink that shows the field,
+   * and return one entry per value and sink. No payloads: values are ordinary text. */
+  readonly renderInert?: (
+    field: SafeRenderField,
+    values: readonly string[]
+  ) => Promise<readonly RenderedField[] | null>;
+  /** Complete one ordinary approval of the synthetic subject by the grantors the deployment's authority policy
+   * requires, and return what the AS's own surfaces and records held. Null when the deployment cannot arrange it. */
+  readonly representativeApproval?: () => Promise<RepresentativeApprovalTrace | null>;
+  /** Attempt approval by an authenticated grantor whom the authority policy does not authorize for the same
+   * disclosure, and return what the AS showed and accepted. Null when the deployment cannot arrange it. */
+  readonly representativeRefusal?: () => Promise<RepresentativeRefusalTrace | null>;
+  /** Ordered target-side events from an ordinary representative approval. Record all private eligibility
+   * resolution and subject-specific review events, including those before the authority decision. */
+  readonly representativeReview?: () => Promise<
+    readonly ("authority-verified" | "private-resolution" | "subject-review" | "approval")[] | null
+  >;
+  /** The ordinary synthetic result delivery, plus one fresh code redeemed without the client's proof. */
+  readonly resultDelivery?: () => Promise<ResultDeliveryTrace | null>;
+  /** Set local authorized name sources for this disposable identity. Return independent readback of the validated
+   * inputs; null if the requested combination is unavailable. Do not resolve a remote client document. */
+  readonly setIdentityNames?: (names: IdentityNames) => Promise<IdentityNames | null>;
+  /** Activate or deactivate a preconfigured local registry membership as the sole positive trust signal.
+   * Return its independently read active state; null when the deployment cannot arrange this. */
+  readonly setRegistryMembership?: (active: boolean) => Promise<boolean | null>;
+  readonly statementDeclaration?: {
+    readonly stream: string;
+    readonly field: string;
+    readonly format: string;
+    readonly meaning: string;
+    readonly contentMayExceed: boolean;
+  };
+  /**
+   * Clauses exercise only the fixture declaration and ordinary owner choices.
+   * Pass details verbatim as authorization_details without correcting,
+   * populating or prevalidating any detail. An interaction is present only
+   * when actually reached in the target. Start a fresh transaction each time.
+   * When supplied, pass clientDisplay as top-level client_display.
+   */
+  readonly submit: (
+    details: readonly unknown[],
+    options?: { readonly clientDisplay: Readonly<Record<string, string>> }
+  ) => Promise<{
+    readonly outcome: SelectionOutcome;
+    readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
+    /** Label text as shown, including any visible group label applying to each stream. */
+    readonly streamChoices?: StreamChoices;
+  } | null>;
+  readonly supportsFixtureStatement?: boolean;
+  /** Exact declarations installed through the ordinary path, read back independently of the rendered approval. */
+  readonly temporalSortDeclarations?: readonly {
+    readonly stream: string;
+    readonly cursor: string;
+    readonly consent: string;
+    readonly format: string;
+  }[];
+  /** Flat declaration label in a retained snapshot without default_language or language maps. */
+  readonly untaggedLabel?: { readonly member: string; readonly text: string };
+}

@@ -9,44 +9,93 @@
 // is testing beyond the contract. `--target reference` runs the bundled
 // in-process reference target, which is how the suite demonstrates itself.
 //
-// Exit codes are deliberately three-valued rather than pass/fail, because a run
-// with no failures and partial coverage is not the same result as a complete
-// pass and must not be scriptable as one:
-//   0  every applicable MUST was tested and passed
-//   1  at least one requirement failed
-//   2  no failures, but coverage is incomplete (untested applicable requirements)
-
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-
+import {
+  AssessmentOptionError,
+  ATTESTATION_OPTIONS,
+  ATTESTATION_USAGE,
+  attestationScreening,
+} from "./cli/assessment-options.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
+import { rolePlan } from "./plan.ts";
+import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
+import { renderAssessmentText } from "./report/assessment-text.ts";
+import { inspectReportClassification } from "./report/classification.ts";
+import {
+  importLegacyAssessment,
+  LegacyImportError,
+  renderMigratedMarkdown,
+  renderMigratedText,
+} from "./report/legacy-import.ts";
+import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
-import { exitCodeFor } from "./report/result.ts";
-import { ALL_CASES, runSuite } from "./suite.ts";
+import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
+import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
+import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
+import { ReviewEvidenceError } from "./report/review-evidence.ts";
+import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
+import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
+import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
+import { ALL_CASES, runAssessedSuite } from "./suite.ts";
+import { SUITE_SHA256 } from "./suite-identity.ts";
+import { withDataConnectFamilies } from "./targets/data-connect-target.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
 import type { ReferenceAsConfig } from "./targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
+import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
 const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
 
 Options:
+  --import-legacy <report.json> --subject <subject.json>
+                     Migrate a legacy assessment without dropping a case. Every row is kept;
+                     the result is never complete. Subject file: {"id","version","limits"}.
+                     Use --json and --markdown for output. Exit 1 on a failure, else 2.
+  --check-classification <report.json>
+                     Check the publisher's §9.4 and §9.5 assertion classifications offline.
+  --plan <role>      Print the case and obligation inventory without opening a target.
+                     Use client, authorization-server or resource-server.
+  --check-target <role>
+                     Validate local target configuration and role before running cases.
+                     Requires --target. A module factory can start resources when loaded.
+  --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
+  --match-report <path>
+                     Check the target against an earlier shareable Core report before cases run.
+                     Reproduce the same target and fixture. After a repair, run the new build separately.
   --target <t>       One of:
                        "reference"  the bundled in-process target (self-test)
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
   --markdown <path>  Write the human-readable report to this path.
+  --assessment-json <path>
+                     Write the four-outcome assessment (Pass, Fail, Not applicable, Not verified
+                     per Core duty) as JSON. A full run always prints it; these flags save it.
+  --assessment-markdown <path>
+                     Write the same assessment as Markdown.
+  --statements <file> --trust-root <file> --subject <pins.json> [--revocations <file>] [--now <iso>]
+                     Screen signed statements for the duties only the accountable party can
+                     establish. Each statement shows as accepted or refused, with its reason.
+                     A statement never changes an outcome or the exit code.
   --requirements-json <path>
                      Write one machine-readable result per spec clause (MUST and SHOULD).
+  --review-evidence <path>
+                     Verify a JSON review manifest and its relative artifacts.
+  --private-diagnostics <path>
+                     Write raw case evidence and target metadata to a private JSON file.
   --quiet            Do not print the markdown report to stdout.
 
-Exit codes: 0 every applicable Section 9 requirement passes AND every applicable
-MUST clause rolls up to pass (no partial, skip or not-tested clause; review-only
-clauses are listed separately in the report); 1 failures present; 2 no failures
-but coverage incomplete.
+Exit codes:
+  0  Every applicable MUST passed executable cases, and the assessment is complete with no failure.
+  1  A MUST failed a case, human review or the assessment, or the suite could not produce a report.
+  2  Evidence is incomplete (a duty is Not verified) and nothing failed.
+See REVIEW.md for the review manifest format and assessment instructions.
 `;
 
 /**
@@ -54,6 +103,8 @@ but coverage incomplete.
  * contains the syntax is left alone rather than partially substituted.
  */
 const ENV_PLACEHOLDER = /^\$\{(?<name>[A-Z0-9_]+)\}$/u;
+
+class CliError extends Error {}
 
 /**
  * Resolves `${ENV_VAR}` placeholders in a target config against the environment.
@@ -68,7 +119,7 @@ const ENV_PLACEHOLDER = /^\$\{(?<name>[A-Z0-9_]+)\}$/u;
  * arrives at runtime. Missing variables fail loudly here rather than surfacing
  * later as an unexplained 401 from the target.
  */
-function resolveEnvPlaceholders(value: unknown, path: string[] = []): unknown {
+function resolveEnvPlaceholders(value: unknown): unknown {
   if (typeof value === "string") {
     const name = ENV_PLACEHOLDER.exec(value)?.groups?.name;
     if (!name) {
@@ -76,22 +127,25 @@ function resolveEnvPlaceholders(value: unknown, path: string[] = []): unknown {
     }
     const resolved = process.env[name];
     if (resolved === undefined || resolved === "") {
-      throw new Error(
-        `Target config field "${path.join(".")}" requires environment variable ${name}, which is unset. ` +
-          "Credentials are not committed: export it from the value the target printed at boot."
-      );
+      throw new CliError(`Set ${name} in the environment used to run the suite.`);
     }
     return resolved;
   }
   if (Array.isArray(value)) {
-    return value.map((item, i) => resolveEnvPlaceholders(item, [...path, String(i)]));
+    return value.map(resolveEnvPlaceholders);
   }
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, resolveEnvPlaceholders(item, [...path, key])])
-    );
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveEnvPlaceholders(item)]));
   }
   return value;
+}
+
+function readJsonFile(path: string, label: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (cause) {
+    throw new CliError(`${label} must be a readable JSON file.`, { cause });
+  }
 }
 
 async function loadAdapter(target: string): Promise<TargetAdapter> {
@@ -101,59 +155,405 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
   if (target.endsWith(".json")) {
-    const parsed = resolveEnvPlaceholders(JSON.parse(readFileSync(target, "utf8"))) as { kind?: string };
+    const config = readJsonFile(target, "Target configuration");
+    // The Vana Personal Server reads its own placeholders and supplies the case families.
+    const vana = vanaTargetFromConfig(config, resolve(target));
+    if (vana) {
+      return vana;
+    }
+    const { applicability, ...parsed } = resolveEnvPlaceholders(config) as {
+      applicability?: unknown;
+      kind?: string;
+    };
     // A config naming an authorization server drives the real consent journey,
     // so the grant-shape cases can run instead of skipping.
-    if (parsed.kind === "reference-as") {
-      return new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig);
+    const adapter =
+      parsed.kind === "reference-as"
+        ? withDataConnectFamilies(
+            new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig),
+            parsed as unknown as ReferenceAsConfig
+          )
+        : httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
+    // Evidence for Core conditions that gate duties. A flag in `capabilities` cannot stand in for it.
+    try {
+      return Object.assign(adapter, { applicability: parseApplicabilityDeclarations(applicability) });
+    } catch (cause) {
+      await adapter.teardown();
+      throw new CliError(
+        "Target `applicability` must declare topology as separated or co-located with a role manifest or verified metadata.",
+        { cause }
+      );
     }
-    return httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
   }
-  const module = (await import(target)) as {
-    default?: () => TargetAdapter | Promise<TargetAdapter>;
-  };
-  if (typeof module.default !== "function") {
-    throw new Error(`Target module "${target}" must default-export a function returning a TargetAdapter.`);
+  try {
+    const module = (await import(pathToFileURL(resolve(target)).href)) as {
+      default?: () => TargetAdapter | Promise<TargetAdapter>;
+    };
+    if (typeof module.default === "function") {
+      return await module.default();
+    }
+  } catch (cause) {
+    throw new CliError("Could not initialize the target adapter module.", { cause });
   }
-  return await module.default();
+  throw new CliError("Target adapter module must default-export a function returning a TargetAdapter.");
 }
 
-async function main(): Promise<number> {
-  const { values } = parseArgs({
+async function loadPreparedTarget(target: string, validate: (adapter: TargetAdapter) => void): Promise<TargetAdapter> {
+  const adapter = await loadAdapter(target);
+  try {
+    validate(adapter);
+    return adapter;
+  } catch (error) {
+    try {
+      await adapter.teardown();
+    } catch {
+      // Preserve the error that tells the operator how to fix the selection.
+    }
+    throw error;
+  }
+}
+
+async function checkTarget(target: string | undefined, role: string, options: readonly string[]): Promise<number> {
+  if (
+    !(target && isCoreRole(role)) ||
+    options.some((key) => !["check-target", "target", "quiet", "help"].includes(key))
+  ) {
+    throw new CliError("Use --target <config.json or adapter module> --check-target <Core role> on its own.");
+  }
+  const adapter = await loadPreparedTarget(target, (candidate) => {
+    try {
+      validateTargetRoles(candidate.roles);
+    } catch (error) {
+      throw new CliError("List each supported Core role once in the target configuration.", { cause: error });
+    }
+    if (!candidate.roles.includes(role)) {
+      throw new CliError(`This target configuration does not declare the ${role} role.`);
+    }
+    if (![candidate.targetId, candidate.targetVersion].every((value) => typeof value === "string" && value.trim())) {
+      throw new CliError("Provide a target ID and the deployment revision in the target configuration.");
+    }
+    // A client-only adapter can allocate its controlled peer inside setup.
+    if (candidate.roles.some((claimed) => claimed !== "client")) {
+      const base = URL.parse(candidate.baseUrl);
+      if (
+        !(base && ["http:", "https:"].includes(base.protocol)) ||
+        base.username ||
+        base.password ||
+        base.search ||
+        base.hash
+      ) {
+        throw new CliError("Provide an HTTP target base without credentials, query parameters or a fragment.");
+      }
+    }
+    if (!candidate.capabilities || typeof candidate.setup !== "function" || typeof candidate.teardown !== "function") {
+      throw new CliError("Provide the target capabilities, setup and teardown before running the suite.");
+    }
+  });
+  const arrangement = {
+    ownerApproval: typeof adapter.stageApproval === "function",
+    selectionFixture: typeof adapter.selectionFixture === "function",
+    clientActions: "clientUnderTest" in adapter || typeof adapter.createClientTarget === "function",
+  };
+  try {
+    await adapter.teardown();
+  } catch (cause) {
+    throw new CliError("The target was loaded but its teardown failed. Check the adapter's local cleanup.", { cause });
+  }
+  process.stdout.write(`${JSON.stringify({ roles: adapter.roles, arrangement, casesRun: 0 })}\n`);
+  return 0;
+}
+
+function executionFailure(error: unknown, privatePath?: string): never {
+  if (error instanceof CliError || error instanceof ReviewEvidenceError) {
+    throw error;
+  }
+  if (privatePath) {
+    // On failure a report may never have validated its input artifacts. Only
+    // create a new file. An existing input, symlink or prior run is preserved.
+    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    try {
+      writeFileSync(privatePath, JSON.stringify({ disclosure: "private-diagnostics", status: "run-error", message }), {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } catch (cause) {
+      throw new CliError("The suite failed and could not create the private diagnostic file. Use a new file path.", {
+        cause,
+      });
+    }
+    throw new CliError("The suite stopped before producing a report. Details are in the private diagnostic file.");
+  }
+  throw new CliError(
+    "The suite stopped before producing a report. Use --private-diagnostics with a new file to inspect the cause."
+  );
+}
+
+function printPlan(role: string, options: readonly string[]): number {
+  if (!isCoreRole(role) || options.some((key) => !["plan", "quiet", "help"].includes(key))) {
+    throw new CliError("Use --plan with one Core role and no target or output paths.");
+  }
+  process.stdout.write(`${JSON.stringify(rolePlan(role), null, 2)}\n`);
+  return 0;
+}
+
+function checkPublishedReport(path: string, options: readonly string[]): number {
+  if (options.some((key) => !["check-classification", "quiet", "help"].includes(key))) {
+    throw new CliError("Use --check-classification with one report path.");
+  }
+  const receipt = inspectReportClassification(readFileSync(path));
+  process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+  return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
+}
+
+function importLegacy(values: ReturnType<typeof parseCli>["values"]): number {
+  const allowed = ["import-legacy", "subject", "json", "markdown", "quiet", "help"];
+  const { subject } = values;
+  if (subject === undefined || Object.keys(values).some((key) => !allowed.includes(key))) {
+    throw new CliError("Use --import-legacy with --subject and optional --json, --markdown or --quiet.");
+  }
+  const source = values["import-legacy"] as string;
+  checkDestinations(
+    [values.json, values.markdown].filter((path) => path !== undefined),
+    [source, subject]
+  );
+  let migrated: ReturnType<typeof importLegacyAssessment>;
+  try {
+    migrated = importLegacyAssessment(
+      readJsonFile(source, "The legacy assessment"),
+      readJsonFile(subject, "The subject file") as never
+    );
+  } catch (cause) {
+    throw new CliError(cause instanceof LegacyImportError ? cause.message : "The legacy import failed.", { cause });
+  }
+  if (values.json) {
+    writePrivateReport(values.json, `${JSON.stringify(migrated, null, 2)}\n`);
+  }
+  if (values.markdown) {
+    writePrivateReport(values.markdown, renderMigratedMarkdown(migrated));
+  }
+  if (!values.quiet) {
+    process.stdout.write(renderMigratedText(migrated));
+  }
+  return migrated.exitCode;
+}
+
+function renderRunOutput(report: ReturnType<typeof shareableReport>, markdown: string): string {
+  if (!report.run.selectedCaseId) {
+    return markdown;
+  }
+  const [result] = report.requirements.flatMap((row) => row.cases).concat(report.clauseCases);
+  if (!result) {
+    return markdown;
+  }
+  return `${result.outcome.toUpperCase()} ${result.caseId}\nThis run covers one case. Other checks were outside this run.\n`;
+}
+
+function screeningFor(values: ReturnType<typeof parseCli>["values"]) {
+  try {
+    return attestationScreening(values, `Use ${ATTESTATION_USAGE}.`);
+  } catch (cause) {
+    throw new CliError(cause instanceof AssessmentOptionError ? cause.message : "Could not read the statements.", {
+      cause,
+    });
+  }
+}
+
+function assessmentInputs(values: RunValues, oneCase: boolean) {
+  const screen = screeningFor(values);
+  const assessmentPaths = [values["assessment-json"], values["assessment-markdown"]];
+  if (oneCase && (screen || assessmentPaths.some((path) => path !== undefined))) {
+    throw new CliError("A one-case run has no assessment. Run the whole suite to assess and attest.");
+  }
+  return { screen, assessmentPaths };
+}
+
+function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
+  const selectedCase = caseId === undefined ? undefined : ALL_CASES.find((entry) => entry.caseId === caseId);
+  if (caseId !== undefined && !selectedCase) {
+    throw new CliError("Unknown case. Use --plan to find the exact case ID.");
+  }
+  if (selectedCase && reviewEvidencePath) {
+    throw new CliError("Use a full run to attach review evidence.");
+  }
+  return selectedCase;
+}
+
+function verifyRerunTarget(original: unknown, target: ConformanceReport["target"]): void {
+  try {
+    const { fixturePinned } = assertRerunTarget(original, {
+      suiteSha256: SUITE_SHA256,
+      specSha256: SPEC_SOURCE.sha256,
+      target,
+    });
+    process.stderr.write("Matched declared target identity, role scope, suite and Core revision.\n");
+    if (fixturePinned) {
+      process.stderr.write("Matched reported deployment and adapter fixture pins.\n");
+    } else {
+      process.stderr.write("The earlier report has no deployment or fixture pins. Verify them separately.\n");
+    }
+    if (target.roles.length === 1 && target.roles[0] === "client") {
+      process.stderr.write("This client-only rerun did not verify the peer endpoint.\n");
+    }
+  } catch (cause) {
+    throw new CliError(cause instanceof Error ? cause.message : "The rerun target did not match.", { cause });
+  }
+}
+
+function parseCli() {
+  return parseArgs({
     options: {
       target: { type: "string" },
+      case: { type: "string" },
+      "match-report": { type: "string" },
+      plan: { type: "string" },
+      "check-target": { type: "string" },
+      "check-classification": { type: "string" },
+      "import-legacy": { type: "string" },
       json: { type: "string" },
       markdown: { type: "string" },
       "requirements-json": { type: "string" },
+      "assessment-json": { type: "string" },
+      "assessment-markdown": { type: "string" },
+      ...ATTESTATION_OPTIONS,
+      "review-evidence": { type: "string" },
+      "private-diagnostics": { type: "string" },
       quiet: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
+}
 
-  if (values.help || !values.target) {
+async function main(): Promise<number> {
+  const { values } = parseCli();
+  if (values.help) {
     process.stdout.write(USAGE);
-    return values.help ? 0 : 1;
+    return 0;
   }
+  if (values["check-target"] !== undefined) {
+    return checkTarget(values.target, values["check-target"], Object.keys(values));
+  }
+  if (values["import-legacy"] !== undefined) {
+    return importLegacy(values);
+  }
+  if (values["check-classification"] !== undefined) {
+    return checkPublishedReport(values["check-classification"], Object.keys(values));
+  }
+  if (values.plan !== undefined) {
+    return printPlan(values.plan, Object.keys(values));
+  }
+  if (!values.target) {
+    process.stdout.write(USAGE);
+    return 1;
+  }
+  return await runTarget({ ...values, target: values.target });
+}
 
-  const adapter = await loadAdapter(values.target);
-  const report = await runSuite(adapter, ALL_CASES);
+async function runTarget(values: ReturnType<typeof parseCli>["values"] & { target: string }): Promise<number> {
+  const selectedCase = selectCase(values.case, values["review-evidence"]);
+  const originalPath = values["match-report"];
+  const original =
+    originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
+
+  const { screen, assessmentPaths } = assessmentInputs(values, selectedCase !== undefined);
+  const paths = [
+    values.json,
+    values.markdown,
+    values["requirements-json"],
+    values["private-diagnostics"],
+    ...assessmentPaths,
+  ].filter((path) => path !== undefined);
+  checkDestinations(paths, [
+    values.target,
+    ...[values.statements, values["trust-root"], values.revocations, values.subject].filter(
+      (path) => path !== undefined
+    ),
+    ...(values["review-evidence"] ? [values["review-evidence"]] : []),
+    ...(originalPath === undefined ? [] : [originalPath]),
+  ]);
+  const spec = readSpecText();
+  const targetPath = values.target;
+  const adapter = await loadPreparedTarget(targetPath, (candidate) => {
+    if (selectedCase && !candidate.roles.includes(assertCaseScope(selectedCase))) {
+      throw new CliError("The selected case does not match a role in this target configuration.");
+    }
+  });
+  const manifest = values["review-evidence"];
+  const reviewEvidence: ReviewEvidenceInput | undefined =
+    manifest === undefined
+      ? undefined
+      : {
+          directory: dirname(resolve(manifest)),
+          packets: readJsonFile(manifest, "Review evidence manifest"),
+        };
+  const { report: diagnostics, assessment: observed } = await runAssessedSuite(
+    adapter,
+    selectedCase ? [selectedCase] : ALL_CASES,
+    {
+      ...(selectedCase ? { selectedCaseId: selectedCase.caseId } : {}),
+      ...(reviewEvidence ? { reviewEvidence } : {}),
+      ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
+      ...(adapter.roles.length === 1 && adapter.roles.includes("client")
+        ? { createClientTarget: () => loadAdapter(targetPath) }
+        : {}),
+    },
+    !selectedCase
+  ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
+  const assessment = observed && screen ? screen(observed) : observed;
+  if (reviewEvidence) {
+    const artifacts = diagnostics.reviewEvidence.flatMap(({ evidenceFiles }) =>
+      evidenceFiles.map(({ path }) => resolve(reviewEvidence.directory, path))
+    );
+    checkDestinations(paths, artifacts);
+  }
+  return writeRunOutputs(values, diagnostics, assessment, spec);
+}
+
+type RunValues = ReturnType<typeof parseCli>["values"];
+
+/** Write every requested report, print the run, and return the exit code. */
+function writeRunOutputs(
+  values: RunValues,
+  diagnostics: ConformanceReport,
+  assessment: AssessmentReport | undefined,
+  spec: ReturnType<typeof readSpecText>
+): number {
+  const report = shareableReport(diagnostics);
+  const markdown = renderMarkdown(report);
+  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
 
   if (values.json) {
-    writeFileSync(values.json, `${JSON.stringify(report, null, 2)}\n`);
+    writePrivateReport(values.json, `${JSON.stringify(report, null, 2)}\n`);
   }
-  if (values["requirements-json"]) {
-    const requirements = buildRequirementsReport(report, readSpecText());
-    writeFileSync(values["requirements-json"], `${JSON.stringify(requirements, null, 2)}\n`);
+  if (values["requirements-json"] && requirements) {
+    writePrivateReport(values["requirements-json"], `${JSON.stringify(requirements, null, 2)}\n`);
   }
-  const markdown = renderMarkdown(report);
   if (values.markdown) {
-    writeFileSync(values.markdown, markdown);
+    writePrivateReport(values.markdown, markdown);
+  }
+  if (values["private-diagnostics"]) {
+    const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
+    writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
+  }
+  if (assessment && values["assessment-json"]) {
+    writePrivateReport(values["assessment-json"], `${JSON.stringify(assessment, null, 2)}\n`);
+  }
+  if (assessment && values["assessment-markdown"]) {
+    writePrivateReport(values["assessment-markdown"], renderAssessmentMarkdown(assessment));
   }
   if (!values.quiet) {
-    process.stdout.write(markdown);
+    process.stdout.write(renderRunOutput(report, markdown));
+    if (assessment) {
+      process.stdout.write(`\n${renderAssessmentText(assessment)}`);
+    }
   }
 
-  return exitCodeFor(report);
+  // A failure in either report is a failure; complete means both are complete.
+  const legacy = exitCodeFor(report);
+  const assessed = assessment?.exitCode ?? 0;
+  if (legacy === 1 || assessed === 1) {
+    return 1;
+  }
+  return legacy === 0 && assessed === 0 ? 0 : 2;
 }
 
 main().then(
@@ -161,7 +561,11 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+    const reason =
+      error instanceof CliError || error instanceof ReviewEvidenceError || error instanceof ReportPathError
+        ? error.message
+        : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";
+    process.stderr.write(`${reason}\n`);
     process.exitCode = 1;
   }
 );

@@ -18,21 +18,27 @@
 // These are two halves of one idea and it is worth stating plainly. The
 // artifact is the thing the owner actually approved, so it must be complete:
 // an artifact that omits retention or grant expiry records a consent the owner
-// was never shown the terms of. Client claims must appear there, because they
-// are material context the owner weighed — but attributed, because they are
-// unverifiable promises by the requesting client rather than protocol-enforced
-// terms. And they must NOT appear in the resolved grant, because anything in
-// the grant is something a resource server may enforce or a downstream
-// component may read as authority.
+// was never shown the terms of. Client claims rendered in final review must
+// appear there with attribution to the requesting client. They must stay
+// outside the resolved grant, which resource servers and downstream
+// components may read as authority.
 //
 // A finished grant cannot show any of this: by then the artifact either carried
 // the right facts or it did not, and both look identical from outside. That is
 // why every case here needs `stageApproval` plus `approvalArtifact`, and
-// reports `skip` naming the missing hook when a target has neither.
+// reports Not verified naming the missing hook when a target has neither.
 
-import type { StagedApproval, TargetAdapter } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, pass, skip } from "../harness/runner.ts";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AuthorizationPrivacyTranscript,
+  ConsentDisplayValue,
+  LocalizedConsentInput,
+  StagedApproval,
+  TargetAdapter,
+} from "../harness/adapter.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_STAGING_HOOK =
@@ -46,6 +52,82 @@ const COMMITMENTS = [
   "Data used only for this study and deleted at its conclusion.",
   "No third-party sharing of any record retrieved under this grant.",
 ] as const;
+const REFERENCE_APPROVAL_REVIEW_VERSION = "reference.approval-review.v1";
+
+function checkReferenceClaimBinding(
+  artifact: unknown,
+  handle: string,
+  requestClientId: string,
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const response = artifact as {
+    approval_review?: {
+      version?: unknown;
+      client?: { client_id?: unknown };
+      client_claims?: unknown;
+    };
+    approval_review_revision?: unknown;
+    batch?: unknown;
+    request_uri?: unknown;
+  };
+  // The response can support the binding check. A contradiction cannot
+  // fail the conditional clauses without evidence of final presentation.
+  const review = response.approval_review;
+  if (
+    review?.version !== REFERENCE_APPROVAL_REVIEW_VERSION ||
+    response.batch !== false ||
+    response.request_uri !== handle
+  ) {
+    return unverified(
+      "The review response does not carry the single approval artifact for this pending request.",
+      evidence
+    );
+  }
+  // DataConnect hashes the whole artifact using JSON with recursively
+  // sorted object keys. Bind both sibling fields through that digest.
+  const canonical = JSON.stringify(review, (_key, value: unknown) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return value;
+    }
+    const object = value as Record<string, unknown>;
+    // biome-ignore lint/suspicious/useArraySortCompare: The wire digest uses UTF-16 key order.
+    const keys = Object.keys(object).sort();
+    return Object.fromEntries(keys.map((key) => [key, object[key]]));
+  });
+  const digest = createHash("sha256").update(canonical).digest("base64url");
+  if (response.approval_review_revision !== `${REFERENCE_APPROVAL_REVIEW_VERSION}:sha256:${digest}`) {
+    return unverified("The issued review revision does not digest the returned approval artifact.", evidence);
+  }
+  if (review.client_claims === null || review.client_claims === undefined) {
+    return unverified(
+      "The approval artifact carries no client claims, and final presentation is unobserved.",
+      evidence
+    );
+  }
+  if (review.client?.client_id !== requestClientId) {
+    return unverified("The approval artifact attributes commitments to a different client than the request.", evidence);
+  }
+  return isDeepStrictEqual(review.client_claims, { commitments: [...COMMITMENTS] })
+    ? pass(evidence)
+    : unverified("The approval artifact does not bind the exact submitted client commitments.", evidence);
+}
+
+const LOCALIZED_LABEL: LocalizedConsentInput = {
+  label: {
+    member: "streams.items.display.label",
+    values: { FR: "Entrées du carnet", es: "Entradas del cuaderno", en: "Notebook entries" },
+  },
+  defaultLanguage: "fr",
+};
+
+function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: string): boolean {
+  const selected = values.filter(({ member }) => member === LOCALIZED_LABEL.label.member);
+  return (
+    selected.length === 1 &&
+    selected[0]?.language?.toLowerCase() === language.toLowerCase() &&
+    selected[0]?.text === LOCALIZED_LABEL.label.values[language]
+  );
+}
 
 function artifactEvidence(label: string, artifact: unknown): Evidence {
   return {
@@ -105,6 +187,51 @@ function containsText(structure: unknown, text: string): boolean {
   return false;
 }
 
+/** Match only documented binding correlation values, and only at their own positions. */
+export function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
+  const headers = Object.fromEntries(
+    Object.entries(transcript.headers)
+      .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+      .filter(
+        ([name, value]) =>
+          !(
+            (name === "date" && value === transcript.responseCorrelation?.date) ||
+            (name === "request-id" && value === transcript.responseCorrelation?.requestId)
+          )
+      )
+  );
+  let { callback } = transcript;
+  if (callback && transcript.requestState !== undefined) {
+    if (callback.state !== transcript.requestState) {
+      return null;
+    }
+    callback = Object.fromEntries(Object.entries(callback).filter(([name]) => name !== "state"));
+    // The actual Location must agree with the separately captured callback.
+    if (headers.location !== undefined) {
+      const location = new URL(headers.location, "https://fixture.invalid");
+      if (
+        location.searchParams.getAll("state").length !== 1 ||
+        location.searchParams.get("state") !== transcript.requestState
+      ) {
+        return null;
+      }
+      location.searchParams.delete("state");
+      headers.location = location.toString();
+    }
+  }
+  const body = transcript.body as { error?: unknown } | null;
+  if ((callback?.error ?? body?.error) !== "access_denied") {
+    return null;
+  }
+  return {
+    status: transcript.status,
+    headers,
+    body: transcript.body,
+    callback,
+    transactionStates: transcript.transactionStates,
+  };
+}
+
 /**
  * Find a key anywhere in the artifact, at any depth, and return its value.
  *
@@ -144,8 +271,25 @@ function findKey(structure: unknown, key: string): { readonly value: unknown } |
 function statesFact(artifact: unknown, names: readonly string[]): boolean {
   return names.some((name) => {
     const found = findKey(artifact, name);
-    return found !== null && found.value !== null && found.value !== undefined;
+    return found !== null && isSubstantive(found.value);
   });
+}
+
+/** A stated fact is not null, blank, an empty list or an empty object: those state nothing. */
+function isSubstantive(value: unknown): boolean {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === "object") {
+    return Object.keys(value).length > 0;
+  }
+  return true;
 }
 
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T/u;
@@ -213,6 +357,7 @@ function resolvedFacts(
   seeded: { readonly name: string; readonly fields: readonly string[]; readonly consentTimeField?: string },
   retention: { maxDuration: string; onExpiry: string },
   since: string,
+  until: string,
   grant: unknown
 ): ResolvedFact[] {
   const root = (typeof grant === "object" && grant !== null ? grant : null) as Record<string, unknown> | null;
@@ -237,7 +382,7 @@ function resolvedFacts(
     facts.push({ label: "resources", values: resources });
   }
   if (seeded.consentTimeField !== undefined) {
-    facts.push({ label: "temporal field and since", values: [seeded.consentTimeField, since] });
+    facts.push({ label: "temporal field, since and until", values: [seeded.consentTimeField, since, until] });
   }
   // Grant expiry. Core Section 7: `expires_at` "Absent means no expiry", so an
   // artifact for a grant that has none states that fact fully by carrying no
@@ -262,6 +407,140 @@ function missingArtifactFacts(artifact: unknown, facts: readonly ResolvedFact[])
 }
 
 export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
+    requirementId: "AS-54",
+    assertion:
+      "Captured OAuth refusals for authenticated owner decline and private ineligibility expose equivalent client-visible outcomes.",
+    async run({ adapter }) {
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      if (!(fixture?.declined && fixture.ineligible)) {
+        return unverified(
+          "Requires captured client-visible transcripts for ordinary synthetic consent flows in authorizationPrivacyFixture."
+        );
+      }
+      const decline = normalizeDenial(fixture.declined);
+      const ineligible = normalizeDenial(fixture.ineligible);
+      return decline && ineligible && isDeepStrictEqual(decline, ineligible)
+        ? pass()
+        : fail(
+            "Private ineligibility and owner decline did not both return equivalent access_denied response, callback, and transaction observations."
+          );
+    },
+  },
+  {
+    caseId: "AS-32/client-result-contains-only-approved-inventory",
+    requirementId: "AS-32",
+    assertion:
+      "A successful token response authorizes only the source, stream, and instance chosen during owner review.",
+    async run({ adapter }) {
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      if (!fixture?.successful) {
+        return unverified(
+          "Requires a captured successful synthetic consent result with an independently known approved subset."
+        );
+      }
+      const { approved, tokenResponse, unapproved } = fixture.successful;
+      if (
+        new Set(unapproved).size < 2 ||
+        unapproved.some((value) => !value || Object.values(approved).includes(value))
+      ) {
+        return unverified(
+          "The privacy fixture did not distinguish the approved result from unapproved synthetic inventory."
+        );
+      }
+      const body = tokenResponse as { authorization_details?: unknown } | null;
+      const details = body?.authorization_details;
+      if (!Array.isArray(details) || details.length !== 1 || details[0]?.type !== "https://pdpp.dev/data-access") {
+        return fail("The successful fixture response did not contain exactly one Core data-access result.");
+      }
+      const grant = details[0].grant as
+        | { source?: { id?: string }; streams?: { name?: string; instance_ids?: string[] }[] }
+        | undefined;
+      if (
+        grant?.source?.id !== approved.sourceId ||
+        !Array.isArray(grant.streams) ||
+        grant.streams.length !== 1 ||
+        grant.streams[0]?.name !== approved.stream ||
+        !isDeepStrictEqual(grant.streams[0].instance_ids, [approved.instanceId])
+      ) {
+        return fail(
+          "The result's source, stream, or instance scope differs from the owner's independently observed approval."
+        );
+      }
+      const serialized = JSON.stringify(tokenResponse);
+      if (unapproved.some((value) => serialized.includes(value))) {
+        return fail("Unapproved synthetic inventory appeared in the client-visible token response.");
+      }
+      return pass();
+    },
+  },
+  {
+    caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
+    requirementId: "AS-34",
+    assertion:
+      "The final consent label follows owner preference, ordered lookup of parseable tags, and declaration default fallback.",
+    async run({ adapter }) {
+      if (!adapter.renderLocalizedConsent) {
+        return unverified("Requires the renderLocalizedConsent hook to read an actual final consent surface.");
+      }
+      const scenarios = [
+        { label: "declaration default control", language: "FR", preferences: {} },
+        { label: "owner preference", language: "en", preferences: { ownerLanguage: "en-GB", uiLocales: "es-MX fr" } },
+        { label: "first matching request preference", language: "es", preferences: { uiLocales: "eo es-MX en-US" } },
+        {
+          label: "first matching request preference after a malformed request tag",
+          language: "en",
+          preferences: { uiLocales: "eo es-MX- en-US" },
+        },
+        { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
+      ];
+      const evidence: Evidence[] = [];
+      for (const scenario of scenarios) {
+        // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
+        const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
+        evidence.push(artifactEvidence(scenario.label, review?.rendered ?? null));
+        if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
+          return fail(
+            `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`,
+            evidence
+          );
+        }
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "AS-34/chosen-declaration-label-bound-and-retained",
+    requirementId: "AS-34",
+    assertion:
+      "The localized label's identity, exact text, and chosen language survive the approval artifact, revision, and retained consent evidence.",
+    async run({ adapter }) {
+      if (!adapter.renderLocalizedConsent) {
+        return unverified("Requires the renderLocalizedConsent hook to read the review and its approval bindings.");
+      }
+      const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, uiLocales: "es-MX" });
+      if (!(review && matchesDisplayLabel(review.rendered, "es"))) {
+        return fail("The final review did not render the fixture's selected Spanish label.");
+      }
+      if (!(review.boundDisplay && review.revisionDisplay && review.approveAndReadRetainedDisplay)) {
+        return unverified(
+          "The adapter cannot read all three binding surfaces: approval artifact, revision input, and retained consent evidence."
+        );
+      }
+      const retained = await review.approveAndReadRetainedDisplay();
+      const observations = [
+        { label: "approval artifact", values: review.boundDisplay },
+        { label: "review revision input", values: review.revisionDisplay },
+        { label: "retained consent evidence", values: retained },
+      ];
+      const evidence = observations.map(({ label, values }) => artifactEvidence(label, values));
+      const different = observations.find(({ values }) => !(values && matchesDisplayLabel(values, "es")));
+      return different
+        ? fail(`The ${different.label} did not bind exactly the displayed member, string, and language.`, evidence)
+        : pass(evidence);
+    },
+  },
   // ----------------------------------------------------------------- 7.2-2 ---
   {
     caseId: "AS-15/final-approval-artifact-carries-resolved-terms",
@@ -271,10 +550,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no selection to review.");
+        return unverified("No seeded stream, so there is no selection to review.");
       }
       const retention = { maxDuration: "P30D", onExpiry: "delete" } as const;
       const since = "2026-01-01T00:00:00Z";
+      const until = "2026-09-01T00:00:00Z";
       const request = {
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         // Retention is REQUESTED, never invented by the AS, so the request has
@@ -282,11 +562,13 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         // the case reports "the artifact omits retention" against a server that
         // was never asked for any -- a loud false finding.
         retention,
-        ...(seeded.consentTimeField ? { timeConstraint: { field: seeded.consentTimeField, from: since } } : {}),
+        ...(seeded.consentTimeField
+          ? { timeConstraint: { field: seeded.consentTimeField, from: since, to: until } }
+          : {}),
       };
       const staged = await stagedArtifact(adapter, request);
       if ("reason" in staged) {
-        return skip(staged.reason);
+        return unverified(staged.reason);
       }
       const evidence = [artifactEvidence("final approval artifact", staged.artifact)];
 
@@ -298,7 +580,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // approval yields no grant body the AS-chosen facts fall back to the
       // member-name check inside resolvedFacts.
       const resolvedGrant = (await arrange("staged.approve", () => staged.staged.approve()))?.rawGrant;
-      const facts = resolvedFacts(seeded, retention, since, resolvedGrant);
+      const facts = resolvedFacts(seeded, retention, since, until, resolvedGrant);
 
       // Section 7.2 names these facts individually, so they are checked
       // individually: an artifact carrying the streams but not the retention is
@@ -321,6 +603,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+
       return pass(evidence);
     },
   },
@@ -330,47 +613,52 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     requirementId: "AS-15",
     assertion:
-      "Client claims rendered on the review surface are bound into the final approval artifact exactly as submitted and attributed to the client.",
+      "The staged approval artifact and its revision carry the exact submitted commitments attributed to the requesting client.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no selection to attach claims to.");
+        return unverified("No seeded stream, so there is no selection to attach claims to.");
       }
       const staged = await stagedArtifact(adapter, {
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         clientClaims: { commitments: [...COMMITMENTS] },
       });
       if ("reason" in staged) {
-        return skip(staged.reason);
+        return unverified(staged.reason);
       }
-      const evidence = [artifactEvidence("final approval artifact with client_claims", staged.artifact)];
-      const artifact = staged.artifact as Record<string, unknown>;
-      const bound = artifact.client_claims as { attributed_to?: unknown; commitments?: unknown } | undefined;
-
-      if (!bound) {
-        // Core gates this clause on the claims being RENDERED. A target that
-        // renders none is outside its applicability rather than in violation,
-        // and saying so is more honest than failing it.
-        return skip(
-          "The staged artifact carries no client_claims, so this deployment does not render them on the final review surface and clause 6.3-2's condition is not met. A target that renders claims binds them here."
-        );
+      const evidence = [artifactEvidence("staged approval artifact with client_claims", staged.artifact)];
+      const { approvalArtifactFormat, handle, requestClientId, reviewRevision } = staged.staged;
+      if (!requestClientId) {
+        return unverified("The initiating client ID is unavailable independently of the review response.", evidence);
       }
 
-      const commitments = Array.isArray(bound.commitments) ? bound.commitments.map(String) : [];
-      const missing = COMMITMENTS.filter((c) => !commitments.includes(c));
-      if (missing.length > 0) {
-        return fail(
-          `The artifact binds client claims that are not the ones submitted. Missing verbatim: ${missing.map((c) => JSON.stringify(c)).join(", ")}; bound instead: ${JSON.stringify(commitments)}. Core Section 6: rendered claims MUST be normalized and bound EXACTLY. Retained consent evidence that says something the client did not say cannot support the consent it records.`,
+      if (approvalArtifactFormat === "reference-approval-review-v1") {
+        return checkReferenceClaimBinding(staged.artifact, handle, requestClientId, evidence);
+      }
+
+      if (approvalArtifactFormat !== "synthetic-approval-review") {
+        return unverified(
+          "The staged artifact has no independently identified review format for checking claim binding.",
           evidence
         );
       }
-      if (bound.attributed_to === undefined || bound.attributed_to === null || bound.attributed_to === "") {
-        return fail(
-          `The artifact binds the client claims but carries no client attribution for them. Core Section 6 requires the claims to be bound "with client attribution", and the trust boundary is the reason: claims are self-asserted and unverifiable, so an unattributed commitment reads on the review surface as a term the protocol enforces rather than as a promise by the requesting client.`,
+      const response = staged.artifact as {
+        review_revision?: unknown;
+        client_claims?: { attributed_to?: unknown; commitments?: unknown };
+      };
+      const bound = response.client_claims;
+      if (!(bound && reviewRevision) || response.review_revision !== reviewRevision) {
+        return unverified(
+          "The staged response does not expose claims together with its issued review revision.",
           evidence
         );
       }
-      return pass(evidence);
+      if (bound.attributed_to !== requestClientId) {
+        return fail("The approval artifact does not attribute the commitments to the requesting client.", evidence);
+      }
+      return isDeepStrictEqual(bound.commitments, [...COMMITMENTS])
+        ? pass(evidence)
+        : fail("The approval artifact does not bind the exact submitted client commitments.", evidence);
     },
   },
 
@@ -382,17 +670,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no grant to inspect.");
+        return unverified("No seeded stream, so there is no grant to inspect.");
       }
       const issued = await adapter.issueGrant({
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         clientClaims: { commitments: [...COMMITMENTS] },
       });
       if (!issued) {
-        return skip("The target issued no grant for a request carrying client claims, so there is nothing to inspect.");
+        return unverified(
+          "The target issued no grant for a request carrying client claims, so there is nothing to inspect."
+        );
       }
       if (issued.rawGrant === undefined) {
-        return skip(
+        return unverified(
           "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
         );
       }
@@ -404,6 +694,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // name. The commitments are distinctive sentences, so a match is the
       // client's text and not a coincidence.
       const leaked = COMMITMENTS.filter((c) => containsText(issued.rawGrant, c));
+      // A `client_claims` member anywhere in the grant is the leak too, even
+      // when its text is truncated or paraphrased so no exact sentence matches.
+      if (leaked.length === 0 && findKey(issued.rawGrant, "client_claims") !== null) {
+        return fail(
+          "The resolved grant carries a `client_claims` member. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement, whatever their text.",
+          evidence
+        );
+      }
       if (leaked.length > 0) {
         return fail(
           `The resolved grant carries the client's claims: ${leaked.map((c) => JSON.stringify(c)).join(", ")}. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement. They are unverifiable, self-asserted statements; inside the grant they become something a resource server may enforce or a downstream component may read as authorization, which is exactly the confusion the trust boundary exists to prevent.`,

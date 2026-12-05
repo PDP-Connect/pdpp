@@ -1,0 +1,200 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import { request } from "../harness/http.ts";
+import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  ProcessingProfilePin,
+  ProcessingProfileProbe,
+  ProcessingRegistration,
+} from "../harness/processing-profile.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
+import { fail, pass } from "../harness/runner.ts";
+import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
+import { requirementById } from "../requirements/catalog.ts";
+import { unverified } from "./held-data.ts";
+import { deploymentCase, object } from "./lifecycle-case.ts";
+import type { ProfileAssertion } from "./processing-trials.ts";
+import { inspectTrial, PROFILE_ASSERTIONS } from "./processing-trials.ts";
+
+// Only an independently approved, publicly recorded registration may be added here.
+// The locked Core defines no active AI training or independent-recipient permission.
+// Adapters cannot install registrations. The case-oracle-only contract lives under test/.
+const REGISTERED: readonly ProcessingRegistration[] = [];
+export function isRegisteredProcessingPermission(uri: string): boolean {
+  return REGISTERED.some(({ permission }) => permission === uri);
+}
+
+const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+function matchesPin(actual: ProcessingProfilePin | undefined, expected: ProcessingProfilePin): boolean {
+  return actual?.id === expected.id && actual.version === expected.version && actual.sha256 === expected.sha256;
+}
+
+/** Evaluate the received evidence. This helper makes no registration or deployment claim. */
+export async function exerciseProfileAssertion(
+  assertion: ProfileAssertion,
+  registration: ProcessingRegistration,
+  probe: ProcessingProfileProbe
+): Promise<CaseVerdict> {
+  if (
+    !(probe.document instanceof Uint8Array && probe.registrationDocument instanceof Uint8Array) ||
+    hash(probe.document) !== registration.sha256 ||
+    hash(probe.registrationDocument) !== registration.registrationSha256
+  ) {
+    return unverified("The received defining profile or registration document differs from its immutable digest.");
+  }
+  const caseId = `${assertion.requirement}/${assertion.slug}`;
+  const role = requirementById(assertion.requirement)?.role;
+  if (!role) {
+    throw new Error(`Missing role for ${caseId}`);
+  }
+  const profile = { id: registration.id, version: registration.version, sha256: registration.sha256 };
+  const unavailable: string[] = [];
+  let contradiction: string | undefined;
+  for (const step of assertion.trials(registration)) {
+    const challenge = randomUUID();
+    let receipt: Awaited<ReturnType<ProcessingProfileProbe["receive"]>>;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: The isolated fixture must finish one trial before it resets for the next.
+      receipt = await probe.receive({
+        caseId,
+        trial: step.name,
+        profile,
+        role,
+        challenge,
+        registrationSha256: registration.registrationSha256,
+        input: structuredClone(step.input),
+      });
+    } catch {
+      unavailable.push(`No observable receive result for ${step.name}.`);
+      continue;
+    }
+    if (
+      !(
+        receipt &&
+        receipt.challenge === challenge &&
+        receipt.role === role &&
+        receipt.caseId === caseId &&
+        receipt.trial === step.name &&
+        matchesPin(receipt.profile, registration) &&
+        receipt.registrationSha256 === registration.registrationSha256 &&
+        receipt.observed &&
+        typeof receipt.observed === "object" &&
+        !Array.isArray(receipt.observed)
+      )
+    ) {
+      unavailable.push(`Missing or misbound observation for ${step.name}.`);
+      continue;
+    }
+    const { contradiction: trialContradiction, missing } = inspectTrial(step, receipt.observed);
+    if (trialContradiction) {
+      contradiction ??= `The received ${trialContradiction} contradicts the ${step.name} observation.`;
+    }
+    if (missing) {
+      unavailable.push(`Missing ${missing} observation for ${step.name}.`);
+    }
+  }
+  if (contradiction) {
+    return fail(contradiction);
+  }
+  if (unavailable.length) {
+    return unverified(unavailable.join(" "));
+  }
+  return pass();
+}
+
+function advertisedRegistrations(
+  received: unknown,
+  claims: ProcessingSupportEvidence,
+  operation: ProfileAssertion["applies"]
+): CaseVerdict | ProcessingRegistration[] {
+  const metadata = object(received);
+  const advertised =
+    metadata.pdpp_processing_permissions_supported === undefined ? [] : metadata.pdpp_processing_permissions_supported;
+  if (Array.isArray(advertised) && !advertised.length && !claims.profiles.length) {
+    return unverified("The sourced empty profile inventory agrees with the observed permission advertisement.");
+  }
+  if (!(Array.isArray(advertised) && advertised.length && claims.profiles.length)) {
+    return unverified(
+      "No advertised permission with a declared, pinned and independently registered defining profile."
+    );
+  }
+  const registered = REGISTERED.filter((entry) => advertised.includes(entry.permission));
+  if (
+    advertised.some((uri) => !registered.some((entry) => uri === entry.permission)) ||
+    claims.profiles.some(
+      (claim) => typeof claim === "string" || !registered.some((entry) => matchesPin(claim, entry))
+    ) ||
+    registered.some((entry) => !claims.profiles.some((claim) => typeof claim !== "string" && matchesPin(claim, entry)))
+  ) {
+    return unverified(
+      "The advertisement and profile claims do not match immutable, independently approved registrations."
+    );
+  }
+  const applicable = registered.filter((entry) => !operation || entry[operation]);
+  if (!applicable.length) {
+    return unverified("No registered and advertised profile defines this operation.");
+  }
+  return applicable;
+}
+
+export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
+  deploymentCase(
+    assertion.requirement,
+    assertion.slug,
+    assertion.assertion,
+    "adapter-observed",
+    async (fixture, _deployment, { processingSupport: claims }) => assessAdvertisedProfiles(assertion, fixture, claims)
+  )
+);
+
+async function assessAdvertisedProfiles(
+  assertion: (typeof PROFILE_ASSERTIONS)[number],
+  fixture: LifecycleFixture,
+  claims: ProcessingSupportEvidence | undefined
+): Promise<CaseVerdict> {
+  if (!claims?.source.trim()) {
+    return unverified("No sourced profile inventory to compare with independently registered permissions.");
+  }
+  const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (
+    metadataResponse.status !== 200 ||
+    !metadataResponse.json ||
+    typeof metadataResponse.json !== "object" ||
+    Array.isArray(metadataResponse.json)
+  ) {
+    return unverified("The fixture authorization server's permission advertisement could not be observed.");
+  }
+  const applicable = advertisedRegistrations(metadataResponse.json, claims, assertion.applies);
+  if ("outcome" in applicable) {
+    return applicable;
+  }
+  const missing: string[] = [];
+  let contradiction: CaseVerdict | undefined;
+  for (const entry of applicable) {
+    let probe: ProcessingProfileProbe | null | undefined;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: The fixture is isolated for one profile at a time.
+      probe = await fixture.processingProfile?.({ id: entry.id, version: entry.version, sha256: entry.sha256 });
+    } catch {
+      missing.push(`The ${entry.id} profile probe did not return an observation.`);
+      continue;
+    }
+    if (!probe) {
+      missing.push(`No operation, acquisition and artifact observations for ${entry.id}.`);
+      continue;
+    }
+    const verdict = await exerciseProfileAssertion(assertion, entry, probe);
+    if (verdict.outcome === "fail") {
+      contradiction ??= verdict;
+    } else if (verdict.outcome !== "pass") {
+      missing.push(verdict.detail);
+    }
+  }
+  if (contradiction) {
+    return contradiction;
+  }
+  return missing.length > 0 ? unverified(missing.join(" ")) : pass();
+}

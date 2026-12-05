@@ -1,0 +1,206 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { markdownFromText, renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { renderAssessmentText } from "../src/report/assessment-text.ts";
+import { assessmentView } from "../src/report/assessment-view.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
+import { buildAssessmentReport, buildReport } from "../src/report/result.ts";
+
+const present = <T>(value: T | undefined): T => {
+  if (value === undefined) {
+    throw new Error("Expected a fixture entry that is not there.");
+  }
+  return value;
+};
+const BAD_ESCAPED = /bad\\\|\\`&lt;script&gt;/u;
+const SUBJECT = /subject/u;
+const FAILED_VERDICT = /failed/u;
+const ALL_PASSED_VERDICT = /every required assertion passed/u;
+const EXIT_ZERO_DISAGREES = /exit code 0 disagrees/u;
+const INCOMPLETE_VERDICT = /incomplete/u;
+const DISAGREES = /disagrees/u;
+const hostile = "bad|`<script>\u001b";
+const RAW_BLOCK_SYNTAX = /<script>|^---$|^- item$|^> quote$|^1\. numbered$/mu;
+const ESCAPED_SCRIPT = /&lt;script&gt;&amp;/u;
+
+test("plain assessment text cannot introduce HTML or Markdown block syntax", () => {
+  const rendered = markdownFromText("title\n<script>&\n---\n- item\n> quote\n1. numbered");
+  assert.doesNotMatch(rendered, RAW_BLOCK_SYNTAX);
+  assert.match(rendered, ESCAPED_SCRIPT);
+});
+const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
+  caseId: `${id}/case`,
+  requirement: {
+    id,
+    role: "client",
+    level,
+    coreLine: 123,
+    text: `Core sentence for ${id} ${hostile}`,
+    evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", condition: "when enabled", coreLine: 124 },
+  },
+});
+const plan = [item("one"), item("two"), item("three"), item("four"), item("advice", "should"), item("choice", "may")];
+const results: AssertionResult[] = [
+  { caseId: "one/case", outcome: "pass", evidence: [{ source: hostile, observation: "observed" }] },
+  { caseId: "two/case", outcome: "fail", detail: "wrong", evidence: [{ source: "wire", observation: "refused" }] },
+  {
+    caseId: "three/case",
+    outcome: "not-applicable",
+    condition: { condition: "when enabled", coreLine: 124 },
+    evidence: [{ source: "inventory", observation: "absent" }],
+  },
+  { caseId: "four/case", outcome: "not-verified", missingInput: "fixture" },
+];
+const report = buildAssessmentReport({
+  subject: { id: hostile, version: "1", limits: ["test only"] },
+  plan,
+  results,
+  signedStatements: [
+    { kind: "self-signed", signer: "operator", statement: "claim", signature: "sig", requirementIds: ["one"] },
+    {
+      kind: "reviewed",
+      signer: "operator",
+      reviewer: "reviewer",
+      statement: "reviewed claim",
+      signature: "sig",
+      requirementIds: ["two"],
+    },
+  ],
+});
+
+test("renders all findings and counts, and shows unscreened statements without crediting them", () => {
+  for (const output of [
+    renderAssessmentText(report),
+    renderAssessmentMarkdown(report),
+    JSON.stringify(assessmentView(report)),
+  ]) {
+    for (const value of [
+      "one",
+      "123",
+      "Core sentence for one",
+      "observed",
+      "wrong",
+      "refused",
+      "when enabled",
+      "absent",
+      "fixture",
+      "Not screened, not counted",
+      "reviewer",
+    ]) {
+      assert.ok(output.includes(value), value);
+    }
+    assert.ok(!output.includes("<script>"));
+    assert.ok(!output.includes("\u001b"));
+  }
+  assert.equal(assessmentView(report).roles[0]?.counts.pass, 1);
+  // These statements were never screened, so none counts as attested.
+  assert.equal(assessmentView(report).roles[0]?.counts.attested, 0);
+  assert.match(renderAssessmentMarkdown(report), BAD_ESCAPED);
+});
+
+test("CLI prints a report and returns its assessment exit code", () => {
+  const dir = mkdtempSync(join(tmpdir(), "assessment-render-"));
+  try {
+    for (const code of [0, 1, 2] as const) {
+      const file = join(dir, `${code}.json`);
+      const selected = code === 2 ? [] : [present(results[code === 1 ? 1 : 0])];
+      writeFileSync(
+        file,
+        JSON.stringify(
+          buildAssessmentReport({
+            subject: { id: "subject", version: "1", limits: [] },
+            plan: [present(plan[code === 1 ? 1 : 0])],
+            results: selected,
+          })
+        )
+      );
+      const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file, "--markdown"], {
+        encoding: "utf8",
+      });
+      assert.equal(run.status, code, run.stderr);
+      assert.match(run.stdout, SUBJECT);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy review table escapes untrusted values without code spans", () => {
+  const base = buildReport({
+    suite: { name: "test", version: "1" },
+    target: { id: "t", version: "1", baseUrl: "http://localhost:1", roles: ["client"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+  });
+  const packet = {
+    clauseId: hostile,
+    role: hostile,
+    outcome: "pass",
+    claim: hostile,
+    reviewedBy: hostile,
+    reviewedOn: hostile,
+    evidenceFiles: [{ path: hostile, sha256: hostile, description: hostile }],
+  };
+  const output = renderMarkdown({ ...base, reviewEvidence: [packet] } as unknown as Parameters<
+    typeof renderMarkdown
+  >[0]);
+  const row = output.split("\n").find((line) => line.includes("&lt;script&gt;"));
+  assert.ok(row);
+  assert.ok(row.includes("bad\\|\\`&lt;script&gt;"));
+  assert.equal((row.match(/(?<!\\)\|/gu) ?? []).length, 8);
+});
+
+test("the headline verdict follows the required outcomes, and names an exit code that disagrees", () => {
+  const failing = { ...report, exitCode: 0 as const };
+  const failView = assessmentView(failing);
+  assert.match(failView.verdict, FAILED_VERDICT);
+  assert.doesNotMatch(failView.verdict, ALL_PASSED_VERDICT);
+  assert.equal(failView.exitCodeDisagrees, true);
+  assert.match(renderAssessmentText(failing), EXIT_ZERO_DISAGREES);
+
+  // A failure beats incomplete evidence, so exit code 2 with a failed required record is still a failure.
+  const hidden = { ...report, exitCode: 2 as const };
+  assert.match(assessmentView(hidden).verdict, FAILED_VERDICT);
+  assert.equal(assessmentView(hidden).exitCodeDisagrees, true);
+
+  // A report whose exit code agrees is not flagged.
+  assert.equal(assessmentView(report).exitCodeDisagrees, false);
+  const incomplete = buildAssessmentReport({
+    subject: { id: "subject", version: "1", limits: [] },
+    plan: [present(plan[3])],
+    results: [],
+  });
+  assert.equal(assessmentView(incomplete).exitCodeDisagrees, false);
+  assert.match(assessmentView({ ...incomplete, exitCode: 0 }).verdict, INCOMPLETE_VERDICT);
+  const passing = buildAssessmentReport({
+    subject: { id: "subject", version: "1", limits: [] },
+    plan: [present(plan[0])],
+    results: [present(results[0])],
+  });
+  assert.equal(assessmentView(passing).exitCodeDisagrees, false);
+  assert.match(assessmentView({ ...passing, exitCode: 1 }).verdict, ALL_PASSED_VERDICT);
+  assert.equal(assessmentView({ ...passing, exitCode: 1 }).exitCodeDisagrees, true);
+});
+
+test("CLI exits by the records when the stored exit code says the report passed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "assessment-render-"));
+  try {
+    const file = join(dir, "tampered.json");
+    writeFileSync(file, JSON.stringify({ ...report, exitCode: 0 }));
+    const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, DISAGREES);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

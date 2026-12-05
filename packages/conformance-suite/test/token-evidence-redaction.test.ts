@@ -26,6 +26,7 @@ class CredentialResponseAdapter extends ReferenceTargetAdapter {
     const grant = await super.issueGrant(request);
     assert.ok(grant);
     const body = grant.tokenResponseBody as Record<string, unknown>;
+    const details = body.authorization_details as { type: string; grant: Record<string, unknown> }[];
     return {
       ...grant,
       tokenResponseBody: {
@@ -33,7 +34,14 @@ class CredentialResponseAdapter extends ReferenceTargetAdapter {
         access_token: "SENTINEL-AT",
         refresh_token: "SENTINEL-RT",
         id_token: "SENTINEL-ID",
-        ...(this.mismatch ? { authorization_details: [{ streams: [{ name: "other", fields: ["id"] }] }] } : {}),
+        ...(this.mismatch
+          ? {
+              authorization_details: details.map((detail) => ({
+                ...detail,
+                grant: { ...detail.grant, access_mode: "single_use" },
+              })),
+            }
+          : {}),
       },
       tokenResponseHeaders: {
         "cache-control": this.cacheControl ?? (this.mismatch ? "public" : "no-store"),
@@ -49,7 +57,8 @@ describe("token credentials never enter serialized conformance reports", () => {
   for (const suffix of ["forbids-caching", "carries-granted-authorization-details"]) {
     for (const mismatch of [false, true]) {
       it(`redacts ${suffix} on ${mismatch ? "failure" : "success"}`, async () => {
-        const conformanceCase = ALL_CASES.find((c) => c.caseId === `AS-9/token-response-${suffix}`);
+        const requirement = suffix === "forbids-caching" ? "AS-9" : "AS-32";
+        const conformanceCase = ALL_CASES.find((c) => c.caseId === `${requirement}/token-response-${suffix}`);
         assert.ok(conformanceCase);
         const report = await runSuite(new CredentialResponseAdapter(mismatch), [conformanceCase]);
         const result = report.requirements.flatMap((r) => r.cases).find((c) => c.caseId === conformanceCase.caseId);

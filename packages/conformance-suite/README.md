@@ -5,286 +5,418 @@ SPDX-License-Identifier: Apache-2.0
 
 # PDPP conformance suite
 
-An executable, role-based conformance suite for PDPP Core v0.1 Section 9.
+Run the suite against the source, application, or server you want to assess. Each result identifies the Core text, suite release, target and roles it covers. A successful self-test establishes that the harness observed the expected behavior in its fixture. A claim about an implementation requires a run through that implementation.
 
-Core §9 says a formal suite "is planned but is not defined in v0.1". This package is
-tooling toward that, built against the requirements Section 9 already numbers. It
-changes no spec text and no programme rule.
+This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038fbe9807e65ac327763d87c`. The suite checks the SHA-256 of its [frozen copy](spec/spec-core.md) before scoring. Core §9 has 57 AS items, 33 RS items and 33 client items, including retired AS item 17. The [clause inventory](../../docs/reference/conformance-normative-matrix.md) covers obligations outside that index. The held-data and onward-disclosure tables add 36 named scenarios with distinct variants.
 
-## What this is not
+The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, reference target configuration and launcher, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
-- **Not a certification.** No output confers status. GOVERNANCE.md §5 makes conferring
-  status the technical committee's act, and §4 opens Verified Operator on the suite's
-  publication, not on a passing run. The report has no `certified` field at any level,
-  and a test asserts the rendered report never uses the word.
-- **Not a claim about any deployment.** A report describes one target at one moment.
-- **Not complete.** It covers a minority of Section 9 (see Coverage below). That is
-  stated in every report rather than left for a reader to discover.
+## Run a target
 
-## Design
-
-**Black-box and adapter-driven.** Target cases speak HTTP to a target's `baseUrl`
-through [`TargetAdapter`](./src/harness/adapter.ts), which supplies the two things a
-black-box client cannot do for itself: obtain credentials (Core §8 leaves owner-token
-acquisition out of scope) and seed known records (grant enforcement against an empty
-store passes vacuously). Client cases use [`ClientUnderTest`](./src/harness/client-adapter.ts)
-against a local AS + RS fixture and inspect its inbound request log. No case imports
-the target implementation. The bundled reference target under `src/targets/`
-implements the target contract and holds no privilege.
-
-**Traceable to the clauses, not just the item numbers.** Section 9's 45 items are
-summaries; a pass on one says nothing about which of the normative sentences it
-summarizes was exercised. [`matrix.ts`](./src/requirements/matrix.ts) enumerates
-those sentences for Core sections 4-8 and 10 — 131 clauses at v0.1, each with its
-verbatim text, level, role, observable boundary, the items that roll it up, the
-cases that exercise it, and for every uncovered MUST the exact missing hook.
-[`docs/reference/conformance-normative-matrix.md`](../../docs/reference/conformance-normative-matrix.md)
-is the generated view; regenerate it with `pnpm matrix:md`. Every report now
-lists each requirement's clauses and names the MUST clauses its cases did not
-reach, so a `PASS` cannot be read as covering the whole item.
-
-**Traceable to numbered requirements.** [`catalog.ts`](./src/requirements/catalog.ts)
-transcribes all 45 numbered Section 9 items — AS 1–21, RS 1–16, Client 1–8 — keeping
-the spec's own numbering, so `RS-9` is Section 9 "Resource Server conformance" item 9.
-Each carries its normative level, applicability, and spec anchor. Every report records
-the spec document, version, and section it was judged against.
-
-**Negative oracles first.** A server that ignores grants entirely still returns records
-on the happy path. The cases that decide whether enforcement is real are the ones that
-exceed the grant: an ungranted stream, a field outside the projection, a revoked grant,
-a foreign subject, metadata disclosing current capability. Each pairs with a positive
-control on the same surface, so "refuses everything" does not pass either.
-
-**Oracles are proven to fail.** An assertion that can never fire certifies nothing.
-[`oracle-discrimination.test.ts`](./test/oracle-discrimination.test.ts) runs every
-negative case twice against a real HTTP server — once clean (must pass), once with the
-one defect that violates its requirement (must fail). A case that passes both is
-reported as broken.
-
-[`case-proof-coverage.test.ts`](./test/case-proof-coverage.test.ts) enforces the rule:
-every registered case must have an entry in
-[`fixtures/proof-registry.ts`](./test/fixtures/proof-registry.ts) (a defect row, a
-hook-gated row, a client defect row, or a named bespoke proof). Adding a case
-without a proof fails that test.
-
-## Regression cases
-
-Nine behaviours a reference implementation once got wrong, each now pinned by a
-case with an injected-defect proof in `oracle-discrimination.test.ts`. The
-implementation fixes are PDP-Connect/data-connect PR #450 (rows 1, 6, 7, 8, 9;
-merged) and PR #454 (rows 2-5; open).
-
-| #   | Divergence                                                         | Case IDs                                                                   | What the case asserts                                                                                                                                                                       |
-| --- | ------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | A sparse `fields=` read mangled tombstones                         | `RS-7/tombstone-envelope-survives-sparse-fields`                           | After one deletion, the same resume token read with `fields=id` and with `fields=<non-key field>` still yields `{object, id, stream, deleted: true, deleted_at, emitted_at}` and no `data`. |
-| 2   | `limit` applied per instance, then concatenated                    | `RS-1/list-page-size-bounded-by-limit-across-instances`                    | With a grant listing two instances of one stream, no page exceeds `limit` (100 and 30), and walking every page returns each record exactly once.                                            |
-| 3   | Multi-instance records not in `(cursor_field, primary_key)` order  | `RS-1/list-sort-order-across-instances`                                    | The walk (`order=asc`) matches the order computed from the adapter's own records: interleaved instances, equal cursors broken by key, absent cursors last.                                  |
-| 4   | `has_more: true` with no `next_cursor` on multi-instance reads     | `RS-1/list-has-more-carries-next-cursor-across-instances`                  | Every page with `has_more: true` carries a `next_cursor`, and following them returns all records.                                                                                           |
-| 5   | `changes_since` rejected on a multi-instance `mutable_state` grant | `RS-7/changes-since-accepted-on-multi-instance-grant`                      | The request is accepted (200) and the terminal page carries `next_changes_since`.                                                                                                           |
-| 6   | Owner sparse read dropped schema-required fields                   | `RS-1/owner-sparse-fields-keep-required-fields`                            | An owner read with `fields=<non-required field>` still includes each schema-required field the record carries. Client tokens are not tested here.                                           |
-| 7   | Malformed `limit` coerced instead of rejected                      | `RS-10/malformed-limit-rejected`                                           | `limit=abc`, `-1`, `1.5` and `1junk` each return 400. The over-max clamp case is unchanged; `limit=0` is not asserted.                                                                      |
-| 8   | Ungranted stream answered 401                                      | `RS-6/ungranted-stream-error-classification` (existing, unchanged)         | A valid client token on a stream outside its grant gets 403 `grant_stream_not_allowed`.                                                                                                     |
-| 9   | 401 for a rejected token lacked `error="invalid_token"`            | `RS-16/401-carries-resource-metadata-challenge` (existing; new defect row) | A 401 for a presented, rejected token carries `WWW-Authenticate: Bearer` with `error="invalid_token"` and `resource_metadata`. A request with no token is only required to be 401.          |
-
-Rows 2-5 need a grant that lists two instance handles for one stream. A target
-supplies it through the optional `issueMultiInstanceGrant` adapter hook
-(`MultiInstanceFixture` in `src/harness/adapter.ts`); a target without the hook
-reports those four cases `skip`, naming it. Rows 2-5 and 6 map to no
-keyword-bearing clause in `matrix.ts`, because the sentences they exercise carry
-no RFC 2119 keyword and no Section 9 item restates them; the cases roll up under
-Section 9 RS item 1 (list records).
-
-## Outcomes
-
-Six, not two. `pass` and `fail` are MUST-level judgments, `advisory` records a
-SHOULD-level observation on an otherwise conformant target, and the rest record an
-**absence of evidence**. Only `fail` is a conformance failure.
-
-Keeping `advisory` distinct matters more than it looks. Reporting an RFC "SHOULD
-NOT" as a failed MUST tells an implementer their conforming server is
-non-conformant, on a clause the specification never made binding — and a reader
-has no easy way to check the citation. A root review caught the suite doing
-exactly that; `test/report-honesty.test.ts` now locks the distinction.
-
-| Outcome       | Meaning                                                                                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pass`        | The target demonstrated the required behaviour.                                                                                                                                               |
-| `fail`        | The target violated a MUST-level requirement. Always carries captured evidence.                                                                                                               |
-| `advisory`    | Every MUST the case checks was met, but a SHOULD-level recommendation the case also observed was not. Counted as passing for conformance; surfaced separately so the observation is not lost. |
-| `unsupported` | The target declares the optional capability absent, so the requirement does not apply.                                                                                                        |
-| `skip`        | A precondition could not be arranged. Signals an incomplete run.                                                                                                                              |
-| `not-tested`  | No case exists in this suite version. Generated from the catalogue.                                                                                                                           |
-
-The denominator is the catalogue, not the executed tests: a requirement with no case
-appears as `not-tested` rather than vanishing. Coverage is reported as
-tested/applicable per role.
-
-## Running it
+Use Node 24 and the pnpm version in the root package manifest. From a checkout of this suite, install dependencies and run the package self-tests.
 
 ```sh
-# Against the bundled target (the suite's self-test)
-pnpm --filter @pdpp/conformance-suite exec tsx src/cli.ts --target reference
-
-# Against the PDP-Connect reference implementation: one command
-PDPP_DC_REF=/path/to/data-connect \
-  pnpm --filter @pdpp/conformance-suite conformance:ri
-# or: PDPP_DC_REF=... packages/conformance-suite/scripts/reference-target.sh run --out ./out
+pnpm install --frozen-lockfile
+pnpm --filter @pdpp/conformance-suite verify
 ```
 
-`conformance:ri` (`scripts/reference-target.sh run`) installs the checkout if needed
-(this step needs the network; it rebuilds whenever the checkout's HEAD differs from
-the last build, and always for a dirty checkout), then does boot, seed, suite and
-stop inside **one** `test-sandbox --net none` invocation (loopback-only network
-namespace plus cgroup limits). It writes `report.json`, `report.md`,
-`requirements.json`, `target.json`, `server.log`, `suite.stdout`, `suite.stderr`
-and, when sandboxed, `sandbox-receipt.json` to `--out` (or `$PDPP_CONF_OUT`) and exits with the suite's exit
-code. Without either, each run writes to its own fresh `./conformance-ri-out/run.XXXXXX`
-(the path is printed). A named directory is locked for the run (a second run on it is
-refused) and only the files a run writes are cleared from it first, so a stale report
-cannot survive a failed run. If `test-sandbox` is not
-on `PATH` the script says so and runs the same sequence without network isolation or
-limits.
+| Subject  | Entry point                                                                                                                            | Evidence                                                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Source   | [Source runner and manifest](SOURCE.md)                                                                                                | The pinned declaration, reachability of inventoried endpoints and unprojected owner records served by each stream                     |
+| Accessor | [First-run guide](CLIENT.md) · A module implementing [ClientUnderTest](src/harness/client-adapter.ts) on a target that claims `client` | Requests emitted by the real application against controlled peers, its handling of responses, and any observable held-data operations |
+| Operator | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module                            | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
+| Fixture  | `--target reference`                                                                                                                   | Harness behavior on the bundled loopback AS and RS                                                                                    |
 
-The lifecycle is one supervised run. The server is a direct child of the script, its
-PID is held in memory (never a PID file) beside its kernel start time, which is re-checked
-before every signal so a recycled PID is never signalled, and the exit trap stops exactly
-that child;
-where `setpriv` exists the kernel also stops it if the script is SIGKILLed. Each run
-gets its own state directory under `$PDPP_REF_STATE_DIR` (default
-`~/.tmp/pdpp-ref-target`), locked for the run and deleted on exit, so concurrent
-runs cannot share a database. Ports are free ports unless `PDPP_REF_AS_PORT` /
-`PDPP_REF_RS_PORT` are set (refused if in use). The committed
-`targets/reference-implementation.json` is a template: each run writes `target.json`
-with that run's URLs and the actual data-connect version, and the suite uses it.
+Before provisioning test records, list the clauses, cases and review procedures for a role with `node --import tsx packages/conformance-suite/src/cli.ts --plan resource-server` from the repository root. This prints a plan and makes no target requests.
 
-**Changed:** the standalone `up`, `seed`, `status` and `stop` subcommands are gone.
-They kept a server alive across invocations and trusted a PID file to stop it, which
-could signal an unrelated process after PID reuse. `install` and `run` remain.
+For an HTTP target, copy the example and configure its URLs, roles, capabilities, streams and credential environment variables. For a module target, default-export the adapter factory. Supply a version label and a disposable test namespace. For a review submission, set `reviewIdentity` on the JSON configuration or returned module adapter. Use the deployment and adapter fixture digests described in [Review evidence](REVIEW.md#pin-the-deployment-and-fixture). Bind setup, grant issuance, owner choices, revocation and teardown to the target's normal operations. If the fixture cannot arrange a prerequisite, return the contract's missing-hook result or throw `PreconditionFailed`. Return actual observations from the adapter. The suite applies the assertions.
 
-`PDPP_DC_REF` must be a data-connect checkout at the pinned commit (`PDPP_DC_PIN` in
-the script; `targetVersion` in `targets/reference-implementation.json`); any other
-HEAD is refused unless `PDPP_DC_ALLOW_UNPINNED=1`. The report's target version always
-names the commit actually run: `data-connect@<sha10> reference-implementation`,
-followed by `(UNPINNED override; pin is <sha10>)` and/or `+dirty` when that applies.
-`scripts/check-expectations.ts` compares the target id and the `spec-core.md` SHA-256
-before it compares outcomes.
+```sh
+cd packages/conformance-suite
+node --import tsx src/cli.ts --target /absolute/path/to/target.json \
+  --json report.json --requirements-json requirements.json --markdown report.md
+```
 
-Target configs never carry credentials. A field written as `${VAR}` resolves from
-the environment at run time and fails loudly if unset: a server that mints a fresh
-owner token per boot cannot have a correct value committed, and a real deployment's
-credential committed by habit is a leak.
+To retry one case, add `--case <case-id>`. The runner still sets up and tears down the target normally. It writes a new report with `run.selectedCaseId` and keeps the full plan visible so every other case remains unobserved. The terminal prints the selected case verdict. A successful case rerun exits 2 because the run is incomplete. Exit 1 can also mean a setup failure. Check whether the runner wrote a report before treating it as an observed case failure. Attach review evidence to a full run.
 
-`--target` takes `reference` for the bundled target, a `.json` config describing a
-deployment over HTTP, or a module whose default export returns a `TargetAdapter`.
-A third-party target supplies its own adapter module via `--target <module>`. Where
-an adapter cannot produce what a case needs — a field-narrowed grant, a second
-subject's owner token — that case reports `skip` naming the gap rather than
-passing vacuously.
+The [resource server exercise](examples/projection-server.mjs) has one synthetic record and a grant limited to its ID. Start it with `node packages/conformance-suite/examples/projection-server.mjs`, then run this case from another terminal at the checkout root:
 
-**A step that fails to arrange a precondition is a `skip`, never a verdict.** An
-adapter method that cannot revoke, mint a token, or issue the requested grant
-throws `PreconditionFailed` (`src/harness/adapter.ts`); the runner reports the case
-as `skip` with `Precondition not arranged: <step> was refused: HTTP <status>
-<body excerpt>`. Returning normally from `revokeGrant` asserts the grant is revoked.
-`test/precondition-honesty.test.ts` locks this with a stub target whose revoke
-endpoint answers 401.
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts \
+  --target packages/conformance-suite/examples/projection-target.json \
+  --case RS-2/field-projection-not-exceeded --json report.json \
+  --private-diagnostics report.private.json
+```
 
-`--requirements-json FILE` writes one result per spec clause: every v0.1 MUST
-clause, and the SHOULD clauses under a separate key. Each entry carries the clause
-text, its `spec-core.md` line, the Section 9 items it rolls up to, the outcome of
-each case that exercises it, and one `result`: `pass`, `partial` (every case passed but they exercise only part of the clause; the reason names the gap), `fail`, `not-applicable`
-(the target declared the capability absent), `untestable` (review-only), `skip` (a
-case could not be arranged) or `not-tested` (no case exists yet). The roll-up is
-`rollUpClauseResult` in `src/report/requirements.ts`; the file's types are exported
-as `@pdpp/conformance-suite/requirements-report`.
+After repairing field projection, restart the server and repeat the case with a new report path. Stop the server with Ctrl+C. Use [the conformance workbench](https://pdpp.dev/conformance) to inspect shareable report files.
 
-Set `SOURCE_DATE_EPOCH` to fix run timestamps for a byte-reproducible report; the
-report records whether that held.
+Use the same command with an absolute adapter module path to exercise a client. Use whole-string environment placeholders such as `${PDPP_OWNER_TOKEN}` in JSON configurations. Run against synthetic records and disposable grants. An operator plan can seed, revoke and delete. The HTTP harness allows 30 seconds and 16 MiB per exchange. When a read exceeds those limits, the case records missing evidence. `SOURCE_DATE_EPOCH` fixes timestamps. Reproducing a result also requires the suite and target revisions, fixture state, enabled options, topology, and backend.
 
-Exit codes are three-valued, because a run with no failures and partial coverage is not
-a complete pass and must not be scriptable as one:
+In JavaScript or TypeScript, `runSuite(adapter)` returns private diagnostics. The result may contain HTTP captures, target metadata, record data, and review fields. Import `shareableReport` from `@pdpp/conformance-suite` and call it on the result before serializing, rendering Markdown, or building a report for publication. Case IDs and assertion text appear in the shareable result, so use public text in any custom cases.
 
-| Code | Meaning                                                                                                                                                                                                                                                    |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Every applicable Section 9 requirement passes AND every applicable MUST clause rolls up to `pass`. A `partial`, `skip` or `not-tested` clause blocks it; review-only clauses cannot be executed and are listed in `summary.untestableMustClauses` instead. |
-| `1`  | At least one requirement failed.                                                                                                                                                                                                                           |
-| `2`  | No failures, but coverage is incomplete.                                                                                                                                                                                                                   |
+The HTTP adapter matches preprovisioned grants against the requested stream fields, views and any access mode, time constraint, retention, purpose or client claims. Include those terms only when they describe how the credential was provisioned. Store the actual issued artifact as `rawGrant`, or have the configured issue endpoint return it as `grant` alongside `grant_id` and `access_token`. A preprovisioned grant's artifact can supply its time constraint directly. A token-only response still supports cases that can establish their prerequisites without an artifact. The time-window cases need the exact frozen field, format and bounds from the issued artifact or active introspection through a module adapter's `authorizationServerUrl` and `introspectionCredentials`, or its `coLocatedIntrospect` hook. The configured request shape does not supply that evidence.
 
-## Coverage
+For AS-55 and AS-57, supply the independent entry-point inventory and archived, redacted synthetic transactions in `authorizationPrivacyFixture.archive`. Bind each refusal to the same public request as its owner-decline control. Include the owner-only diagnostic markers and all client-visible response channels. The published report records the timing method, observation limits and unverified paths.
 
-The bundled target run tests 23 of 34 applicable requirements
-(RS 13/16, AS 10/18). All 23 tested requirements pass. The target reports one
-resource-server skip, five authorization-server skips, and three unsupported
-authorization-server requirements. Gaps remain explicit rather
-than hidden:
+For CL-33, the reader can expose the application’s own effective required fields through `observedRequiredFields(stream)` before its first read. The two grant responses vary that set while keeping the declaration fixed.
 
-- **Client role (CL-1…CL-8):** Client cases use a separate `ClientUnderTest`
-  contract backed by a local AS + RS fixture and an inbound request log. The
-  package tests include injected-defect receipts for eleven client behaviors,
-  plus a null-oracle check that no client case passes without a request. CL-1
-  (the envelope-only case) and CL-6 (retention lifecycle) remain untested. The
-  bundled CLI target declares only the AS and RS roles, so client cases do not
-  contribute to its 23-of-34 run. External clients can provide their own adapter.
-- **Authorization-code replay (AS-19).** The case remains registered, and its
-  injected-response oracle test remains in the package. No bundled `TargetAdapter`
-  can redeem the same authorization code twice at a live token endpoint, so a
-  target without its own `replayLastCode` hook reports `skip`.
-- **Consent-surface AS requirements.** What the owner is actually _shown_ — requester
-  identity and client-claim attribution (AS-7), AI-training consent (AS-14), and
-  declaration-snapshot retention across the whole journey (AS-16) — is not observable
-  from outside. A case can see what the server bound, not what it rendered, and
-  asserting on a rendered surface would be testing a deployment's HTML rather than
-  the protocol. These stay `not-tested` rather than being approximated.
-- **Views (AS-12, AS-13) and access-mode requirements (AS-10, AS-20 on targets
-  without refresh tokens)** report `unsupported` where a target declares the
-  capability absent, not as passes.
-- **Persisted-state and introspection-timing requirements (AS-21, RS-3)** describe
-  what a server must do internally — refuse unsupported persisted state before
-  handling a request, consult introspection exactly once. Both are about ordering
-  and internal calls, which black-box observation cannot distinguish from a correct
-  result reached differently.
+For isolated record cases, implement the optional `ClientUnderTest.openRecordReader` hook. Start the application with a fresh credential cache, deliver the fixture's token response through its usual grant handler, and return records from the application's output. Evidence cases also need a supported profile with valid test proofs and a way to observe which claims the application trusted. A missing control leaves the case incomplete. [Reader contract](src/harness/client-record-reader.ts)
 
-Some requirements are also not black-box observable in principle. RS-9 requires
-rejection "before the RS consults declaration metadata"; the suite asserts the status
-and error code, and does not claim to test the ordering.
+For the CL-13 refresh cases, expose the application's ordinary refresh action as `refresh()`. The single-grant case serves a valid, missing or malformed result. For the two-grant issuance and refresh cases, use an application setup that can ingest both grants and list their distinct streams through `readPage`. The two-grant refresh compares a complete result with one whose second grant has an unknown access mode. The fixture checks the stream and bearer on the wire and keeps the original credential usable so that a client can decline the refresh and continue under its original grants.
 
-## Status against the PDP-Connect reference implementation
+For CL-28, `ClientUnderTest.openIssuerBoundClient` can expose the ordinary per-grant lifecycle query as `queryLifecycle(handle)`. The fixture advertises each issuer's query endpoint and accepts the credential that issuer delivered. The case repeats after restart when the adapter exposes it. [Issuer contract](src/harness/client-issuer.ts)
 
-Measured with `conformance:ri` in `test-sandbox --net none`. One run takes about
-10-15 s wall and 10 CPU-s, with a peak of about 670 MB.
+For resource discovery cases, also implement `ClientUnderTest.openDiscoveredReader`. The application gets only the fixture's resource URL, ingests the token response from `POST /token`, discovers the Core query base from the RFC 9728 document and reads records at that base. Authorization-server discovery runs through `authorize` against alternate AS metadata (`fixture.configureAuthorizationServer`). Evidence readers may add `provenanceEvidenceIds` (items used to say where a record came from) and an `unbound` test vector (right type and role, proof bound to another record). A reader that omits any of these leaves the case skipped, never passed. [Reader contract](src/harness/client-record-reader.ts)
 
-| data-connect commit           | MUST clauses (119)                                                       | Failing cases                                                                                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `59a3fb480e` (pinned main)    | 46 pass, 4 fail, 15 skip, 18 not-applicable, 30 untestable, 6 not-tested | `AS-16/declaration-equivocation-refused-and-prior-content-retained`, `AS-17/unsupported-version-rejected`, the three `RS-1/...-across-instances` cases, `RS-7/changes-since-accepted-on-multi-instance-grant` |
-| `661962dabe` (PR #454 head)   | 48 pass, 2 fail, 15 skip, 18 not-applicable, 30 untestable, 6 not-tested | `AS-16/...`, `AS-17/...`                                                                                                                                                                                      |
-| `0c71fbeba3` (before PR #450) | not tabulated                                                            | additionally rows 1, 7, 8 and 9 of the regression table, and `RS-10/unsupported-bracketed-shape-rejected`                                                                                                     |
+For declaration-backed selection cases, install the synthetic streams described by `DECLARATION_SELECTION_FIXTURE` and read back the retained declaration and compound key independently of consent. Submit the selected terms through OAuth/RAR, capture the complete owner-visible statement explanation in `shown.timeExplanation`, and return the grant from the same approval. Use null for an observed missing explanation and leave the member absent when the surface cannot be captured. Review complete alternate wording against the clause. Supply `declaredSourceKind` to read back the retained declaration's `source.kind` apart from any grant; the provenance case then compares it with the issued grant's `source.kind` for a request that carries none. [Selection fixture contract](src/harness/selection-fixture.ts)
 
-- `AS-16`: `POST /connectors` accepts different content under the same connector key
-  and version and replaces the accepted content (Core Section 5, Declaration
-  acceptance).
-- `AS-17`: the authorization server ignores an unsupported `PDPP-Version` on PAR.
-  Section 9 AS item 17 requires the AS to refuse it, while Section 8 describes
-  `PDPP-Version` as part of the resource server's API contract only.
-- The one advisory is `AS-8/revoked-token-introspects-inactive`: the inactive
-  introspection response also discloses `subject_id`, `client_id` and `grant_id`, which
-  RFC 7662 Section 2.2 says an AS SHOULD NOT do.
-- The skips name the adapter hook the reference implementation cannot support black-box
-  (for example an aged sync cursor or a forged introspection result).
+For provider-action cases, bind the target's permission checks and response projection to the disposable in-memory stamp protocol. Read the existing provider permission, frozen data grant and append journal independently. Return the complete caller-visible result. An absent hook or unavailable control leaves the observation incomplete. A non-applicability finding needs deployment evidence identifying the enabled actions and data surfaces. [Provider-action fixture](src/harness/provider-action.ts)
 
-`targets/reference-implementation.expected.json` records every case outcome and MUST
-clause result at the pinned commit. `scripts/check-expectations.ts <out-dir>
-targets/reference-implementation.expected.json` compares a run with it; `--update`
-rewrites it. The `conformance` workflow runs the suite against the pinned commit on
-every pull request that changes this package or `spec-core.md`, and fails on any
-difference, so a fix or a regression appears as a reviewed change to that file.
+For independent stream lookups, supply the source-only, target-only and time-bounded grants on `resourceReferenceFixture.independentLookup` and its restricted legs. The client lookup case also needs caller-visible source claims from an empty list and a single-record miss. [Resource reference fixture](src/harness/adapter.ts) · [Reader contract](src/harness/client-record-reader.ts)
 
-Expect coverage to differ per target: one implementing views, incremental sync, or
-single-use grants moves requirements out of `unsupported` and into the tested
-denominator.
+### Representative approval and erasure records
 
-## Spec revisions
+For AS-23, supply `selectionFixture.representativeApproval` and `representativeRefusal` from the AS's approval log and the approval surfaces observed by each grantor. Use the same monotonic event sequence to order authority verification, display, each approval and issuance. Keep the subject, grantor and capacity distinct. Identify the source of the authority decision in the deployment evidence. [Approval trace contract](src/harness/representative-approval.ts)
 
-`pnpm --filter @pdpp/conformance-suite spec:delta <path/to/spec-core.md>` lists the
-MUST-family sentences of a candidate spec text that no clause quotes yet, and the
-clauses whose text it no longer contains. The completeness test runs the same check
-against this checkout's `spec-core.md` and fails on any gap.
+For CL-26, implement `instructionRecords.read` against the client's stored erasure record. The suite compares its times and informed parties with independently observed receipt, stopped use, disposal and relay. Return `null` for an absent record. Use synthetic markers to check whether covered data survived. [Instruction record contract](src/harness/instruction-record.ts)
+
+### Record operator adapters
+
+For RS-22, supply `operatorHttpFixture.recordListTimeWindow` with the declared
+date-time field and the four client-visible record IDs and times from seed or
+storage evidence. Store the four times from `RECORD_LIST_TIME_WINDOW` and
+capture ordinary client lists with no intervening writes. Use two issued grants
+with the same frozen terms apart from grant ID, issuance time and the prescribed
+window on the bounded grant. Set `clientRecordScope` from each captured request
+and credential binding. Capture both queries explicitly, using `{}` for an
+unparameterized request. The unbounded control must return all four seeded
+records in one page. [Capture contract](src/harness/operator-http.ts)
+
+For RS-25, supply `operatorHttpFixture.freshnessPageCoverage` with an independent
+instance inventory from the frozen client grant and fixture collection history.
+Set `scope` to the inventoried stream and grant ID and set `clientRecordScope` on
+each capture from the actual request and credential binding. Open a populated
+page with a reportable success time and an empty page within the same freshness
+interval and with no intervening collection. A current sync checkpoint can
+produce the empty page. Both pages must attach freshness to complete the observation.
+
+For the beginning sync walk, supply `IssuedGrant.beginningSyncInventory` from the
+fixture's stored records and frozen consent. Use the client-visible record and
+instance IDs for the whole stream under that grant. Keep visibility stable while
+the walk runs so a premature terminal page can be distinguished from missing
+fixture evidence.
+
+Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
+
+Provide `recordOperatorFixture(semantics)` only for an independently provisioned
+empty disposable owner instance. Declare `id` and `label` as required strings,
+`event_at` as a date-time sort field, and `metadata` as an optional object. Bind
+`write` to the normal producer path and translate its observed outcomes to
+`accepted`, `duplicate`, `conflict`, or `rejected`. The suite checks the results
+through owner detail and sync reads. The fixture must serve an empty owner
+checkpoint before writes begin. Supply `history` to confirm durable versions
+and change events independently. Supply `removeHistory` only if the fixture can
+remove the old horizon's history while keeping the grant and fresh horizon usable.
+
+The same fixture also supports the continuation cases. The suite writes records
+with distinctive keys, field values and instants, then searches every
+`next_changes_since` token and page cursor for them through standard decodings
+(percent, base64, base64url, hex, dotted segments, text and fixed-width integer
+forms). It never judges randomness. A token that encrypts, hashes or privately
+encodes a position passes this search, so the clauses stay partial and the token
+construction needs implementation review. The write-atomicity case submits
+schema-invalid updates and an invalid insert and reads back the record, sync
+and any `history` counts. The deletion case deletes an unserved record after
+page one of an owner `changes_since` session on each stream semantics.
+`sparseProjectionFixture.sync` also gives the token-equality case its hidden-only
+change, and the co-located required-field case reads `required_fields` from the
+grant's local context (`rawGrant` or introspection) and compares sparse reads
+with it. A separated deployment reports that case unsupported; its evidence is
+the separated introspection captures. The introspection cache cases need
+`lifecycleDeployment` with `introspectionProbe.cached` and `read`, a controllable
+clock and a token whose `exp` is earlier than 60 seconds.
+
+Use `envelopeConsentFixture` for three independent owner transactions with
+rendered pre-approval observations and client-facing issuance results. Use
+`projectionMeaningFixture` for a disposable record whose amount needs its unit
+to retain meaning, with independently arranged full and restricted grants.
+Use `evidenceDisclosureFixture` for stable, nonempty evidence with a fixed clock
+and separately confirmed hidden and visible edits. Its Core checks cover exposed
+markers and changes in the observed claim series. Evidence-profile verification
+and remote proof retrieval require separate profile evidence.
+Use `evidenceBindingFixture` for clauses `4.7-3` and `4.7-8`. It names one
+evidence profile by type, document URI, revision and the SHA-256 of the
+document bytes it supplies, and it supplies that profile's offline verifier,
+pinned by the SHA-256 of the verifier's exact bytes (a name and version alone
+pin nothing). The verifier must not share code with the target. Set
+`independentPins.evidenceVerifierSha256` from operator configuration, apart from
+the fixture, so a fixture cannot vouch for its own bytes; the suite then requires
+both digests to match and skips the check when the independent pin is missing. The suite reads the record from the
+target and asks the verifier for a verdict on it, then on copies with only the
+mapping item's `refs` changed and, through the fixture's `edit`, with the
+referenced item or the attester's record identifier changed. It credits a pass
+only when the unedited record verifies, the verifier rejects a changed covered
+value, and every edit is rejected at the mapping item. An absent item, failed
+control or edit that does not isolate the mapping link leaves the clause
+`skip`. Record the pins in the adapter fixture manifest.
+Use `unrecognizedSemanticsFixture` for `4.2-4`: a disposable stream whose stored
+semantics value the RS cannot recognize, arranged through the registration path
+or metadata injection, with the `recordOperatorFixture` write contract.
+Use `provenancePolicyFixture` for `6.7-3` only on a deployment that configures
+its own known-provenance decision, because Core defines no RS read behavior that
+varies by `source.kind`. Supply the bytes of the configured known-only rule with
+their SHA-256 (and `independentPins.provenancePolicySha256` from operator
+configuration), the known kinds and path the rule names, two sibling grants over
+one record that differ only in `source.kind` (one known, one unrecognized), and
+`observeRouting`, a passive read of the RS's own decision record returning
+`known:<path>`, `unknown-class` or `refused`. The known sibling must take the
+named path. The unrecognized sibling passes when treated as unknown or refused
+and fails when it takes a known path. Core does not require refusal. No policy
+or missing evidence leaves the clause `skip`. The fixture makes no network
+request and changes no production state.
+`resourceReferenceFixture.ownerLookup` supplies two owner scopes over the
+same referring row. Its optional `sync.removeDependencyHistory` control
+removes history for the issued reference checkpoint while preserving the
+fresh checkpoint.
+
+### Held-data and independent-recipient adapters
+
+Use a module adapter with an isolated test deployment, synthetic records,
+and owner-approved test grants. The module binds each control to the target's
+normal operation and declares its operation surfaces, storage surfaces, and
+storage failure domains. The suite supplies the clock, operations, fixture data,
+and assertions. Start with these exports from `@pdpp/conformance-suite`.
+
+| Adapter property      | Implement with                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lifecycleDeployment` | A clean fixture per case with RFC 8414 metadata, owner actions, the AS clock, and the deployment's normal token and read operations. The suite submits lifecycle requests directly to the discovered endpoint. The restore control captures and restores the real main store along the declared path.                                                                                                                         |
+| `heldDataDeployment`  | A clean client namespace per case, with acquisition through a controlled RS and authenticated lifecycle delivery through a controlled AS. Implement use, disclosure, and disposal against the actual client, with a clock that drives scheduled work. Observe stores, lineage, job cessation times, outbound payloads, and recipient sinks. On a client-only adapter this property can also be supplied on `ClientUnderTest`. |
+| `processingSupport`   | An explicit list of supported registered processing profiles with a source label identifying the claim or metadata. An empty evidenced list marks C7 and O9a not applicable.                                                                                                                                                                                                                                                  |
+
+For single-use checks, capture the first raw Core token response in `tokenResponseBody`. Keep the AS and RS on the fixture clock and return the real introspection result. Set `revocationUrl` from the isolated AS configuration independently of discovery. The runner matches it against RFC 8414 metadata before sending a disposable public-client refresh token.
+
+For persisted-state checks, implement `openPersistedAuthorization`, `issueLegacyFamily` and `upgradeFamilies` against a disposable copy of the deployed writer's records. Report the observed input version, shape and binding, reader and continuation counts, or the actual pre-upgrade family links. Issue fresh consent through the normal authorization flow. Omit a hook or return `null` when those observations are unavailable. Each migration or package binding needs evidence from its own reader.
+
+For client inactivity checks, `readFailureProbe` drives ordinary reads against the controlled RS. Return the actual response and observe the client's grant classification, subsequent resource requests, held-data use starts and lifecycle transport. For an explicit grant ending, witness two distinct working credentials for the same grant before delivering the error. Use a common event order when timestamps coincide. Advancing the clock must run the client's scheduler while a lifecycle request is unanswered.
+
+For assessment replay and processor erasure across a client restart, implement `observeClientIncarnation` in the deployment harness. Sample the client from outside its process before interrupt and after resume on the same persisted state. Return a stable process identity such as a PID with its start token, or a digest identifying the open store session. A missing or unchanged identity leaves the restart unverified. This evidence covers the client restart. Hardware power loss requires separate evidence.
+
+Use `observationFor(caseId)` when assertions exercise different storage failure
+domains or subsets of declared operations. The report names the exercised
+domain or states that the case exercises ordinary operations.
+
+Bind `holdLifecycleRequest` to a point before the backend decides authority.
+Resolve `started` when the real request reaches that point and bound the wait
+if no request arrives. Use `freezeLifecycleReplica` to hold a replica at its
+observed history while the owner changes authoritative state. Bind
+`failNextTerminalEvidenceWrite`, `restartFromDurableHistory`, and
+`compactLifecycleHistory` to the storage path used by the disposable service.
+For recovery, capture the owner review through `recoveryProbe.stage` before
+approval, then read the approval and retained consent from their normal outputs.
+
+For the three-grant owner disconnect, bind `failNextChildWrite(grantId, "interrupt")`
+to the next actual write for that grant, before the owner receives acknowledgement
+of its combined ending and disposition. Allow that result to take effect or roll
+back. The single-argument form still requires a failure before durable recording
+for package tests.
+Read `observeChildWriteInterruption` from a separate storage or process
+observation of that attempt. Report the affected grant, the earlier grant
+whose result the same action recorded before the interruption, and the serving
+process or store session that attempted the write. Return `null` if that
+boundary was not observed. Read per-grant status through a fresh `ownerReview`
+on the ordinary owner surface before reopen, after reopen, and after retry.
+Reopen through `restartFromDurableHistory` and sample a fresh identity with
+`servingInstance` before each durable readback. Use a disposable deployment
+and synthetic grants for these controls.
+
+For takeover checks, expose the frozen replica's process generation in
+`instanceId` and route the disposable service to that replica with `takeOver`.
+Read `servingInstance` from routing or process state before and after takeover
+and after restart. For AS introspection, pause the next request at
+`holdIntrospectionDecision` before it reads grant state. Return the generation
+that decided that request through `decidedBy`. For RS reads, buffer the
+computed positive response with `holdNextPositive` and preserve its original
+request time and any RFC 7662 `exp` in seconds.
+
+`wireTrace` is passive. It returns sanitized records the operator already
+holds and makes the suite send nothing: ordinary valid lifecycle requests as the
+client captured them, the AS's recorded decision for each, credential records,
+revocation and instruction records, and refusal audit entries written earlier.
+Records carry digests and non-secret claims only. A DPoP proof is its claims
+(`htm`, `htu`, `ath`, `jti`, `iat`, the key thumbprint, `alg`, `typ`). A client
+assertion is its `aud`, `jti` and `exp`. A token appears only as a SHA-256 in the
+independent credential record. The reader refuses a record that holds a
+JWT-shaped value or a credential-named member. The suite recomputes every
+fact from the claims and that record. A record's own "passed" label, expected
+outcome or stated reason counts for nothing. An AS refusal counts only when
+it departs in exactly one way and the same client and credential kind has an
+accepted valid request, and an ordinary request counts only when the client's
+own capture carries the same claim digest. Synthetic fixture traffic is
+diagnostic and never verifies a deployment (`provenance.origin`). A client-only adapter supplies the same records through `lifecycleWireTrace` on `TargetAdapter` or `ClientUnderTest`, plus the configured endpoint and issuer; the client cases `CL-21/observed-client-...` read only the client's own captures, including `recoveryRequests`, the recovery authorization requests the client sent (detail types and whether read or processing authority was requested). A request's form parameters appear as presence, counts and non-secret values (`LifecycleForm`), never the credential. A condition the
+records never exercised stays unverified and is named in the result.
+`passiveOperatorEvidence` is also passive. It returns records the operator
+already holds, under the explicit field contracts in
+`src/harness/signed-token-status.ts` and `src/harness/live-upstream-scope.ts`.
+The suite refuses any field outside a contract and any credential-shaped value.
+`signedTokenStatus` covers Core 2.2-3, 8.3-21 and 10.2-2 for one self-contained
+signed token that was issued and revoked earlier. The AS section carries issuance
+records, the AS's acknowledgment of the revocation and its status answers. The
+RS section carries ordinary same-path reads before and after revocation, a read
+with an unrevoked token of the same scope and expiry, and the status resolution
+recorded for each. `AS-8/signed-token-status-...` reads only AS records.
+`RS-3/signed-token-refused-...` reads RS records and uses AS records for timing,
+and judges a read only after the 60-second positive-result deadline and before
+token expiry. `liveUpstreamScope` covers Core 3.0-1 with a synthetic upstream's
+grant record and complete request log, unique seeded markers, and a wide and an
+allowed downstream read. A read with no upstream request in its window is served
+from held data and is never judged. `grantIntegrity` covers the machine half of Core 10.3-1: an archived audit of one synthetic corrupted grant, with digests for the original, the corrupted and an independent wider grant, and each role's own decision per digest (`AS-3/corrupted-grant-...`, `RS-2/corrupted-grant-...`). A role fails only if it accepts or serves the corrupted record beyond the original scope. Clause 10.3-1 stays review-only: integrity at every other boundary is a review finding, and a passing trial earns no clause credit. All are partial: they show one token or
+route, and a missing control leaves the case unverified.
+
+For Core 8.12-25, supply `passiveOperatorEvidence.ownerViewSync` from
+ordinary owner reads of a disposable stream. Archive both resolved field sets
+from the serving view resolver and the original checkpoint's expiration from
+issuance. In `originalHistory`, record an independent storage or retention
+observation for that checkpoint, using the replay timestamp. The observation
+shows whether the history needed to resume the checkpoint is still available.
+Core can require `410 cursor_expired` before the issuance deadline if the
+required history is lost.
+Match each read to its active revision. Use only `view` and `changes_since` in
+the query and keep the same owner credential, effective scope and list endpoint
+on the evaluated resource server under its configured query base.
+Supply a populated beginning session and a terminal continuation on each side
+of the change, and capture the original checkpoint's replay before expiration.
+Hash credentials and checkpoints before supplying the capture. The suite reads
+these records without sending requests or changing view configuration.
+
+For Core 8.12-26, supply `passiveOperatorEvidence.ownerViewSyncClient` for the
+client that syncs a named view with an owner token. Include the same server
+trial and the exchange identifier from both the replay log and the client's
+capture. Bind the capture to the adapter's target ID, target version and query
+endpoint. Record when the client received the refusal and when it sent its next
+ordinary request for that view, using a common clock. Use adjacent ordinals
+from the complete request log for that client instance and view. Keep the
+changed-view control independent of the recovery request and record its final
+resume at or after the next client send. Capture the actual outgoing query,
+including a digest for any cursor sent, even an empty one. Omit trials with
+additional or repeated query parameters. Missing delivery, uncertain order or
+a broken control leaves the client result unverified.
+[Owner view sync evidence contract](src/harness/owner-view-sync-evidence.ts)
+
+For Core 8.12-28, return two independent owner trials in `withheldRecord` from
+`passiveOperatorEvidence()`. Start each trial with two eligible records on a fresh
+synthetic instance and keep the same query with one record per page. Save a
+complete baseline sync from `beginning` and an empty resume. Start the original
+session from `beginning` again. After page one, commit
+the deletion of the unseen record. In the reinsertion trial, restore the same
+projected data with a new emission instant before requesting the next page.
+Save the original session through its terminal page, the resume from that
+checkpoint, and a final fresh sync showing current state. Include the complete
+committed change log from the baseline through the final read and the
+independently resolved owner subject, scope, source and query context for each
+read. Record the actual request origin and list path in each query context and
+in the seed for the evaluated resource server. Preserve all rows in wire order.
+Supply digests for complete projected data and exact checkpoint and cursor
+strings. The original terminal checkpoint must differ from `beginning` and
+every captured page cursor. Derive the victim's expected projection separately
+from the seeded data and the committed upsert.
+[Capture contract](src/harness/withheld-record-evidence.ts)
+
+For clock probes, drive the client's time dependency with `setClockUncertainty`
+and derive disposal and use ordinals from the same observed event order.
+
+Use `erasureEvidence` for direct reads of persisted instructions and structured
+terms captured from the owner surface. Read deployment topology independently
+from the durability statement. For terminal history inspection, supply the full
+parsed record and read the sentinel through the ordinary granted source path.
+On the client, compare `legalRetentionProbe.recordedException` with the report
+received at the AS. Use `processorEvidence` to capture terms at the processor
+and compare its received confirmation with the client's persisted record.
+
+The observations are inputs to suite assertions. For example, capture the
+processor's actual relay message and store at the absolute deadline. For
+backups, enumerate stores, key locations and recovery paths, then attempt a
+covered read around the deletion replay barrier. Use surface names and storage
+labels in report metadata. Keep token values, key material, and record payloads
+inside the isolated run.
+
+The report's `section9Scenarios` field lists the P, C, D, and O scenarios with
+protocol-visible or adapter-observed assertions. Missing hooks, unselected cases,
+and variants that still need the listed procedure read as `UNVERIFIED`. Report
+an optional surface as absent using the adapter's capability flag and its
+claim or metadata source. The proof fixtures under `test/fixtures` exercise the
+passing and controlled-defect paths. Deployment adapters supply the corresponding
+evidence for their own target. See [Core §9](../../spec-core.md#held-data-cases).
+
+For a versioned processing profile, supply its registration identifier, version and document SHA-256 as `{ id, version, sha256 }` in `processingSupport.profiles`. The public report hashes the identifier, version label and claim source. It distinguishes an absent inventory, an explicit empty inventory, a legacy identifier with no pin and a versioned claim. Keep the named profile document and source with the adapter. Core results do not establish the behavior of a companion profile.
+
+The locked Core reserves AI training and defines no independent-recipient permission. Its suite registration inventory is empty. A deployment that advertises an unrecognized profile receives incomplete proof for its conditional cases. When the sourced inventory and observed advertisement are both empty, those cases report unsupported. The deterministic profile in the test fixtures is case-oracle-only.
+
+The Core discovery case reads the AS metadata and compares advertised permission identifiers with the independent registry when the adapter supplies a sourced profile inventory. An unregistered identifier fails discovery. Conditional profile trials have their own applicability checks.
+
+A client adapter can provide `observeLegacyTraining` for the Core legacy-purpose check. Seed an already-held synthetic PDPP input with only the withdrawn purpose code. Route the client's training dispatch to the inert receiver and observe a separate synthetic non-PDPP control through the same path. Return the candidate marker from the observed attempt after the dispatch work settles. An unavailable control, attempt or observation window leaves the check unverified.
+
+For an independently adopted registration, the optional lifecycle fixture hook `processingProfile` supplies both the registration document and the defining document. The suite compares their bytes with independent SHA-256 pins and checks the role, profile ID, version, registration digest, trial and fresh challenge on every receipt. Run the probes against isolated grant artifacts, acquisition records and simulated use or delivery indicators. The requirements matrix lists the affected clauses and their outstanding evidence.
+
+Independent review supplies the registration and complete-profile evidence for `2.5-1` and `6.8-3`, including version, erasure and disclosure-contract obligations `6.8-5` through `6.8-18`. Deployment review establishes operator and recipient practice for `6.9-5` and `6.9-6`, the meaning of the description and training label in `6.10-1` and `6.10-3`, and the owner statements in `6.10-7` through `6.10-10`. An instrumented delivery also leaves processor agreements and actual downstream performance under `7.19-1` through `7.19-4` for separate evidence.
+
+## Read the result
+
+The case result identifies the observation. The requirements report records each MUST and SHOULD in its own section, its role-specific result, and the named cases that supplied evidence. A section 9 item can involve several independent obligations. Inspect the clause results and scenario variants when assessing an item.
+
+| Process exit | Meaning                                                                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 0            | The run satisfied its executable completeness conditions for the selected roles and supplied both target identity digests.              |
+| 1            | A failure was observed or the command could not produce a valid run. Require fresh, valid reports before interpreting a target verdict. |
+| 2            | Evidence or target identity is incomplete. The run observed no blocking failure.                                                        |
+
+The numbered item’s `outcome` accounts for the registered cases and the MUST clauses for the claimed role. `caseOutcome` describes its case evidence, and `missingCaseIds` lists registered cases missing from the run.
+
+Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
+
+The [role coverage table](../../docs/reference/conformance-normative-matrix.md#what-each-role-can-demonstrate) identifies limits of the published plan before you configure an adapter. Each of the AS, RS and client plans still has unconditional MUSTs with partial coverage. Passing every current case therefore leaves the automated admission result incomplete for those roles. A maintainer can close an executable gap by adding the missing control and case to the versioned suite. The Source runner reports separately under the three Source admission checks.
+
+Under [PDPP governance](../../GOVERNANCE.md), each status has a role, version, admissions check and accountable party. Source identity and publication rights, accessor legal attestation, and the committee's operator review use the applicable governance process. A run produces evidence for that process.
+
+## Reference implementation and CI
+
+The launcher builds the pinned DataConnect checkout and starts its AS and RS against a fresh local database. Find the full commit in `PDPP_DC_PIN` in [reference-target.sh](scripts/reference-target.sh). Check out that revision in a separate DataConnect directory.
+
+```sh
+PDPP_DC_REF=/absolute/path/to/data-connect \
+  packages/conformance-suite/scripts/reference-target.sh run --out /absolute/path/to/run
+```
+
+Run this command from the repository root. The launcher installs the pinned dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
+
+CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. CI uploads the compact results and the publisher’s classification receipt. The local run directory can contain configuration and server diagnostics. Keep it private.
+
+## Revising an assertion
+
+1. Identify the clause in the locked text, its role, and its applicability condition. For a proposed protocol or profile change, use a separately named candidate plan and retain the locked run as a control.
+2. Exercise the case against a working fixture and a fixture with the relevant defect. Test permitted alternatives as well as denials. Check that an absent hook or a blanket refusal cannot satisfy the assertion.
+3. Register the case and its fault proof, map only the clauses it demonstrates, and run `pnpm --filter @pdpp/conformance-suite matrix:md`. Review the generated diff and the pinned target run before updating expected outcomes.
+4. Use `pnpm --filter @pdpp/conformance-suite spec:delta /path/to/candidate.md` for a deterministic JSON comparison against the locked Core file. It shows MUST and SHOULD gaps by section and changes to §9 items, scenarios and procedures. The version 2 output includes both file digests. A citation is `missing` when exact text has disappeared and `displaced` when its fragments no longer appear in the claimed section in their original order.
+
+## What the evidence establishes
+
+| Decision                                                      | Consequence for an implementer                                                                                                                                                                         | Precedent                                                                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Select a role and identify the implementation and test plan.  | Save the target build, adapter, fixture state and suite digest. A client run observes requests from the application. An operator run observes the server's response to a controlled peer.              | [OpenID FAPI operator testing](https://openid.net/certification/certification-fapi_op_testing/)          |
+| Keep the contract, fixture and runner revisions distinct.     | Re-run a proposed revision beside the locked plan. A new expectation requires inspecting the changed behavior, including a newly skipped case.                                                         | [Open Banking conformance suite](https://github.com/OpenBankingUK/conformance-suite)                     |
+| Record the assertion, subject, observation method and result. | A missing hook leaves the assertion open. A reviewer binds a finding to a named role, target revision, clause or procedure and artifact digest. Retain the private evidence with the submitting party. | [W3C EARL assertion and outcome model](https://www.w3.org/TR/2017/NOTE-EARL10-Schema-20170202/)          |
+| Identify both ends of an interoperability claim.              | A fault fixture shows whether an oracle discriminates. Record the two independent implementations and the specific operation they performed together before claiming interoperability.                 | [W3C implementation experience](https://www.w3.org/policies/process/20250818/#implementation-experience) |
+| Apply PDPP's admission rules to each submission.              | Submit the applicable results, evidence and participation form. Verified status additionally requires the committee's assessment and identity evidence. No CLI exit changes the register.              | [PDPP Governance §§5 and Appendix A](../../GOVERNANCE.md#5-conformance)                                  |
+
+### Run an external accessor against loopback peers
+
+From the repository root, run the example with Node, the installed workspace dependencies and Python 3.
+
+```sh
+node --import tsx packages/conformance-suite/src/cli.ts --target packages/conformance-suite/examples/accessor.mjs --json accessor-report.json
+```
+
+The [adapter](examples/accessor.mjs) starts a loopback fixture and creates a separate credential directory for each case. The [external reader](examples/loopback-reader.py) performs discovery, requests a code with S256 PKCE and exchanges it for a token. Set `PDPP_EXAMPLE_BINDING=form` or `par` to exercise form POST or pushed authorization. The default uses an authorization query. The example refuses requests for processing permissions. The two selection cases observe the detail bound to the redeemed code. The example writes a partial report and exits with status 2 when its observed checks pass. Skipped cases identify operations the example cannot demonstrate.
+
+To bind a real application, replace the example's action invocation with the application's own authorization and record-read entry points. Give each factory instance its own process or isolated application namespace, credential and sync cache, and fixture. Use `startClientFixture(undefined, {clientId, redirectUri})` to register the application's HTTP loopback callback. The peer supports one public client, one fixed export selection, code flow and S256. A client requiring another grant, HTTPS, a different consent mechanism or unsupported operation should report `PreconditionFailed` for that setup.
+
+The CLI calls a client-only module's default factory for each accessor case. Mixed-role adapters can expose `createClientTarget`. Programmatic callers can also pass it to `runSuite` to supply a fresh client target with the same ID and revision. Missing isolation leaves accessor cases incomplete.

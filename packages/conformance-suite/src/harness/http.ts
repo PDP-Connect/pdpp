@@ -12,20 +12,136 @@
 
 import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
+import { PreconditionFailed } from "./adapter.ts";
+import { IncompleteExchange } from "./incomplete-exchange.ts";
+import { isCredentialEvidenceName } from "./lifecycle-wire-trace.ts";
+
+export const CORE_HTTP_VERSION = "0.1";
+/**
+ * The assertion that an RS selects Core 0.1 on a read. A read that finds another version cannot judge
+ * its own behavior, so it is Not verified and cites this assertion, which carries the failure.
+ */
+export const VERSION_ASSERTION_CASE_ID = "RS-11/http-contract-confirmation-on-read";
+export const PDPP_VERSION_HEADER = "PDPP-Version";
+
+/**
+ * A status that establishes no protocol decision: Core defines 429 rate_limit_exceeded (2431),
+ * and permits 503 temporarily_unavailable at the authorization server (1739, 1825). Redirects,
+ * transport failures, and transient gateway/time-out statuses likewise leave the leg unobserved.
+ */
+export function isNonDecision(status: number): boolean {
+  return status === 0 || (status >= 300 && status < 400) || [408, 429, 502, 503, 504].includes(status);
+}
+
+/** A refusal or interruption before record validation cannot establish how expansion was handled. */
+export function expansionValidationUnavailable(status: number): boolean {
+  return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
+}
 
 /** Headers whose values are replaced before capture. */
-const REDACTED_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
+const REDACTED = "<redacted>";
+const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
+const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
+const FREE_TEXT_CREDENTIAL =
+  /\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|password|api[_-]?key|authorization|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&}]+)/giu;
+const PRIVATE_COMPONENT = /private/iu;
+const PRIVATE_KEY_NAME = /private[_ -]?key/iu;
+const CREDENTIAL_SEPARATOR = /[:=]/u;
+
+function credentialEvidenceName(key: string): boolean {
+  return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
+}
+
+function redactUrl(url: URL): string {
+  const safe = new URL(url);
+  for (const key of safe.searchParams.keys()) {
+    if (credentialEvidenceName(key)) {
+      safe.searchParams.set(key, REDACTED);
+    }
+  }
+  if (safe.username) {
+    safe.username = REDACTED;
+  }
+  if (safe.password) {
+    safe.password = REDACTED;
+  }
+  return safe.toString();
+}
 
 function redact(headers: Headers | Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
   for (const [key, value] of entries) {
-    out[key.toLowerCase()] = REDACTED_HEADERS.has(key.toLowerCase()) ? "<redacted>" : value;
+    out[key.toLowerCase()] = credentialEvidenceName(key) || key.toLowerCase() === "set-cookie" ? REDACTED : value;
   }
   return out;
 }
 
+function redactBody(text: string): string {
+  const scrubValue = (value: string) =>
+    value
+      .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
+      .replace(BEARER_SECRET, `Bearer ${REDACTED}`)
+      .replace(JWT_SECRET, REDACTED);
+  try {
+    const parsed: unknown = JSON.parse(text);
+    let changed = false;
+    const visit = (value: unknown, parentKey = ""): unknown => {
+      if (Array.isArray(value)) {
+        return value.map((member) => visit(member, parentKey));
+      }
+      if (typeof value === "string") {
+        const safe = scrubValue(value);
+        changed ||= safe !== value;
+        return safe;
+      }
+      if (typeof value !== "object" || value === null) {
+        return value;
+      }
+      return Object.fromEntries(
+        Object.entries(value).map(([key, member]) => {
+          const normalizedKey = key.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
+          const normalizedParent = parentKey.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
+          const protocolErrorCode = normalizedKey === "code" && normalizedParent === "error";
+          if (credentialEvidenceName(key) && !protocolErrorCode) {
+            changed = true;
+            return [key, REDACTED];
+          }
+          return [key, visit(member, key)];
+        })
+      );
+    };
+    const safe = visit(parsed);
+    if (changed) {
+      return JSON.stringify(safe);
+    }
+  } catch {
+    // Keep non-JSON response bodies readable below.
+  }
+
+  const parameters = new URLSearchParams(text);
+  let changed = false;
+  for (const [key, value] of parameters) {
+    if (credentialEvidenceName(key)) {
+      parameters.set(key, REDACTED);
+      changed = true;
+    } else {
+      const safe = scrubValue(value);
+      if (safe !== value) {
+        parameters.set(key, safe);
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    return parameters.toString();
+  }
+  return scrubValue(text);
+}
+
 export interface PdppResponse {
+  /** The body exactly as received, for cases that compare bytes. */
+  readonly body: Uint8Array;
   readonly evidence: Evidence;
   readonly headers: Headers;
   /** Parsed body, or undefined when the body is absent or not JSON. */
@@ -58,19 +174,42 @@ export interface RequestOptions {
   readonly headers?: Record<string, string>;
   readonly method?: string;
   readonly query?: Record<string, string | undefined>;
+  /** Raw evidence requests report a redirect as received; only an explicit "follow" crosses it. */
+  readonly redirect?: "manual" | "follow";
   /** Bearer token. Sent as `Authorization: Bearer <token>`, redacted in evidence. */
   readonly token?: string;
 }
 
-/**
- * Perform one request against the target and capture it as evidence.
- *
- * `path` is appended to the target base URL. Query values are encoded here so a
- * case can pass a raw parameter name like `filter[status]` without escaping it
- * by hand — several negative oracles depend on sending exactly the parameter
- * form the spec names.
- */
-export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+async function readBody(response: Response): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (response.body) {
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        throw new PreconditionFailed("The response exceeded the runner's 16 MiB observation limit.");
+      }
+      chunks.push(chunk);
+    }
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function exchangeFailure(cause: unknown, partial: Evidence | undefined): PreconditionFailed {
+  const message =
+    cause instanceof PreconditionFailed
+      ? cause.message
+      : "The runner could not finish the HTTP exchange within its observation limits.";
+  if (partial) {
+    return new IncompleteExchange(message, partial, { cause });
+  }
+  return cause instanceof PreconditionFailed ? cause : new PreconditionFailed(message, { cause });
+}
+
+async function readExchange(baseUrl: string, path: string, options: RequestOptions) {
   const url = new URL(path, baseUrl);
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) {
@@ -84,12 +223,38 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   }
 
   const method = options.method ?? "GET";
-  const response = await fetch(url, {
-    method,
-    headers,
-    ...(options.body !== undefined && { body: options.body }),
-  });
-  const text = await response.text();
+  let partial: Evidence | undefined;
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      method,
+      headers,
+      // Evidence is the response the target itself gave. A redirect is reported, never followed.
+      redirect: options.redirect ?? "manual",
+      ...(options.body !== undefined && { body: options.body }),
+    });
+    partial = {
+      request: { method, url: redactUrl(url), headers: redact(headers) },
+      response: { status: response.status, headers: redact(response.headers), body: "<incomplete>" },
+    };
+    return { url, headers, method, response, body: await readBody(response) };
+  } catch (cause) {
+    throw exchangeFailure(cause, partial);
+  }
+}
+
+/**
+ * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
+ * Ordinary Core RS operations use requestCore() so their evidence is scoped.
+ *
+ * `path` is appended to the target base URL. Query values are encoded here so a
+ * case can pass a raw parameter name like `filter[status]` without escaping it
+ * by hand — several negative oracles depend on sending exactly the parameter
+ * form the spec names.
+ */
+export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  const { url, headers, method, response, body } = await readExchange(baseUrl, path, options);
+  const text = new TextDecoder().decode(body);
 
   let json: unknown;
   try {
@@ -101,14 +266,18 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   return {
     status: response.status,
     headers: response.headers,
+    body,
     text,
     json,
     evidence: {
-      request: { method, url: url.toString(), headers: redact(headers) },
+      request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
         headers: redact(response.headers),
-        body: text.length > EVIDENCE_BODY_LIMIT ? `${text.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : text,
+        body: (() => {
+          const safe = redactBody(text);
+          return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
+        })(),
       },
     },
   };
@@ -132,33 +301,16 @@ export async function requestBytes(
   path: string,
   options: RequestOptions = {}
 ): Promise<PdppBytesResponse> {
-  const url = new URL(path, baseUrl);
-  for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined) {
-      url.searchParams.set(key, value);
-    }
-  }
-
-  const headers: Record<string, string> = { ...options.headers };
-  if (options.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-
-  const method = options.method ?? "GET";
-  const response = await fetch(url, {
-    method,
-    headers,
+  const { url, headers, method, response, body } = await readExchange(baseUrl, path, {
+    ...options,
     redirect: "manual",
-    ...(options.body !== undefined && { body: options.body }),
   });
-  const body = new Uint8Array(await response.arrayBuffer());
-
   return {
     status: response.status,
     headers: response.headers,
     body,
     evidence: {
-      request: { method, url: url.toString(), headers: redact(headers) },
+      request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
         headers: redact(response.headers),
@@ -168,6 +320,58 @@ export async function requestBytes(
   };
 }
 
+/** A different or unconfirmed contract cannot supply evidence for another Core behavior. */
+export class CoreContractUnavailable extends PreconditionFailed {
+  readonly blockedBy = VERSION_ASSERTION_CASE_ID;
+  readonly evidence: Evidence;
+
+  constructor(response: Pick<PdppResponse, "status" | "headers" | "evidence">) {
+    const selected = response.headers.get(PDPP_VERSION_HEADER);
+    super(
+      `Core HTTP ${CORE_HTTP_VERSION} was not confirmed on HTTP ${response.status} (${selected === null ? "missing" : "different or invalid"} PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.`
+    );
+    this.name = "CoreContractUnavailable";
+    this.evidence = response.evidence;
+  }
+}
+
+function requireCoreContract(response: Pick<PdppResponse, "status" | "headers" | "evidence">): void {
+  const selected = response.headers.get(PDPP_VERSION_HEADER);
+  // Authentication can refuse a request before the target selects a contract.
+  if (selected === null && response.status === 401) {
+    return;
+  }
+  // Headers.get combines repeated lines with commas. Only the exact token is valid.
+  if (selected !== CORE_HTTP_VERSION) {
+    throw new CoreContractUnavailable(response);
+  }
+}
+
+function coreRequestOptions(options: RequestOptions): RequestOptions {
+  const headers = Object.fromEntries(
+    Object.entries(options.headers ?? {}).filter(([name]) => name.toLowerCase() !== "pdpp-version")
+  );
+  return { ...options, headers: { ...headers, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION }, redirect: "manual" };
+}
+
+/** Send a locked Core RS operation. Discovery, OAuth and version probes use raw request(). */
+export async function requestCore(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  const response = await request(baseUrl, path, coreRequestOptions(options));
+  requireCoreContract(response);
+  return response;
+}
+
+/** Send a locked Core RS binary read. A signed-URL destination is a separate endpoint. */
+export async function requestCoreBytes(
+  baseUrl: string,
+  path: string,
+  options: RequestOptions = {}
+): Promise<PdppBytesResponse> {
+  const response = await requestBytes(baseUrl, path, coreRequestOptions(options));
+  requireCoreContract(response);
+  return response;
+}
+
 /**
  * The Section 8 structured error body, when the response carries one.
  *
@@ -175,7 +379,9 @@ export async function requestBytes(
  * assert that a well-formed error IS present, and they need to distinguish
  * "absent" from "present but wrong" to report a useful detail.
  */
-export function errorBody(response: PdppResponse): { type?: string; code?: string; message?: string } | undefined {
+export function errorBody(
+  response: PdppResponse
+): { type?: string; code?: string; message?: string; param?: string } | undefined {
   const body = response.json;
   if (typeof body !== "object" || body === null || !("error" in body)) {
     return undefined;
@@ -184,5 +390,5 @@ export function errorBody(response: PdppResponse): { type?: string; code?: strin
   if (typeof error !== "object" || error === null) {
     return undefined;
   }
-  return error as { type?: string; code?: string; message?: string };
+  return error as { type?: string; code?: string; message?: string; param?: string };
 }

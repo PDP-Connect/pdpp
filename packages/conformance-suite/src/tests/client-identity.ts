@@ -37,7 +37,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -116,16 +116,16 @@ const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
   {
-    caseId: "AS-7/valid-url-hosted-client-identity-accepted",
-    requirementId: "AS-7",
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
+    requirementId: "AS-50",
     assertion:
       "A valid URL-hosted client identity document from a trusted host is resolved and the client admitted, rather than refused for not being preregistered.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       if (!trustsLoopback(adapter)) {
-        return skip(
+        return unverified(
           `This deployment fetches client identity documents only from ${JSON.stringify(adapter.urlHostedClientHosts ?? [])}, none of which the suite can serve from. A document served from an untrusted host is refused by the SSRF gate every conforming AS has — a local-policy denial under clause 6.1-3, not evidence about this clause.`
         );
       }
@@ -140,20 +140,26 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
         }
         const evidence = [outcomeEvidence("offer: valid URL-hosted client identity", outcome)];
 
         // A local-policy denial is expressly permitted (6.1-3) and is NOT a
         // finding. It is only a violation when the identity itself was refused.
         if (outcome.policyDenied) {
-          return skip(
+          return unverified(
             "The AS resolved the identity and then denied authorization under local policy, which clause 6.1-3 expressly permits. That is not evidence either way about whether a valid identity is accepted."
           );
         }
         if (!outcome.accepted) {
           return fail(
             `A valid client ID metadata document, served from a host this deployment trusts and asserting the URL it was retrieved from, was refused (${outcome.status ?? "no status"}, ${outcome.errorCode ?? "no error code"}). Core Section 6: a conforming AS MUST NOT reject a valid client ID metadata document solely because the client is not preregistered, and MUST accept a valid URL-hosted client identity unless local policy denies authorization. A server that requires preregistration is interoperable only with clients it has already met out of band.`,
+            evidence
+          );
+        }
+        if (outcome.documentFetched === false) {
+          return unverified(
+            "The AS accepted the identity but reports it never fetched the document the suite served, so the acceptance is not shown to come from resolving that document.",
             evidence
           );
         }
@@ -170,16 +176,16 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // publish a document claiming to be someone else's client. So a malformed
   // document must be refused, and the refusal must come after a real fetch.
   {
-    caseId: "AS-7/malformed-url-hosted-client-identity-refused",
-    requirementId: "AS-7",
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
+    requirementId: "AS-50",
     assertion:
       "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       if (!trustsLoopback(adapter)) {
-        return skip(
+        return unverified(
           "This deployment fetches client identity documents only from hosts the suite cannot serve from, so a refusal could not be attributed to the document's content."
         );
       }
@@ -196,10 +202,15 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!control) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
+        }
+        if (control.accepted && control.documentFetched === false) {
+          return unverified(
+            "The positive control was accepted without the AS fetching the document, so a refusal of a malformed one is not shown to come from document validation."
+          );
         }
         if (!control.accepted) {
-          return skip(
+          return unverified(
             `The positive control was refused (${control.status ?? "no status"}, ${control.errorCode ?? "no error code"}): this target does not accept a valid URL-hosted identity from this host at all, so a refusal of a malformed one proves nothing about document validation.`
           );
         }
@@ -220,7 +231,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return skip(NO_HOOK);
+          return unverified(NO_HOOK);
         }
         const evidence = [
           outcomeEvidence("offer: valid document (control)", control),
@@ -235,6 +246,30 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (outcome.documentFetched === false) {
           return fail(
             "The document was refused without being fetched. A server that refuses URL-hosted identities without retrieving them is not validating documents at all — it is declining the mechanism, which is the refusal clause 6.1-2 forbids when the only thing wrong is the absence of preregistration.",
+            evidence
+          );
+        }
+        if (outcome.documentFetched !== true) {
+          return unverified(
+            "The refusal carries no evidence that the AS fetched the document, so it is not shown to come from validating the document's identity binding.",
+            evidence
+          );
+        }
+        if (outcome.policyDenied) {
+          return unverified(
+            "The AS denied the malformed document under local policy, which is not a refusal of the document's identity binding.",
+            evidence
+          );
+        }
+        if (outcome.status !== undefined && outcome.status >= 500) {
+          return fail(
+            `The AS answered a document asserting a different client_id with a server error (${outcome.status}), not a refusal of the document. A server that errors on a malformed identity document is not validating the identity binding.`,
+            evidence
+          );
+        }
+        if (outcome.status === undefined || outcome.status < 400) {
+          return unverified(
+            `The non-acceptance carries no 4xx refusal status (${outcome.status ?? "no status"}), so it is not shown to be a validation refusal.`,
             evidence
           );
         }

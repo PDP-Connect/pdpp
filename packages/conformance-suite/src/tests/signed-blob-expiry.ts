@@ -1,0 +1,172 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash } from "node:crypto";
+import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
+import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
+import type { ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
+
+function fixtureUrl(value: string | null, fixture: SignedBlobExpiryFixture): URL | undefined {
+  const authority = URL.parse(fixture.authorityOrigin);
+  const target = value ? URL.parse(value) : null;
+  if (
+    !authority ||
+    authority.origin !== fixture.authorityOrigin ||
+    authority.protocol !== "http:" ||
+    authority.hostname !== "127.0.0.1" ||
+    !authority.port ||
+    target?.origin !== authority.origin ||
+    target.pathname !== fixture.authorityPath ||
+    target.username ||
+    target.password ||
+    target.hash ||
+    !target.search
+  ) {
+    return;
+  }
+  return target;
+}
+
+async function readSignature(url: URL, expectedDigest: string) {
+  // This storage hop is neither a Core operation nor a bearer-authenticated request.
+  const response = await requestBytes(url.origin, url.href);
+  const bytes = response.body;
+  const matches = response.status === 200 && createHash("sha256").update(bytes).digest("hex") === expectedDigest;
+  const evidence: Evidence = {
+    request: { method: "GET", url: `${url.origin}${url.pathname}`, headers: {} },
+    response: {
+      status: response.status,
+      headers: {},
+      body: `<${bytes.length} bytes, expected digest ${matches ? "matched" : "unmatched"}>`,
+    },
+  };
+  return {
+    status: response.status,
+    matches,
+    evidence,
+  };
+}
+
+function deadlineValue(
+  timing: NonNullable<Awaited<ReturnType<SignedBlobExpiryFixture["timing"]>>>,
+  kind: SignedBlobDeadline
+) {
+  if (
+    ![timing.now, timing.introspectionSentAt].every(Number.isSafeInteger) ||
+    timing.introspectionSentAt > timing.now
+  ) {
+    return;
+  }
+  const limits =
+    timing.cacheExpiresAt === undefined
+      ? { introspection: timing.introspectionSentAt + 60_000, cache: undefined }
+      : { cache: timing.cacheExpiresAt, introspection: undefined };
+  const boundaries = { ...limits, token: timing.tokenExpiresAt, grant: timing.grantExpiresAt };
+  const target = boundaries[kind];
+  if (target === undefined || !Number.isSafeInteger(target) || target <= timing.now) {
+    return;
+  }
+  const competitors = Object.entries(boundaries).filter(([name]) => name !== kind);
+  return competitors.every(([, value]) => value === undefined || (Number.isSafeInteger(value) && value > target))
+    ? target
+    : undefined;
+}
+
+async function checkStorageLifetime(
+  fixture: SignedBlobExpiryFixture,
+  signed: URL,
+  deadline: number,
+  evidence: Evidence[]
+) {
+  const before = await readSignature(signed, fixture.sha256);
+  evidence.push(before.evidence);
+  if (isNonDecision(before.status)) {
+    return unverified(`The pre-deadline storage read returned ${before.status} without a decision.`, evidence);
+  }
+  if (!before.matches) {
+    return fail(
+      `The issued signature did not serve the expected fixture bytes before the bound (HTTP ${before.status}).`,
+      evidence
+    );
+  }
+  if (!(await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(deadline)))) {
+    return unverified("The fixture clock did not reach the selected deadline.");
+  }
+  const atDeadline = await arrange("read back the adapter-owned clock", fixture.timing);
+  if (atDeadline?.now !== deadline) {
+    return unverified("The independent clock readback did not match the selected deadline.");
+  }
+  const expired = await readSignature(signed, fixture.sha256);
+  evidence.push(expired.evidence);
+  if (isNonDecision(expired.status)) {
+    return unverified(`The deadline storage read returned ${expired.status} without a decision.`, evidence);
+  }
+  // A signature that still serves the exact bytes at the deadline fails on its own;
+  // the control is needed only to read a denial as a pass.
+  if (expired.matches) {
+    return fail("At the observed deadline the original signature still served the exact fixture bytes.", evidence);
+  }
+  const fresh = fixtureUrl(await arrange("mint a valid independent loopback control", fixture.controlUrl), fixture);
+  if (!fresh || fresh.href === signed.href) {
+    return unverified("The adapter did not supply a distinct control from the configured storage authority.");
+  }
+  const control = await readSignature(fresh, fixture.sha256);
+  evidence.push(control.evidence);
+  if (isNonDecision(control.status)) {
+    return unverified(`The independent storage control returned ${control.status} without a decision.`, evidence);
+  }
+  if (!control.matches) {
+    return unverified("The independent signed storage control did not serve fixture bytes at the deadline.");
+  }
+  return [401, 403, 404, 410].includes(expired.status)
+    ? pass(evidence)
+    : fail(
+        `At the observed deadline the original signature returned HTTP ${expired.status} despite a working storage control.`,
+        evidence
+      );
+}
+
+const DEADLINES = ["cache", "introspection", "token", "grant"] as const;
+
+export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.map((kind) => ({
+  caseId: `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
+  requirementId: "RS-18",
+  observation: { kind: "adapter-observed" },
+  assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
+  appliesWhen: (adapter) => adapter.capabilities.blobs,
+  async run({ adapter, path }) {
+    const fixture = await adapter.signedBlobExpiryFixture?.(kind);
+    if (!fixture) {
+      return unverified(
+        "Requires signedBlobExpiryFixture with a controlled clock and an independently configured loopback storage authority."
+      );
+    }
+    const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+      token: fixture.grant.accessToken,
+      query: { instance_id: fixture.instanceId },
+    });
+    const { location: _location, ...safeHeaders } = response.evidence.response.headers;
+    const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
+    if (response.status === 200) {
+      return unverified("The fixture blob used direct delivery.");
+    }
+    if (response.status !== 302 && isNonDecision(response.status)) {
+      return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    }
+    if (response.status !== 302) {
+      return fail(`Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`, evidence);
+    }
+    const signed = fixtureUrl(response.headers.get("location"), fixture);
+    if (!signed) {
+      return unverified("The redirect did not point to the exact adapter-owned loopback authority and storage path.");
+    }
+    const timing = await arrange("read the original deadline observations", fixture.timing);
+    const deadline = timing ? deadlineValue(timing, kind) : undefined;
+    if (deadline === undefined) {
+      return unverified("The fixture did not independently establish the selected deadline as the earliest bound.");
+    }
+    return await checkStorageLifetime(fixture, signed, deadline, evidence);
+  },
+}));

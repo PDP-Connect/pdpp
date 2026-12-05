@@ -1,0 +1,430 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import { isConsentTimeValue } from "../source/consent-time.ts";
+import type { ClientFixtureAuthorizationMetadata } from "./client-adapter.ts";
+import type { ClientFixtureRegistration } from "./client-credentials.ts";
+import { clientCredentials } from "./client-credentials.ts";
+import { createFixtureGrants, expiryOf, invalidClient, oauthJson } from "./client-grants.ts";
+import type { ClientFixtureApproval, ClientFixtureSource, Detail, FixtureGrant } from "./client-selection.ts";
+import {
+  approveDetail,
+  DATA_ACCESS,
+  DEFAULT_SOURCE,
+  DEFAULT_SOURCES,
+  distinctStrings,
+  LIFECYCLE_RECOVERY,
+  object,
+  validDataAccessDetail,
+} from "./client-selection.ts";
+
+export const FIXTURE_SELECTION = {
+  type: DATA_ACCESS,
+  purpose_code: "https://pdpp.dev/purpose/export",
+  access_mode: "continuous",
+  source: { id: DEFAULT_SOURCE },
+  streams: [{ name: "fixture_stream", fields: ["id", "title"] }],
+};
+
+export const FIXTURE_AS_PATHS = {
+  metadata: "/.well-known/oauth-authorization-server",
+  par: "/par",
+  authorization: "/authorize",
+  token: "/token",
+  revocation: "/revoke",
+  lifecycle: "/grant-lifecycle",
+};
+const PAR_SECONDS = 60;
+const CODE_MS = 60_000;
+const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
+const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
+const FORM = "application/x-www-form-urlencoded";
+
+export interface ClientFixtureAuthorizationOptions {
+  readonly accessTokenSeconds?: number;
+  /** Defaults to Date.now. Tests can advance it without waiting. */
+  readonly clock?: () => number;
+  /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
+  readonly pushedRequests?: boolean;
+  readonly sources?: readonly ClientFixtureSource[];
+}
+
+export function requestedDetail(params: URLSearchParams): Detail | undefined {
+  if (params.getAll("authorization_details").length !== 1) {
+    return;
+  }
+  const details = parseAuthorizationDetails(params.get("authorization_details") ?? "");
+  return details?.length === 1 ? details[0] : undefined;
+}
+
+export function parseAuthorizationDetails(raw: string): Detail[] | undefined {
+  try {
+    const details: unknown = JSON.parse(raw);
+    if (Array.isArray(details) && details.every(object)) {
+      return details;
+    }
+  } catch {
+    // An unreadable selection cannot establish the case precondition.
+  }
+  return undefined;
+}
+
+function repeats(params: URLSearchParams) {
+  return new Set(params.keys()).size !== params.size;
+}
+
+type PreparedDetails =
+  | { readonly kind: "data"; readonly detail: Detail }
+  | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
+
+type Approval =
+  | {
+      readonly kind: "data";
+      readonly grant: Omit<FixtureGrant, "issued_at">;
+      readonly selection: Detail;
+    }
+  | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
+
+interface PendingCode {
+  readonly approval: Approval;
+  readonly challenge: string;
+  readonly expires: number;
+  readonly redirectUri: string;
+}
+
+function redirect(response: ServerResponse, params: URLSearchParams, result: Record<string, string>) {
+  const destination = new URL(params.get("redirect_uri") ?? "");
+  for (const [key, value] of Object.entries(result)) {
+    destination.searchParams.set(key, value);
+  }
+  if (params.has("state")) {
+    destination.searchParams.set("state", params.get("state") ?? "");
+  }
+  response.writeHead(302, { Location: destination.href, "Cache-Control": "no-store" }).end();
+}
+
+function validateCallback(uri: string | undefined) {
+  if (uri === undefined) {
+    return;
+  }
+  const callback = new URL(uri);
+  if (
+    callback.protocol !== "http:" ||
+    !["127.0.0.1", "[::1]"].includes(callback.hostname) ||
+    uri.includes("#") ||
+    callback.username ||
+    callback.password
+  ) {
+    throw new Error("Register an HTTP callback on the loopback interface.");
+  }
+}
+
+/** The fixture's registered authorization-code client and its issued grants. */
+export function createFixtureAuthorization(
+  registration?: ClientFixtureRegistration,
+  options: ClientFixtureAuthorizationOptions = {},
+  issuerFixture?: {
+    readonly lifecyclePath: string;
+    readonly mintToken: Parameters<typeof createFixtureGrants>[3];
+  }
+) {
+  validateCallback(registration?.redirectUri);
+  const client = clientCredentials(registration);
+  const clientId = client.id;
+  const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
+  const clock = options.clock ?? Date.now;
+  const pushedRequests = options.pushedRequests ?? true;
+  const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
+  const grants = createFixtureGrants(clock, client, options.accessTokenSeconds, issuerFixture?.mintToken);
+  const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
+  const codes = new Map<string, PendingCode>();
+  const issued: { selection: Detail; grant: FixtureGrant; accessToken: string }[] = [];
+  let owner: ClientFixtureApproval = {};
+  let metadataOverride: ClientFixtureAuthorizationMetadata = {};
+
+  function prepare(params: URLSearchParams): PreparedDetails | undefined {
+    const details = parseAuthorizationDetails(params.get("authorization_details") ?? "");
+    const detail = details?.[0];
+    // Core §7 permits one data-access detail without a companion binding.
+    // Core lifecycle recovery also requires a single detail with no other entries.
+    if (!detail || details.length !== 1) {
+      return;
+    }
+    if (detail.type === LIFECYCLE_RECOVERY) {
+      const ids = detail.grant_ids;
+      if (Object.keys(detail).length === 2 && distinctStrings(ids)) {
+        return { kind: "recovery", grantIds: ids };
+      }
+      return;
+    }
+    return validDataAccessDetail(detail) ? { kind: "data", detail } : undefined;
+  }
+
+  // Reaching this step simulates the fixture owner completing authenticated review.
+  function approve(prepared: PreparedDetails): Approval | { error: string } {
+    if (owner.deny) {
+      return { error: "access_denied" };
+    }
+    if (prepared.kind === "recovery") {
+      return prepared.grantIds.every(grants.ownsGrant) ? prepared : { error: "invalid_authorization_details" };
+    }
+    const terms = approveDetail(prepared.detail, sources, owner);
+    if (!terms) {
+      return { error: "access_denied" };
+    }
+    return {
+      kind: "data",
+      selection: prepared.detail,
+      grant: {
+        ...terms,
+        version: "0.1.0",
+        grant_id: randomUUID(),
+        subject: { id: "fixture-subject" },
+        client: { client_id: clientId },
+        ...(owner.expiresAt ? { expires_at: owner.expiresAt } : {}),
+      },
+    };
+  }
+
+  function prepareAuthorization(params: URLSearchParams): { prepared: PreparedDetails } | { error: string } {
+    if (params.get("response_type") !== "code") {
+      return { error: "unsupported_response_type" };
+    }
+    if (params.get("code_challenge_method") !== "S256" || !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")) {
+      return { error: "invalid_request" };
+    }
+    const prepared = prepare(params);
+    return prepared ? { prepared } : { error: "invalid_authorization_details" };
+  }
+
+  function push(params: URLSearchParams, redirectUri: string, response: ServerResponse, header?: string) {
+    if (
+      repeats(params) ||
+      params.has("request_uri") ||
+      params.has("request") ||
+      params.get("redirect_uri") !== redirectUri
+    ) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (!client.authenticate(params, header)) {
+      invalidClient(response, header);
+      return;
+    }
+    const result = prepareAuthorization(params);
+    if ("error" in result) {
+      oauthJson(response, 400, result);
+      return;
+    }
+    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+    pushed.set(requestUri, { params, expiresAt: clock() + PAR_SECONDS * 1000 });
+    oauthJson(response, 201, { request_uri: requestUri, expires_in: PAR_SECONDS });
+    return requestUri;
+  }
+
+  function consumePushedRequest(uri: string): URLSearchParams | undefined {
+    const pending = pushed.get(uri);
+    pushed.delete(uri);
+    return pending && pending.expiresAt > clock() ? pending.params : undefined;
+  }
+
+  function authorization(incoming: URLSearchParams, redirectUri: string, response: ServerResponse) {
+    if (repeats(incoming) || incoming.has("request")) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (incoming.get("client_id") !== clientId) {
+      oauthJson(response, 400, { error: "invalid_client" });
+      return;
+    }
+    const uri = incoming.get("request_uri");
+    const params = uri === null ? incoming : consumePushedRequest(uri);
+    if (!params) {
+      oauthJson(response, 400, { error: "invalid_request_uri" });
+      return;
+    }
+    if (params.get("redirect_uri") !== redirectUri) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    const result = prepareAuthorization(params);
+    if ("error" in result) {
+      redirect(response, params, result);
+      return;
+    }
+    const { prepared } = result;
+    const approval = approve(prepared);
+    if ("error" in approval) {
+      redirect(response, params, approval);
+      return;
+    }
+    const code = randomUUID();
+    codes.set(code, {
+      approval,
+      challenge: params.get("code_challenge") ?? "",
+      redirectUri,
+      expires: clock() + CODE_MS,
+    });
+    redirect(response, params, { code });
+  }
+
+  function redeem(form: URLSearchParams, response: ServerResponse, header?: string) {
+    if (repeats(form)) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    if (!client.authenticate(form, header)) {
+      invalidClient(response, header);
+      return;
+    }
+    const type = form.get("grant_type");
+    if (type === "refresh_token") {
+      const refresh = form.get("refresh_token");
+      const result = refresh && grants.refresh(refresh);
+      if (result) {
+        oauthJson(response, 200, result);
+      } else {
+        oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
+      }
+      return;
+    }
+    if (type !== "authorization_code") {
+      oauthJson(response, 400, { error: type ? "unsupported_grant_type" : "invalid_request" });
+      return;
+    }
+    redeemCode(form, response);
+  }
+
+  function redeemCode(form: URLSearchParams, response: ServerResponse) {
+    const code = form.get("code") ?? "";
+    const verifier = form.get("code_verifier") ?? "";
+    const pending = codes.get(code);
+    if (
+      !pending ||
+      pending.expires <= clock() ||
+      pending.redirectUri !== form.get("redirect_uri") ||
+      !PKCE_VERIFIER.test(verifier) ||
+      createHash("sha256").update(verifier).digest("base64url") !== pending.challenge
+    ) {
+      oauthJson(response, 400, { error: "invalid_grant" });
+      return;
+    }
+    codes.delete(code);
+    const { approval } = pending;
+    if (approval.kind === "recovery") {
+      const result = grants.issueRecovery(approval.grantIds);
+      oauthJson(response, result ? 200 : 400, result ?? { error: "invalid_grant" });
+      return;
+    }
+    const now = clock();
+    if (expiryOf(approval.grant.expires_at) <= now) {
+      oauthJson(response, 400, { error: "invalid_grant" });
+      return;
+    }
+    const grant = { ...approval.grant, issued_at: new Date(now).toISOString() };
+    const result = grants.issue(grant);
+    if (!result) {
+      oauthJson(response, 400, { error: "invalid_grant" });
+      return;
+    }
+    issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
+    oauthJson(response, 200, result);
+  }
+
+  function metadata(origin: string, response: ServerResponse) {
+    const types =
+      metadataOverride.detailTypes === undefined ? [DATA_ACCESS, LIFECYCLE_RECOVERY] : metadataOverride.detailTypes;
+    oauthJson(response, 200, {
+      ...metadataOverride.extra,
+      issuer: origin,
+      authorization_endpoint: `${origin}${FIXTURE_AS_PATHS.authorization}`,
+      token_endpoint: `${origin}${FIXTURE_AS_PATHS.token}`,
+      ...(pushedRequests ? { pushed_authorization_request_endpoint: `${origin}${FIXTURE_AS_PATHS.par}` } : {}),
+      revocation_endpoint: `${origin}${FIXTURE_AS_PATHS.revocation}`,
+      pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
+      ...(types === null ? {} : { authorization_details_types_supported: types }),
+      pdpp_processing_permissions_supported: [],
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      token_endpoint_auth_methods_supported: [client.method],
+      revocation_endpoint_auth_methods_supported: [client.method],
+      code_challenge_methods_supported: ["S256"],
+    });
+  }
+
+  function handle(
+    method: string,
+    url: URL,
+    body: unknown,
+    contentType: string | undefined,
+    response: ServerResponse,
+    authentication?: string
+  ) {
+    const redirectUri = registration?.redirectUri ?? `${url.origin}/callback`;
+    if (method === "GET" && url.pathname === FIXTURE_AS_PATHS.metadata) {
+      metadata(url.origin, response);
+      return {};
+    }
+    if (method === "GET" && url.pathname === FIXTURE_AS_PATHS.authorization) {
+      authorization(url.searchParams, redirectUri, response);
+      return {};
+    }
+    const endpoint = url.pathname;
+    const handlers = new Map([
+      [FIXTURE_AS_PATHS.token, redeem],
+      [lifecyclePath, grants.lifecycle],
+      [FIXTURE_AS_PATHS.revocation, grants.revoke],
+    ]);
+    const handler = handlers.get(endpoint);
+    if (
+      method !== "POST" ||
+      !(handler || (pushedRequests && endpoint === FIXTURE_AS_PATHS.par) || endpoint === FIXTURE_AS_PATHS.authorization)
+    ) {
+      return;
+    }
+    if (contentType?.split(";")[0]?.trim().toLowerCase() !== FORM) {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return {};
+    }
+    const form = new URLSearchParams(typeof body === "string" ? body : "");
+    if (handler) {
+      handler(form, response, authentication);
+      return {};
+    }
+    if (endpoint === FIXTURE_AS_PATHS.par) {
+      return { pushedRequestUri: push(form, redirectUri, response, authentication) };
+    }
+    authorization(form, redirectUri, response);
+    return {};
+  }
+
+  return {
+    configureMetadata: (override: ClientFixtureAuthorizationMetadata) => {
+      metadataOverride = override;
+    },
+    configureOwner: (approval: ClientFixtureApproval) => {
+      if (approval.expiresAt !== undefined && !isConsentTimeValue(approval.expiresAt, "date-time")) {
+        throw new Error("The fixture grant expiry must be a date-time.");
+      }
+      owner = approval;
+    },
+    /** Run `decide` as an owner who makes this choice, then restore the earlier owner. */
+    async decideAs<T>(approval: ClientFixtureApproval, decide: () => Promise<T>): Promise<T> {
+      const prior = owner;
+      if (approval.expiresAt !== undefined && !isConsentTimeValue(approval.expiresAt, "date-time")) {
+        throw new Error("The fixture grant expiry must be a date-time.");
+      }
+      owner = approval;
+      try {
+        return await decide();
+      } finally {
+        owner = prior;
+      }
+    },
+    grants,
+    handle,
+    issuedAuthorizations: () => structuredClone(issued),
+  };
+}

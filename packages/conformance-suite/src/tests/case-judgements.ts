@@ -1,0 +1,120 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Which cited records a multi-record family case's one verdict judges.
+//
+// A case that cites several records gives one verdict. The runner states that verdict for a
+// record only when the case declares it judges the record, so a pass never covers a record the
+// case did not observe and a failure is never filed under a record it did not violate. Each entry
+// below was settled by reading what the case observes against the cited Core sentence. A record
+// listed with a reason stays Not verified in this case; another case, or a new one, must observe it.
+
+import type { FamilyCase } from "../harness/runner.ts";
+import type { FamilyAdapters } from "../harness/family.ts";
+
+/** The verdict judges every cited record. */
+const ALL = {} as const;
+
+/** The case id (or its assertion-free prefix) mapped to the records its verdict leaves unobserved. */
+export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "AS-2a/authorization-family-public-capabilities": {
+    "AS-2c":
+      "needs a private-capability fixture: an owner-accepted capability that the public declaration lacks, with a valid request that only that capability makes feasible. The family's setEligibility control can only remove capability, so it cannot arrange one, and the case sends no such request",
+    "AS-2d":
+      "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
+  },
+  "AS-5a/authorization-family-one-selection-form": ALL,
+  "AS-14a/authorization-family-closed-processing-permissions": ALL,
+  "AS-27b/authorization-family-typed-time-bounds": ALL,
+  "AS-7a/authorization-family-attributed-claims-and-requester-display": ALL,
+  "AS-34a/authorization-family-localized-display-binding": {
+    "AS-34d":
+      "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
+  },
+  "AS-52a/authorization-family-owner-independent-entry-points": ALL,
+  "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
+  "AS-56a/authorization-family-independent-recipient-disclosure": {
+    "AS-56d":
+      "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
+  },
+  "AS-57a/authorization-family-matched-private-selection-variants": ALL,
+  "AS-3a/authorization-family-complete-grant-and-protected-delivery": ALL,
+  "AS-11a/authorization-family-canonical-resource-keys": ALL,
+  "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
+  "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
+  "AS-16a/authorization-family-retained-declaration-through-issuance": ALL,
+  "AS-24a/authorization-family-independent-grant-identities": ALL,
+  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
+    "AS-28b":
+      "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
+  },
+  "AS-29a/authorization-family-pairwise-identifiers": {
+    "AS-29c":
+      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
+    "AS-29d":
+      "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
+  },
+  "AS-30a/authorization-family-field-and-time-minima": ALL,
+  "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
+  "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
+  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
+    "AS-46a":
+      "needs owner interface or adapter evidence of a synthetic security revocation, showing the ending, its reason and the disposition offer; the case narrows by owner choice and no control revokes for security",
+    "AS-46b":
+      "needs an owner-only decommission fixture whose inventory, stage of each disposition and warning for each delete no client has received can be compared; a client protocol exchange cannot show the owner's view, and no control starts a decommission",
+    "AS-46d":
+      "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
+  },
+  "AS-51a/authorization-family-required-fields-in-review-and-results": ALL,
+  "AS-53a/authorization-family-omission-and-required-ineligibility": ALL,
+  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ALL,
+  "AS-22a/authorization-family-closed-declaration-enums-and-languages": {
+    "AS-22c":
+      "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
+  },
+  "AS-23a/authorization-family-same-revision-representative-approval": ALL,
+  "AS-48a/authorization-family-retrieval-policy-audit": {
+    "AS-48b":
+      "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",
+    "AS-48c":
+      "needs the operator's record of the socket destination for each connection, with the address validated immediately before it; the client wire cannot show which address the connection used",
+  },
+  "AS-50a/authorization-family-hosted-identity-and-policy": ALL,
+  // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
+  "4.11-3/accepts-redacted-reference-in-place": ALL,
+  "CL-22/C4-first-receipt-survives-redelivery": ALL,
+  "CL-6/C6-retention-from-first-acquisition": ALL,
+  "CL-23/C6-owner-hash-is-identifiable": ALL,
+  "CL-24/C8-downstream-absolute-deadlines": ALL,
+  "CL-23/C8-backup-restore-replays-erasure": ALL,
+  "CL-23/C9-event-legal-retention": ALL,
+  "CL-23/C9-unknown-legal-retention": ALL,
+  "CL-21/C1-reacquisition-restarts-attempts-before-use": ALL,
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": ALL,
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt": ALL,
+  "CL-23/invalid-retention-duration-is-already-due": ALL,
+  "CL-29/O8-owner-return-respects-use-limits": ALL,
+  "CL-29/O8-owner-return-respects-retention": ALL,
+  "CL-31/O10-legal-disclosure-is-limited-and-recorded": ALL,
+  "CL-31/O10-legal-disclosure-omits-prohibited-record": ALL,
+  // Resource cases.
+  "RS-2b/each-disclosure-under-one-grant": ALL,
+  "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
+  "RS-23e/blob-fetch-requires-instance-id": {
+    "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
+  },
+  "RS-21b/session-order-expansion-and-opaque-tokens": {
+    "RS-21a": "the case never replays a cursor or token against another grant or query context",
+  },
+  "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
+  "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
+};
+
+/** The case with its judgement declared. A single-record case needs none. */
+export function judged<Kind extends keyof FamilyAdapters>(testCase: FamilyCase<Kind>): FamilyCase<Kind> {
+  const entry = CASE_JUDGEMENTS[testCase.caseId];
+  if (entry === undefined || testCase.requirements.length < 2) {
+    return testCase;
+  }
+  return { ...testCase, verdict: "every-record", unjudged: { ...entry, ...testCase.unjudged } };
+}

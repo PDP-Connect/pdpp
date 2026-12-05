@@ -1,0 +1,110 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFamily, AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+
+const purposeCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("/authorization-family-extension-purpose"));
+
+async function records(authorization: AuthorizationFamily) {
+  assert.ok(purposeCase);
+  const results = await runFamilyAssertions(purposeCase, { families: { authorization } });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1), result.outcome]));
+}
+
+function reviewing(
+  change: (observed: AuthorizationReview | null) => AuthorizationReview | null,
+  fault?: AuthorizationFault
+): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn();
+  standIn.fault(fault);
+  const { review } = standIn;
+  assert.ok(review);
+  return { ...standIn, review: async (location, choice) => change(await review(location, choice)) };
+}
+
+test("the case states AS-6a, AS-6b and AS-6c as separate records", async () => {
+  const clean = await records(createAuthorizationStandIn());
+  assert.deepEqual(Object.keys(clean).sort((a, b) => a.localeCompare(b)), ["AS-6a", "AS-6b", "AS-6c"]);
+  assert.equal(clean["AS-6a"], "pass");
+  assert.equal(clean["AS-6b"], "pass");
+});
+
+test("AS-6c is never given a verdict: a MAY leaves acceptance and refusal both conformant", async () => {
+  assert.equal((await records(createAuthorizationStandIn()))["AS-6c"], "not-verified");
+});
+
+test("a final review that cannot be read leaves the display unverified but keeps acceptance judged", async () => {
+  const unread = await records(reviewing(() => null));
+  assert.equal(unread["AS-6a"], "pass", JSON.stringify(unread));
+  assert.equal(unread["AS-6b"], "not-verified", JSON.stringify(unread));
+});
+
+test("an acceptance that is refused fails AS-6a even when the final review cannot be read", async () => {
+  const refused = await records(reviewing(() => null, "AS-6a"));
+  assert.equal(refused["AS-6a"], "fail", JSON.stringify(refused));
+});
+
+test("a refusal observed wrong still fails AS-6b when the final review cannot be read", async () => {
+  const standIn = createAuthorizationStandIn();
+  let complete: { body: string; headers: Headers } | undefined;
+  const lenient: AuthorizationFamily = {
+    ...standIn,
+    review: async () => null,
+    async request(request) {
+      if (request.method !== "POST") {
+        return await standIn.request(request);
+      }
+      const body = await request.clone().text();
+      if (!body.includes("reading-list")) {
+        return await standIn.request(request);
+      }
+      if (complete === undefined && body.includes("Organize")) {
+        complete = { body, headers: request.headers };
+      }
+      // Answer the incomplete requests as if their description were present.
+      const replay = complete && !body.includes("Organize") ? complete : undefined;
+      return await standIn.request(
+        replay ? new Request(request.url, { method: "POST", headers: replay.headers, body: replay.body }) : request
+      );
+    },
+  };
+  const wrong = await records(lenient);
+  assert.equal(wrong["AS-6a"], "pass", JSON.stringify(wrong));
+  assert.equal(wrong["AS-6b"], "fail", JSON.stringify(wrong));
+});
+
+test("a misrepresented description fails AS-6b without disturbing AS-6a", async () => {
+  const altered = await records(
+    reviewing((observed) =>
+      observed?.shown
+        ? { ...observed, shown: { ...observed.shown, purposeDescription: "something else entirely" } }
+        : observed
+    )
+  );
+  assert.equal(altered["AS-6b"], "fail", JSON.stringify(altered));
+  assert.equal(altered["AS-6a"], "pass", JSON.stringify(altered));
+});
+
+test("a rejected complete purpose fails AS-6a", async () => {
+  const standIn = createAuthorizationStandIn();
+  const rejecting: AuthorizationFamily = {
+    ...standIn,
+    async request(request) {
+      const body = request.method === "POST" ? await request.clone().text() : "";
+      if (body.includes("reading-list")) {
+        return new Response(JSON.stringify({ error: "invalid_request" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return await standIn.request(request);
+    },
+  };
+  const rejected = await records(rejecting);
+  assert.equal(rejected["AS-6a"], "fail", JSON.stringify(rejected));
+});

@@ -1,0 +1,189 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Record-wire cases against a resource server whose every reply is scripted. A failure the case
+// already observed must win over a missing input, and a positive control must be the decoded, expected
+// reply, not any 200 or 302.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
+import type { Script, ScriptedReply } from "./fixtures/scripted-target.ts";
+import { jsonReply, runAgainstScript } from "./fixtures/scripted-target.ts";
+
+const scenario = (caseId: string) => {
+  const found = RECORD_WIRE_CASES.find((entry) => entry.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+const EMISSION = "4.6-10/emission-time-stays-in-owner-envelope";
+const STREAM: SeededStream = {
+  name: "s",
+  fields: ["a"],
+  primaryKey: ["id"],
+  recordCount: 1,
+  semantics: "append_only",
+};
+const EMITTED = "2026-01-01T00:00:00.000Z";
+
+const emissionTarget = (): Partial<TargetAdapter> => ({
+  capabilities: { selfExport: true } as TargetAdapter["capabilities"],
+  ownerToken: () => Promise.resolve("owner"),
+  issueGrant: () => Promise.resolve({ accessToken: "client", grantId: "g", streams: [] }),
+});
+
+for (const [label, ownerRow] of [
+  ["the owner page names a different record", { id: "other", instance_id: "o1", emitted_at: EMITTED }],
+  ["the owner row has no instance handle", { id: "r1", emitted_at: EMITTED }],
+] as const) {
+  it(`emitted_at on every client row fails even when ${label}`, async () => {
+    const result = await runAgainstScript(
+      scenario(EMISSION),
+      (request) => {
+        if (request.path !== "/v1/streams/s/records") {
+          return null;
+        }
+        return request.token === "owner"
+          ? jsonReply({ data: [ownerRow], has_more: false })
+          : jsonReply({ data: [{ id: "r1", instance_id: "c1", emitted_at: EMITTED, data: {} }], has_more: false });
+      },
+      emissionTarget,
+      [STREAM]
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+const BLOB = "RS-23/blob-fetch-url-selects-and-requires-instance";
+const BYTES = Buffer.from("the stored blob bytes");
+const INVALID_REQUEST = { error: { type: "invalid_request_error", code: "invalid_request", message: "instance_id" } };
+
+interface BlobScript {
+  /** The fetch_url the record serves. */
+  readonly fetchUrl: string;
+  /** The reply to a blob read that names the instance. */
+  readonly named: (path: string) => ScriptedReply;
+  /** The reply to a blob read that omits it. */
+  readonly omitted?: { status: number; body: string };
+}
+
+const blobRun = (script: BlobScript) =>
+  runAgainstScript(
+    scenario(BLOB),
+    (request) => {
+      if (request.path === "/v1/streams/s/records") {
+        return jsonReply({
+          data: [{ id: "r1", instance_id: "i1", data: { f: { blob_id: "B", fetch_url: script.fetchUrl } } }],
+          has_more: false,
+        });
+      }
+      if (!request.path.startsWith("/v1/blobs/")) {
+        return null;
+      }
+      if (!request.query.has("instance_id")) {
+        const omitted = script.omitted ?? { status: 400, body: JSON.stringify(INVALID_REQUEST) };
+        return { status: omitted.status, headers: { "Content-Type": "application/json" }, body: omitted.body };
+      }
+      return script.named(request.path);
+    },
+    () => ({
+      capabilities: { blobs: true } as TargetAdapter["capabilities"],
+      blobFixture: () =>
+        Promise.resolve({
+          blobId: "B",
+          mimeType: "text/plain",
+          grantRequest: { streams: [{ name: "s", fields: ["f"] }] },
+          rawBytes: BYTES,
+        }),
+      issueGrant: () => Promise.resolve({ accessToken: "client", grantId: "g", streams: [] }),
+    })
+  );
+const served = (path: string) =>
+  path === "/v1/blobs/B" ? { status: 200, body: BYTES } : { status: 200, body: Buffer.from("another blob") };
+
+it("a blob fetch passes when the served fetch_url returns the stored bytes and omitting the instance is refused", async () => {
+  const result = await blobRun({ fetchUrl: "/v1/blobs/B?instance_id=i1", named: served });
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a blob fetch does not pass when fetch_url names another host", async () => {
+  // Core 566 and 2354 require instance_id on fetch_url, not same-origin delivery. This mock cannot
+  // answer the external host, so the suite has no byte evidence and must not fail the target.
+  const result = await blobRun({ fetchUrl: "https://other.example/v1/blobs/B?instance_id=i1", named: served });
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a blob fetch fails when fetch_url names another blob", async () => {
+  const result = await blobRun({ fetchUrl: "/v1/blobs/different?instance_id=i1", named: served });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+for (const status of [429, 503]) {
+  it(`a blob fetch leaves an instance-bearing ${status} response not verified`, async () => {
+    const result = await blobRun({
+      fetchUrl: "/v1/blobs/B?instance_id=i1",
+      named: () => ({ status, body: JSON.stringify({ error: { code: "rate_limit_exceeded" } }) }),
+    });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
+it("a blob fetch does not pass when the instance-bearing read returns other bytes", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: () => ({ status: 200, body: Buffer.from("not the stored bytes") }),
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a blob fetch does not pass on a bare 302 as its positive control", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: () => ({ status: 302, headers: { Location: "https://login.example/" } }),
+  });
+  assert.notEqual(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a blob fetch fails when omitting the instance returns the blob bytes under another member", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: served,
+    omitted: { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, content: BYTES.toString() }) },
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+const SPARSE = "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null";
+/** A list whose only row is another record, and a detail read that does return the fixture record. */
+const sparseRead =
+  (hasMore: boolean): Script =>
+  (request) => {
+    if (request.path === "/v1/streams/s/records") {
+      return jsonReply({ data: [{ id: "earlier", instance_id: "e", data: { optional: null } }], has_more: hasMore });
+    }
+    return request.path === "/v1/streams/s/records/x"
+      ? jsonReply({ id: "x", instance_id: "i", data: { optional: null } })
+      : null;
+  };
+const sparseFixture = () => ({
+  sparseProjectionFixture: () =>
+    Promise.resolve({
+      grant: { accessToken: "client", grantId: "g", streams: [] },
+      omittedField: "other",
+      record: { id: "x", instanceId: "i", data: { optional: null } },
+      requestedField: "optional",
+      requiredFields: ["required"],
+      stream: "s",
+    }),
+});
+
+it("a fixture record beyond the first page of 100 rows is Not verified, not a failure", async () => {
+  const result = await runAgainstScript(scenario(SPARSE), sparseRead(true), sparseFixture);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a fixture record missing from a complete list is still a failure", async () => {
+  const result = await runAgainstScript(scenario(SPARSE), sparseRead(false), sparseFixture);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

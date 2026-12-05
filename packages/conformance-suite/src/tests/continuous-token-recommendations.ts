@@ -1,0 +1,148 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Core §9 AS item 35 and clause 7.8-5: for a `continuous` grant the AS SHOULD give every client
+// access token a finite expiration and SHOULD issue it from a refresh-token family.
+//
+// Both halves are SHOULDs, so these cases return only `pass`, `advisory` or Not verified. They never
+// fail: a deployment that follows neither recommendation still meets every MUST. The MUSTs
+// around the same tokens (finite first token for `single_use`, family linkage, rotation, replay,
+// refresh only when a covered grant is `continuous`) have their own cases and are not judged here.
+//
+// A refresh credential is never required where the AS did not issue one. An absent refresh token
+// is an advisory only when the AS's own metadata shows what it offers; otherwise the exchange
+// may not have requested the refresh path and the case stays unverified.
+
+import { request } from "../harness/http.ts";
+import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { advisory, pass } from "../harness/runner.ts";
+import { T0, unverified } from "./held-data.ts";
+import { deploymentCase, object } from "./lifecycle-case.ts";
+
+const continuous = { accessMode: "continuous", refresh: true } as const;
+
+const finitePositive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/** An introspection `exp` (seconds) names a future expiry only if it lies after the fixture's issuance time. */
+const expiresAfterIssuance = (exp: unknown) => finitePositive(exp) && (exp as number) * 1000 > T0;
+
+/**
+ * Report what one access token shows about its expiration, or null when nothing was observed. A body
+ * without `expires_in`, and an introspection that is absent or reports the token inactive, are no
+ * observation: Core permits the expiry to be carried elsewhere, so only an observed value can be a miss.
+ */
+async function expirationObserved(
+  fixture: LifecycleFixture,
+  accessToken: string,
+  body: unknown
+): Promise<boolean | null> {
+  const fields = object(body);
+  const bodyShown = "expires_in" in fields ? finitePositive(fields.expires_in) : undefined;
+  const status = fixture.introspect ? object(await fixture.introspect(accessToken)) : undefined;
+  const introspectionShown =
+    status && status.active === true && "exp" in status ? expiresAfterIssuance(status.exp) : undefined;
+  if (bodyShown === undefined && introspectionShown === undefined) {
+    return null;
+  }
+  return bodyShown === true || introspectionShown === true;
+}
+
+const finiteExpiration = deploymentCase(
+  "AS-35",
+  "continuous-access-token-has-a-finite-expiration",
+  "Each access token the AS issues for a continuous grant, including a refreshed successor, shows a finite expiration in its token response or active introspection. Absence is a SHOULD-level advisory.",
+  "protocol-visible",
+  async (fixture): Promise<CaseVerdict> => {
+    const first = await fixture.issue(continuous);
+    if (!first) {
+      return unverified("The adapter could not arrange a continuous grant exchange.");
+    }
+    const shown = await expirationObserved(fixture, first.accessToken, first.tokenResponseBody);
+    if (shown === null) {
+      return unverified(
+        "The token response carried no expires_in and no active introspection result was available, so no expiration was observed."
+      );
+    }
+    if (!shown) {
+      return advisory(
+        "The first access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
+      );
+    }
+    const response = object(first.tokenResponseBody);
+    const refresh = first.refreshToken ?? response.refresh_token;
+    if (typeof refresh === "string" && refresh.length > 0) {
+      if (!fixture.exchangeRefresh) {
+        return unverified("The AS issued a refresh credential, but the adapter cannot observe its successor token.");
+      }
+      const next = await fixture.exchangeRefresh(refresh);
+      if (next.status !== 200 || typeof next.accessToken !== "string" || next.accessToken.length === 0) {
+        return unverified("The issued refresh credential did not produce a decoded successor token.");
+      }
+      const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody);
+      if (successor === null) {
+        return unverified("The successor token has no observed expiration evidence.");
+      }
+      if (!successor) {
+        return advisory(
+          "A refreshed access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
+        );
+      }
+    }
+    return pass();
+  }
+);
+
+const refreshFamily = deploymentCase(
+  "AS-35",
+  "continuous-grant-token-is-issued-from-a-refresh-family",
+  "A continuous grant's token response carries a refresh token that lets the client renew without re-consent. Where the AS's metadata shows it issues none, the case is a SHOULD-level advisory.",
+  "protocol-visible",
+  async (fixture): Promise<CaseVerdict> => {
+    const first = await fixture.issue(continuous);
+    if (!first) {
+      return unverified("The adapter could not arrange a continuous grant exchange.");
+    }
+    const initial = object(first.tokenResponseBody);
+    if (
+      typeof initial.access_token !== "string" ||
+      initial.access_token.length === 0 ||
+      initial.access_token !== first.accessToken
+    ) {
+      return unverified("The initial token exchange has no decoded access-token response.");
+    }
+    const issued = first.refreshToken ?? initial.refresh_token;
+    if (typeof issued === "string" && issued.length > 0 && issued !== first.accessToken) {
+      if (!fixture.exchangeRefresh) {
+        return unverified("The adapter cannot observe whether the issued refresh token renews access.");
+      }
+      const renewed = await fixture.exchangeRefresh(issued);
+      if (renewed.status === 200 && typeof renewed.accessToken === "string" && renewed.accessToken.length > 0) {
+        return pass();
+      }
+      const { error } = object(renewed.tokenResponseBody);
+      if (renewed.status === 400 && error === "invalid_grant") {
+        return advisory(
+          "The AS issued a refresh token for a continuous grant, but the ordinary refresh exchange refused it as invalid_grant, so the client cannot renew without fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
+        );
+      }
+      return unverified(
+        `The refresh token's renewal result was not a decoded success or invalid_grant refusal (HTTP ${renewed.status}).`
+      );
+    }
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const types = object(metadata.json).grant_types_supported;
+    if (metadata.status !== 200 || !Array.isArray(types) || !types.every((type) => typeof type === "string")) {
+      return unverified(
+        "No refresh token was issued and the AS's metadata does not state which grant types it offers."
+      );
+    }
+    return advisory(
+      types.includes("refresh_token")
+        ? "The AS advertises the refresh_token grant but issued no refresh token for a continuous grant, so renewal needs fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
+        : "The AS offers no refresh_token grant, so renewal of a continuous grant needs fresh consent. Core recommends a refresh-token family (a SHOULD); it is not a conformance failure."
+    );
+  }
+);
+
+export const CONTINUOUS_TOKEN_RECOMMENDATION_CASES: readonly ConformanceCase[] = [finiteExpiration, refreshFamily];

@@ -1,0 +1,437 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { GrantRequest, SourceDeclarationSubmission } from "../src/harness/adapter.ts";
+import { PreconditionFailed, redactCredentials } from "../src/harness/adapter.ts";
+import type { ReferenceAsConfig } from "../src/targets/reference-as-adapter.ts";
+import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
+
+const config: ReferenceAsConfig = {
+  asUrl: "https://as.example",
+  rsUrl: "https://rs.example",
+  capabilities: {
+    separatedDeployment: true,
+    ownerTokens: true,
+    selfExport: true,
+    incrementalSync: false,
+    views: false,
+    singleUseGrants: false,
+    refreshTokens: false,
+    blobs: false,
+  },
+  dcrInitialAccessToken: "dcr",
+  roles: ["authorization-server", "resource-server"] as const,
+  source: { kind: "connector" as const, id: "https://source.example/a" },
+  streams: [
+    {
+      name: "items",
+      fields: ["id", "created_at"],
+      primaryKey: ["id"],
+      consentTimeFieldFormat: "date-time",
+      semantics: "mutable_state",
+      recordCount: 1,
+    },
+    {
+      name: "notes",
+      fields: ["id", "created_at"],
+      primaryKey: ["id"],
+      consentTimeFieldFormat: "date-time",
+      semantics: "mutable_state",
+      recordCount: 1,
+    },
+  ],
+  subjectId: "subject",
+  targetId: "reference-as-fx6",
+  targetVersion: "test",
+};
+
+interface FetchCall {
+  init?: RequestInit | undefined;
+  url: string;
+}
+async function withFetch(handler: (call: FetchCall) => Response | Promise<Response>, run: () => Promise<void>) {
+  const original = globalThis.fetch;
+  const calls: FetchCall[] = [];
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return Promise.resolve(handler(call));
+  }) as typeof fetch;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = original;
+  }
+  return calls;
+}
+
+const declaration: SourceDeclarationSubmission = {
+  declarationVersion: "v1",
+  source: { kind: "connector", id: "https://registry.example/path/leaf" },
+  streams: [{ name: "items", fields: ["id"], schema: { type: "object", properties: { id: { type: "string" } } } }],
+};
+
+test("refusal redaction removes full Basic auth, single-quoted credentials, and bare code parameters", () => {
+  const input = "Authorization: Basic dXNlcjpwYXNz access_token: 'secret-value' ?code=issued-code";
+  const output = redactCredentials(input);
+  for (const credential of ["dXNlcjpwYXNz", "secret-value", "issued-code"]) {
+    assert.equal(output.includes(credential), false, output);
+  }
+});
+
+test("declaration error and empty replies cannot pass from stream-name readback", async () => {
+  await withFetch(
+    (call) => {
+      if (call.init?.method === "POST") {
+        return Response.json({ error: { code: "invalid_declaration" } }, { status: 200 });
+      }
+      return Response.json({ streams: [{ name: "items", schema: { properties: { id: {} } } }] });
+    },
+    async () => {
+      const result = await new ReferenceAsAdapter(config).submitDeclaration(declaration);
+      assert.equal(result?.accepted, false);
+      assert.equal(result?.errorCode, "invalid_declaration");
+    }
+  );
+
+  await withFetch(
+    (call) => {
+      if (call.init?.method === "POST") {
+        return new Response(null, { status: 200 });
+      }
+      return Response.json({ streams: [{ name: "items", schema: { properties: { id: {} } } }] });
+    },
+    async () => {
+      const result = await new ReferenceAsAdapter(config).submitDeclaration(declaration);
+      assert.equal(result?.accepted, false);
+    }
+  );
+});
+
+test("connector keys distinguish source IDs with the same final path segment", async () => {
+  const submitted: Record<string, unknown>[] = [];
+  await withFetch(
+    (call) => {
+      if (call.init?.method === "POST") {
+        submitted.push(JSON.parse(String(call.init.body)) as Record<string, unknown>);
+        const key = String(submitted.at(-1)?.connector_key);
+        return Response.json({ connector_id: key, connector_key: key }, { status: 201 });
+      }
+      return new Response(null, { status: 404 });
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.submitDeclaration(declaration);
+      await adapter.submitDeclaration({
+        ...declaration,
+        source: { kind: "connector", id: "https://other.example/x/leaf" },
+      });
+    }
+  );
+  assert.notEqual(submitted[0]?.connector_key, submitted[1]?.connector_key);
+});
+
+function request(streams = ["items"]): GrantRequest {
+  return {
+    streams: streams.map((name) => ({ name, fields: ["id"] })),
+  };
+}
+
+function parRedirect(): Response {
+  return Response.redirect("https://as.example/continue?request_uri=urn:request", 302);
+}
+
+test("review non-decisions are precondition failures, while a decoded refusal is reported", async () => {
+  for (const review of [
+    new Response("", { status: 503 }),
+    new Response("", { status: 200 }),
+    Response.json({}, { status: 400 }),
+    Response.redirect("https://as.example/elsewhere", 302),
+    Response.json({ error: { code: "rate_limited" } }, { status: 429 }),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh global fetch response.
+    await withFetch(
+      (call) => {
+        if (call.url.endsWith("/oauth/register")) {
+          return Response.json({ client_id: "client" }, { status: 201 });
+        }
+        if (call.url.includes("/oauth/authorize?")) {
+          return parRedirect();
+        }
+        if (call.url.endsWith("/consent/review")) {
+          return review;
+        }
+        return Response.json({});
+      },
+      async () => {
+        const adapter = new ReferenceAsAdapter(config);
+        await adapter.setup();
+        await assert.rejects(() => adapter.stageApproval(request()), PreconditionFailed);
+      }
+    );
+  }
+
+  await withFetch(
+    (call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "client" }, { status: 201 });
+      }
+      if (call.url.includes("/oauth/authorize?")) {
+        return parRedirect();
+      }
+      if (call.url.endsWith("/consent/review")) {
+        return Response.json({ error: { code: "access_denied" } }, { status: 403 });
+      }
+      return Response.json({});
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.setup();
+      assert.equal(await adapter.stageApproval(request()), null);
+    }
+  );
+});
+
+test("approve 5xx, empty success and code-less redirect are precondition failures", async () => {
+  const replies = [
+    new Response("", { status: 503 }),
+    new Response("", { status: 200 }),
+    Response.redirect("https://as.example/callback?state=x", 302),
+  ];
+  for (const approval of replies) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh global fetch response.
+    await withFetch(
+      (call) => {
+        if (call.url.endsWith("/oauth/register")) {
+          return Response.json({ client_id: "client" }, { status: 201 });
+        }
+        if (call.url.includes("/oauth/authorize?")) {
+          return parRedirect();
+        }
+        if (call.url.endsWith("/consent/review")) {
+          return Response.json({
+            approval_review: {
+              version: "reference.approval-review.v1",
+              client: { client_id: "client" },
+              subject: { id: "subject" },
+              resolved_streams: [],
+            },
+            approval_review_revision: "r1",
+          });
+        }
+        if (call.url.endsWith("/consent/approve")) {
+          return approval;
+        }
+        return Response.json({});
+      },
+      async () => {
+        const adapter = new ReferenceAsAdapter(config);
+        await adapter.setup();
+        const staged = await adapter.stageApproval(request());
+        assert.ok(staged);
+        await assert.rejects(() => staged.approve(), PreconditionFailed);
+      }
+    );
+  }
+});
+
+test("authorization-code redemption non-decisions are precondition failures", async () => {
+  for (const tokenReply of [new Response("", { status: 503 }), new Response("", { status: 200 })]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh global fetch response.
+    await withFetch(
+      (call) => {
+        if (call.url.endsWith("/oauth/register")) {
+          return Response.json({ client_id: "client" }, { status: 201 });
+        }
+        if (call.url.includes("/oauth/authorize?")) {
+          return parRedirect();
+        }
+        if (call.url.endsWith("/consent/review")) {
+          return Response.json({
+            approval_review: {
+              version: "reference.approval-review.v1",
+              client: { client_id: "client" },
+              subject: { id: "subject" },
+              resolved_streams: [],
+            },
+            approval_review_revision: "r1",
+          });
+        }
+        if (call.url.endsWith("/consent/approve")) {
+          return Response.redirect("https://as.example/callback?code=code", 302);
+        }
+        if (call.url.endsWith("/oauth/token")) {
+          return tokenReply;
+        }
+        return Response.json({});
+      },
+      async () => {
+        const adapter = new ReferenceAsAdapter(config);
+        await adapter.setup();
+        const staged = await adapter.stageApproval(request());
+        assert.ok(staged);
+        await assert.rejects(() => staged.approve(), PreconditionFailed);
+      }
+    );
+  }
+});
+
+test("missing resolved grant evidence is not echoed as the requested grant", async () => {
+  await withFetch(
+    (call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "client" }, { status: 201 });
+      }
+      if (call.url.endsWith("/oauth/par")) {
+        return Response.json({ request_uri: "urn:request" }, { status: 201 });
+      }
+      if (call.url.endsWith("/consent/review")) {
+        return Response.json({
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "r1",
+        });
+      }
+      if (call.url.endsWith("/consent/approve")) {
+        return Response.json({ token: "token", grant_id: "grant" });
+      }
+      return Response.json({});
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.setup();
+      await assert.rejects(() => adapter.issueGrant(request()), PreconditionFailed);
+    }
+  );
+});
+
+test("every requested stream carries the time range and adapter requests do not follow redirects", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const calls = await withFetch(
+    (call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "client" }, { status: 201 });
+      }
+      if (call.url.endsWith("/oauth/par")) {
+        bodies.push(JSON.parse(String(call.init?.body)) as Record<string, unknown>);
+        return Response.json({ request_uri: "urn:request" }, { status: 201 });
+      }
+      if (call.url.endsWith("/consent/review")) {
+        return Response.json({
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "r1",
+        });
+      }
+      return Response.json({ token: "token", grant_id: "grant" });
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.setup();
+      await adapter.submitSelection({ streams: [{ name: "items", fields: ["id"] }] });
+      const bounded = {
+        ...request(["items", "notes"]),
+        timeConstraint: { field: "created_at", from: "2026-01-01T00:00:00Z" },
+      };
+      await adapter.issueGrant(bounded).catch(() => undefined);
+    }
+  );
+  const details = bodies
+    .map((body) => body.authorization_details as { streams: { time_range?: unknown }[] }[] | undefined)
+    .find((entries) => entries?.[0]?.streams.length === 2);
+  assert.deepEqual(
+    details?.[0]?.streams.map((stream) => stream.time_range),
+    [{ since: "2026-01-01T00:00:00Z" }, { since: "2026-01-01T00:00:00Z" }]
+  );
+  assert.ok(calls.filter((call) => call.init?.method === "POST").every((call) => call.init?.redirect === "manual"));
+});
+
+test("staged approval handle cannot approve twice", async () => {
+  let approvals = 0;
+  const calls = await withFetch(
+    (call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "client" }, { status: 201 });
+      }
+      if (call.url.includes("/oauth/authorize?")) {
+        return parRedirect();
+      }
+      if (call.url.endsWith("/consent/review")) {
+        return Response.json({
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "r1",
+        });
+      }
+      if (call.url.endsWith("/consent/approve")) {
+        approvals += 1;
+        return Response.redirect("https://as.example/callback?code=code", 302);
+      }
+      if (call.url.endsWith("/oauth/token")) {
+        return Response.json({
+          access_token: "token",
+          grant_id: "grant",
+          authorization_details: [
+            {
+              type: "https://pdpp.dev/data-access",
+              grant: { grant_id: "grant", streams: [{ name: "items", fields: ["id"] }] },
+            },
+          ],
+        });
+      }
+      return Response.json({});
+    },
+    async () => {
+      const adapter = new ReferenceAsAdapter(config);
+      await adapter.setup();
+      const staged = await adapter.stageApproval(request());
+      assert.ok(staged);
+      await staged.approve();
+      assert.equal(await staged.approve(), null);
+      assert.equal(approvals, 1);
+    }
+  );
+  const tokenCall = calls.find((call) => call.url.endsWith("/oauth/token"));
+  assert.equal(tokenCall?.init?.redirect, "manual");
+});
+
+test("revoke does not follow a redirect to a successful page", async () => {
+  const calls = await withFetch(
+    (call) => {
+      if (call.url.endsWith("/oauth/register")) {
+        return Response.json({ client_id: "client" }, { status: 201 });
+      }
+      if (call.url.endsWith("/oauth/device_authorization")) {
+        return Response.json({ device_code: "device", user_code: "user" });
+      }
+      if (call.url.endsWith("/device/approve")) {
+        return Response.json({});
+      }
+      if (call.url.endsWith("/oauth/token")) {
+        return Response.json({ access_token: "owner" });
+      }
+      if (call.url.endsWith("/grants/grant/revoke")) {
+        return Response.redirect("https://as.example/success", 302);
+      }
+      return Response.json({});
+    },
+    async () => {
+      await assert.rejects(() => new ReferenceAsAdapter(config).revokeGrant("grant"), PreconditionFailed);
+    }
+  );
+  assert.equal(calls.find((call) => call.url.endsWith("/grants/grant/revoke"))?.init?.redirect, "manual");
+});

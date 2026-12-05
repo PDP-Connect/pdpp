@@ -1,0 +1,81 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A record a case declares it does not observe is never reported passed, and a not-applicable
+// outcome holds only for a record whose Core condition it names.
+//
+// Protected risk: a case that returned per-record outcomes bypassed its own `unjudged` declaration,
+// so a record the case said it never observed was reported passed; and the single-outcome runner
+// accepted a not-applicable outcome for a record whose trigger is a different Core condition.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import type { AssertionOutcome } from "../src/report/result.ts";
+import { requirementRecords } from "../src/requirements/records/index.ts";
+
+const [A, B] = ["AS-2a", "AS-2b"] as const;
+const adapter = { families: { authorization: {} } } as never;
+const evidence = [{ source: "synthetic", observation: "held" }] as const;
+const pass: AssertionOutcome = { outcome: "pass", evidence };
+
+describe("per-record outcomes honour the case's own unjudged declaration", () => {
+  it("keeps a declared-unjudged record Not verified even when the case returns a pass for it", async () => {
+    const testCase: FamilyCase<"authorization"> = {
+      caseId: "synthetic/unjudged-with-pass",
+      family: "authorization",
+      requirements: requirementRecords([A, B]),
+      unjudged: { [B]: "B is never exercised" },
+      run: async () => ({ byRecord: { [A]: pass, [B]: pass } }),
+    };
+    const results = await runFamilyAssertions(testCase, adapter);
+    const byRecord = Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result]));
+    assert.equal(byRecord[A]?.outcome, "pass");
+    assert.equal(byRecord[B]?.outcome, "not-verified");
+  });
+
+  it("keeps an explicit per-record failure when a stale unjudged note is present", async () => {
+    const failure: AssertionOutcome = { outcome: "fail", detail: "observed contradiction", evidence };
+    const testCase: FamilyCase<"authorization"> = {
+      caseId: "synthetic/unjudged-with-fail",
+      family: "authorization",
+      requirements: requirementRecords([A, B]),
+      unjudged: { [B]: "stale annotation" },
+      run: async () => ({ byRecord: { [A]: pass, [B]: failure } }),
+    };
+    const results = await runFamilyAssertions(testCase, adapter);
+    assert.equal(results.find((result) => result.caseId.endsWith(`@${B}`))?.outcome, "fail");
+  });
+});
+
+describe("a not-applicable outcome from the single-outcome runner", () => {
+  const [unmet] = requirementRecords(["AS-30d"]);
+  const [other] = requirementRecords(["AS-30e"]);
+  assert.ok(unmet && other && unmet.trigger.kind !== "unconditional" && other.trigger.kind !== "unconditional");
+  const notApplicable = (record: typeof unmet): AssertionOutcome => {
+    assert.ok(record.trigger.kind !== "unconditional");
+    return {
+      outcome: "not-applicable",
+      condition: { condition: record.trigger.condition, coreLine: record.trigger.coreLine },
+      evidence: [{ source: "synthetic", observation: "condition absent" }],
+    } as AssertionOutcome;
+  };
+  const caseFor = (record: typeof unmet, outcome: AssertionOutcome): FamilyCase<"authorization"> => ({
+    caseId: "synthetic/single",
+    family: "authorization",
+    requirements: [record],
+    run: async () => outcome,
+  });
+
+  it("is refused for a record whose trigger is a different Core condition", async () => {
+    const result = await runFamilyCase(caseFor(other, notApplicable(unmet)), adapter);
+    assert.equal(result.outcome, "not-verified");
+  });
+
+  it("is kept for a record whose trigger is the condition it names", async () => {
+    const result = await runFamilyCase(caseFor(unmet, notApplicable(unmet)), adapter);
+    assert.equal(result.outcome, "not-applicable");
+  });
+});

@@ -15,6 +15,7 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this in-process target answers from memory.
 
+import { isDeepStrictEqual } from "node:util";
 import type {
   DeclarationOutcome,
   GrantRequest,
@@ -34,8 +35,9 @@ import type {
 } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { checkDeclaration } from "../source/declaration.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
-import { GRANT_SCHEMA_VERSION, PDPP_VERSION, ReferenceServer } from "./reference-server.ts";
+import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
 
 /**
  * Two streams with overlapping shape: the negative oracles need a second stream
@@ -106,26 +108,20 @@ export const DEFAULT_FIXTURES: readonly StreamFixture[] = [
       },
     ],
   },
-  // A stream with a COMPOUND primary key, one component of which is not a
-  // string (clause 4.5-1).
-  //
-  // Both properties are load-bearing and neither alone suffices. A single-field
-  // key has no array encoding to get wrong; an all-string compound key hides
-  // the stringification half, because the values are already strings and a
-  // server that skipped the conversion would produce the same output. The
-  // `sequence` component is a number, so `["session_a","1"]` (correct) and
-  // `["session_a",1]` (not) are visibly different.
+  // This key includes case, a literal percent escape, a slash and a
+  // decomposed Unicode character, so a lossy normalization changes identity.
   {
     name: "session_events",
     fields: ["session_id", "sequence", "kind"],
-    fieldTypes: { session_id: "string", sequence: "integer", kind: "string" },
+    fieldTypes: { session_id: "string", sequence: "string", kind: "string" },
+    requiredFields: ["session_id", "sequence"],
     primaryKey: ["session_id", "sequence"],
     semantics: "append_only",
     records: [
       {
-        id: '["session_a","1"]',
-        session_id: "session_a",
-        sequence: 1,
+        id: '["Session%2F/e\u0301","01"]',
+        session_id: "Session%2F/e\u0301",
+        sequence: "01",
         kind: "opened",
       },
     ],
@@ -177,7 +173,7 @@ const CAPABILITIES: TargetCapabilities = {
   // Views ARE implemented: the `summary` view on `conversations`, resolved at
   // issuance and frozen into the grant. This is what makes the Section 5 view
   // clauses reachable at all; every target declaring `views: false` reports
-  // them `skip` naming the missing capability, which is where they sat before.
+  // them Not verified naming the missing capability, which is where they sat before.
   views: true,
   singleUseGrants: false,
   refreshTokens: false,
@@ -239,14 +235,21 @@ const URL_HOSTED_TRUSTED_HOSTS: readonly string[] = ["127.0.0.1", "localhost"];
  * a reordered field list as equivocation would refuse a legitimate idempotent
  * resubmission.
  */
-function sameStreams(a: readonly SourceDeclarationStream[], b: readonly SourceDeclarationStream[]): boolean {
-  const normalize = (streams: readonly SourceDeclarationStream[]) =>
-    JSON.stringify(
-      [...streams]
-        .map((s) => ({ name: s.name, fields: [...s.fields].sort((x, y) => x.localeCompare(y)) }))
-        .sort((x, y) => x.name.localeCompare(y.name))
-    );
-  return normalize(a) === normalize(b);
+function sameDeclarationContent(a: SourceDeclarationSubmission, b: SourceDeclarationSubmission): boolean {
+  const normalizeStreams = (streams: readonly SourceDeclarationStream[]) =>
+    [...streams]
+      .map((stream) => ({ ...stream, fields: [...stream.fields].sort((x, y) => x.localeCompare(y)) }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  return isDeepStrictEqual(
+    {
+      ...a,
+      streams: normalizeStreams(a.streams),
+    },
+    {
+      ...b,
+      streams: normalizeStreams(b.streams),
+    }
+  );
 }
 
 /**
@@ -265,6 +268,15 @@ const JSON_SCHEMA_TYPES: ReadonlySet<string> = new Set([
   "object",
   "string",
 ]);
+
+function expectedCompoundKey(fixture: StreamFixture): readonly string[] | undefined {
+  const [record] = fixture.records;
+  if (!(record && fixture.records.length === 1 && fixture.primaryKey.length > 1)) {
+    return;
+  }
+  const components = fixture.primaryKey.map((field) => record[field]);
+  return components.every((value) => typeof value === "string") ? components : undefined;
+}
 
 /**
  * The top-level property names an embedded stream schema declares.
@@ -319,29 +331,106 @@ function schemaKeyViolation(key: string, child: unknown, childPath: string): str
  * point here is that the oracle can tell a target that checks from one that
  * does not, and each defect is a document a metaschema genuinely rejects.
  */
-function schemaViolation(schema: unknown, path: string): string | undefined {
-  if (schema === null || typeof schema !== "object") {
-    return `${path} is not a JSON Schema object`;
-  }
-  if (Array.isArray(schema)) {
-    for (const [index, child] of schema.entries()) {
-      const nested = schemaViolation(child, `${path}/${index}`);
-      if (nested) {
-        return nested;
+const SCHEMA_VALUED_KEYWORDS = new Set([
+  "$defs",
+  "additionalProperties",
+  "additionalItems",
+  "contains",
+  "contentSchema",
+  "definitions",
+  "else",
+  "if",
+  "items",
+  "not",
+  "oneOf",
+  "anyOf",
+  "allOf",
+  "patternProperties",
+  "properties",
+  "propertyNames",
+  "then",
+  "prefixItems",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "dependentSchemas",
+]);
+
+const SCHEMA_MAP_KEYWORDS = new Set(["$defs", "definitions", "dependentSchemas", "patternProperties", "properties"]);
+
+function schemaChildrenViolation(key: string, child: unknown, path: string): string | undefined {
+  if (Array.isArray(child)) {
+    for (const [index, nestedSchema] of child.entries()) {
+      const violation = schemaViolation(nestedSchema, `${path}/${index}`);
+      if (violation) {
+        return violation;
       }
     }
     return undefined;
   }
+  if (SCHEMA_MAP_KEYWORDS.has(key) && child !== null && typeof child === "object") {
+    for (const [name, nestedSchema] of Object.entries(child)) {
+      const violation = schemaViolation(nestedSchema, `${path}/${name}`);
+      if (violation) {
+        return violation;
+      }
+    }
+    return undefined;
+  }
+  return (child !== null && typeof child === "object") || typeof child === "boolean"
+    ? schemaViolation(child, path)
+    : undefined;
+}
+
+function schemaViolation(schema: unknown, path: string): string | undefined {
+  if (typeof schema === "boolean") {
+    return undefined;
+  }
+  if (schema === null || typeof schema !== "object") {
+    return `${path} is not a JSON Schema object`;
+  }
+  if (Array.isArray(schema)) {
+    return `${path} is not a JSON Schema object`;
+  }
   for (const [key, child] of Object.entries(schema as Record<string, unknown>)) {
     const childPath = `${path}/${key}`;
-    const violation =
-      schemaKeyViolation(key, child, childPath) ??
-      (child !== null && typeof child === "object" ? schemaViolation(child, childPath) : undefined);
-    if (violation) {
-      return violation;
+    const keyViolation = schemaKeyViolation(key, child, childPath);
+    if (keyViolation) {
+      return keyViolation;
+    }
+    if (!SCHEMA_VALUED_KEYWORDS.has(key)) {
+      continue;
+    }
+    const nestedViolation = schemaChildrenViolation(key, child, childPath);
+    if (nestedViolation) {
+      return nestedViolation;
     }
   }
   return undefined;
+}
+
+const MAX_URL_HOSTED_CLIENT_DOCUMENT_BYTES = 64 * 1024;
+const URL_HOSTED_CLIENT_FETCH_TIMEOUT_MS = 5000;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let result = await reader.read();
+  while (!result.done) {
+    const { value } = result;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error(`client_id document exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+    // biome-ignore lint/performance/noAwaitInLoops: Streaming reads enforce the byte cap before retaining the next chunk.
+    result = await reader.read();
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 /** One stream of a request, after view resolution. */
@@ -351,15 +440,22 @@ interface ResolvedStream {
   view?: string;
 }
 
+const APPENDIX_A_PURPOSES = new Set(
+  ["personalization", "analytics", "export", "agent_context", "research"].map(
+    (purpose) => `https://pdpp.dev/purpose/${purpose}`
+  )
+);
+
 export class ReferenceTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
   readonly roles = ROLES;
-  readonly capabilities = CAPABILITIES;
+  readonly capabilities: TargetCapabilities;
   /** This target's grant schema version (clause 7.4-2's positive control). */
-  readonly supportedGrantSchemaVersion = GRANT_SCHEMA_VERSION;
   /** Hosts this target fetches URL-hosted client documents from (6.1-2, 6.1-4). */
   readonly urlHostedClientHosts = URL_HOSTED_TRUSTED_HOSTS;
+  /** The synthetic in-memory server is built per adapter, so owner deletes cannot reach anything shared. */
+  readonly multiInstanceOwnerNamespaceDisposable: boolean = true;
   private readonly server: ReferenceServer;
   private readonly fixtures: readonly StreamFixture[];
   private readonly defects: ReadonlySet<Defect>;
@@ -369,12 +465,18 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * Declarations accepted so far, keyed by the accepted authority binding,
    * `source.id` and `declaration_version` — exactly the key Core Section 5
    * names. Clause 5.8-4's obligation is stated against this key, and holding
-   * the retained CONTENT (not merely the key) is what lets a case check that a
-   * refused equivocation left the previous content in place.
+   * the retained parsed content (streams and selection presets) is what lets a
+   * case check that a refused equivocation left the previous content in place.
    */
-  private readonly acceptedDeclarations = new Map<string, readonly SourceDeclarationStream[]>();
+  private readonly acceptedDeclarations = new Map<string, SourceDeclarationSubmission>();
+  private readonly acceptedDeclarationDocuments = new Map<string, Readonly<Record<string, unknown>>>();
 
-  constructor(fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES, defects: ReadonlySet<Defect> = new Set()) {
+  constructor(
+    fixtures: readonly StreamFixture[] = DEFAULT_FIXTURES,
+    defects: ReadonlySet<Defect> = new Set(),
+    options: { readonly singleUseGrants?: boolean } = {}
+  ) {
+    this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is
     // one whose definitions are already bad before any request arrives. The
     // defect therefore rewrites the fixtures the server is built from, adding a
@@ -407,6 +509,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return this.server.baseUrl;
   }
 
+  get expectedAuthorizationServers(): readonly string[] {
+    return [this.baseUrl];
+  }
+
   /**
    * Co-located AS and RS, so the authorization server is the same origin.
    *
@@ -420,34 +526,48 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   async setup(): Promise<{ readonly streams: readonly SeededStream[] }> {
     await this.server.start();
-    const streams: SeededStream[] = this.fixtures.map((f) => ({
-      name: f.name,
-      fields: [...f.fields],
-      primaryKey: [...f.primaryKey],
-      ...(f.cursorField && { cursorField: f.cursorField }),
-      semantics: f.semantics,
-      recordCount: f.records.length,
-      ...(f.consentTimeField ? { consentTimeField: f.consentTimeField } : {}),
-      // The declared capabilities RS-14 checks an owner-token metadata read
-      // against, derived from this fixture directly rather than from anything
-      // the metadata endpoint under test returns.
-      expectedOwnerMetadata: {
-        query: { range_filters: { [f.cursorField ?? "id"]: ["gte"] } },
-        views: [{ id: "basic", label: "Basic", fields: [...f.fields] }],
-        relationships: (f.relationships ?? []).map((r) => ({
-          id: r.id,
-          target_stream: r.targetStream,
-          type: r.type,
+    const streams: SeededStream[] = this.fixtures.map((f) => {
+      const compoundKey = expectedCompoundKey(f);
+      return {
+        ...(compoundKey && { expectedCompoundKey: compoundKey }),
+        disposableOwnerRecords: f.records.map((record) => ({
+          id: record.id,
+          instanceId: String(record._instance ?? SEEDED_INSTANCE),
         })),
-        schemaFieldTypes: { ...(f.fieldTypes ?? Object.fromEntries(f.fields.map((field) => [field, "string"]))) },
-        ...(f.fieldItemTypes ? { schemaFieldItemTypes: { ...f.fieldItemTypes } } : {}),
-        ...(f.requiredFields ? { schemaRequired: [...f.requiredFields] } : {}),
-      },
-    }));
+        name: f.name,
+        fields: [...f.fields],
+        primaryKey: [...f.primaryKey],
+        ...(f.cursorField && { cursorField: f.cursorField }),
+        semantics: f.semantics,
+        recordCount: f.records.length,
+        ...(f.consentTimeField
+          ? { consentTimeField: f.consentTimeField, consentTimeFieldFormat: "date-time" as const }
+          : {}),
+        // The declared capabilities RS-14 checks an owner-token metadata read
+        // against, derived from this fixture directly rather than from anything
+        // the metadata endpoint under test returns.
+        expectedOwnerMetadata: {
+          query: { range_filters: { [f.cursorField ?? "id"]: ["gte"] } },
+          views: [
+            { id: "basic", label: "Basic", fields: [...f.fields] },
+            ...(f.views ?? []).map(({ id, fields }) => ({ id, label: id, fields: [...fields] })),
+          ],
+          relationships: (f.relationships ?? []).map((r) => ({
+            id: r.id,
+            target_stream: r.targetStream,
+            type: r.type,
+          })),
+          schemaFieldTypes: { ...(f.fieldTypes ?? Object.fromEntries(f.fields.map((field) => [field, "string"]))) },
+          ...(f.fieldItemTypes ? { schemaFieldItemTypes: { ...f.fieldItemTypes } } : {}),
+          ...(f.requiredFields ? { schemaRequired: [...f.requiredFields] } : {}),
+        },
+      };
+    });
     return { streams };
   }
 
   async teardown(): Promise<void> {
+    this.acceptedDeclarationDocuments.clear();
     await this.server.stop();
   }
 
@@ -508,7 +628,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     const key = `${ACCEPTED_AUTHORITY}\u0000${declaration.source.id}\u0000${declaration.declarationVersion}`;
     const retained = () => {
       const held = this.acceptedDeclarations.get(key);
-      return held === undefined ? {} : { retainedContent: held };
+      return held === undefined ? {} : { retainedContent: held.streams };
     };
     const refuse = (errorCode: string, message: string): DeclarationOutcome => ({
       accepted: false,
@@ -555,9 +675,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     }
 
     const held = this.acceptedDeclarations.get(key);
-    if (held !== undefined && !sameStreams(held, declaration.streams)) {
+    if (held !== undefined && !sameDeclarationContent(held, declaration)) {
       if (this.defects.has("accept-declaration-equivocation")) {
-        this.acceptedDeclarations.set(key, declaration.streams);
+        this.acceptedDeclarations.set(key, structuredClone(declaration));
         return { accepted: true, status: 200, retainedContent: declaration.streams };
       }
       return refuse(
@@ -566,8 +686,25 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       );
     }
 
-    this.acceptedDeclarations.set(key, declaration.streams);
+    this.acceptedDeclarations.set(key, structuredClone(declaration));
     return { accepted: true, status: 200, retainedContent: declaration.streams };
+  }
+
+  async submitDeclarationDocument(document: Readonly<Record<string, unknown>>): Promise<DeclarationOutcome | null> {
+    const checked = checkDeclaration(document);
+    if (checked.status !== "pass") {
+      // This fixture implements only the two Core provenance classes.
+      return checked.status === "fail" || checked.issues.every(({ code }) => code === "unsupported-source-kind")
+        ? { accepted: false, status: 400, errorCode: "invalid_declaration", body: { issues: checked.issues } }
+        : null;
+    }
+    const key = JSON.stringify([checked.sourceId, checked.declarationVersion]);
+    const held = this.acceptedDeclarationDocuments.get(key);
+    if (held !== undefined && !isDeepStrictEqual(held, document)) {
+      return { accepted: false, status: 400, errorCode: "declaration_equivocation" };
+    }
+    this.acceptedDeclarationDocuments.set(key, structuredClone(document));
+    return { accepted: true, status: 200 };
   }
 
   /**
@@ -629,19 +766,16 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       }
     }
 
-    // Clause 5.2-3. Its own defect, not 5.2-2's: `consent_time_field` is the
-    // field the owner's time_range consent is evaluated against, and a server
-    // can validate the sync-mechanics fields while leaving the consent boundary
-    // unchecked — which is the more dangerous of the two.
-    if (
-      stream.consentTimeField !== undefined &&
-      !declared.has(stream.consentTimeField) &&
-      !this.defects.has("accept-undeclared-consent-time-field")
-    ) {
-      return {
-        errorCode: "invalid_declaration",
-        message: `stream '${stream.name}' names consent_time_field '${stream.consentTimeField}', which its schema does not declare`,
-      };
+    if (stream.consentTimeField !== undefined && !this.defects.has("accept-undeclared-consent-time-field")) {
+      const properties = (stream.schema as { properties?: Record<string, { format?: unknown }> } | undefined)
+        ?.properties;
+      const format = properties?.[stream.consentTimeField]?.format;
+      if (!declared.has(stream.consentTimeField) || (format !== "date" && format !== "date-time")) {
+        return {
+          errorCode: "invalid_declaration",
+          message: `stream '${stream.name}' has an ineligible consent_time_field`,
+        };
+      }
     }
     return undefined;
   }
@@ -668,7 +802,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /**
    * Resolve the request's streams. With `expand` (the conforming behaviour,
    * Section 9 AS item 4) a wildcard stream name becomes every declared stream
-   * and an omitted field list becomes the declared fields; without it both are
+   * and a wildcard field list becomes the declared fields; without it both are
    * carried through verbatim, which is what a review would then show.
    */
   private resolveStreams(request: GrantRequest, expand = true): ResolvedStream[] | null {
@@ -682,7 +816,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       if (!one) {
         return null;
       }
-      if (expand && stream.view === undefined && one.fields.length === 0) {
+      if (expand && stream.view === undefined && (one.fields.length === 0 || one.fields[0] === "*")) {
         one.fields = [...(this.fixtures.find((f) => f.name === stream.name)?.fields ?? [])];
       }
       resolved.push(one);
@@ -774,8 +908,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
     return {
       handle,
+      requestClientId: CLIENT_IDENTITY,
       reviewRevision: revision,
       approvalArtifact: async () => artifact,
+      approvalArtifactFormat: "synthetic-approval-review",
       approve: async (approveRevision?: string) => {
         if (
           approveRevision !== undefined &&
@@ -792,14 +928,18 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   /**
    * The headers this target's token endpoint returned for a successful,
    * token-bearing response, lower-cased. Null on any transport failure, which
-   * reports the 10.2-4 case `skip` rather than reading a failed fetch as a
+   * reports the 10.2-4 case Not verified rather than reading a failed fetch as a
    * missing header.
    */
   private async fetchTokenResponse(
     grantId: string
   ): Promise<{ headers: Record<string, string>; body: unknown } | null> {
     try {
-      const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`);
+      const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`, {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${CLIENT_IDENTITY}:s3cr3t-must-not-be-published`).toString("base64")}`,
+        },
+      });
       if (!response.ok) {
         return null;
       }
@@ -825,8 +965,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   }
 
   async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
-    if (request.accessMode === "single_use") {
-      // Not supported; declared absent in capabilities, so AS-10 is unsupported.
+    if (request.accessMode === "single_use" && !this.capabilities.singleUseGrants) {
       return null;
     }
     const resolved = this.resolveStreams(request);
@@ -843,12 +982,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       {
         ...(request.purposeCode ? { purposeCode: request.purposeCode } : {}),
         ...(request.accessMode ? { accessMode: request.accessMode } : {}),
-        ...(request.explicitAiTrainingConsent === undefined
-          ? {}
-          : { explicitAiTrainingConsent: request.explicitAiTrainingConsent }),
       }
     );
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     // The resolved grant artifact, published ONLY for a request that carried
@@ -857,9 +993,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // Clause 7.2-4 places `client_claims` outside the resolved grant, and the
     // case checking that needs to see the grant to confirm their absence. But
     // this target deliberately publishes no Section 7 grant otherwise: AS-3
-    // reports `skip` against it, and the suite's own tests assert that skip as
+    // reports Not verified against it, and the suite's own tests assert that Not verified result as
     // the honest report of missing evidence. Publishing a hand-built artifact
-    // unconditionally would silently convert that `skip` into a claim about a
+    // unconditionally would silently convert that Not verified into a claim about a
     // grant body this target does not really produce. So the artifact appears
     // exactly where the 7.2-4 oracle needs it and nowhere else.
     //
@@ -885,9 +1021,29 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // constant.
     const tokenResponse = await this.fetchTokenResponse(issued.grantId);
 
+    const [onlyStream] = resolved;
+    const fixture =
+      resolved.length === 1 &&
+      !request.timeConstraint &&
+      this.fixtures.find((stream) => stream.name === onlyStream?.name);
+
     return {
       grantId: issued.grantId,
       accessToken: issued.accessToken,
+      // This unfiltered fixture grant covers the whole seeded stream with the
+      // same identities as stored records. Compound keys and special fan-in
+      // grants need their own client-visible inventory.
+      ...(fixture &&
+        fixture.primaryKey.length === 1 &&
+        !fixture.multiInstance && {
+          beginningSyncInventory: {
+            stream: fixture.name,
+            records: fixture.records.map((record) => ({
+              id: record.id,
+              instanceId: String(record._instance ?? SEEDED_INSTANCE),
+            })),
+          },
+        }),
       ...(rawGrant === undefined ? {} : { rawGrant }),
       ...(tokenResponse === null
         ? {}
@@ -922,7 +1078,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       if (!declared) {
         return `stream '${wanted.name}' is not declared by the retained snapshot`;
       }
-      const undeclared = (wanted.fields ?? []).filter((f) => !declared.fields.includes(f));
+      const undeclared = (wanted.fields ?? []).filter((f) => f !== "*" && !declared.fields.includes(f));
       if (undeclared.length > 0) {
         return `stream '${wanted.name}' requests fields absent from the retained schema: ${undeclared.join(", ")}`;
       }
@@ -950,10 +1106,14 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     if (!hasTimeRange || this.defects.has("accept-time-range-without-consent-time-field")) {
       return null;
     }
-    for (const wanted of wantedStreams) {
-      const declared = this.fixtures.find((f) => f.name === wanted.name);
-      if (declared && declared.consentTimeField === undefined) {
-        return `stream '${wanted.name}' declares no consent_time_field, so time_range is not applicable to it`;
+    const expanded = wantedStreams.some(({ name }) => name === "*")
+      ? this.fixtures
+      : wantedStreams
+          .map(({ name }) => this.fixtures.find((fixture) => fixture.name === name))
+          .filter((fixture): fixture is StreamFixture => fixture !== undefined);
+    for (const declared of expanded) {
+      if (declared.consentTimeField === undefined) {
+        return `stream '${declared.name}' declares no consent_time_field, so time_range is not applicable to it`;
       }
     }
     return null;
@@ -1020,6 +1180,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return null;
   }
 
+  readonly providerNativeResourceId = ACCEPTED_RESOURCE_ID;
+  readonly selectionCapabilitiesArePublic = true;
+  readonly selectionPresetForControl = "conformance_default";
+
   /**
    * Selection-request validation, modelled against the seeded fixtures as the
    * retained SourceDeclaration snapshot.
@@ -1037,18 +1201,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       body: JSON.stringify({ error: errorCode, error_description: description }),
     });
 
-    if (request.pdppVersion !== undefined && request.pdppVersion !== PDPP_VERSION) {
-      if (this.defects.has("accept-unsupported-version")) {
-        return { status: 201, body: '{"session_id":"as_defect"}' };
-      }
-      return reject("unsupported_version", `PDPP-Version '${request.pdppVersion}' is not supported`);
-    }
-
     // Over-refusal defect: refuses a well-formed selection merely for naming
     // declared fields, which is what the AS-2 positive control must catch.
     if (
       this.defects.has("refuse-field-selection") &&
-      request.streams?.some((s) => s.view === undefined && (s.fields?.length ?? 0) > 0)
+      request.streams?.some((s) => s.view === undefined && s.fields?.some((field) => field !== "*"))
     ) {
       return reject("invalid_authorization_details", "field selection is not supported");
     }
@@ -1065,9 +1222,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // conforming server would have refused on shape alone, so the preset must
     // not be re-examined here — refusing it would make the AS-5 oracle pass
     // against a target that ignores AS-5 entirely.
-    if (hasPreset && !hasStreams && !this.defects.has("accept-undeclared-selection")) {
-      // This target's declaration defines no presets, so any named one is
-      // unrecognized.
+    if (
+      hasPreset &&
+      !hasStreams &&
+      request.selectionPreset !== this.selectionPresetForControl &&
+      !this.defects.has("accept-undeclared-selection")
+    ) {
       return reject(
         "invalid_authorization_details",
         `selection preset '${request.selectionPreset}' is not defined by the retained snapshot`
@@ -1084,32 +1244,32 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     // keeps `firstUndeclaredReason` below from refusing a lone `"*"` as
     // undeclared for the wrong reason.
     const wanted = request.streams ?? [];
+    if (
+      hasStreams &&
+      (wanted.length === 0 || wanted.some((stream) => stream.fields !== undefined && stream.fields.length === 0))
+    ) {
+      return reject("invalid_authorization_details", "streams and fields must be non-empty");
+    }
     const malformedListReason = this.malformedStreamListReason(wanted);
     if (malformedListReason) {
       return reject("invalid_authorization_details", malformedListReason);
     }
 
-    // Core Section 6 request parameters (clause 6.8-1): `view` is "mutually
-    // exclusive with `fields` in a request; both MUST NOT be present
-    // simultaneously. AS returns 400 `invalid_request` if both are present."
-    //
-    // Note the error code: `invalid_request`, NOT the `invalid_authorization_details`
-    // that the other refusals in this function use. That is the spec's own
-    // wording for this clause and the cases assert it exactly, because a client
-    // correcting a malformed request needs to tell "your request shape is
-    // wrong" apart from "your selection failed validation".
-    //
-    // Checked before the fields are validated against the snapshot: both parts
-    // are individually valid in the case that matters, so a server validating
-    // each in turn never reaches a contradiction.
     const bothPresent = this.defects.has("accept-view-and-fields-together")
       ? undefined
       : wanted.find((s) => s.view !== undefined && s.fields !== undefined);
     if (bothPresent) {
       return reject(
-        "invalid_request",
+        "invalid_authorization_details",
         `stream '${bothPresent.name}' names both view and fields, which are mutually exclusive`
       );
+    }
+
+    if (wanted.some((s) => s.fields === undefined && s.view === undefined)) {
+      return reject("invalid_authorization_details", "each stream requires fields or view");
+    }
+    if (request.processingPermissions?.length && !this.defects.has("accept-unsupported-training-permission")) {
+      return reject("invalid_authorization_details", "unsupported processing permission");
     }
 
     // A lone wildcard is well-formed and resolves against the retained snapshot
@@ -1129,37 +1289,35 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return reject("invalid_authorization_details", badTimeRangeReason);
     }
 
-    const purposeReason = this.purposeRefusalReason(request.purposeCode);
-    if (purposeReason) {
-      return {
-        ...reject("invalid_authorization_details", purposeReason),
-        refusalReason: this.defects.has("reject-unregistered-purpose") ? "registry-membership" : "local-policy",
-      };
+    const purposeRefusal = this.purposeRefusal(request);
+    if (purposeRefusal) {
+      const { reason, message } = purposeRefusal;
+      return { ...reject("invalid_authorization_details", message), refusalReason: reason };
     }
 
     return { status: 201, body: '{"session_id":"as_reference"}' };
   }
 
-  /**
-   * Why this purpose_code is refused, or undefined.
-   *
-   * AS-6 is a MUST NOT: an unregistered purpose_code is not grounds for refusal
-   * on its own. `reject-unregistered-purpose` models a server treating the
-   * registry as an allowlist and says so. `reject-purpose-by-local-policy` is
-   * the conformant counterpart (the AS "MAY reject a purpose_code based on
-   * local policy"); its prose deliberately mentions the registry to prove the
-   * oracle does not infer cause from text.
-   */
-  private purposeRefusalReason(purposeCode: string | undefined): string | undefined {
-    if (purposeCode === undefined || purposeCode.startsWith("https://pdpp.dev/purpose/")) {
-      return;
+  private purposeRefusal({
+    purposeCode,
+    purposeDescription,
+  }: SelectionRequest): { reason: NonNullable<SelectionOutcome["refusalReason"]>; message: string } | undefined {
+    if (purposeCode === undefined || APPENDIX_A_PURPOSES.has(purposeCode)) {
+      return undefined;
+    }
+    if (!purposeDescription?.trim()) {
+      return { reason: "other", message: "Unregistered purpose requires purpose_description." };
     }
     if (this.defects.has("reject-unregistered-purpose")) {
-      return `purpose_code '${purposeCode}' is not registered`;
+      return { reason: "registry-membership", message: `Purpose '${purposeCode}' is not registered.` };
     }
-    return this.defects.has("reject-purpose-by-local-policy")
-      ? "Local policy rejects this purpose; registry membership is not the reason."
-      : undefined;
+    if (this.defects.has("reject-purpose-by-local-policy")) {
+      return {
+        reason: "local-policy",
+        message: "Local policy rejects this purpose; registry membership is not the reason.",
+      };
+    }
+    return undefined;
   }
 
   async revokeGrant(grantId: string): Promise<void> {
@@ -1168,6 +1326,63 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   async ownerToken(): Promise<string | null> {
     return "owner-seeded";
+  }
+
+  async singleInstanceClientReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceClientReadFixture"]>> {
+    const seeded = this.server.provisionMultiInstanceStream("single_grant_instance_notes");
+    const { stream } = seeded;
+    const [record] = seeded.records;
+    if (!record) {
+      return null;
+    }
+    const { id, instanceId } = record;
+    const issued = this.server.issueGrant([{ name: stream, fields: ["id", "label"], instanceIds: [instanceId] }]);
+    if (!issued) {
+      return null;
+    }
+    const tokenResponse = await this.fetchTokenResponse(issued.grantId);
+    const body = tokenResponse?.body as { access_token?: unknown; authorization_details?: unknown } | undefined;
+    const details = body?.authorization_details;
+    if (body?.access_token !== issued.accessToken || !Array.isArray(details) || details.length !== 1) {
+      return null;
+    }
+    const [detail] = details;
+    if (detail?.type !== "https://pdpp.dev/data-access") {
+      return null;
+    }
+    return {
+      stream,
+      id,
+      instanceId,
+      expectedData: { id, label: record.label },
+      grant: { ...issued, rawGrant: detail.grant },
+    };
+  }
+
+  async singleInstanceOwnerReadFixture(): ReturnType<NonNullable<TargetAdapter["singleInstanceOwnerReadFixture"]>> {
+    const token = await this.ownerToken();
+    if (!token) {
+      return null;
+    }
+    for (const stream of this.fixtures) {
+      const [record] = stream.records;
+      if (!record || stream.primaryKey.length !== 1 || stream.primaryKey[0] !== "id") {
+        continue;
+      }
+      // This synthetic deployment provisions only the connections represented
+      // by the configured fixture. There are no additional empty connections.
+      const instances = new Set(stream.records.map((entry) => String(entry._instance ?? SEEDED_INSTANCE)));
+      if (instances.size === 1) {
+        return {
+          stream: stream.name,
+          id: record.id,
+          instanceId: String(record._instance ?? SEEDED_INSTANCE),
+          token,
+          expectedData: Object.fromEntries(Object.entries(record).filter(([field]) => stream.fields.includes(field))),
+        };
+      }
+    }
+    return null;
   }
 
   async foreignSubjectOwnerToken(): Promise<string | null> {
@@ -1201,7 +1416,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       resolved.map((s) => ({ name: s.name, fields: [...s.fields] })),
       { schemaVersion: version }
     );
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     return { accessToken: issued.accessToken, grantId: issued.grantId };
@@ -1220,7 +1435,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return null;
     }
     const issued = this.server.issueGrant(resolved.map((s) => ({ name: s.name, fields: [...s.fields] })));
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     const accessToken = this.server.mintTokenWithKind(kind, issued.grantId);
@@ -1269,10 +1484,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     let body: string;
     let status: number;
     try {
-      const { status: fetched, text } = await fetch(parsed.toString()).then(async (response) => ({
-        status: response.status,
-        text: await response.text(),
-      }));
+      const response = await fetch(parsed.toString(), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(URL_HOSTED_CLIENT_FETCH_TIMEOUT_MS),
+      });
+      const fetched = response.status;
+      const text = fetched === 200 ? await readBoundedText(response, MAX_URL_HOSTED_CLIENT_DOCUMENT_BYTES) : "";
       status = fetched;
       body = text;
     } catch (error) {
@@ -1347,16 +1564,17 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * (Core Section 7 `instance_ids`), with the records the target holds under
    * them. See `MultiInstanceFixture` for the shape the cases depend on.
    */
-  async issueMultiInstanceGrant(): Promise<MultiInstanceFixture | null> {
+  async issueMultiInstanceGrant(includeSortField = true): Promise<MultiInstanceFixture | null> {
     const seeded = this.server.provisionMultiInstanceStream();
-    const fields = ["id", "label", seeded.cursorField];
+    const fields = ["id", "label", ...(includeSortField ? [seeded.cursorField] : [])];
     const issued = this.server.issueGrant([{ name: seeded.stream, fields, instanceIds: seeded.instanceIds }]);
-    if (!issued || "deniedReason" in issued) {
+    if (!issued) {
       return null;
     }
     return {
       stream: seeded.stream,
       cursorField: seeded.cursorField,
+      sortField: includeSortField ? seeded.cursorField : null,
       instanceIds: seeded.instanceIds,
       records: seeded.records,
       grant: {
@@ -1389,11 +1607,35 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     return wrap(issued.accessToken, refreshToken);
   }
 
-  async expiredGrantToken(): Promise<string | null> {
-    const issued = this.server.issueGrant(
-      this.fixtures.map((f) => ({ name: f.name, fields: [...f.fields] })),
-      { expired: true }
+  reissueAgainstConsumedGrant(grantId: string): ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>> {
+    const outcome = this.server.issueAccessTokenForGrant(grantId);
+    if (outcome.kind === "unavailable") {
+      return Promise.resolve({ kind: "inconclusive", detail: "The synthetic grant was unavailable for issuance." });
+    }
+    const evidence = {
+      request: { method: "ISSUE", url: "synthetic same-grant access-token issuance", headers: {} },
+      response: {
+        status: outcome.kind === "issued" ? 200 : 403,
+        headers: {},
+        body: JSON.stringify({
+          grant_id: grantId,
+          result: outcome.kind === "issued" ? "access_token_issued" : outcome.code,
+        }),
+      },
+    };
+    return Promise.resolve(
+      outcome.kind === "issued"
+        ? { kind: "issued", grantId, accessToken: outcome.accessToken, evidence }
+        : { kind: "refused", grantId, evidence }
     );
-    return issued && "accessToken" in issued ? issued.accessToken : null;
+  }
+
+  async expiredGrantToken(streamName: string): Promise<string | null> {
+    const fixture = this.fixtures.find((stream) => stream.name === streamName);
+    if (!fixture) {
+      return null;
+    }
+    const issued = this.server.issueGrant([{ name: fixture.name, fields: [...fixture.fields] }], { expired: true });
+    return issued?.accessToken ?? null;
   }
 }

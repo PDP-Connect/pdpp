@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Assess UU API (vana-com/uu-api) in the PDPP client role, once, in one sandbox.
+#
+# One command: verify the pinned checkout, then inside `test-sandbox --net none --pg 18`: migrate a
+# disposable Postgres, boot UU API (`next dev`, fake auth, no hosted secrets), run the client
+# cases against the suite's own peer through the CLI, write the report, stop the server. Nothing outlives the run: the
+# server's PID lives in a shell variable and the EXIT trap kills exactly that child.
+#
+#   UU_API_REF=<uu-api checkout at the pin> scripts/uu-api-target.sh run --out <dir>
+#
+# Needs no network at run time (dependencies are installed in the checkout beforehand) and no Stripe, Privy,
+# Neon, Doppler or Amplitude secret: a record read in test mode needs none of them.
+set -euo pipefail
+umask 077
+
+PIN=c421ab74354f40440320d55b89600fffb7873679
+here=$(cd "$(dirname "$0")/.." && pwd)
+
+if [[ "${1:-}" == inner ]]; then
+  : "${UU_API_REF:?}" "${UU_OUT:?}"
+  # UU API's pin runs on Node 24.22.1 (the earlier assessment's runtime); set UU_NODE_BIN to use another.
+  export PATH="${UU_NODE_BIN:-$HOME/.local/share/mise/installs/node/24.22.1/bin}:$PATH"
+  export NEXT_TELEMETRY_DISABLED=1 NODE_ENV=development
+  export PGDATABASE=postgres
+  export DATABASE_URL_UNPOOLED=$DATABASE_URL
+  export APP_KEY_ENCRYPTION_KEY=$(node -p 'require("crypto").randomBytes(32).toString("base64")')
+  export AUTH_MODE=fake AUTH_FAKE_SECRET=$(node -p 'require("crypto").randomBytes(32).toString("base64url")')
+  export PDPP_ALLOW_LOCAL=true VANA_MOKSHA_PLATFORM_PRIVATE_KEY= VANA_MAINNET_PLATFORM_PRIVATE_KEY=
+  port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  uu_pid=
+  cleanup() { if [[ -n "$uu_pid" ]]; then kill -TERM "$uu_pid" 2>/dev/null || true; wait "$uu_pid" 2>/dev/null || true; fi; }
+  trap cleanup EXIT
+  mkdir -p "$UU_OUT"
+  cd "$UU_API_REF"
+  node --input-type=module -e '
+    import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
+    await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_OUT/migrate.log" 2>&1
+  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_OUT/uu-api.log" 2>&1 &
+  uu_pid=$!
+  for _ in $(seq 1 120); do
+    if curl --silent --fail --max-time 5 "http://127.0.0.1:$port/app/api/health" > /dev/null; then break; fi
+    kill -0 "$uu_pid"
+    sleep 1
+  done
+  curl --silent --fail --max-time 5 "http://127.0.0.1:$port/app/api/health" > /dev/null
+  # Compile the record route before the first timed read.
+  curl --silent --max-time 300 "http://127.0.0.1:$port/app/api/v1/connections/none/records/none" > /dev/null || true
+  cd "$here"
+  # The suite's own run path: `--target` loads src/targets/uu-api-target.ts, which reads the environment below.
+  # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
+  rc=0
+  UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$PIN UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
+    node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+      --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
+  [[ -s "$UU_OUT/uu-api.report.json" ]] || exit "${rc:-1}"
+  exit 0
+fi
+
+if [[ "${1:-}" != run ]]; then
+  printf 'Usage: %s run --out DIR   (UU_API_REF=<uu-api checkout at %s>)\n' "$0" "$PIN" >&2
+  exit 64
+fi
+shift
+out=
+while (( $# )); do
+  case "$1" in
+    --out) out=${2:?}; shift 2 ;;
+    *) printf 'Unsupported option: %s\n' "$1" >&2; exit 64 ;;
+  esac
+done
+: "${UU_API_REF:?Set UU_API_REF to a uu-api checkout}" "${out:?Pass --out DIR}"
+UU_API_REF=$(cd "$UU_API_REF" && pwd)
+if [[ "$(git -C "$UU_API_REF" rev-parse HEAD)" != "$PIN" || -n "$(git -C "$UU_API_REF" status --porcelain)" ]]; then
+  printf 'Expected a clean uu-api checkout at %s: %s\n' "$PIN" "$UU_API_REF" >&2
+  exit 64
+fi
+mkdir -p "$out"
+export UU_API_REF UU_OUT=$(cd "$out" && pwd)
+cd "$here"
+test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner

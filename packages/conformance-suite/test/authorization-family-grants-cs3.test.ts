@@ -1,0 +1,293 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type {
+  AuthorizationFamily,
+  AuthorizationFault,
+  AuthorizationReview,
+} from "../src/harness/families/authorization.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+
+type Rewrite = (request: Request, response: Response) => Promise<Response> | Response;
+
+function standIn(fault?: AuthorizationFault) {
+  const stand = createAuthorizationStandIn();
+  stand.fault(fault);
+  return stand;
+}
+
+/** A target whose HTTP responses pass through `rewrite`; everything else is the stand-in's. */
+function rewriting(rewrite: Rewrite, base: AuthorizationFamily = standIn()): AuthorizationFamily {
+  return { ...base, request: async (request) => rewrite(request, await base.request(request)) };
+}
+
+/** A target whose owner review observation passes through `change`. */
+function reviewing(
+  change: (review: AuthorizationReview) => AuthorizationReview,
+  base: AuthorizationFamily = standIn()
+): AuthorizationFamily {
+  const { review } = base;
+  assert.ok(review);
+  return {
+    ...base,
+    review: async (location: string, choice?: Parameters<NonNullable<AuthorizationFamily["review"]>>[1]) => {
+      const observed = await review(location, choice);
+      return observed && change(observed);
+    },
+  };
+}
+
+const isToken = (request: Request) => request.method === "POST" && new URL(request.url).pathname === "/token";
+
+/** The outcome of the record whose own id is `id` (its case may hold several records). */
+async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${id}/authorization-family-`));
+  assert.ok(testCase, id);
+  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
+  assert.ok(own, id);
+  return own.outcome;
+}
+
+// P1-1: a token endpoint error that carries grant-shaped JSON issued nothing.
+for (const [status, dropToken, id] of [
+  [500, false, "AS-4"],
+  [401, false, "AS-4"],
+  [200, true, "AS-4"],
+  [500, false, "AS-11a"],
+  [500, false, "AS-13a"],
+  [500, false, "AS-24a"],
+  [500, false, "AS-28a"],
+  [500, false, "AS-29a"],
+] as const) {
+  test(`${id}: a ${status} token response ${dropToken ? "without" : "with"} an access token that looks like an issued grant is not a pass`, async () => {
+    const family = rewriting(async (request, response) => {
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.json()) as Record<string, unknown>;
+      if (dropToken) {
+        body.access_token = undefined;
+      }
+      return new Response(JSON.stringify(body), { status, headers: response.headers });
+    });
+    assert.equal(await outcome(id, family), "not-verified");
+  });
+}
+
+// P1-2 (AS-51c): a surface that already states a wrong floor fails the record, even when another surface is absent.
+test("AS-51c: one surface omitting required_fields fails even when another surface's row is absent", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    shown: review.shown && {
+      ...review.shown,
+      streams: review.shown.streams.map(({ required_fields: _floor, ...rest }) => rest as never),
+    },
+    artifact: review.artifact && { ...review.artifact, streams: [] },
+  }));
+  assert.equal(await outcome("AS-51c", family), "fail");
+});
+
+// P1-2 (AS-51d): a floor the introspection already shows widened fails, whether or not the refresh then succeeds.
+test("AS-51d: an introspected floor widened by a declaration revision fails even when the refresh fails", async () => {
+  const base = standIn();
+  const { introspect } = base;
+  assert.ok(introspect);
+  let reads = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    introspect: async (token) => {
+      const result = (await introspect(token)) as { authorization_details?: { grant?: { streams?: object[] } }[] };
+      reads += 1;
+      if (reads > 1) {
+        for (const row of result.authorization_details?.[0]?.grant?.streams ?? []) {
+          (row as { required_fields: string[] }).required_fields = ["id", "widened"];
+        }
+      }
+      return result;
+    },
+    request: async (request) => {
+      const form = isToken(request) ? await request.clone().formData() : undefined;
+      const response = await base.request(request);
+      const grantType = form?.get("grant_type");
+      return grantType === "refresh_token" ? new Response(await response.text(), { status: 500 }) : response;
+    },
+  };
+  assert.equal(await outcome("AS-51d", family), "fail");
+});
+
+// P1-2 (AS-29): identifiers shared across clients fail the record, even when the first grant lacks a token.
+test("AS-29: a subject shared across clients fails even when the first client's token is missing", async () => {
+  const base = standIn("AS-29a");
+  let redeemed = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      const response = await base.request(request);
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      redeemed += 1;
+      if (redeemed > 1) {
+        return response;
+      }
+      const body = (await response.json()) as Record<string, unknown>;
+      body.access_token = undefined;
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal(await outcome("AS-29a", family), "fail");
+});
+
+// P1-2 (AS-15): a stale revision that issued a code fails the record, even when an isolated control is missing.
+test("AS-15: a code issued on a stale revision fails even when the owner eligibility control is missing", async () => {
+  const base = standIn("AS-15a");
+  const { setEligibility: _removed, ...controls } = base.controls;
+  const family = { ...base, controls } as unknown as AuthorizationFamily;
+  assert.equal(await outcome("AS-15a", family), "fail");
+});
+
+// P1-3 (AS-3): a proof-less redemption that hands out credentials escaped the authenticated exchange.
+for (const leaked of [{ refresh_token: "leaked" }, { grant_id: "leaked" }, { grant: { client: {} } }]) {
+  test(`AS-3: a proof-less redemption refused with 400 that still carries ${Object.keys(leaked)[0]} fails`, async () => {
+    const base = standIn();
+    const family: AuthorizationFamily = {
+      ...base,
+      request: async (request) => {
+        const form = isToken(request) ? await request.clone().formData() : undefined;
+        const response = await base.request(request);
+        return form?.get("code_verifier") === ""
+          ? Response.json({ error: "invalid_grant", ...leaked }, { status: 400 })
+          : response;
+      },
+    };
+    assert.equal(await outcome("AS-3a", family), "fail");
+  });
+}
+
+/** The callback a refused or declined decision redirects to, with `members` added to its query. */
+function withCallbackMembers(response: Response, members: Readonly<Record<string, string>>) {
+  const location = new URL(response.headers.get("location") ?? "", "https://client.conformance.invalid/");
+  for (const [name, value] of Object.entries(members)) {
+    location.searchParams.set(name, value);
+  }
+  return new Response(null, { status: 302, headers: { location: response.headers.get("location")?.startsWith("http") ? location.href : `${location.pathname}${location.search}` } });
+}
+
+// P1-4 (AS-24): a decline that also issued a code is not a refusal.
+test("AS-24: a declined approval whose callback still carries a code fails", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return decision === "decline" ? withCallbackMembers(response, { code: "issued-anyway" }) : response;
+    },
+  }));
+  assert.equal(await outcome("AS-24a", family), "fail");
+});
+
+// P1-6 (AS-30a-c): an error that is no decision (server_error, temporarily_unavailable) is not a refusal.
+for (const error of ["server_error", "temporarily_unavailable"]) {
+  test(`AS-30a: refusals that end in error=${error} are not passed as refused`, async () => {
+    const family = reviewing((review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        const response = await review.finish(decision, revision);
+        return response.headers.get("location")?.includes("error=access_denied")
+          ? new Response(null, {
+              status: 302,
+              headers: { location: (response.headers.get("location") ?? "").replace("access_denied", error) },
+            })
+          : response;
+      },
+    }));
+    assert.equal(await outcome("AS-30a", family), "fail");
+  });
+}
+
+// P1-7 (AS-46): a reissued grant is narrower only if its authority lies inside the old grant's.
+test("AS-46: a reissued grant with a single field outside the old grant is not narrower", async () => {
+  const base = standIn();
+  let redeemed = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      const response = await base.request(request);
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      redeemed += 1;
+      if (redeemed < 2) {
+        return response;
+      }
+      const body = (await response.json()) as { authorization_details?: { grant?: { streams?: { fields?: string[] }[] } }[] };
+      const row = body.authorization_details?.[0]?.grant?.streams?.[0];
+      assert.ok(row);
+      row.fields = ["unrequested_private_field"];
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
+});
+
+// P2 (7.2-13): with no earlier step that affected a choice there is nothing to bind; that is a missing fixture, not a failure.
+test("7.2-13: no earlier step that affected the owner's choice is Not verified, not a failure", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    earlierSteps: (review.earlierSteps ?? []).map((step) => ({ ...step, affectedChoice: false })),
+  }));
+  assert.equal(await outcome("7.2-13", family), "not-verified");
+});
+
+interface TokenGrant {
+  authorization_details?: { grant?: { streams?: { name: string; fields: string[] }[] } }[];
+}
+
+/** A target whose issued grant streams pass through `change`. */
+function regranting(
+  change: (streams: { name: string; fields: string[] }[]) => void,
+  base: AuthorizationFamily = standIn()
+): AuthorizationFamily {
+  return rewriting(async (request, response) => {
+    if (!(isToken(request) && response.status === 200)) {
+      return response;
+    }
+    const body = (await response.json()) as TokenGrant;
+    const streams = body.authorization_details?.[0]?.grant?.streams;
+    if (streams) {
+      change(streams);
+    }
+    return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+  }, base);
+}
+
+// P1-5 (AS-4): the preset and the wildcard expand to exactly what the declaration names.
+test("AS-4: a preset grant that carries more streams than the preset declares fails", async () => {
+  const family = regranting((streams) => {
+    const [first] = streams;
+    if (streams.length === 1 && first) {
+      streams.push({ ...first, name: "fixture_optional" });
+    }
+  });
+  assert.equal(await outcome("AS-4", family), "fail");
+});
+
+test("AS-4: a wildcard expansion with a field the declaration never named fails, shown identically in review", async () => {
+  const add = (rows: { fields: readonly string[] }[]) => {
+    const [first] = rows;
+    if (rows.length > 1 && first) {
+      (first as { fields: string[] }).fields = [...first.fields, "undeclared_extra_field"];
+    }
+  };
+  const base = reviewing((review) => {
+    if (review.shown) {
+      add(review.shown.streams as never);
+    }
+    return review;
+  });
+  assert.equal(await outcome("AS-4", regranting((streams) => add(streams), base)), "fail");
+});

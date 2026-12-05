@@ -1,0 +1,605 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { issue, stage } from "./authorization-family-grants.ts";
+import {
+  accepted,
+  callback,
+  defineAuthorizationCase,
+  input,
+  oauth,
+  observed,
+  publicRefusal,
+  record,
+  reviewFrom,
+  selection,
+  text,
+} from "./authorization-family-support.ts";
+import { INSTANT_RANGE } from "./selection-request-shape.ts";
+
+const source = { id: "urn:conformance:source:admission", kind: "connector" };
+const declaration = {
+  protocol_version: "0.1.0",
+  source,
+  publisher: { id: "urn:conformance:publisher:admission" },
+  declaration_version: "r9",
+  display: { name: { EN: "Library", es: "Biblioteca" }, default_language: "en" },
+  streams: [
+    {
+      name: "books",
+      semantics: "mutable_state",
+      selection: { fields: true, resources: true },
+      primary_key: ["id"],
+      consent_time_field: "date",
+      consent_time_content_may_exceed: true,
+      schema: {
+        type: "object",
+        properties: { id: { type: "string" }, title: { type: "string" }, date: { type: "string", format: "date" } },
+        required: ["id"],
+      },
+    },
+  ],
+};
+
+const [books] = declaration.streams;
+const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
+const expiry = "2026-12-01T23:00:00.000Z";
+
+function retrievalOrdered(trace: DeclarationFetchTrace): boolean {
+  let latest = 0;
+  for (const { connection, validation, credentialHeaders, remoteSchemaRetrieved, url } of trace.attempts) {
+    if (
+      new URL(url).protocol !== "https:" ||
+      credentialHeaders.length ||
+      remoteSchemaRetrieved ||
+      !validation ||
+      !validation.allowed.every((address) => validation.resolved.includes(address))
+    ) {
+      return false;
+    }
+    if (connection) {
+      if (
+        validation.at <= latest ||
+        validation.at >= connection.at ||
+        !validation.allowed.includes(connection.address)
+      ) {
+        return false;
+      }
+      latest = connection.at;
+    }
+  }
+  return latest > 0;
+}
+
+async function representativeStage(
+  family: AuthorizationFamily,
+  representativeSessions: readonly string[],
+  client = family.client
+) {
+  const staged = await stage(family, selection(), { representativeSessions, expiresAt: expiry }, client);
+  return { ...staged, observation: input(staged.review.representative, "Representative review and approval events") };
+}
+
+type PermissionResult =
+  | { readonly kind: "refused" }
+  | { readonly kind: "undecided"; readonly why: string }
+  | {
+      readonly kind: "issued";
+      readonly grant: unknown;
+      /** Absent when the token result or the authenticated RS observation was not available. */
+      readonly introspected?: unknown;
+    };
+
+const TERMINAL_OAUTH_ERROR = /^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/u;
+
+/** A structured terminal OAuth denial: an `error` code (RFC 6749 section 4.1.2.1 / 5.2) and no credential or code. */
+const denial = (error: unknown) => typeof error === "string" && TERMINAL_OAUTH_ERROR.test(error);
+
+/**
+ * What an AS issues for a detail that carries a processing permission it supports: exactly the requested set, or
+ * a structured terminal OAuth denial, which Core permits. Anything else that is not a grant (a server error, a
+ * callback with neither a code nor an error) is no decision.
+ */
+async function issuedPermissions(family: AuthorizationFamily, permission: string): Promise<PermissionResult> {
+  const detail = selection({ processing_permissions: [permission] });
+  const client = await oauth(family);
+  const response = await client.direct([detail]);
+  if (!response.headers.get("location")) {
+    const refusal =
+      response.status >= 400 && response.status < 500 ? record(await response.json().catch(() => ({}))) : {};
+    return denial(refusal.error) && !("code" in refusal) && !("access_token" in refusal)
+      ? { kind: "refused" }
+      : {
+          kind: "undecided",
+          why: `The authorization endpoint answered HTTP ${response.status} without a review location or an OAuth error.`,
+        };
+  }
+  const review = await reviewFrom(family, response);
+  const params = callback(await review.finish("approve", review.revision), family.client);
+  const code = params?.get("code");
+  if (!code) {
+    return denial(params?.get("error"))
+      ? { kind: "refused" }
+      : { kind: "undecided", why: "The callback carried neither an authorization code nor an OAuth error." };
+  }
+  const body = record(await (await client.redeem(code)).json());
+  const details = body.authorization_details;
+  const grant = Array.isArray(details) ? record(record(details[0]).grant) : {};
+  const token = text(body.access_token);
+  const inspected = family.introspect;
+  if (!(token && inspected)) {
+    return { kind: "issued", grant: grant.processing_permissions };
+  }
+  const rs = record(await inspected(token));
+  const introspected = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
+  return { kind: "issued", grant: grant.processing_permissions, introspected: introspected.processing_permissions };
+}
+
+const sameStrings = (value: unknown, expected: readonly string[]) =>
+  Array.isArray(value) && value.length === expected.length && expected.every((item) => value.includes(item));
+
+const processingAuthority: FamilyCase<"authorization"> = {
+  ...defineAuthorizationCase(["AS-36d", "6.8-24b"], "no-implicit-processing-authority", async (family) => {
+    const legacy = await issue(
+      family,
+      selection({
+        purpose_code: "https://pdpp.dev/purpose/ai_training",
+        purpose_description: "Literal earlier-draft purpose for synthetic ordinary access.",
+      })
+    );
+    const inspected = input(family.introspect, "Authenticated RS grant observation");
+    const token = input(text(legacy.body.access_token), "An ordinary grant under the earlier purpose spelling");
+    const rs = record(await inspected(token));
+    const result = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
+    const control = observed(
+      "Ordinary owner approval, token result and authenticated resource context",
+      legacy.response?.status === 200 &&
+        legacy.grant.purpose_code === "https://pdpp.dev/purpose/ai_training" &&
+        !("processing_permissions" in legacy.grant) &&
+        !("processing_permissions" in result) &&
+        result.grant_id === legacy.grant.grant_id,
+      "The earlier training purpose spelling grants ordinary access without any processing permission.",
+      "An ordinary grant gained processing authority that the client did not request."
+    );
+    // The control alone shows the second half of the sentence. A control that failed is itself a violation.
+    if (control.outcome === "fail" || family.processingPermission === undefined) {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d":
+            control.outcome === "fail"
+              ? control
+              : {
+                  outcome: "not-verified",
+                  missingInput:
+                    "A supported processing permission that the AS advertises and its owner review can approve, to request one and compare the issued set",
+                  cause: "target",
+                },
+        },
+      };
+    }
+    const permission = family.processingPermission;
+    const issued = await issuedPermissions(family, permission);
+    const evidenceSource =
+      "A detail requesting one supported processing permission, the token result and authenticated resource context";
+    const exact = (value: unknown) => sameStrings(value, [permission]);
+    if (issued.kind === "undecided") {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": { outcome: "not-verified", missingInput: issued.why, cause: "target" },
+        },
+      };
+    }
+    if (issued.kind === "issued" && !exact(issued.grant)) {
+      // A surplus or missing permission in the token result is itself the violation, whatever else is unobserved.
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": observed(
+            evidenceSource,
+            false,
+            "",
+            `The grant carried ${JSON.stringify(issued.grant)}, not exactly ${JSON.stringify([permission])}.`
+          ),
+        },
+      };
+    }
+    if (issued.kind === "issued" && !("introspected" in issued)) {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": {
+            outcome: "not-verified",
+            missingInput:
+              "A token for the grant issued with a processing permission, and its authenticated RS observation",
+            cause: "target",
+          },
+        },
+      };
+    }
+    return {
+      byRecord: {
+        "6.8-24b": control,
+        "AS-36d": observed(
+          evidenceSource,
+          issued.kind === "refused" || exact(issued.introspected),
+          issued.kind === "refused"
+            ? "The request for a supported permission was refused with a structured OAuth denial, which is the allowed alternative to issuing it."
+            : "The grant and its introspection carried exactly the requested permission set, and the ordinary control carried none.",
+          `The grant carried ${JSON.stringify(issued.kind === "issued" ? issued.grant : undefined)} and its introspection ${JSON.stringify(issued.kind === "issued" ? issued.introspected : undefined)}, not exactly ${JSON.stringify([permission])}.`
+        ),
+      },
+    };
+  }),
+  verdict: "per-record",
+};
+
+export const AUTHORIZATION_ADMISSION_CASES = [
+  defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
+    const registry = input(family.declarations, "Operator declaration admission control");
+    const withView = (field: string) => ({
+      ...declaration,
+      streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
+    });
+    return observed(
+      "Declaration acceptance and readback",
+      (await registry.admit(withView("title"))) === "accepted" &&
+        (await registry.admit({ ...withView("outside"), declaration_version: "independent-view" })) === "rejected" &&
+        isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), withView("title")),
+      "The valid view was retained, and a view naming a nonexistent field was refused.",
+      "Admission did not preserve the valid view or accepted a view outside its schema."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-21a", "AS-21b"], "invalid-persisted-state-fails-closed", async (family) => {
+    const load = input(family.controls?.loadAuthorizationState, "Isolated persisted authorization state loader");
+    const introspect = input(family.introspect, "Authenticated RS state observation");
+    const client = await oauth(family);
+    const before = await issue(family, selection());
+    const previous = input(text(before.body.access_token), "Previously issued access token");
+    const { active } = record(await introspect(previous));
+    const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
+    const blockedRoutes = await client.submit([selection()]);
+    const blockedError = record(
+      await blockedRoutes
+        .clone()
+        .json()
+        .catch(() => ({}))
+    ).error;
+    const blockedRead = record(await introspect(previous)).active;
+    const wrongShape = await load({ version: "0.1", grants: "malformed" });
+    const recovered = await load({ version: "0.1", grants: [] });
+    const fresh = await issue(family, selection());
+    const verdict = observed(
+      "Restored authorization state, request handling and introspection",
+      active === true &&
+        !wrongVersion &&
+        blockedRoutes.status >= 400 &&
+        blockedRead === false &&
+        !wrongShape &&
+        recovered &&
+        record(await introspect(previous)).active === false &&
+        fresh.response?.status === 200 &&
+        fresh.grant.grant_id !== before.grant.grant_id,
+      "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
+      "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
+    );
+    // A bare server error is not the route's refusal: it cannot tell a rejected state from a crash. The OAuth
+    // `temporarily_unavailable` error (RFC 6749 section 4.1.2.1) is a structured refusal to handle the request. Any other
+    // observed failure still wins; only a clean remainder with an undecided route answer is left Not verified.
+    const undecidedRoute = blockedRoutes.status >= 500 && blockedError !== "temporarily_unavailable";
+    if (verdict.outcome === "pass" && undecidedRoute) {
+      return {
+        outcome: "not-verified",
+        missingInput: `A refusal of the authorization routes under unsupported state; they answered HTTP ${blockedRoutes.status}, which is not a refusal decision`,
+        cause: "target",
+      };
+    }
+    return verdict;
+  }),
+
+  defineAuthorizationCase(["AS-22a", "AS-22b", "AS-22c"], "closed-declaration-enums-and-languages", async (family) => {
+    const registry = input(family.declarations, "Operator declaration admission control");
+    const bad = [
+      { ...declaration, source: { ...source, kind: "unrecognized" } },
+      { ...declaration, streams: [{ ...books, semantics: "unrecognized" }] },
+      { ...declaration, display: { name: { "en-US-": "Library" }, default_language: "en-US-" } },
+      { ...declaration, display: { name: { en: "Library" }, default_language: "es" } },
+      { ...declaration, display: { name: { en: "" }, default_language: "en" } },
+      { ...declaration, streams: [{ ...books, consent_time_field: "title" }] },
+      { ...declaration, streams: [{ ...books, consent_time_content_may_exceed: "true" }] },
+      {
+        ...declaration,
+        selection_presets: [
+          {
+            id: "duplicate",
+            label: "Duplicate",
+            streams: [
+              { name: "books", fields: ["*"] },
+              { name: "books", fields: ["title"] },
+            ],
+          },
+        ],
+      },
+    ];
+    const rejected = await Promise.all(
+      bad.map(
+        async (variant, index) =>
+          (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
+      )
+    );
+    return observed(
+      "Operator admission with an accepted control and independent invalid revisions",
+      (await registry.admit(declaration)) === "accepted" && rejected.every(Boolean),
+      "Admission accepts the valid declaration and rejects invalid enums, language structure, time metadata and duplicate presets.",
+      `A declaration enum, language, consent-time field or preset was misclassified: ${rejected.join(", ")}.`
+    );
+  }),
+
+  defineAuthorizationCase(["AS-23a", "AS-23b", "AS-23c"], "same-revision-representative-approval", async (family) => {
+    const sessions = input(family.representativeSessions, "Authorized and unauthorized representative sessions");
+    const [first] = sessions.authorized;
+    const outsider = await representativeStage(family, [sessions.unauthorized]);
+    const outsiderApproval = await outsider.observation.approve(sessions.unauthorized, outsider.review.revision);
+    const outsiderResult = await outsider.finish();
+    const incomplete = await representativeStage(family, sessions.authorized);
+    const firstApproved = await incomplete.observation.approve(
+      input(first, "First representative session"),
+      incomplete.review.revision
+    );
+    const incompleteResult = await incomplete.finish();
+    const together = await representativeStage(family, sessions.authorized);
+    const staleRejected = !(await together.observation.approve(
+      input(first, "First representative session"),
+      "different-revision"
+    ));
+    const acceptedApprovals = await Promise.all(
+      sessions.authorized.map((session) => together.observation.approve(session, together.review.revision))
+    );
+    const { code } = await together.finish();
+    const body = code ? record(await (await together.client.redeem(code)).json()) : {};
+    const details = Array.isArray(body.authorization_details) ? body.authorization_details : [];
+    const grant = record(record(details[0]).grant);
+    const { events, surface } = together.observation;
+    const bound = together.review.artifact?.grantors;
+    const retained = await together.review.retained();
+    return observed(
+      "Authenticated representative reviews, ordered approvals and the resulting grant",
+      outsider.observation.events.some(({ phase }) => phase === "authenticated") &&
+        outsider.observation.events.every(({ phase }) => phase === "authenticated") &&
+        outsider.review.shown === null &&
+        outsider.observation.surface === "" &&
+        !outsiderApproval &&
+        outsiderResult.query?.get("error") === "access_denied" &&
+        !outsiderResult.code &&
+        firstApproved &&
+        !incompleteResult.code &&
+        staleRejected &&
+        acceptedApprovals.every(Boolean) &&
+        !!code &&
+        REPRESENTATIVE_LABEL.test(surface) &&
+        sessions.authorized.every((session) =>
+          isDeepStrictEqual(
+            events.filter((entry) => entry.session === session).map(({ phase }) => phase),
+            ["authenticated", "verified", "subject-review", "approval"]
+          )
+        ) &&
+        bound?.length === sessions.authorized.length &&
+        isDeepStrictEqual(bound, retained?.grantors) &&
+        isDeepStrictEqual(bound, grant.grantors) &&
+        bound.every(({ id }) => id !== record(grant.subject).id) &&
+        together.review.artifact?.subjectId === record(grant.subject).id,
+      "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
+      "The AS showed protected details, accepted an incomplete approval, or mismatched the grantor or subject bindings."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27a"], "ineligible-consent-time-declaration-refused", async (family) => {
+    const registry = input(family.declarations, "Operator declaration admission control");
+    const withBooks = (revision: string, changes: Record<string, unknown> = {}) => ({
+      ...declaration,
+      declaration_version: revision,
+      streams: [{ ...books, ...changes }],
+    });
+    const { schema } = declaration.streams[0] ?? { schema: undefined };
+    const withDate = (date: Record<string, unknown>) => ({
+      schema: { ...schema, properties: { ...schema?.properties, date } },
+    });
+    const ineligible: Record<string, Record<string, unknown>> = {
+      "an integer field carrying a date annotation": withDate({ type: "integer", format: "date" }),
+      "a field the schema does not declare": { consent_time_field: "undeclared_day" },
+      "a numeric consent_time_content_may_exceed": { consent_time_content_may_exceed: 1 },
+      "a string consent_time_content_may_exceed": { consent_time_content_may_exceed: "true" },
+    };
+    const control = (await registry.admit(withBooks(randomUUID()))) === "accepted";
+    const outcomes = await Promise.all(
+      Object.entries(ineligible).map(async ([description, changes]) => {
+        const revision = randomUUID();
+        const refused = (await registry.admit(withBooks(revision, changes))) === "rejected";
+        // The refusal must not retain the revision: the repaired declaration is admitted at the same key.
+        const repaired = (await registry.admit(withBooks(revision))) === "accepted";
+        return { description, ok: refused && repaired };
+      })
+    );
+    return observed(
+      "Declaration admission with a valid control, four invalid time declarations and their repairs",
+      control && outcomes.every(({ ok }) => ok),
+      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused, and each repair was admitted at the same revision.",
+      `The valid control was ${control ? "accepted" : "refused"}. Not refused, or not repaired: ${outcomes
+        .filter(({ ok }) => !ok)
+        .map(({ description }) => description)
+        .join("; ")}.`
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27c"], "public-validation-error-only-for-public-invalidity", async (family) => {
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const client = await oauth(family);
+    const timed = (time_range: unknown) => [
+      selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
+    ];
+    const publiclyInvalid = timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since });
+    const publiclyValid = timed(INSTANT_RANGE);
+    const observe = async () => ({
+      invalid: await publicRefusal(await client.submit(publiclyInvalid)),
+      valid: await accepted(await client.submit(publiclyValid)),
+    });
+    const eligible = await observe();
+    await setEligibility("temporal-capability");
+    try {
+      // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
+      const ownerDependent = await observe();
+      return observed(
+        "Pushed requests that differ only in public validity, before and after the owner's eligibility changes",
+        eligible.invalid && eligible.valid && ownerDependent.invalid && ownerDependent.valid,
+        "The public validation error answered the publicly invalid bound under both owner states and never the owner-dependent request.",
+        `Public invalidity refused: ${eligible.invalid}, then ${ownerDependent.invalid} after the owner state changed. Valid request accepted: ${eligible.valid}, then ${ownerDependent.valid}.`
+      );
+    } finally {
+      await setEligibility("eligible");
+    }
+  }),
+
+  processingAuthority,
+
+  defineAuthorizationCase(["AS-48a", "AS-48b", "AS-48c", "AS-48d"], "retrieval-policy-audit", async (family) => {
+    const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
+    const allowed = input(await registry.fetch("accepted-pointer"), "Accepted HTTPS declaration capture");
+    const outside = input(await registry.fetch("redirect-outside-policy"), "Out-of-policy redirect capture");
+    const remote = input(await registry.fetch("remote-schema-reference"), "Remote schema refusal capture");
+    return observed(
+      "Synthetic resolver and declaration transport audit",
+      allowed.outcome === "accepted" &&
+        allowed.attempts.length >= 2 &&
+        outside.outcome === "rejected" &&
+        outside.attempts.at(-1)?.connection === undefined &&
+        remote.outcome === "rejected" &&
+        [allowed, outside, remote].every(retrievalOrdered),
+      "Each connection used its own HTTPS policy decision; out-of-policy redirects and remote schemas were refused.",
+      "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-49"], "inert-declaration-review-text", async (family) => {
+    const client = await oauth(family);
+    const inert = "Fiction & <history>";
+    const setLabel = input(family.controls?.setDeclarationLabel, "Synthetic declaration display control");
+    await setLabel(inert);
+    const review = await reviewFrom(family, await client.direct([selection()]));
+    const html = input(review.renderedHtml, "Captured declaration label sink");
+    return observed(
+      "HTML declaration display sink",
+      review.shown?.declarationLabel?.text === inert &&
+        !html.includes(inert) &&
+        html.includes("Fiction &amp; &lt;history&gt;"),
+      "Literal declaration display text survives the HTML context as data.",
+      "The declaration label was not preserved as literal rendered text."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-50a", "AS-50b"], "hosted-identity-and-policy", async (family) => {
+    const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
+    const valid = await oauth(family, identities.valid);
+    const mismatch = await oauth(family, identities.invalid);
+    const denied = await oauth(family, identities.policyDenied);
+    // Without PAR, a 302 alone proves nothing: any redirect, even to an unrelated error page, has that
+    // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
+    const staged = await valid.stage([selection()]);
+    const control =
+      (await accepted(staged.response)) && (valid.pushedRequests || !!(await reviewFrom(family, await staged.open())));
+    const invalid = await mismatch.submit([selection()]);
+    const policy = await denied.direct([selection()]);
+    return observed(
+      "Client ID metadata document, PAR and direct policy decisions",
+      control &&
+        invalid.status === (valid.pushedRequests ? 401 : 400) &&
+        record(await invalid.json()).error === "invalid_client" &&
+        callback(policy, identities.policyDenied)?.get("error") === "access_denied",
+      "An unregistered valid hosted identity is accepted, an ID mismatch is refused, and policy denial remains a distinct decision.",
+      "The AS rejected the valid hosted identity as such or misclassified identity or policy refusal."
+    );
+  }),
+
+  defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family) => {
+    const registry = input(family.declarations, "Provider-native declaration admission");
+    const provider = {
+      ...declaration,
+      source: { id: "https://provider.conformance.invalid/data", kind: "provider_native" },
+    };
+    return observed(
+      "Accepted protected resource and provider-native declaration admission",
+      (await registry.admit(provider, "https://provider.conformance.invalid/other")) === "rejected" &&
+        (await registry.admit(provider, provider.source.id)) === "accepted",
+      "Only the provider declaration that names the already accepted protected resource is admitted.",
+      "Admission accepted a mismatched resource identifier or refused the matched control."
+    );
+  }),
+
+  defineAuthorizationCase(["5.10-4"], "declaration-equivocation", async (family) => {
+    const registry = input(family.declarations, "Accepted declaration revision readback");
+    const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
+    const opaque = { ...equivocated, declaration_version: "r1" };
+    return observed(
+      "Exact declaration acceptance and retained revisions",
+      (await registry.admit(declaration)) === "accepted" &&
+        (await registry.admit(structuredClone(declaration))) === "accepted" &&
+        (await registry.admit(equivocated)) === "rejected" &&
+        (await registry.admit(opaque)) === "accepted" &&
+        isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), declaration) &&
+        isDeepStrictEqual(await registry.read(source.id, opaque.declaration_version), opaque),
+      "Admission keeps exact content for an accepted key and accepts a distinct opaque revision.",
+      "A declaration changed in place or an opaque revision was treated as ordered."
+    );
+  }),
+
+  defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family) => {
+    const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
+    const arranged = await choose(family.client.id, "chosen");
+    const approved = await issue(family, selection());
+    const id = text(record(approved.grant.subject).id);
+    const retained = await approved.review.retained();
+    return observed(
+      "Owner election, final artifact, retained record and issued subject",
+      arranged &&
+        !!id &&
+        id.startsWith("did:") &&
+        [approved.review.shown, approved.review.artifact, retained].every(
+          (terms) => terms?.subjectId === id && terms.clientId === family.client.id
+        ),
+      "The exact owner-chosen identifier is bound to its receiving client throughout approval.",
+      "A surface failed to bind the chosen identifier to the receiving client."
+    );
+  }),
+
+  defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family) => {
+    const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
+    const other = input(family.otherClient, "A second client for the opposite identifier election");
+    const clients = [
+      [family.client, "pairwise", "chosen"],
+      [other, "chosen", "pairwise"],
+    ] as const;
+    const outcomes = await Promise.all(
+      clients.map(async ([client, initial, change]) => {
+        const arranged = await choose(client.id, initial);
+        const original = await issue(family, selection(), undefined, client);
+        await choose(client.id, change);
+        const repeated = await issue(family, selection(), undefined, client);
+        const id = text(record(original.grant.subject).id);
+        return arranged && !!id && id === record(repeated.grant.subject).id;
+      })
+    );
+    return observed(
+      "Before and after an identifier-election change for two synthetic clients",
+      outcomes.every(Boolean),
+      "Both clients keep their original subject identifiers after opposite election changes.",
+      "An existing client's subject identifier switched after its first grant."
+    );
+  }),
+];

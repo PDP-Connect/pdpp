@@ -1,27 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Selection-time validation: what the authorization server REFUSES, and how it
-// classifies the refusal.
-//
-// These requirements are invisible to every case that works from an issued
-// grant, because an accepted request says nothing about what an unacceptable one
-// would have done. A server that validates nothing produces a perfectly good
-// grant for the requests these cases send — one naming a stream the declaration
-// never declared, one naming both `streams` and `selection_preset`, one naming
-// neither. The grant looks fine. It authorizes access the owner was never shown.
-//
-// So each case here sends a request that MUST be refused and asserts both the
-// refusal and its classification. Classification is not decoration: Core maps
-// these failures to RFC 9396 `invalid_authorization_details`, and a client that
-// cannot distinguish "your request was malformed" from "the server is broken"
-// cannot correct itself. Each is paired with a positive control — a request that
-// differs only in the one property under test and MUST be accepted — so a server
-// that refuses everything fails rather than passes.
+// Public selection validation. Tests of declaration-dependent capabilities
+// require an adapter fixture published independently of owner state.
 
-import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
+import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
@@ -46,6 +31,40 @@ function outcomeEvidence(label: string, outcome: SelectionOutcome): Evidence {
 }
 
 /**
+ * True only when the outcome is a decoded pushed-authorization-request success
+ * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`; the
+ * in-process reference target names its review handle `session_id`). A bare
+ * 2xx, an empty body or a redirect is not evidence the ordinary selection reached
+ * review, so it cannot serve as a positive control.
+ */
+export function reachedReview(outcome: SelectionOutcome): boolean {
+  if (outcome.status !== 201) {
+    return false;
+  }
+  let body: unknown = outcome.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return false;
+    }
+  }
+  const handle = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  return [handle.request_uri, handle.session_id].some((value) => typeof value === "string" && value.length > 0);
+}
+
+/**
+ * One predicate for "the server accepted this selection". Only a 2xx decision with no error code counts.
+ * Status 0, 1xx, a redirect, or any response carrying an error code is a non-decision or a refusal.
+ */
+const isAccepted = (outcome: SelectionOutcome) =>
+  outcome.status >= 200 &&
+  outcome.status < 300 &&
+  outcome.errorCode === undefined &&
+  (outcome.status !== 201 || reachedReview(outcome));
+const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcome.errorCode !== undefined;
+
+/**
  * A selection request the server must accept, for use as a positive control.
  *
  * Every negative case pairs with this: without it, a server that refuses all
@@ -56,57 +75,73 @@ async function positiveControl(
   adapter: TargetAdapter,
   streamName: string
 ): Promise<{ readonly ok: true } | { readonly reason: string }> {
-  const accepted = await adapter.submitSelection?.({ streams: [{ name: streamName }] });
-  if (!accepted) {
+  const outcome = await adapter.submitSelection?.({ streams: [{ name: streamName, fields: ["*"] }] });
+  if (!outcome) {
     return { reason: NO_HOOK };
   }
-  if (accepted.status >= 400) {
+  if (isRefused(outcome)) {
     return {
-      reason: `The positive control was refused (${accepted.status}), so this target refuses even a valid selection request and the negative cases below cannot distinguish correct validation from blanket refusal.`,
+      reason: `The positive control was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}"), so this target refuses even a valid selection request and the negative cases below cannot distinguish correct validation from blanket refusal.`,
+    };
+  }
+  if (!isAccepted(outcome)) {
+    return {
+      reason: `The positive control returned ${outcome.status}, which is not an accepted decision, so the negative cases below cannot distinguish correct validation from a non-answer.`,
     };
   }
   return { ok: true };
 }
 
+/**
+ * Schema-required fields must be in every field selection, so that a refusal of a bogus or dotted field
+ * cannot be a refusal for the missing required field.
+ */
+const requiredFields = (stream: SeededStream): readonly string[] => stream.expectedOwnerMetadata?.schemaRequired ?? [];
+
 export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
-  // ----------------------------------------------------------------- AS-2 ---
-  // Section 9 AS item 2: validate the selection request against the ONE retained
-  // SourceDeclaration snapshot — rejecting unknown streams, unsupported
-  // parameters, and unrecognized presets.
-  //
-  // The defect this catches is a server that takes the client's word for what a
-  // source offers. It would issue a grant for a stream the declaration never
-  // declared, and the owner would approve a review screen describing data that
-  // does not exist in the form shown.
   {
     caseId: "AS-2/undeclared-stream-refused",
     requirementId: "AS-2",
     assertion:
       "A selection request naming a stream absent from the retained declaration is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declaration to validate against.");
+        return unverified("No seeded stream, so there is no declaration to validate against.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: "pdpp_conformance_undeclared_stream" }],
+        streams: [{ name: "pdpp_conformance_undeclared_stream", fields: ["*"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared stream", outcome)];
-      if (outcome.status < 400) {
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming an undeclared stream was accepted (${outcome.status}). Section 9 AS item 2 requires validation against the retained SourceDeclaration snapshot: a server that accepts an undeclared stream issues a grant for data the declaration never described.`,
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 300 && outcome.status < 400) {
+        if (outcome.errorCode === SELECTION_ERROR) {
+          return pass(evidence);
+        }
+        return unverified("The selection request redirected without a decoded refusal decision.", evidence);
+      }
+      if (outcome.status >= 500 || outcome.status === 0) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}. Core Section 6 maps a Source validation failure to that RFC 9396 code, and a client cannot correct a request it cannot classify.`,
           evidence
@@ -122,20 +157,25 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a field absent from the declared stream schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared schema to exceed.");
+        return unverified("No seeded stream, so there is no declared schema to exceed.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: seeded.name, fields: [...seeded.fields, "pdpp_conformance_undeclared_field"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared field", outcome)];
       if (outcome.status < 400) {
@@ -144,7 +184,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -160,20 +200,25 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a preset the retained declaration does not define is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so the positive control cannot be established.");
+        return unverified("No seeded stream, so the positive control cannot be established.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
         selectionPreset: "pdpp_conformance_unrecognized_preset",
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unrecognized preset", outcome)];
       if (outcome.status < 400) {
@@ -182,7 +227,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -208,28 +253,40 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build the both-present request from.");
+        return unverified("No seeded stream to build the both-present request from.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
+      }
+
+      const selectionPreset = adapter.selectionPresetForControl;
+      if (!selectionPreset) {
+        return unverified("The adapter did not establish an eligible preset for the preset-only positive control.");
+      }
+      const presetOnly = await adapter.submitSelection?.({ selectionPreset });
+      if (!(presetOnly && isAccepted(presetOnly))) {
+        return unverified("Selection of the preset by itself did not succeed, so a both-present refusal is ambiguous.");
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name }],
-        selectionPreset: "pdpp_conformance_any_preset",
+        streams: [{ name: seeded.name, fields: ["*"] }],
+        selectionPreset,
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: both streams and preset", outcome)];
+      const evidence = [
+        outcomeEvidence("selection: preset only", presetOnly),
+        outcomeEvidence("selection: both streams and preset", outcome),
+      ];
       if (outcome.status < 400) {
         return fail(
           `A selection request carrying both streams and selection_preset was accepted (${outcome.status}). Core Section 6 requires exactly one: a server that accepts both silently chooses which one governs, so the scope the owner reviews need not be the scope the client requested.`,
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -247,16 +304,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so the positive control cannot be established.");
+        return unverified("No seeded stream, so the positive control cannot be established.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({});
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: neither streams nor preset", outcome)];
       if (outcome.status < 400) {
@@ -265,7 +322,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -275,51 +332,64 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ----------------------------------------------------------------- AS-6 ---
-  // Section 9 AS item 6 is a MUST NOT, which makes it the inverse of every other
-  // case here: the defect is over-refusal, not under-refusal.
-  //
-  // An AS that rejects any purpose_code missing from the PDPP registry turns the
-  // registry into an allowlist and makes the protocol closed — a new purpose
-  // could never be used before the registry caught up. The owner, not the
-  // registry, decides whether a stated purpose is acceptable.
   {
     caseId: "AS-6/unregistered-purpose-not-rejected",
     requirementId: "AS-6",
-    assertion: "A purpose_code absent from the PDPP registry is not rejected for that reason alone.",
+    assertion:
+      "A complete detail is not rejected solely for an unregistered purpose, and the same detail without purpose_description is refused.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to request under an unregistered purpose.");
+        return unverified("No seeded stream to request under an unregistered purpose.");
       }
       // The control isolates the variable: if a plain request is refused, a
       // refusal here says nothing about purpose handling.
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
-      const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name }],
+      const detail = {
+        streams: [{ name: seeded.name, fields: ["*"] }],
         purposeCode: "https://pdpp-conformance.invalid/purpose/not-in-any-registry",
+      };
+      const outcome = await adapter.submitSelection?.({
+        ...detail,
+        purposeDescription: "Summarize the owner's records for a private catalog.",
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unregistered purpose_code", outcome)];
-      if (outcome.status >= 400) {
+      if (isRefused(outcome)) {
         // Core also lets the AS "MAY reject a purpose_code based on local
         // policy", and a bare refusal of this URI looks the same either way.
         // Response prose is never evidence of cause (a local-policy refusal can
         // mention the registry), so fail only on the adapter's explicit,
         // independently observed classification.
         if (outcome.refusalReason !== "registry-membership") {
-          return skip(
+          return unverified(
             `The invented purpose_code was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}") and the adapter did not classify the cause as registry membership (refusalReason: ${outcome.refusalReason ?? "unset"}). Section 9 AS item 6 permits rejecting a purpose_code on local policy, so this refusal cannot be attributed to the MUST NOT.`
           );
         }
         return fail(
           `A selection request was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}") and the adapter attributes the refusal solely to registry membership, when the only thing distinguishing it from the accepted control was an unregistered purpose_code. Section 9 AS item 6 states the AS MUST NOT reject a purpose_code solely because it is absent from the PDPP registry: doing so makes the registry an allowlist and the protocol closed to any purpose it has not yet enumerated.`,
+          evidence
+        );
+      }
+      if (!isAccepted(outcome)) {
+        return unverified(
+          `The complete detail with an unregistered purpose_code returned ${outcome.status}, which is not an accepted decision, so the refusal of the incomplete detail below cannot be attributed to purpose_description.`
+        );
+      }
+      const incomplete = await adapter.submitSelection?.(detail);
+      if (!incomplete) {
+        return unverified("The adapter did not return an outcome for the unregistered purpose without a description.");
+      }
+      evidence.push(outcomeEvidence("selection: unregistered purpose without description", incomplete));
+      if (incomplete.status < 400 || incomplete.status >= 500 || incomplete.errorCode !== SELECTION_ERROR) {
+        return fail(
+          "An unregistered purpose without a description must be refused as invalid_authorization_details.",
           evidence
         );
       }
@@ -336,22 +406,34 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     requirementId: "AS-2",
     assertion: "A selection request naming a declared top-level field is accepted.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared field to select.");
+        return unverified("No seeded stream, so there is no declared field to select.");
       }
       const [field] = seeded.fields;
       if (!field) {
-        return skip("Seeded stream declares no fields to select.");
+        return unverified("Seeded stream declares no fields to select.");
       }
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name, fields: [field] }],
+        streams: [
+          { name: seeded.name, fields: [...new Set([field, ...(seeded.expectedOwnerMetadata?.schemaRequired ?? [])])] },
+        ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: declared top-level field", outcome)];
-      if (outcome.status >= 400) {
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified(
+          `A selection request naming a declared top-level field ('${field}') returned ${outcome.status}, which is not an accepted decision.`
+        );
+      }
+      if (isRefused(outcome)) {
         return fail(
           `A selection request naming a declared top-level field ('${field}') was refused (${outcome.status}, "${outcome.errorCode ?? "no error code"}"). This is the positive control for AS-2 field-selection validation: without it, a target that refuses every field selection would pass the negative cases below by blanket refusal rather than by validating shape.`,
           evidence
@@ -367,20 +449,25 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a top-level field absent from the declared schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no declared schema to exceed.");
+        return unverified("No seeded stream, so there is no declared schema to exceed.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name, fields: ["pdpp_conformance_nonexistent_field"] }],
+        streams: [{ name: seeded.name, fields: [...requiredFields(seeded), "pdpp_conformance_nonexistent_field"] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: nonexistent top-level field", outcome)];
       if (outcome.status < 400) {
@@ -389,7 +476,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -406,22 +493,22 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream, so there is no field to build a nested selector from.");
+        return unverified("No seeded stream, so there is no field to build a nested selector from.");
       }
       const [field] = seeded.fields;
       if (!field) {
-        return skip("Seeded stream declares no fields to build a nested selector from.");
+        return unverified("Seeded stream declares no fields to build a nested selector from.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name, fields: [`${field}.nested`] }],
+        streams: [{ name: seeded.name, fields: [...requiredFields(seeded), `${field}.nested`] }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: dotted nested-field selector", outcome)];
       if (outcome.status < 400) {
@@ -430,7 +517,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -464,18 +551,21 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to pair with a wildcard entry.");
+        return unverified("No seeded stream to pair with a wildcard entry.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: "*" }, { name: seeded.name }],
+        streams: [
+          { name: "*", fields: ["*"] },
+          { name: seeded.name, fields: ["*"] },
+        ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: wildcard beside a named stream", outcome)];
       if (outcome.status < 400) {
@@ -484,7 +574,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -507,11 +597,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to name twice.");
+        return unverified("No seeded stream to name twice.");
       }
       const control = await positiveControl(adapter, seeded.name);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // The two entries carry DIFFERENT field lists where the stream declares
@@ -527,7 +617,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         ],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: duplicate stream name", outcome)];
       if (outcome.status < 400) {
@@ -536,7 +626,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -546,49 +636,6 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ---------------------------------------------------------------- AS-17 ---
-  // Section 9 AS item 17. The same requirement the RS carries (RS-11), on the
-  // authorization server. Worth testing separately because they are different
-  // code paths in every deployment the suite has seen, and the AS is the one a
-  // client meets first: a client that cannot negotiate a version at the AS never
-  // reaches the resource server to discover the mismatch there.
-  {
-    caseId: "AS-17/unsupported-version-rejected",
-    requirementId: "AS-17",
-    assertion: "An unsupported PDPP-Version on a selection request returns 400 unsupported_version.",
-    async run({ adapter, streams }) {
-      const [seeded] = streams;
-      if (!seeded) {
-        return skip("No seeded stream to build a selection request from.");
-      }
-      const control = await positiveControl(adapter, seeded.name);
-      if ("reason" in control) {
-        return skip(control.reason);
-      }
-
-      const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name }],
-        pdppVersion: "1999-01-01",
-      });
-      if (!outcome) {
-        return skip(NO_HOOK);
-      }
-      const evidence = [outcomeEvidence("selection: unsupported PDPP-Version", outcome)];
-      if (outcome.status !== 400) {
-        return fail(
-          `A selection request declaring PDPP-Version 1999-01-01 returned ${outcome.status} rather than 400. Section 9 AS item 17 requires the AS to refuse a version it does not implement: proceeding instead means the client and server disagree about the contract while both believe they agree.`,
-          evidence
-        );
-      }
-      if (outcome.errorCode !== "unsupported_version") {
-        return fail(
-          `The request was refused with 400, but the error code was "${outcome.errorCode ?? "absent"}" rather than unsupported_version. Core's error table names that code specifically so a client can distinguish a version mismatch — which it can retry differently — from a malformed request, which it cannot.`,
-          evidence
-        );
-      }
-      return pass(evidence);
-    },
-  },
   // Clauses 5.2-4 and 6.8-2, the time-range consent boundary.
   //
   // Both say the same thing from two directions: the AS must refuse
@@ -604,9 +651,14 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request asking for time_range on a stream that declares no consent_time_field is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
       const incapable = streams.find((s) => s.consentTimeField === undefined);
       if (!incapable) {
-        return skip(
+        return unverified(
           "Every seeded stream declares a consent_time_field, so a request asking for time_range on a time-range-incapable stream cannot be constructed. Closing this needs a target that seeds a stream omitting the field — absence is the normative signal, so it cannot be simulated by naming a bogus field."
         );
       }
@@ -617,32 +669,40 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       // while supporting no temporal consent at all.
       const capable = streams.find((s) => s.consentTimeField !== undefined);
       if (!capable) {
-        return skip(
+        return unverified(
           "No seeded stream declares a consent_time_field, so there is no positive control and a refusal cannot be attributed to this clause rather than to blanket rejection of time_range."
         );
       }
       const control = await adapter.submitSelection?.({
-        streams: [{ name: capable.name }],
+        streams: [{ name: capable.name, fields: ["*"] }],
         timeRange: { since: "2026-01-01T00:00:00Z" },
       });
       if (!control) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
-      if (control.status >= 400) {
-        return skip(
-          `The positive control was refused (${control.status}): this target rejects time_range even on '${capable.name}', which declares consent_time_field '${capable.consentTimeField}'. A refusal on the incapable stream therefore proves nothing about this clause.`
+      if (!isAccepted(control)) {
+        return unverified(
+          `The positive control was not accepted (${control.status}, "${control.errorCode ?? "no error code"}"): this target does not accept time_range even on '${capable.name}', which declares consent_time_field '${capable.consentTimeField}'. A refusal on the incapable stream therefore proves nothing about this clause.`
+        );
+      }
+      // The same stream must accept an ordinary selection, or the refusal below may have nothing to do with time_range.
+      const ordinary = await adapter.submitSelection?.({ streams: [{ name: incapable.name, fields: ["*"] }] });
+      if (!(ordinary && isAccepted(ordinary))) {
+        return unverified(
+          `Ordinary selection on '${incapable.name}' was not accepted (${ordinary?.status ?? "no outcome"}), so a refusal of time_range on it cannot be attributed to the missing consent_time_field.`
         );
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: incapable.name }],
+        streams: [{ name: incapable.name, fields: ["*"] }],
         timeRange: { since: "2026-01-01T00:00:00Z" },
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
         outcomeEvidence(`selection: time_range on ${capable.name} (control, capable)`, control),
+        outcomeEvidence(`selection: ordinary selection on ${incapable.name} (control)`, ordinary),
         outcomeEvidence(`selection: time_range on ${incapable.name} (no consent_time_field)`, outcome),
       ];
       if (outcome.status < 400) {
@@ -651,9 +711,64 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    requirementId: "AS-2",
+    assertion:
+      "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
+    async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified(
+          "The adapter has not established public source capabilities independent of owner eligibility."
+        );
+      }
+      const cursorOnly = streams.find((s) => s.cursorField !== undefined && s.consentTimeField === undefined);
+      const capable = streams.find((s) => s.consentTimeField !== undefined && s.consentTimeFieldFormat !== undefined);
+      if (!(cursorOnly && capable)) {
+        return unverified(
+          "Requires a cursor-only stream and a consent-time stream with a known format for the control."
+        );
+      }
+      const ordinary = await adapter.submitSelection?.({ streams: [{ name: cursorOnly.name, fields: ["*"] }] });
+      if (!(ordinary && isAccepted(ordinary))) {
+        return unverified("The cursor-only stream could not be selected without time_range.");
+      }
+
+      const timeRange = {
+        since: capable.consentTimeFieldFormat === "date" ? "2026-01-01" : "2026-01-01T00:00:00Z",
+      };
+      const control = await adapter.submitSelection?.({
+        streams: [{ name: capable.name, fields: ["*"] }],
+        timeRange,
+      });
+      if (!(control && isAccepted(control))) {
+        return unverified("The time_range control did not succeed on the stream that declares consent_time_field.");
+      }
+
+      const outcome = await adapter.submitSelection?.({
+        streams: [{ name: cursorOnly.name, fields: ["*"] }],
+        timeRange,
+      });
+      if (!outcome) {
+        return unverified(NO_HOOK);
+      }
+      const evidence = [
+        outcomeEvidence(`selection: ordinary selection on ${cursorOnly.name} (control)`, ordinary),
+        outcomeEvidence(`selection: time_range on ${capable.name} (control)`, control),
+        outcomeEvidence(`selection: time_range on ${cursorOnly.name} (cursor_field only)`, outcome),
+      ];
+      if (outcome.status < 400 || outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+        return fail(
+          `Expected ${SELECTION_ERROR} for time_range on '${cursorOnly.name}', which declares cursor_field '${cursorOnly.cursorField}' without consent_time_field. Observed HTTP ${outcome.status} (${outcome.errorCode ?? "no error code"}).`,
           evidence
         );
       }

@@ -329,6 +329,22 @@ importers:
         version: 7.0.2
 
   packages/conformance-suite:
+    dependencies:
+      '@pdpp/list-envelope':
+        specifier: workspace:*
+        version: link:../list-envelope
+      '@pdpp/reference-contract':
+        specifier: workspace:*
+        version: link:../reference-contract
+      ajv:
+        specifier: ^8.20.0
+        version: 8.20.0
+      ajv-formats:
+        specifier: ^3.0.1
+        version: 3.0.1(ajv@8.20.0)
+      bcp-47:
+        specifier: ^2.1.2
+        version: 2.1.2
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.9

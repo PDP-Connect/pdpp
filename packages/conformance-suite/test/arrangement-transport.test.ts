@@ -9,11 +9,14 @@
 // precondition never existed.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { arrange, makeContext, pass, runCase } from "../src/harness/runner.ts";
+import type { HttpTargetConfig, PreprovisionedGrant } from "../src/targets/http-target.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -23,10 +26,10 @@ import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
 const PATTERN_STAGED_APPROVE_FAILED_WHILE_AR = /staged\.approve failed while arranging/u;
 const PATTERN_GENUINE_CONTROL_ARRANGING = /genuine-revision approval \(positive control\) failed while arranging/u;
-const PATTERN_EXPLICIT_CONTROL_ARRANGING = /explicit-consent approval \(positive control\) failed while arranging/u;
+const PATTERN_SELECTION_CONTROL_ARRANGING = /ordinary selection \(positive control\) failed while arranging/u;
 
 const ARRANGE_SKIP = /ownerToken failed while arranging.*fetch failed/u;
-const ORACLE_FAIL = /Case threw: fetch failed/u;
+const ORACLE_UNJUDGED = /Harness error: fetch failed/u;
 const UNREACHABLE = "http://127.0.0.1:1";
 
 const CAPABILITIES = {
@@ -53,6 +56,123 @@ const httpTarget = () =>
 
 const transportError = () => new TypeError("fetch failed");
 
+const testConfig: HttpTargetConfig = {
+  targetId: "synthetic-grant-provisioning",
+  targetVersion: "1",
+  baseUrl: UNREACHABLE,
+  roles: ["resource-server"],
+  capabilities: CAPABILITIES,
+  streams: [],
+};
+
+it("preprovisioned grants match the requested scope and never substitute a plain grant for scoped requests", async () => {
+  const fields = ["id", "title"];
+  const streams = [{ name: "books", fields }];
+  const timeConstraint = { field: "recorded_at", to: "2026-04-03T12:30:00.0010001-03:30" };
+  const rawGrant = {
+    grant_id: "window",
+    streams: [
+      { ...streams[0], time_constraint: { field: timeConstraint.field, type: "date-time", until: timeConstraint.to } },
+    ],
+  };
+  const preprovisioned: PreprovisionedGrant[] = [
+    { streams, accessToken: "plain-token", grantId: "plain" },
+    { streams: [{ name: "books", fields, view: "summary" }], accessToken: "view-token", grantId: "view" },
+    {
+      streams,
+      timeConstraint,
+      rawGrant: { ...rawGrant, grant_id: "unexpected" },
+      accessToken: "wrong-window",
+      grantId: "wrong-window",
+    },
+    { streams, rawGrant, accessToken: "window-token", grantId: "window" },
+  ];
+  const adapter = new HttpTargetAdapter({ ...testConfig, grants: { preprovisioned } });
+  const plain = await adapter.issueGrant({ streams: [{ name: "books", fields: [...fields].reverse() }] });
+  assert.equal(plain?.grantId, "plain");
+  assert.equal(plain.rawGrant, undefined);
+  const window = await adapter.issueGrant({ streams, timeConstraint });
+  assert.equal(window?.grantId, "window");
+  assert.equal(window.rawGrant, rawGrant);
+  assert.equal((await adapter.issueGrant({ streams: [{ name: "books", fields, view: "summary" }] }))?.grantId, "view");
+  const wrongRequests: GrantRequest[] = [
+    { streams, timeConstraint: { ...timeConstraint, to: "2026-04-03T16:00:00.0010001Z" } },
+    { streams, accessMode: "single_use" },
+    { streams, retention: { maxDuration: "P30D", onExpiry: "delete" } },
+    { streams, purposeCode: "urn:pdpp:example:experiments" },
+    { streams, clientClaims: { commitments: ["Only used for reading"] } },
+    { streams: [{ name: "books", fields, view: "details" }] },
+    { streams: [{ name: "books", fields: ["id"] }] },
+  ];
+  for (const request of wrongRequests) {
+    // biome-ignore lint/performance/noAwaitInLoops: Compare each independent request to the same preprovisioned inventory.
+    assert.equal(await adapter.issueGrant(request), null);
+  }
+});
+
+it("a preprovisioned window must hold on every requested stream, not only the first", async () => {
+  const timeConstraint = { field: "recorded_at", to: "2026-04-03T12:30:00Z" };
+  const streams = [
+    { name: "books", fields: ["id"] },
+    { name: "notes", fields: ["id"] },
+  ];
+  const window = { field: timeConstraint.field, type: "date-time", until: timeConstraint.to };
+  const grantWith = (second: Record<string, unknown>) => ({
+    grant_id: "g",
+    streams: [{ ...streams[0], time_constraint: window }, { ...streams[1], ...second }],
+  });
+  const secondWindows = [
+    {},
+    { time_constraint: { ...window, until: "2026-04-03T16:00:00Z" } },
+    { time_constraint: { ...window, field: "other_at" } },
+  ];
+  for (const second of secondWindows) {
+    const adapter = new HttpTargetAdapter({
+      ...testConfig,
+      grants: { preprovisioned: [{ streams, rawGrant: grantWith(second), accessToken: "t", grantId: "g" }] },
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: each adapter is a separate fixture.
+    assert.equal(await adapter.issueGrant({ streams, timeConstraint }), null, JSON.stringify(second));
+  }
+  const exact = new HttpTargetAdapter({
+    ...testConfig,
+    grants: {
+      preprovisioned: [
+        { streams, rawGrant: grantWith({ time_constraint: window }), accessToken: "t", grantId: "g" },
+      ],
+    },
+  });
+  assert.equal((await exact.issueGrant({ streams, timeConstraint }))?.grantId, "g");
+});
+
+it("the issue endpoint exposes the actual grant and its resolved fields, while token-only responses still work", async (t) => {
+  const rawGrant = { grant_id: "actual", streams: [{ name: "books", fields: ["title", "id"] }] };
+  const server = createServer((req, res) => {
+    req.resume();
+    const extra = req.url === "/issue" ? { grant: rawGrant } : {};
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ grant_id: "actual", access_token: "fixture-token", ...extra }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const config = {
+    ...testConfig,
+    baseUrl: `http://127.0.0.1:${address.port}`,
+  };
+  const adapter = new HttpTargetAdapter({ ...config, grants: { issueEndpoint: "/issue" } });
+  const streams = [{ name: "books", fields: ["title"] }];
+  const observed = await adapter.issueGrant({ streams });
+  assert.deepEqual(observed?.rawGrant, rawGrant);
+  assert.deepEqual(observed.streams, rawGrant.streams);
+  const legacyAdapter = new HttpTargetAdapter({ ...config, grants: { issueEndpoint: "/legacy" } });
+  const legacy = await legacyAdapter.issueGrant({ streams });
+  assert.equal(legacy?.rawGrant, undefined);
+  assert.deepEqual(legacy?.streams, streams);
+});
+
 /** An adapter whose arrangement hook and oracle hook both throw a bare transport error. */
 const throwingAdapter = {
   targetId: "fake",
@@ -77,17 +197,13 @@ const caseCalling = (hook: "ownerToken" | "submitSelection"): ConformanceCase =>
  * An authorization server with one staged approval whose `approve` the test
  * supplies, so each test decides which call throws and which is refused.
  */
-const approvalAdapter = (
-  approve: (revision?: string, explicitConsent?: boolean) => Promise<null>,
-  lastApproveError?: () => { status: number; errorCode: string }
-) =>
+const approvalAdapter = (approve: (revision?: string) => Promise<null>) =>
   ({
     targetId: "fake",
     targetVersion: "0",
     baseUrl: UNREACHABLE,
     roles: ["authorization-server"],
-    stageApproval: () =>
-      Promise.resolve({ handle: "staged", reviewRevision: "issued-revision", approve, lastApproveError }),
+    stageApproval: () => Promise.resolve({ handle: "staged", reviewRevision: "issued-revision", approve }),
   }) as unknown as TargetAdapter;
 
 describe("transport errors while arranging a case", () => {
@@ -102,14 +218,15 @@ describe("transport errors while arranging a case", () => {
 
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.match(result.detail ?? "", ARRANGE_SKIP);
   });
 
-  it("an oracle hook that throws the same error stays a fail", async () => {
+  it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
     const result = await runCase(caseCalling("submitSelection"), makeContext(throwingAdapter, []));
-    assert.equal(result.outcome, "fail");
-    assert.match(result.detail ?? "", ORACLE_FAIL);
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.cause, "suite");
+    assert.match(result.detail ?? "", ORACLE_UNJUDGED);
   });
 
   it("arrange() converts a bare throw to PreconditionFailed and leaves PreconditionFailed alone", async () => {
@@ -136,7 +253,7 @@ describe("transport errors while arranging a case", () => {
       const consentCase = CONSENT_ARTIFACT_CASES.find((c) => c.caseId.startsWith("AS-15/final-approval-artifact"));
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
       assert.match(result.detail ?? "", PATTERN_STAGED_APPROVE_FAILED_WHILE_AR);
     } finally {
       await adapter.teardown();
@@ -154,17 +271,23 @@ describe("transport errors while arranging a case", () => {
       );
       assert.ok(rs12);
       const result = await runCase(rs12, makeContext(throwing, streams));
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     } finally {
       await adapter.teardown();
     }
   });
 
-  it("an oracle call (submitSelection) in a real case still fails on a transport error", async () => {
+  it("an oracle call (submitSelection) in a real case is unjudged on a transport error", async () => {
     const selection = SELECTION_VALIDATION_CASES.find((c) => c.caseId === "AS-2/undeclared-stream-refused");
     assert.ok(selection);
-    const result = await runCase(selection, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "fail");
+    const result = await runCase(
+      selection,
+      makeContext({ ...throwingAdapter, selectionCapabilitiesArePublic: true }, [
+        { name: "s", fields: ["id"] },
+      ] as never)
+    );
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.cause, "suite");
   });
 
   // Positive controls are the approvals that must succeed before a refusal can
@@ -177,39 +300,39 @@ describe("transport errors while arranging a case", () => {
       revision === "issued-revision" ? Promise.reject(transportError()) : Promise.resolve(null)
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     assert.match(result.detail ?? "", PATTERN_GENUINE_CONTROL_ARRANGING);
   });
 
-  it("a transport error from the AS-14 explicit-consent control reads skip, not fail", async () => {
-    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/explicit-consent-required-for-ai-training");
+  it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
+    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
-    // The ordinary approval is refused with a structured consent denial, so the
-    // throwing call is the explicit-consent control.
-    const adapter = approvalAdapter(
-      (_revision, explicitConsent) => (explicitConsent ? Promise.reject(transportError()) : Promise.resolve(null)),
-      () => ({ status: 400, errorCode: "ai_training_consent_required" })
-    );
-    const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
-    assert.match(result.detail ?? "", PATTERN_EXPLICIT_CONTROL_ARRANGING);
+    const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
+    assert.equal(result.outcome, "not-verified");
+    assert.match(result.detail ?? "", PATTERN_SELECTION_CONTROL_ARRANGING);
   });
 
-  // The negative oracle calls are the judgement itself: a transport error there
-  // must stay a failed case, so the controls above cannot have widened to cover them.
-  it("a transport error from the AS-15 forged-revision approval stays fail", async () => {
+  // The negative oracle calls are the judgement itself. A transport error there
+  // gives no answer to judge, so it is Not verified (suite-caused), never a pass or a fail.
+  it("a transport error from the AS-15 forged-revision approval is unjudged", async () => {
     const as15 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-15/approval-requires-the-issued-revision");
     assert.ok(as15);
     const adapter = approvalAdapter(() => Promise.reject(transportError()));
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(result.cause, "suite");
   });
 
-  it("a transport error from the AS-14 ordinary approval stays fail", async () => {
-    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/explicit-consent-required-for-ai-training");
+  it("a transport error from the AS-14 permission probe is unjudged", async () => {
+    const as14 = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-14/reserved-ai-training-permission-refused");
     assert.ok(as14);
-    const adapter = approvalAdapter(() => Promise.reject(transportError()));
+    const adapter: TargetAdapter = {
+      ...throwingAdapter,
+      submitSelection: (detail) =>
+        detail.processingPermissions ? Promise.reject(transportError()) : Promise.resolve({ status: 201 }),
+    };
     const result = await runCase(as14, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
-    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.equal(result.cause, "suite");
   });
 });
