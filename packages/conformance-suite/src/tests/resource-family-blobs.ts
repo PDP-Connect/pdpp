@@ -61,12 +61,14 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     const served = await seen.raw(family, url, { token: full.token });
     const blobId = object(object(object(read.json).data).blob_ref).blob_id;
     const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
-    seen.expect(
+    seen.expectResponse(
+      served,
       served.status === 200 && (known === undefined || Buffer.from(served.body).equals(Buffer.from(known))),
       "A token that reads the referencing field fetched the blob.",
       served.status === 200
         ? `A token that reads the referencing field was served ${served.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
-        : `A token that reads the referencing field got ${served.status}.`
+        : `A token that reads the referencing field got ${served.status}.`,
+      "A protocol decision for the served resource-server reply"
     );
     witnessMissing = served.status === 200 && known === undefined;
     const anonymous = await seen.raw(family, url);
@@ -119,10 +121,12 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
   // An owner token carries the owner's own instance handles, which are not the handles a client grant names
   // (Core 1184: a handle is scoped to issuer, subject and client). The records are found by their keys.
   const keys = dataOf(list).map((row) => String(row.id));
-  seen.expect(
+  seen.expectResponse(
+    list,
     list.status === 200 && keys.includes(records.shared),
     "The owner listed its records without a client grant.",
-    `The owner's list returned ${list.status} with ${dataOf(list).length} records, without ${records.shared}.`
+    `The owner's list returned ${list.status} with ${dataOf(list).length} records, without ${records.shared}.`,
+    "A protocol decision for the list resource-server reply"
   );
   // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
   // when the store holds one; a store with a single instance has nothing more to list.

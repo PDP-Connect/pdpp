@@ -119,6 +119,16 @@ it("a blob fetch fails when fetch_url names another blob", async () => {
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
+for (const status of [429, 503]) {
+  it(`a blob fetch leaves an instance-bearing ${status} response not verified`, async () => {
+    const result = await blobRun({
+      fetchUrl: "/v1/blobs/B?instance_id=i1",
+      named: () => ({ status, body: JSON.stringify({ error: { code: "rate_limit_exceeded" } }) }),
+    });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
 it("a blob fetch does not pass when the instance-bearing read returns other bytes", async () => {
   const result = await blobRun({
     fetchUrl: "/v1/blobs/B?instance_id=i1",

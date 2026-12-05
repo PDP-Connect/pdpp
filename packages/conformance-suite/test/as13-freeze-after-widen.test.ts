@@ -75,6 +75,15 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
       assert.equal((await run(adapter)).outcome, "fail");
     });
   });
+  it("keeps an observed before-widen leak as fail when the after read is unavailable", async () => {
+    const leaked = { id: "r1", data: { id: "r1", title: "t", secret: "x" } };
+    await withTarget(
+      [list(leaked), { status: 503, body: { error: { code: "temporarily_unavailable" } } }],
+      async (adapter) => {
+        assert.equal((await run(adapter)).outcome, "fail");
+      }
+    );
+  });
   it("fails when the after read is missing a resolved field", async () => {
     const thin = { id: "r1", data: { id: "r1" } };
     await withTarget([list(SERVED), list(thin)], async (adapter) => {

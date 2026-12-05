@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -249,6 +249,9 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   }
   const deleted = await targetRead();
   evidence.push(deleted.evidence);
+  if (isNonDecision(deleted.status)) {
+    return unverified(`HTTP ${deleted.status} did not decide this resource-server check.`, [deleted.evidence]);
+  }
   if (deleted.status !== 404) {
     return fail("The deleted disposable target was still directly visible.", evidence);
   }
@@ -300,6 +303,10 @@ async function checkDependencyHistory(
   const expired = await list({ changes_since: old, limit: "2" });
   const control = await list({ changes_since: fresh, limit: "2" });
   evidence.push(expired.evidence, control.evidence);
+  if (isNonDecision(expired.status) || isNonDecision(control.status)) {
+    const response = isNonDecision(expired.status) ? expired : control;
+    return unverified(`HTTP ${response.status} did not decide the dependency-history check.`, evidence);
+  }
   return expired.status === 410 && errorBody(expired)?.code === "cursor_expired" && terminal(control)
     ? pass(evidence)
     : fail(

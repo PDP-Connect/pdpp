@@ -21,4 +21,10 @@ describe("RS-10 oversized limit: the clamped page is a decoded list", () => {
     }));
     assert.equal(result.outcome, "pass");
   });
+  for (const status of [429, 503]) {
+    it(`leaves a request answered ${status} not verified`, async () => {
+      const result = await drive(caseId, () => ({ status, body: { error: { code: "rate_limit_exceeded" } } }));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    });
+  }
 });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
-import { errorBody, request, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, request, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -179,6 +179,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const evidence = [response.evidence];
       const schema = object(object(response.json)?.schema);
       const properties = object(schema?.properties);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200 || !properties) {
         return fail("The stream metadata did not return the owner's current schema.", evidence);
       }
@@ -207,6 +210,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const response = await request(adapter.baseUrl, wellKnownPath());
       const evidence = [response.evidence];
       const metadata = object(response.json);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200 || !metadata) {
         return fail("The published protected resource metadata could not be read as an object.", evidence);
       }
@@ -246,6 +252,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const advertised = body?.pdpp_core_query_base;
       const base =
         typeof advertised === "string" && advertised.startsWith("/") && URL.parse(advertised, adapter.baseUrl);
+      if (isNonDecision(metadata.status)) {
+        return unverified(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
+      }
       if (
         metadata.status !== 200 ||
         !base ||
@@ -281,6 +290,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-11",
     assertion:
       "Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the version variants and their positive control form one ordered wire oracle.
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream) {
@@ -294,6 +304,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const padded = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: " \t0.1\t " } });
       const evidence = [padded.evidence];
+      if (isNonDecision(padded.status)) {
+        return unverified(`HTTP ${padded.status} did not decide this resource-server check.`, [padded.evidence]);
+      }
       if (padded.status !== 200 || padded.headers.get(VERSION_HEADER) !== CORE_VERSION || !rows(padded.json)) {
         return fail("A 0.1 request with surrounding whitespace did not select 0.1 and return records.", evidence);
       }
@@ -307,6 +320,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         }
         const error = errorBody(probe);
         const expected = valid ? "unsupported_version" : "invalid_request";
+        if (isNonDecision(probe.status)) {
+          return unverified(`HTTP ${probe.status} did not decide this resource-server check.`, [probe.evidence]);
+        }
         if (
           probe.status !== 400 ||
           error?.code !== expected ||
@@ -328,6 +344,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       });
       const head = await request(adapter.baseUrl, endpoint, { token, headers, method: "HEAD" });
       evidence.push(rejected.evidence, head.evidence);
+      if (isNonDecision(rejected.status)) {
+        return unverified(`HTTP ${rejected.status} did not decide this resource-server check.`, [rejected.evidence]);
+      }
       if (rejected.status !== 400 || rejected.headers.get(VERSION_HEADER) !== CORE_VERSION) {
         return fail("The unknown-parameter error under selected contract 0.1 failed to confirm 0.1.", evidence);
       }

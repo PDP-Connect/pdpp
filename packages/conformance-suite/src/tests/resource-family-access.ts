@@ -32,38 +32,46 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   ]);
   const authorization = { token };
   const streams = await seen.get(family, "/streams", authorization);
-  seen.expect(
+  seen.expectResponse(
+    streams,
     streams.status === 200 &&
       rows(object(streams.json).data)
         .map((row) => object(row).name)
         .sort()
         .join() === [names.related, names.primary].sort((a, b) => a.localeCompare(b)).join(),
     "List streams returned the two granted streams.",
-    `List streams returned ${streams.status} without exactly the granted streams.`
+    `List streams returned ${streams.status} without exactly the granted streams.`,
+    "A protocol decision for the streams resource-server reply"
   );
   const metadata = await seen.get(family, `/streams/${names.primary}`, authorization);
-  seen.expect(
+  seen.expectResponse(
+    metadata,
     metadata.status === 200 && object(metadata.json).name === names.primary,
     "Get stream metadata described the granted stream.",
-    `Get stream metadata returned ${metadata.status}.`
+    `Get stream metadata returned ${metadata.status}.`,
+    "A protocol decision for the metadata resource-server reply"
   );
   const list = await seen.get(family, `/streams/${names.primary}/records`, {
     ...authorization,
     query: { limit: "100" },
   });
-  seen.expect(
+  seen.expectResponse(
+    list,
     list.status === 200 && idsOf(list).includes(`${instances.first}/${records.blobbed}`),
     "List records returned granted records.",
-    `List records returned ${list.status}.`
+    `List records returned ${list.status}.`,
+    "A protocol decision for the list resource-server reply"
   );
   const single = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
     ...authorization,
     query: instanceQuery(family, instances.first),
   });
-  seen.expect(
+  seen.expectResponse(
+    single,
     single.status === 200 && object(single.json).id === records.shared,
     "Get a record returned it.",
-    `Get a single record returned ${single.status}.`
+    `Get a single record returned ${single.status}.`,
+    "A protocol decision for the single resource-server reply"
   );
   const withBlob = dataOf(list).find(
     (row) =>
@@ -117,19 +125,23 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     method: "DELETE",
     query: instanceQuery(family, instances.first),
   });
-  seen.expect(
+  seen.expectResponse(
+    deleted,
     deleted.status === 204,
     "The owner's DELETE returned 204.",
-    `The owner's DELETE returned ${deleted.status}, not 204.`
+    `The owner's DELETE returned ${deleted.status}, not 204.`,
+    "A protocol decision for the deleted resource-server reply"
   );
   const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
     query: instanceQuery(family, instances.first),
   });
-  seen.expect(
+  seen.expectResponse(
+    after,
     after.status === 404,
     "The deleted record is gone for the owner.",
-    `The deleted record still read as ${after.status}.`
+    `The deleted record still read as ${after.status}.`,
+    "A protocol decision for the after resource-server reply"
   );
   return seen.outcome();
 });
@@ -147,29 +159,35 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
   ]);
   const authorization = { token: narrow.token };
   const outside = await seen.get(family, `/streams/${names.unrelated}/records`, authorization);
-  seen.expect(
+  seen.expectResponse(
+    outside,
     outside.status === 403 && errorOf(outside).code === "grant_stream_not_allowed",
     "A stream outside the grant was refused as grant_stream_not_allowed.",
-    `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`
+    `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`,
+    "A protocol decision for the outside resource-server reply"
   );
   const list = await seen.get(family, `/streams/${names.primary}/records`, {
     ...authorization,
     query: { limit: "100" },
   });
-  seen.expect(
+  seen.expectResponse(
+    list,
     list.status === 200 &&
       sameSet(idsOf(list), [`${instances.first}/${records.shared}`, `${instances.first}/${records.blobbed}`]),
     "Only the granted resources were returned.",
-    `The resources filter returned ${idsOf(list).join(", ") || list.status}.`
+    `The resources filter returned ${idsOf(list).join(", ") || list.status}.`,
+    "A protocol decision for the list resource-server reply"
   );
   const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
     query: instanceQuery(family, instances.first),
   });
-  seen.expect(
+  seen.expectResponse(
+    hidden,
     hidden.status === 404,
     "A record outside the resources filter read as not found.",
-    `A record outside the resources filter returned ${hidden.status}.`
+    `A record outside the resources filter returned ${hidden.status}.`,
+    "A protocol decision for the hidden resource-server reply"
   );
 
   const other = await grantOf(family, [
@@ -179,14 +197,16 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     token: other.token,
     query: { limit: "100" },
   });
-  seen.expect(
+  seen.expectResponse(
+    instanceList,
     instanceList.status === 200 &&
       sameSet(idsOf(instanceList), [
         `${instances.second}/${records.shared}`,
         `${instances.second}/${records.secondOnly}`,
       ]),
     "Only records of the granted instance were returned.",
-    `A grant for ${instances.second} returned ${idsOf(instanceList).join(", ") || instanceList.status}.`
+    `A grant for ${instances.second} returned ${idsOf(instanceList).join(", ") || instanceList.status}.`,
+    "A protocol decision for the instanceList resource-server reply"
   );
   return seen.outcome();
 });
@@ -208,19 +228,23 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
     token: bodies.token,
     query: { limit: "100" },
   });
-  seen.expect(
+  seen.expectResponse(
+    first,
     first.status === 200 &&
       dataOf(first).length > 0 &&
       dataOf(first).every((row) => row.instance_id === instances.first),
     "The first grant disclosed only its own instance.",
-    "The first grant's read crossed into the other grant's instance."
+    "The first grant's read crossed into the other grant's instance.",
+    "A protocol decision for the first resource-server reply"
   );
-  seen.expect(
+  seen.expectResponse(
+    second,
     second.status === 200 &&
       dataOf(second).length > 0 &&
       dataOf(second).every((row) => row.instance_id === instances.second),
     "The second grant disclosed only its own instance.",
-    "The second grant's read crossed into the other grant's instance."
+    "The second grant's read crossed into the other grant's instance.",
+    "A protocol decision for the second resource-server reply"
   );
   return seen.outcome();
 });
@@ -234,10 +258,12 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 400,
       `${Object.keys(query)[0]} was rejected.`,
-      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
+      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   return seen.outcome();
@@ -317,10 +343,12 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
   for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 400 && errorOf(response).code === "invalid_request",
       `${name} was rejected as invalid_request.`,
-      `${name} returned ${response.status} ${String(errorOf(response).code)}; Core requires 400 invalid_request without consulting the declaration.`
+      `${name} returned ${response.status} ${String(errorOf(response).code)}; Core requires 400 invalid_request without consulting the declaration.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   return seen.outcome();
@@ -336,10 +364,12 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
     const name = Object.keys(query)[0] ?? "";
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 400,
       `${name} was rejected with 400.`,
-      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
+      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   return seen.outcome();
@@ -354,45 +384,55 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
   const read = (headers: Record<string, string>) =>
     seen.get(family, `/streams/${names.primary}/records`, { token, headers, query: { limit: "1" } });
   const absent = await read({});
-  seen.expect(
+  seen.expectResponse(
+    absent,
     absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
     "An absent header selected 0.1.",
-    `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`
+    `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`,
+    "A protocol decision for the absent resource-server reply"
   );
   const exact = await read({ "PDPP-Version": "0.1" });
-  seen.expect(
+  seen.expectResponse(
+    exact,
     exact.status === 200 && exact.headers.get("pdpp-version") === "0.1",
     "An explicit 0.1 was selected.",
-    `An explicit 0.1 returned ${exact.status}.`
+    `An explicit 0.1 returned ${exact.status}.`,
+    "A protocol decision for the exact resource-server reply"
   );
   for (const alias of ["0.1.0", "v0.1", "2026-04-06"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await read({ "PDPP-Version": alias });
     const error = errorOf(response);
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 400 &&
         error.code === "unsupported_version" &&
         error.param === "PDPP-Version" &&
         !response.headers.has("pdpp-version"),
       `${alias} was rejected as unsupported without a selected contract.`,
-      `${alias} returned ${response.status} ${String(error.code)}; it is not an alias of 0.1.`
+      `${alias} returned ${response.status} ${String(error.code)}; it is not an alias of 0.1.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await read({ "PDPP-Version": malformed });
     const error = errorOf(response);
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
       `${JSON.stringify(malformed)} was rejected as invalid_request.`,
-      `${JSON.stringify(malformed)} returned ${response.status} ${String(error.code)}, not 400 invalid_request.`
+      `${JSON.stringify(malformed)} returned ${response.status} ${String(error.code)}, not 400 invalid_request.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   const refused = await seen.get(family, `/streams/${names.unrelated}`, { token, headers: { "PDPP-Version": "0.1" } });
-  seen.expect(
+  seen.expectResponse(
+    refused,
     refused.status === 403 && refused.headers.get("pdpp-version") === "0.1",
     "An error response reported the selected contract.",
-    "An error response omitted the selected PDPP-Version."
+    "An error response omitted the selected PDPP-Version.",
+    "A protocol decision for the refused resource-server reply"
   );
   const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href);
   seen.expect(
@@ -422,7 +462,8 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
     const body = object(response.json);
     const properties = keys(object(body.schema).properties);
     const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
-    seen.expect(
+    seen.expectResponse(
+      response,
       response.status === 200 &&
         body.object === "stream_metadata" &&
         sameSet(properties, fields) &&
@@ -430,7 +471,8 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
         capabilities === 0 &&
         keys(body).every((member) => closed.includes(member)),
       `The client projection ${label} listed only granted fields and frozen facts.`,
-      `The client stream metadata ${label} was ${response.text.slice(0, 300)}; it must carry only granted fields and frozen facts, with no current declaration facts.`
+      `The client stream metadata ${label} was ${response.text.slice(0, 300)}; it must carry only granted fields and frozen facts, with no current declaration facts.`,
+      "A protocol decision for the response resource-server reply"
     );
   }
   return seen.outcome();
@@ -453,19 +495,23 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
     "pdpp_self_export_supported",
     "pdpp_provider_connect_version",
   ];
-  seen.expect(
+  seen.expectResponse(
+    metadata,
     metadata.status === 200 &&
       document.resource === family.resource &&
       required.every((key) => Object.hasOwn(document, key)),
     "Metadata carried resource and the four required members.",
-    "Metadata omitted resource or a required pdpp_ member."
+    "Metadata omitted resource or a required pdpp_ member.",
+    "A protocol decision for the metadata resource-server reply"
   );
-  seen.expect(
+  seen.expectResponse(
+    challenged,
     challenged.status === 401 &&
       BEARER_WORD.test(challenge) &&
       challenge.includes(`resource_metadata="${metadataUrl.href}"`),
     "The 401 challenge named the metadata document.",
-    "The 401 challenge omitted Bearer or the resource_metadata parameter."
+    "The 401 challenge omitted Bearer or the resource_metadata parameter.",
+    "A protocol decision for the challenged resource-server reply"
   );
   return seen.outcome();
 });
@@ -476,10 +522,12 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
     headers: { "PDPP-Version": "9.9" },
   });
   const document = object(metadata.json);
-  seen.expect(
+  seen.expectResponse(
+    metadata,
     metadata.status === 200,
     "Metadata was served regardless of PDPP-Version.",
-    `Metadata returned ${metadata.status} when a PDPP-Version was sent.`
+    `Metadata returned ${metadata.status} when a PDPP-Version was sent.`,
+    "A protocol decision for the metadata resource-server reply"
   );
   seen.expect(
     rows(document.authorization_servers).length > 0 &&

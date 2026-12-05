@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import { object, rows } from "./record-wire.ts";
@@ -52,6 +52,9 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
         const response = await read(scope.accessToken, refPath, scope.referringInstanceId);
         evidence.push(response.evidence);
         const row = object(response.json);
+        if (isNonDecision(response.status)) {
+          return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        }
         if (
           response.status !== 200 ||
           row?.id !== referring.id ||
