@@ -97,7 +97,7 @@ function startStub(): Promise<{ server: Server; url: string }> {
             version: "reference.approval-review.v1",
             client: { client_id: "client_stub" },
             subject: { id: "owner_stub" },
-            resolved_streams: [],
+            resolved_streams: [{ name: STREAM.name }],
           },
           approval_review_revision: "rev1",
         });

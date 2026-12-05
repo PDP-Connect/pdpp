@@ -21,7 +21,7 @@ import type {
   WireExpectations,
   WireGroup,
 } from "../src/harness/lifecycle-wire-trace.ts";
-import { claimsDigest, evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
+import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -40,6 +40,18 @@ const OUTSIDE_LIFECYCLE_ENDPOINT = /ok-1.*not a POST to the configured lifecycle
 const INVALID_PROOF_WINDOW = /proof acceptance window must be finite and nonnegative/u;
 const INCOMPLETE_CONFIGURATION = /configured lifecycle endpoint and issuer must be present/u;
 const EXPECTED = { endpoint: ENDPOINT, issuer: ISSUER, proofWindowMs: WINDOW };
+
+it("rejects plural credential containers and common secret labels in captured evidence", () => {
+  for (const evidence of [
+    { credentials: ["opaque"] },
+    { note: "client_secret: hunter2" },
+    { note: "secret: hunter2" },
+    { note: "password: hunter2" },
+    { note: "passwd: hunter2" },
+  ]) {
+    assert.notEqual(findCredentialMaterial(evidence), null, JSON.stringify(evidence));
+  }
+});
 
 interface Row {
   at: number;
@@ -671,6 +683,16 @@ it("leaves replay unobserved when the reuse falls outside the first proof's wind
   assert.equal(states(trace, "dpop-checks")["as-refuses:dpop-jti-replay"], "unobserved");
 });
 
+it("requires a structured refusal that names the reused proof family", () => {
+  const trace = edit((t) => {
+    Object.assign(t.decisions.find(({ transactionId }) => transactionId === "r-replay") ?? {}, {
+      decoded: true,
+      error: "invalid_request",
+    });
+  });
+  assert.equal(states(trace, "dpop-checks")["as-refuses:dpop-jti-replay"], "unobserved");
+});
+
 it("uses the accepted proof timestamp to classify a recorded duplicate identifier", () => {
   const trace = edit((t) => {
     const proofTime = T + WINDOW / 2;
@@ -857,6 +879,10 @@ it("fails a matching retry that replaces a retained instruction or restarts its 
     t.revocations[0] = bare;
   });
   assert.equal(states(noSnapshot, "revocation-retry")[retry], "unobserved");
+  const missingPostState = edit((t) => {
+    t.instructions = [];
+  });
+  assert.equal(states(missingPostState, "revocation-retry")[retry], "unobserved");
 });
 
 it("leaves the retry obligation unobserved without its matching control or a differing retry", () => {

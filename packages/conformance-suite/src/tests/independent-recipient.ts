@@ -200,7 +200,7 @@ const returnToOwner = (limit: "erasure" | "retention") =>
       };
       await fixture.acquire(input);
       if (!(await canExercise(fixture, input.id, "record", input.marker))) {
-        return fail("The fixture owner did not receive their usable held data.");
+        return unverified("No successful owner delivery proved the data and return path were eligible.");
       }
       if (limit === "erasure") {
         await deliver(fixture, instruction(input.grant, T0));

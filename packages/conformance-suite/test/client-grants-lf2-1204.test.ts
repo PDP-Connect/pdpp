@@ -41,6 +41,41 @@ it("issues a token with a positive expires_in for an open window", () => {
   assert.ok(result && (result.expires_in ?? 0) > 0);
 });
 
+it("records delete and ends every grant covered by a revoked recovery credential", () => {
+  const fixture = grants();
+  assert.ok(fixture.issue(grant(undefined)));
+  const recovery = fixture.issueRecovery(["grant-1"]);
+  assert.ok(recovery);
+  let revokedBody = "";
+  const response = {
+    writeHead: () => response,
+    end: (body = "") => {
+      revokedBody = body;
+      return response;
+    },
+    setHeader: () => response,
+  } as never;
+  fixture.revoke(
+    new URLSearchParams({ token: recovery.access_token, client_id: "fixture-client", pdpp_disposition: "delete" }),
+    response
+  );
+  assert.equal(revokedBody, "");
+  const queryCredential = fixture.issueRecovery(["grant-1"]);
+  assert.ok(queryCredential);
+  let lifecycleBody = "";
+  fixture.lifecycle(new URLSearchParams({ token: queryCredential.access_token, grant_id: "grant-1" }), {
+    writeHead: () => response,
+    end: (body: string) => {
+      lifecycleBody = body;
+      return response;
+    },
+    setHeader: () => response,
+  } as never);
+  const [answer] = JSON.parse(lifecycleBody).grants;
+  assert.equal(answer.read_state, "revoked");
+  assert.equal(answer.held_data, "erase");
+});
+
 it("does not let an expired grant's refresh token write lifecycle state", () => {
   let now = NOW;
   const fixture = createFixtureGrants(() => now, clientCredentials({ clientId: "fixture-client" }));

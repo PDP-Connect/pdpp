@@ -97,7 +97,7 @@ async function wireTarget(defect?: Defect) {
             version: "reference.approval-review.v1",
             client: { client_id: "client" },
             subject: { id: "subject" },
-            resolved_streams: [],
+            resolved_streams: [{ name: FIXTURE_STREAM.name }],
           },
           approval_review_revision: "fixture-revision",
         });

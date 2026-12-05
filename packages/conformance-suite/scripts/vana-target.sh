@@ -1045,7 +1045,7 @@ cmd_up() {
   if recorded_process_alive; then
     launch_manifest_matches || die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR that does not match the requested build (a different build or ref, or no launch record). Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
     log "already running as PID $(cat "$PID_FILE"); reusing it."
-    wait_until_ready && cmd_seed
+    wait_until_ready && cmd_seed_unlocked
     return
   fi
 
@@ -1081,7 +1081,7 @@ cmd_up() {
 
   write_target_env "$dev_token" "$target_version"
 
-  cmd_seed
+  cmd_seed_unlocked
   log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
 }
 
@@ -1111,7 +1111,7 @@ cmd_env() {
 # which is the only surface that publishes it. Hardcoding a derived-looking
 # string would work until the server changed how it derives them, then fail as a
 # confusing ingest rejection.
-cmd_seed() {
+cmd_seed_unlocked() {
   [ ! -L "$ENV_FILE" ] || die "$ENV_FILE is a symlink; refusing to use it."
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   # shellcheck disable=SC1090
@@ -1177,6 +1177,21 @@ print(review["data"]["streams"][0]["instance_ids"][0])') ||
   seed_blobs "$owner_token" "$instance"
 }
 
+# A standalone seed mutates target.env and the server's data, so it shares the
+# run lock and proves that this state directory still belongs to this launch.
+# `up` already holds the lock and calls cmd_seed_unlocked directly.
+cmd_seed() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+  owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" ||
+    die "state directory $STATE_DIR is not owned by this conformance run."
+  recorded_process_alive && launch_manifest_matches ||
+    die "no matching owned server is running in $STATE_DIR; run \`$0 up\` first."
+  cmd_seed_unlocked
+}
+
 # Upload two blobs and reference the FIRST from one media record.
 #
 # The second blob is uploaded and then deliberately left unreferenced: that is
@@ -1228,7 +1243,10 @@ PY
     printf 'export PDPP_VANA_OUT_OF_GRANT_BLOB_ID=%q\n' "$out_of_grant"
     printf 'export PDPP_VANA_BLOB_SHA256=%q\n' "$digest"
     printf 'export PDPP_VANA_BLOB_SIZE=%q\n' "$size"
-  } >> "$ENV_FILE"
+  } | {
+    cat -- "$ENV_FILE"
+    cat
+  } | write_private "$ENV_FILE" || die "could not update $ENV_FILE with blob fixture values"
 
   log "seeded $BLOB_STREAM=1 blob=$in_grant out-of-grant blob=$out_of_grant"
 }

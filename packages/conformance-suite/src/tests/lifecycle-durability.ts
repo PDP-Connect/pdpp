@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
@@ -59,10 +59,26 @@ const withdrawalReview = lifecycleCase(
       return fail("Owner review omitted a held-data grant, an explicit choice, or left a disposition selected.");
     }
     const missing = await fixture.ownerEnd(scope, { [continuous.grantId]: "keep" });
+    if (isNonDecision(missing.status)) {
+      return unverified(`Incomplete disposition request returned non-decision status ${missing.status}.`);
+    }
     if (missing.acknowledged || missing.status < 400 || missing.status >= 500) {
       return fail("The owner disconnect accepted a missing disposition.");
     }
-    if (!matches(entry(await query(continuous), continuous), "active", "permitted")) {
+    const unchanged = await query(continuous);
+    if (isNonDecision(unchanged.status)) {
+      return unverified(`Post-refusal lifecycle query returned non-decision status ${unchanged.status}.`);
+    }
+    const unchangedEntry = entry(unchanged, continuous);
+    if (
+      unchanged.status !== 200 ||
+      typeof unchangedEntry.assessed_at !== "string" ||
+      !["active", "window_closed", "expired", "revoked"].includes(String(unchangedEntry.read_state)) ||
+      !["permitted", "erase"].includes(String(unchangedEntry.held_data))
+    ) {
+      return unverified("Post-refusal lifecycle query returned no decoded grant answer.");
+    }
+    if (!matches(unchangedEntry, "active", "permitted")) {
       return fail("The rejected disconnect had an ending effect.");
     }
     return pass();
@@ -208,14 +224,23 @@ const recovery = lifecycleCase(
     }
     await fixture.disableToken(grant.accessToken);
     const disabled = await query(grant);
+    if (isNonDecision(disabled.status)) {
+      return unverified(`Disabled-token query returned non-decision status ${disabled.status}.`);
+    }
     if (disabled.status !== 401 || object(disabled.json).error !== "invalid_token") {
       return fail("A disabled lifecycle token was not refused as invalid_token.");
     }
     const mixed = await fixture.recover(grant.clientId, [grant.grantId], { mixed: true });
+    if (isNonDecision(mixed.status)) {
+      return unverified(`Mixed recovery request returned non-decision status ${mixed.status}.`);
+    }
     if ((mixed.status >= 200 && mixed.status < 300) || object(mixed.body).error !== "invalid_authorization_details") {
       return fail("A mixed recovery and read detail was not rejected.");
     }
     const recovered = await fixture.recover(grant.clientId, [grant.grantId]);
+    if (isNonDecision(recovered.status)) {
+      return unverified(`Recovery returned non-decision status ${recovered.status}.`);
+    }
     const body = object(recovered.body);
     const token = body.access_token;
     const approval = Array.isArray(body.authorization_details) ? object(body.authorization_details[0]) : {};
