@@ -443,6 +443,35 @@ it("passes a live read whose upstream requests and reply stay inside the upstrea
   assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
 });
 
+it("does not verify the seeded scope when the upstream grant lists a duplicate label in place of a granted one", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d, {
+        seed: {
+          granted: ["items:title", "items:body"],
+          markers: [...MARKERS, { marker: "m-allowed-body-1", label: "items:body" }],
+        },
+        grant: { grantId: "up-grant-1", scope: ["items:title", "items:title"] },
+      });
+    })
+  );
+  assert.deepEqual(evaluation.problems, []);
+  assert.ok(!only(evaluation, "verified").includes("seeded-scope"));
+  assert.ok(only(evaluation, "unobserved").includes("seeded-scope"));
+});
+
+it("does not verify the seeded scope when the seed lists a granted label twice", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d, {
+        seed: { granted: ["items:title", "items:title"], markers: MARKERS },
+        grant: { grantId: "up-grant-1", scope: ["items:title", "items:title"] },
+      });
+    })
+  );
+  assert.ok(!only(evaluation, "verified").includes("seeded-scope"));
+});
+
 it("fails a live read that asks upstream for, or returns, data outside the upstream grant", () => {
   const faults: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
     [

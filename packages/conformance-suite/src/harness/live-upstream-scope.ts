@@ -114,11 +114,14 @@ function seedControls(evidence: LiveUpstreamScopeEvidence): Finding[] {
   const excluded = populated.filter((label) => !seed.granted.includes(label));
   const consistent =
     unique(seed.markers.map(({ marker }) => marker)) &&
+    unique(seed.granted) &&
+    unique(grant.scope) &&
     seed.granted.length > 0 &&
     seed.granted.every((label) => populated.includes(label)) &&
     excluded.length > 0 &&
     grant.scope.length === seed.granted.length &&
-    grant.scope.every((label) => seed.granted.includes(label));
+    grant.scope.every((label) => seed.granted.includes(label)) &&
+    seed.granted.every((label) => grant.scope.includes(label));
   return [
     consistent
       ? verified(
