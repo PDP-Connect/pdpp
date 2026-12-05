@@ -24,6 +24,15 @@ export const CORE_HTTP_VERSION = "0.1";
 export const VERSION_ASSERTION_CASE_ID = "RS-11/http-contract-confirmation-on-read";
 export const PDPP_VERSION_HEADER = "PDPP-Version";
 
+/**
+ * A status that establishes no protocol decision: Core defines 429 rate_limit_exceeded (2431),
+ * and permits 503 temporarily_unavailable at the authorization server (1739, 1825). Redirects,
+ * transport failures, and transient gateway/time-out statuses likewise leave the leg unobserved.
+ */
+export function isNonDecision(status: number): boolean {
+  return status === 0 || (status >= 300 && status < 400) || [408, 429, 502, 503, 504].includes(status);
+}
+
 /** A refusal or interruption before record validation cannot establish how expansion was handled. */
 export function expansionValidationUnavailable(status: number): boolean {
   return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
