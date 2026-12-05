@@ -1184,3 +1184,39 @@ test("an owner read error that omits or mismatches the Core contract fails inste
     });
   }
 });
+
+test("an unconfirmed owner record does not hide a violation in a later record on the same page", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records") {
+        return false;
+      }
+      const unconfirmed = { ...booksRecord(), emitted_at: undefined };
+      const violating = { ...booksRecord({ id: "book-2", title: 19 }), id: "book-2" };
+      json(response, page([unconfirmed, violating]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.status, "fail");
+  assert.equal(books?.code, "record-data-schema-mismatch");
+  assert.equal(books?.record, 2);
+});
+
+test("an unconfirmed owner record does not hide a violation in the same record", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records") {
+        return false;
+      }
+      json(response, page([{ ...booksRecord({ id: "book-1", title: 19 }), emitted_at: undefined }]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.code, "record-data-schema-mismatch");
+});
