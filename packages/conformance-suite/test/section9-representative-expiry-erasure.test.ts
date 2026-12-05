@@ -235,6 +235,25 @@ const approvalDefects: readonly {
     }),
   },
   {
+    name: "a blank surface is not hidden by another grantor's surface that was not captured",
+    slug: "approval-surface-states-the-subject-and-capacity",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, surface: { ...SURFACE, text: " " } } : (({ surface: _surface, ...rest }) => rest)(a)
+      ),
+    }),
+  },
+  {
+    name: "a grantor recorded as the subject is not hidden by a grant without subject.id",
+    slug: "grantor-identity-never-becomes-the-subject",
+    change: (t) => ({
+      ...t,
+      grant: { ...t.grant, subject: undefined },
+      artifact: { ...t.artifact, subjectId: PARENT.id },
+    }),
+  },
+  {
     name: "a grantor's identifier becomes the subject",
     slug: "grantor-identity-never-becomes-the-subject",
     change: (t) => ({ ...t, grant: { ...t.grant, subject: { id: PARENT.id } } }),
@@ -276,6 +295,11 @@ test("AS-23: an unauthorized grantor must see nothing, be refused and cause no g
   assert.equal(await outcome({ authenticated: false }), "not-verified");
   assert.equal(await outcome({ authorityVerified: true }), "not-verified");
   assert.equal(await outcome({ canaries: [] }), "not-verified");
+  // An accepted approval or issued grant by a grantor the AS never authorized is a failure even when the
+  // control is otherwise incomplete; an authorized grantor's approval is not.
+  assert.equal(await outcome({ authenticated: false, approvalAccepted: true }), "fail");
+  assert.equal(await outcome({ canaries: [], grantIssued: true }), "fail");
+  assert.equal(await outcome({ authorityVerified: true, approvalAccepted: true, grantIssued: true }), "not-verified");
 });
 
 test("AS-23: without the hook or a trace every case skips and none passes", async () => {

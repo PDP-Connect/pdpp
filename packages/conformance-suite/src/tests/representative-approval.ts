@@ -121,12 +121,12 @@ export function evaluateBoundGrantors(trace: Trace, listed: readonly GrantorBind
 
 export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   const surfaces = trace.approvals.map(({ surface }) => surface);
+  // A captured surface with no statement is an observed failure, whatever else could not be captured.
+  if (surfaces.some((surface) => surface !== undefined && surface.text.trim() === "")) {
+    return fail("A grantor's approval surface carried no statement.");
+  }
   if (surfaces.some((surface) => surface === undefined)) {
     return unverified("The approval surface could not be captured for every grantor.");
-  }
-  const texts = surfaces.map((surface) => surface?.text.trim() ?? "");
-  if (texts.some((text) => text === "")) {
-    return fail("A grantor's approval surface carried no statement.");
   }
   const states = surfaces.map((surface) => {
     const text = (surface?.text ?? "").toLowerCase();
@@ -147,27 +147,32 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
 
 export function evaluateSubjectSeparation(trace: Trace, listed: readonly GrantorBinding[]): CaseVerdict {
   const subject = object(trace.grant.subject);
-  if (typeof subject?.id !== "string") {
-    return unverified("The observed grant carried no `subject.id` to compare with the grantors.");
-  }
   const grantorIds = new Set([...listed, ...trace.artifact.grantors, ...trace.retained.grantors].map(({ id }) => id));
-  const subjects = [subject.id, trace.artifact.subjectId, trace.retained.subjectId];
-  return subjects.every((id) => id === trace.seededSubjectId) && !grantorIds.has(trace.seededSubjectId)
+  const recorded = [trace.artifact.subjectId, trace.retained.subjectId];
+  const subjects = typeof subject?.id === "string" ? [subject.id, ...recorded] : recorded;
+  // What the artifact and retained evidence recorded is judged even when the grant carries no subject.id.
+  if (subjects.some((id) => id !== trace.seededSubjectId) || grantorIds.has(trace.seededSubjectId)) {
+    return fail("A surface recorded a grantor's identity as the subject, or changed the data subject.");
+  }
+  return typeof subject?.id === "string"
     ? pass()
-    : fail("A surface recorded a grantor's identity as the subject, or changed the data subject.");
+    : unverified("The observed grant carried no `subject.id` to compare with the grantors.");
 }
 
 export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict {
+  const refusedFailure = fail(
+    "An authenticated grantor without authority saw subject-specific information, had an approval accepted, or led to a grant."
+  );
+  // Without verified authority an accepted approval or an issued grant is a failure even if the control is incomplete.
+  if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued)) {
+    return refusedFailure;
+  }
   if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {
     return unverified(
       "Requires an authenticated grantor refused by authority verification and seeded subject-specific markers."
     );
   }
-  return trace.shownCanaries.length === 0 && !trace.approvalAccepted && !trace.grantIssued
-    ? pass()
-    : fail(
-        "An authenticated grantor without authority saw subject-specific information, had an approval accepted, or led to a grant."
-      );
+  return trace.shownCanaries.length === 0 ? pass() : refusedFailure;
 }
 
 export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
