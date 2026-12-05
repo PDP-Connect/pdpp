@@ -15,6 +15,7 @@ test("publication rejects malformed revocation digests and an empty signer root"
   const input = { now: new Date(), subject, trustRoot: { signers: { signer: "PEM" } } };
   assert.throws(() => buildAttestationContext({ ...input, revocations: ["A".repeat(64)] }), PublishInputError);
   assert.throws(() => buildAttestationContext({ ...input, trustRoot: { signers: {} } }), PublishInputError);
+  assert.throws(() => buildAttestationContext({ ...input, revocations: null }), PublishInputError);
 });
 
 test("destination checks resolve broken symlink aliases", (t) => {

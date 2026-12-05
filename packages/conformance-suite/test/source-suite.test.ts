@@ -48,13 +48,14 @@ test("source suite reads every stream and page without exporting owner credentia
   assert.deepEqual(
     report.declaration_evidence.map(({ actor, clause_id, result }) => [actor, clause_id, result]),
     [
-      ...["4.6-3", "4.6-4", "5.3-2", "5.3-3", "5.3-5", "5.5-1", "5.5-2", "5.5-3", "5.5-6"].map((clause) => [
+      ...["4.6-3", "4.6-4", "5.3-2", "5.3-3", "5.3-5", "5.5-1", "5.5-2", "5.5-3"].map((clause) => [
         "source-declaration",
         clause,
         "pass",
       ]),
+      ["source-declaration", "5.5-6", "not-tested"],
       ["source-declaration", "5.6-1", "partial"],
-      ["source-declaration", "5.6-2", "pass"],
+      ["source-declaration", "5.6-2", "not-tested"],
       ["source-declaration", "5.6-4", "review-required"],
     ]
   );
@@ -367,6 +368,12 @@ test("Core §5.6 accepts a consent-time format declared through a local schema r
   const checked = checkDeclaration(wrongFormat);
   assert.equal(checked.status, "fail");
   assert.equal(declarationEvidence(checked).find(({ clause_id }) => clause_id === "5.6-2")?.result, "fail");
+});
+
+test("source declaration evidence does not pass applicability clauses when condition flags are absent", () => {
+  const evidence = declarationEvidence({ status: "pass" });
+  assert.equal(evidence.find(({ clause_id }) => clause_id === "5.5-6")?.result, "not-tested");
+  assert.equal(evidence.find(({ clause_id }) => clause_id === "5.6-2")?.result, "not-tested");
 });
 
 test("Source checks both sides of a local consent-time reference", () => {

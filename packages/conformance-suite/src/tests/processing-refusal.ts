@@ -42,12 +42,19 @@ const carriesCredential = (value: unknown, issuedCodes: ReadonlySet<string>): bo
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  return Object.entries(value).some(
-    ([name, member]) =>
-      CREDENTIAL_MEMBERS.has(name) ||
+  return Object.entries(value).some(([name, member]) => {
+    if (name === "authorization_details") {
+      return false;
+    }
+    const credentialValue =
+      (typeof member === "string" && member.length > 0) ||
+      (typeof member === "object" && member !== null && (!Array.isArray(member) || member.length > 0));
+    return (
+      (CREDENTIAL_MEMBERS.has(name) && credentialValue) ||
       (name === "code" && typeof member === "string" && issuedCodes.has(member)) ||
       carriesCredential(member, issuedCodes)
-  );
+    );
+  });
 };
 const codesIn = (value: unknown): string[] => {
   if (Array.isArray(value)) {
@@ -61,26 +68,13 @@ const codesIn = (value: unknown): string[] => {
     ...codesIn(member),
   ]);
 };
-const issuesCredential = (
-  reply: { readonly body: unknown },
-  issuedCodes: ReadonlySet<string>,
-  registeredRedirectUri?: string
-) => {
+const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: ReadonlySet<string>) => {
   if (typeof reply.body === "string") {
     try {
       const location = new URL(reply.body);
-      if (registeredRedirectUri) {
-        const registered = new URL(registeredRedirectUri);
-        const callbackMatches =
-          location.origin === registered.origin &&
-          location.pathname === registered.pathname &&
-          [...registered.searchParams].every(([key, value]) => location.searchParams.getAll(key).includes(value));
-        if (
-          callbackMatches &&
-          location.searchParams.getAll("code").some((code) => !registered.searchParams.getAll("code").includes(code))
-        ) {
-          return true;
-        }
+      const params = new URLSearchParams(`${location.search.slice(1)}&${location.hash.slice(1)}`);
+      if (["code", "access_token", "refresh_token", "id_token"].some((key) => params.has(key))) {
+        return true;
       }
     } catch {
       // A non-URL response body is not an authorization redirect.
@@ -98,11 +92,26 @@ function classify(
     try {
       const location = new URL(reply.body);
       const registered = new URL(registeredRedirectUri);
-      const callbackMatches =
+      const actual = [...location.searchParams].filter(([key]) => key !== "error");
+      const expected = [...registered.searchParams];
+      const sameMultiset =
+        actual.length === expected.length &&
+        expected.every(([key, value]) => {
+          const index = actual.findIndex(([candidate, item]) => candidate === key && item === value);
+          if (index < 0) {
+            return false;
+          }
+          actual.splice(index, 1);
+          return true;
+        });
+      if (
         location.origin === registered.origin &&
         location.pathname === registered.pathname &&
-        [...registered.searchParams].every(([key, value]) => location.searchParams.getAll(key).includes(value));
-      if (callbackMatches && location.searchParams.get("error") === "invalid_authorization_details") {
+        sameMultiset &&
+        location.searchParams.getAll("error").length === 1 &&
+        location.searchParams.getAll("error")[0] === "invalid_authorization_details" &&
+        !location.searchParams.has("code")
+      ) {
         return "refused";
       }
     } catch {
@@ -134,7 +143,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
-      if (issuesCredential(reply, issuedCodes, fixture.registeredRedirectUri)) {
+      if (issuesCredential(reply, issuedCodes)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
       decisions.add(classify(reply, fixture.registeredRedirectUri));

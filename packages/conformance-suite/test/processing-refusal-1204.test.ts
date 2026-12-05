@@ -60,6 +60,55 @@ test("AS-14 recognizes an OAuth error redirect as a refusal", async () => {
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
+test("AS-14 rejects duplicate callback query members and credentials in the fragment", async () => {
+  const duplicate = await judge((_permissions, has) =>
+    has
+      ? {
+          status: 302,
+          body: "https://client.example/callback?state=expected&state=unexpected&error=invalid_authorization_details",
+        }
+      : undefined
+  );
+  assert.equal(duplicate.outcome, "not-verified", duplicate.detail ?? "");
+  const fragment = await judge((_permissions, has) =>
+    has ? { status: 302, body: "https://client.example/callback#access_token=issued" } : undefined
+  );
+  assert.equal(fragment.outcome, "fail", fragment.detail ?? "");
+  const duplicateError = await judge((_permissions, has) =>
+    has
+      ? {
+          status: 302,
+          body: "https://client.example/callback?state=expected&error=invalid_authorization_details&error=access_denied",
+        }
+      : undefined
+  );
+  assert.equal(duplicateError.outcome, "not-verified", duplicateError.detail ?? "");
+});
+
+test("AS-14 fails when a malformed permission request redirects with a fragment-issued token", async () => {
+  const result = await judge((_permissions, has) =>
+    has ? { status: 302, body: "https://client.example/callback#access_token=issued" } : undefined
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+test("AS-14 ignores empty credential members and echoed authorization details in a refusal", async () => {
+  const result = await judge((permissions) =>
+    permissions === unknown
+      ? {
+          status: 400,
+          body: {
+            error: "invalid_authorization_details",
+            access_token: null,
+            grant_id: "",
+            authorization_details: [{ type: "test", grant: {} }],
+          },
+        }
+      : undefined
+  );
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
 test("AS-14 counts a code appended to the registered callback as issuance", async () => {
   const result = await judge((_permissions, has) =>
     has ? { status: 302, body: "https://client.example/callback?state=expected&code=issued" } : undefined

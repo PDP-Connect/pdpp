@@ -124,7 +124,6 @@ function colocatedDuty(
  *   citing the Core condition and that evidence.
  * - Otherwise, including a false flag with nothing behind it and an unknown declaration: Not verified.
  */
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The branches preserve the separate Core conditions and their observable contradictions.
 export function topologyDecision(
   condition: TopologyCondition,
   target: ApplicabilityTarget,
@@ -142,9 +141,6 @@ export function topologyDecision(
         outcome: "applies",
         contradiction: "The topology declaration is unknown, but separation is observable.",
       };
-    }
-    if (condition === "co-located-deployment" && !flagSeparated && target.separatedIntrospectionFixture === undefined) {
-      return { outcome: "applies", contradiction: "The topology declaration is unknown, but co-location is claimed." };
     }
     return missing(condition, declaration);
   }

@@ -243,7 +243,8 @@ export function assessClause(
   const applicableByRole = roles.map((role) => {
     const roleCases = cases.filter(({ caseId }) => {
       const caseBinding = caseRole(caseId);
-      return caseBinding === undefined || caseBinding === role;
+      const finding = results.get(caseId);
+      return caseBinding === role || (caseBinding === undefined && finding?.outcome === "fail");
     });
     const executable = rollUpClauseResult({
       caseOutcomes: roleCases.map(({ outcome }) => outcome),

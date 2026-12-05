@@ -66,6 +66,26 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
   await assertReadOutcome({ ok: false, status: 500 }, "not-verified", true);
 });
 
+it("CL-32 reports an observed missing version header even when the seeded page is undecodable", async () => {
+  const client = await createPdppClientUnderTest(["omit-http-version"]);
+  const target = new ReferenceTargetAdapter();
+  try {
+    const result = await runCase(caseById("CL-32/pins-http-version-on-record-read"), {
+      ...makeContext(target, []),
+      client: {
+        ...client,
+        readPage: async (stream) => {
+          await client.readPage(stream);
+          return { ok: false, status: 200 };
+        },
+      },
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
 describe("client cases pass against the synthetic client adapter and fail injected defects", () => {
   for (const { caseId, defect } of CLIENT_DISCRIMINATION_MATRIX) {
     it(`${caseId} has a discriminating receipt for ${defect}`, async () => {

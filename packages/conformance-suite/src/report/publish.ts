@@ -54,7 +54,7 @@ export function buildAttestationContext(input: {
     throw new PublishInputError("The trust root must name at least one signer.");
   }
   const reviewers = root.reviewers === undefined ? undefined : keyTable(root.reviewers, "The trust root reviewers");
-  const revoked = input.revocations ?? [];
+  const revoked = input.revocations === undefined ? [] : input.revocations;
   if (
     !(Array.isArray(revoked) && revoked.every((digest) => typeof digest === "string" && SHA256_DIGEST.test(digest)))
   ) {

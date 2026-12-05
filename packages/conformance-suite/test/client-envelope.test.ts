@@ -88,9 +88,6 @@ for (const [fault, caseId] of WIRE_FAULTS) {
   test(`${caseId} still fails on the wire under the ${fault} fault, behind the envelope`, async () => {
     const testCase = cases.find((candidate) => candidate.caseId === caseId);
     assert.ok(testCase, caseId);
-    assert.equal(
-      (await run(testCase, fault)).outcome,
-      caseId === "CL-32/pins-http-version-on-record-read" ? "not-verified" : "fail"
-    );
+    assert.equal((await run(testCase, fault)).outcome, "fail");
   });
 }

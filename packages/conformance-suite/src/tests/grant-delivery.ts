@@ -17,8 +17,8 @@ function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefin
   if (!(Array.isArray(details) && details.length)) {
     return undefined;
   }
-  const entries = details.map(object);
-  if (entries.some((entry) => entry.type !== DATA_ACCESS || grantSchemaViolations(entry.grant).length)) {
+  const entries = details.map(object).filter((entry) => entry.type === DATA_ACCESS);
+  if (entries.length === 0 || entries.some((entry) => grantSchemaViolations(entry.grant).length)) {
     return undefined;
   }
   return entries.map((entry) => normalizeGrant(object(entry.grant)));
@@ -64,7 +64,15 @@ const refresh: ConformanceCase = {
       return unverified("No complete immutable grant in the initial token result for this refresh case.");
     }
     const refreshed = await original.refresh(original.refreshToken);
-    if (!refreshed || "refused" in refreshed || refreshed.tokenResponseBody === undefined) {
+    if (!refreshed) {
+      return unverified("No successful, observed refresh token result.");
+    }
+    if ("refused" in refreshed) {
+      return refreshed.status >= 400 && refreshed.status < 500 && refreshed.errorCode
+        ? fail(`The issued refresh token was refused with ${refreshed.errorCode}.`)
+        : unverified("The refresh token produced no decoded refusal decision.");
+    }
+    if (refreshed.tokenResponseBody === undefined) {
       return unverified("No successful, observed refresh token result.");
     }
     const delivered = grantsFrom(refreshed.tokenResponseBody);
@@ -118,6 +126,15 @@ async function checkPackageRefresh(
     return unverified("No observable package refresh and corresponding RS introspection.");
   }
   const refreshed = await fixture.exchangeRefresh(bundle.refreshToken);
+  if (
+    refreshed.status >= 400 &&
+    refreshed.status < 500 &&
+    typeof object(refreshed.tokenResponseBody).error === "string"
+  ) {
+    return fail(
+      `The issued package refresh token was refused with ${String(object(refreshed.tokenResponseBody).error)}.`
+    );
+  }
   if (!refreshed.accessToken || refreshed.tokenResponseBody === undefined || refreshed.status !== 200) {
     return unverified("No successful observed package refresh result.");
   }
@@ -206,7 +223,9 @@ const recoveryResult = lifecycleCase(
       detail.grant_ids.length !== scope.length ||
       !scope.every((id) => (detail.grant_ids as unknown[]).includes(id)) ||
       Object.keys(detail).length !== 2 ||
-      ["grant", "grants", "refresh_token", "held_data", "assessed_at"].some((key) => body[key] !== undefined)
+      ["grant", "grants", "refresh_token", "held_data", "assessed_at"].some(
+        (key) => body[key] !== undefined && body[key] !== null
+      )
     ) {
       return fail("Recovery returned extra or incorrect authority or presented a lifecycle assessment.");
     }
