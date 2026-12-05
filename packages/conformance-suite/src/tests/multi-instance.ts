@@ -60,10 +60,13 @@ async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | C
 interface Walk {
   readonly evidence: Evidence[];
   readonly pages: { readonly ids: readonly string[]; readonly hasMore: boolean; readonly nextCursor?: string }[];
-  /** Set when a page reported has_more without a usable next_cursor, or a page failed. */
+  /**
+   * Set when the walk did not reach a page with has_more false: a page failed, reported has_more without a
+   * usable next_cursor, handed back a cursor the walk had already used, or the page cap ran out.
+   */
   readonly stoppedAt?: {
     readonly page: number;
-    readonly reason: "no-next-cursor" | "status";
+    readonly reason: "no-next-cursor" | "cursor-repeated" | "page-cap" | "status";
     readonly status?: number;
   };
   readonly terminal?: ListBody;
@@ -83,6 +86,7 @@ async function walk(
   const recordsPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
   const evidence: Evidence[] = [];
   const pages: Walk["pages"][number][] = [];
+  const used = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
@@ -107,13 +111,46 @@ async function walk(
     if (typeof body.next_cursor !== "string" || body.next_cursor.length === 0) {
       return { evidence, pages, stoppedAt: { page, reason: "no-next-cursor" } };
     }
+    if (used.has(body.next_cursor)) {
+      return { evidence, pages, stoppedAt: { page, reason: "cursor-repeated" } };
+    }
+    used.add(body.next_cursor);
     cursor = body.next_cursor;
   }
-  return { evidence, pages, stoppedAt: { page: MAX_PAGES, reason: "no-next-cursor" } };
+  return { evidence, pages, stoppedAt: { page: MAX_PAGES, reason: "page-cap" } };
 }
 
 const NO_NEXT_CURSOR_SKIP =
   "A page reported has_more without a next_cursor, so the walk cannot continue; RS-1/list-has-more-carries-next-cursor-across-instances owns that failure.";
+
+/** A walk that never reaches its last page fails: a client following it would loop or give up. */
+function nonTerminating(result: Walk): CaseVerdict | undefined {
+  const stop = result.stoppedAt;
+  if (stop?.reason === "cursor-repeated") {
+    return fail(
+      `Page ${stop.page + 1} reported has_more: true and returned a next_cursor the walk had already followed, so the cursor did not advance and a client following it never reaches the end.`,
+      result.evidence
+    );
+  }
+  if (stop?.reason === "page-cap") {
+    return fail(
+      `The walk was still reporting has_more: true after ${MAX_PAGES} pages, so it did not terminate for a fixture that fits in a handful of pages.`,
+      result.evidence
+    );
+  }
+  return undefined;
+}
+
+/** How the identities a walk returned compare with the fixture's records. */
+function coverage(seen: readonly string[], fixture: MultiInstanceFixture) {
+  const expected = new Set(fixture.records.map((record) => recordIdentity(record.instanceId, record.id)));
+  return {
+    size: expected.size,
+    duplicates: seen.filter((id, index) => seen.indexOf(id) !== index),
+    missing: [...expected].filter((id) => !seen.includes(id)),
+    complete: seen.length === expected.size && !seen.some((id) => !expected.has(id)),
+  };
+}
 
 function recordIdentity(instanceId: string | undefined, id: string | undefined): string {
   return JSON.stringify([instanceId, id]);
@@ -549,16 +586,24 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         if (result.stoppedAt?.reason === "status") {
           return fail(`A page of the limit=${limit} walk returned ${result.stoppedAt.status}.`, evidence);
         }
+        const stuck = nonTerminating({ ...result, evidence });
+        if (stuck) {
+          return stuck;
+        }
+        const seen = result.pages.flatMap((page) => page.ids);
+        const found = coverage(seen, fixture);
+        if (found.duplicates.length > 0) {
+          return fail(
+            `Walking the pages read at limit=${limit} returned ${seen.length} rows with ${found.duplicates.length} repeated. Each record must appear exactly once.`,
+            evidence
+          );
+        }
         if (result.stoppedAt) {
           return unverified(NO_NEXT_CURSOR_SKIP);
         }
-        const seen = result.pages.flatMap((page) => page.ids);
-        const expected = new Set(fixture.records.map((record) => recordIdentity(record.instanceId, record.id)));
-        const duplicates = seen.filter((id, index) => seen.indexOf(id) !== index);
-        const missing = [...expected].filter((id) => !seen.includes(id));
-        if (duplicates.length > 0 || missing.length > 0 || seen.length !== expected.size) {
+        if (found.missing.length > 0 || !found.complete) {
           return fail(
-            `Walking every page at limit=${limit} returned ${seen.length} rows for ${expected.size} records (${duplicates.length} repeated, ${missing.length} missing). Each record must appear exactly once.`,
+            `Walking every page at limit=${limit} returned ${seen.length} rows for ${found.size} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
             evidence
           );
         }
@@ -590,12 +635,19 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
-      if (result.stoppedAt) {
-        return unverified(NO_NEXT_CURSOR_SKIP);
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
       }
       const seen = result.pages.flatMap((page) => page.ids);
       const expected = expectedOrder(fixture);
-      const firstWrong = expected.findIndex((id, index) => seen[index] !== id);
+      // A walk that stopped early is judged on the rows it did return, so an order defect it showed still fails.
+      const firstWrong = (result.stoppedAt ? seen : expected).findIndex(
+        (_id, index) => seen[index] !== expected[index]
+      );
+      if (firstWrong < 0 && result.stoppedAt) {
+        return unverified(NO_NEXT_CURSOR_SKIP);
+      }
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
           `Rows are not in the grant's stable sort order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
@@ -630,8 +682,9 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
-      if (result.stoppedAt) {
-        return unverified(NO_NEXT_CURSOR_SKIP);
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
       }
       const expected = [
         recordIdentity(second, "z"),
@@ -640,13 +693,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         recordIdentity(second, "a"),
       ];
       const seen = result.pages.flatMap((page) => page.ids);
-      if (seen.length !== expected.length || expected.some((id, index) => seen[index] !== id)) {
+      const wrong = (result.stoppedAt ? seen : expected).some((_id, index) => seen[index] !== expected[index]);
+      if (wrong || (!result.stoppedAt && seen.length !== expected.length)) {
         return fail(
           "The list did not order exact instants with instance and canonical-key tie breakers.",
           result.evidence
         );
       }
-      return pass(result.evidence);
+      return result.stoppedAt ? unverified(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
     },
   },
 
@@ -670,16 +724,21 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
+      }
       if (result.stoppedAt) {
         return fail(
           `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so a client cannot continue past it although ${fixture.records.length} records span the grant's instances.`,
           result.evidence
         );
       }
-      const total = result.pages.reduce((sum, page) => sum + page.ids.length, 0);
-      if (total !== fixture.records.length) {
+      const seen = result.pages.flatMap((page) => page.ids);
+      const found = coverage(seen, fixture);
+      if (!found.complete || found.duplicates.length > 0) {
         return fail(
-          `Following next_cursor to the end returned ${total} rows for ${fixture.records.length} records.`,
+          `Following next_cursor to the end returned ${seen.length} rows for ${fixture.records.length} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
           result.evidence
         );
       }
@@ -708,6 +767,10 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           result.evidence
         );
       }
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
+      }
       if (result.stoppedAt) {
         return unverified(NO_NEXT_CURSOR_SKIP);
       }
@@ -715,6 +778,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (typeof token !== "string" || token.length === 0) {
         return fail(
           "The terminal page of a changes_since read on a multi-instance grant carried no next_changes_since.",
+          result.evidence
+        );
+      }
+      const seen = result.pages.flatMap((page) => page.ids);
+      const found = coverage(seen, fixture);
+      if (!found.complete || found.duplicates.length > 0) {
+        return fail(
+          `The changes_since walk on a multi-instance grant returned ${seen.length} rows for ${fixture.records.length} fixture records (${found.duplicates.length} repeated, ${found.missing.length} missing), so it did not disclose each record once.`,
           result.evidence
         );
       }
