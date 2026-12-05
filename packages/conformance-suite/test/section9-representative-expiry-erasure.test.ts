@@ -337,6 +337,11 @@ function grant(change: Partial<LifecycleGrantFixture> = {}): LifecycleGrantFixtu
   };
 }
 
+function grantWithoutRefresh(change: Partial<LifecycleGrantFixture>): LifecycleGrantFixture {
+  const { refreshToken: _refreshToken, ...issued } = grant(change);
+  return issued;
+}
+
 interface TokenBehavior {
   readonly first?: LifecycleGrantFixture | null;
   readonly introspection?: (token: string) => unknown;
@@ -382,10 +387,17 @@ const outcomeOf = (conformanceCase: ConformanceCase, behavior: TokenBehavior) =>
   withTokenAdapter(behavior, async (adapter) => (await run(conformanceCase, adapter)).outcome);
 
 test("AS-35: finite expiry from the token response or active introspection passes, including a refreshed successor", async () => {
-  assert.equal(await outcomeOf(expiration, {}), "pass");
   assert.equal(
     await outcomeOf(expiration, {
-      first: grant({ tokenResponseBody: { access_token: "access-1" } }),
+      first: grantWithoutRefresh({
+        tokenResponseBody: { access_token: "access-1", expires_in: 3600 },
+      }),
+    }),
+    "pass"
+  );
+  assert.equal(
+    await outcomeOf(expiration, {
+      first: grantWithoutRefresh({ tokenResponseBody: { access_token: "access-1" } }),
       introspection: () => ({ active: true, exp: EXP }),
     }),
     "pass"
@@ -399,24 +411,29 @@ test("AS-35: finite expiry from the token response or active introspection passe
   );
 });
 
-test("AS-35: a missing or non-finite expiration is advisory, never a failure", async () => {
-  for (const behavior of [
+test("AS-35: an observed expiry miss is advisory, while missing evidence stays open", async () => {
+  const cases: readonly { behavior: TokenBehavior; expected: "advisory" | "not-verified" }[] = [
     {
-      first: grant({ tokenResponseBody: { access_token: "access-1", refresh_token: "refresh-1" } }),
-      introspection: () => ({ active: true }),
+      behavior: {
+        first: grant({ tokenResponseBody: { access_token: "access-1", refresh_token: "refresh-1" } }),
+        introspection: () => ({ active: true }),
+      },
+      expected: "not-verified",
     },
-    { first: grant({ tokenResponseBody: { expires_in: 0 } }) },
-    { first: grant({ tokenResponseBody: { expires_in: "soon" } }) },
+    { behavior: { first: grant({ tokenResponseBody: { expires_in: 0 } }) }, expected: "advisory" },
+    { behavior: { first: grant({ tokenResponseBody: { expires_in: "soon" } }) }, expected: "advisory" },
     {
-      first: grant({ tokenResponseBody: { expires_in: 3600 } }),
-      introspection: () => ({ active: true }),
-      successor: { status: 200, accessToken: "access-2", tokenResponseBody: { access_token: "access-2" } },
+      behavior: {
+        first: grant({ tokenResponseBody: { expires_in: 3600 } }),
+        introspection: () => ({ active: true }),
+        successor: { status: 200, accessToken: "access-2", tokenResponseBody: { access_token: "access-2" } },
+      },
+      expected: "not-verified",
     },
-  ] satisfies TokenBehavior[]) {
+  ];
+  for (const { behavior, expected } of cases) {
     const outcome = await outcomeOf(expiration, behavior);
-    // The last row shows the first token's body expiry; introspection omits exp but the body suffices, so the
-    // successor decides.
-    assert.equal(outcome, "advisory", JSON.stringify(behavior));
+    assert.equal(outcome, expected, JSON.stringify(behavior));
   }
 });
 

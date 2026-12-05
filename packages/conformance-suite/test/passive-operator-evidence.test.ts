@@ -74,7 +74,13 @@ function signed(): SignedTokenStatusEvidence {
     as: {
       origin: "authorization-server-log",
       issued: { revoked: issued(REVOKED, "grant-r"), control: issued(CONTROL, "grant-c") },
-      revocation: { tokenSha256: REVOKED, receivedAt: RECEIVED, acknowledgedAt: ACKNOWLEDGED, status: 200 },
+      revocation: {
+        tokenSha256: REVOKED,
+        receivedAt: RECEIVED,
+        acknowledgedAt: ACKNOWLEDGED,
+        status: 200,
+        scope: "refresh-family",
+      },
       lookups: [
         { tokenSha256: REVOKED, at: T0 + 60_100, active: true, caller: "resource-server" },
         { tokenSha256: REVOKED, at: POST + 10, active: false, caller: "resource-server" },
@@ -85,9 +91,25 @@ function signed(): SignedTokenStatusEvidence {
       origin: "resource-server-log",
       topology: "separated",
       reads: [
-        { requestId: "rs-r-1", tokenSha256: REVOKED, at: T0 + 60_000, path: PATH, status: 200, rows: 2 },
-        { requestId: "rs-r-2", tokenSha256: REVOKED, at: POST, path: PATH, status: 401, rows: 0 },
-        { requestId: "rs-c-1", tokenSha256: CONTROL, at: POST + 500, path: PATH, status: 200, rows: 2 },
+        {
+          requestId: "rs-r-1",
+          tokenSha256: REVOKED,
+          at: T0 + 60_000,
+          path: PATH,
+          status: 200,
+          rows: 2,
+          decision: "served",
+        },
+        { requestId: "rs-r-2", tokenSha256: REVOKED, at: POST, path: PATH, status: 401, rows: 0, decision: "refused" },
+        {
+          requestId: "rs-c-1",
+          tokenSha256: CONTROL,
+          at: POST + 500,
+          path: PATH,
+          status: 200,
+          rows: 2,
+          decision: "served",
+        },
       ],
       checks: [
         { forRequestId: "rs-r-2", mechanism: "introspection", startedAt: POST + 5, active: false },
@@ -153,7 +175,7 @@ it("keeps AS attribution apart from RS attribution", () => {
 
 it("rejects a token that is still served or still reported active after an acknowledged revocation", () => {
   const served = edit((draft) => {
-    mustAsRs(draft).rs.reads[1].status = 200;
+    Object.assign(mustAsRs(draft).rs.reads[1], { status: 200, rows: 2, decision: "served" });
   });
   assert.deepEqual(only(evaluateRsSignedTokenStatus(served), "violated"), ["refused-after-revocation"]);
   const active = edit((draft) => {
@@ -163,17 +185,100 @@ it("rejects a token that is still served or still reported active after an ackno
   // A second late read that is served is still a violation, even if an earlier one was refused.
   const lateServed = edit((draft) => {
     const { rs } = mustAsRs(draft);
-    rs.reads.push({ requestId: "rs-r-3", tokenSha256: REVOKED, at: POST + 20_000, path: PATH, status: 200, rows: 2 });
-    rs.reads.push({ requestId: "rs-c-2", tokenSha256: CONTROL, at: POST + 20_500, path: PATH, status: 200, rows: 2 });
+    rs.reads.push({
+      requestId: "rs-r-3",
+      tokenSha256: REVOKED,
+      at: POST + 20_000,
+      path: PATH,
+      status: 200,
+      rows: 2,
+      decision: "served",
+    });
+    rs.reads.push({
+      requestId: "rs-c-2",
+      tokenSha256: CONTROL,
+      at: POST + 20_500,
+      path: PATH,
+      status: 200,
+      rows: 2,
+      decision: "served",
+    });
   });
   assert.deepEqual(only(evaluateRsSignedTokenStatus(lateServed), "violated"), ["refused-after-revocation"]);
+});
+
+it("keeps a proved AS revocation violation when the comparison control is missing", () => {
+  const activeWithoutControl = edit((draft) => {
+    const { as } = mustAsRs(draft);
+    as.lookups[1].active = true;
+    as.lookups.splice(2, 1);
+  });
+  const evaluation = evaluateAsSignedTokenStatus(activeWithoutControl);
+  assert.deepEqual(only(evaluation, "violated"), ["inactive-after-revocation"]);
+});
+
+it("does not infer grant ending from an access-token-only revocation", () => {
+  const tokenOnlyEvent = edit((draft) => {
+    Object.assign(mustAsRs(draft).as.revocation, { scope: "access-token" });
+  });
+  const evaluation = evaluateAsSignedTokenStatus(tokenOnlyEvent);
+  assert.deepEqual(evaluation.problems, []);
+  assert.ok(only(evaluation, "unobserved").includes("grant-ending-event"));
+});
+
+it("does not credit a late empty response without a decoded decision, but preserves disclosed rows", () => {
+  const empty = edit((draft) => {
+    const { rs } = mustAsRs(draft);
+    Object.assign(rs.reads[1], { status: 200, rows: 0, decision: undefined });
+  });
+  const emptyResult = evaluateRsSignedTokenStatus(empty);
+  assert.ok(only(emptyResult, "unobserved").includes("refused-after-revocation"));
+
+  const disclosed = edit((draft) => {
+    Object.assign(mustAsRs(draft).rs.reads[1], { status: 401, rows: 2, decision: "served" });
+  });
+  assert.ok(only(evaluateRsSignedTokenStatus(disclosed), "violated").includes("refused-after-revocation"));
+});
+
+it("ties each separated status lookup to the read interval and rejects a second lookup", () => {
+  const lateLookup = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.checks[0].startedAt = POST + 180_000;
+    as.lookups[1].at = POST + 180_000;
+  });
+  assert.ok(only(evaluateRsSignedTokenStatus(lateLookup), "unobserved").includes("status-resolution"));
+
+  const secondLookup = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.checks.push({ ...rs.checks[0], startedAt: POST + 20 });
+    as.lookups.push({ ...as.lookups[1], at: POST + 20 });
+  });
+  assert.ok(only(evaluateRsSignedTokenStatus(secondLookup), "violated").includes("status-resolution"));
+});
+
+it("does not expose an unexpected credential-like key in artifact problems", () => {
+  const unexpected = edit((draft) => {
+    Object.assign(mustAsRs(draft).as.issued.revoked, { opaqueRefreshCredentialMarker: "synthetic-secret-value" });
+  });
+  const result = evaluateAsSignedTokenStatus(unexpected);
+  const reported = [...result.problems, ...result.findings.map(({ detail, facet }) => `${facet} ${detail}`)];
+  assert.ok(reported.length > 0);
+  assert.ok(reported.every((line) => !line.includes("opaqueRefreshCredentialMarker")));
 });
 
 it("rejects a revoked token served after the deadline even when no control read sits near that read", () => {
   // The standard refused read and its control stay; a later served read of the same path has no control within the window.
   const lateUncontrolled = edit((draft) => {
     const { rs } = mustAsRs(draft);
-    rs.reads.push({ requestId: "rs-r-9", tokenSha256: REVOKED, at: POST + 200_000, path: PATH, status: 200, rows: 2 });
+    rs.reads.push({
+      requestId: "rs-r-9",
+      tokenSha256: REVOKED,
+      at: POST + 200_000,
+      path: PATH,
+      status: 200,
+      rows: 2,
+      decision: "served",
+    });
   });
   assert.deepEqual(only(evaluateRsSignedTokenStatus(lateUncontrolled), "violated"), ["refused-after-revocation"]);
 });
@@ -320,7 +425,7 @@ it("does not credit a refusal that the controls do not explain", () => {
 
 it("fails a revoked token served after the deadline even with no control read at all", () => {
   const served = edit((draft) => {
-    mustAsRs(draft).rs.reads[1].status = 200;
+    Object.assign(mustAsRs(draft).rs.reads[1], { status: 200, rows: 2, decision: "served" });
     mustAsRs(draft).rs.reads.splice(2, 1);
   });
   const evaluation = evaluateRsSignedTokenStatus(served);
@@ -1708,7 +1813,7 @@ it("fails or skips each registered case on the matching departure, and only that
   assert.equal(outcomeOf(wrongAs, RS_CASE), "not-verified");
   const wrongRs = await outcomes({
     signedTokenStatus: edit((d) => {
-      mustAsRs(d).rs.reads[1].status = 200;
+      Object.assign(mustAsRs(d).rs.reads[1], { status: 200, rows: 2, decision: "served" });
     }),
     liveUpstreamScope: upstream(),
   });
