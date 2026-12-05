@@ -283,21 +283,25 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
-function logoVerdict(unapproved: ConsentLogoRender, approved: ConsentLogoRender): CaseVerdict {
-  const copy = approved.renderedImages.find((image) => image.fromClientLogo);
-  if (!(approved.proxiedApproval && copy)) {
+function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: ConsentLogoRender | undefined): CaseVerdict {
+  // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
+  if (
+    unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
+  ) {
+    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  }
+  if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
+    return fail("An approved client's page also rendered the remote logo origin.");
+  }
+  const copy = approved?.renderedImages.find((image) => image.fromClientLogo);
+  if (!(approved?.proxiedApproval && copy)) {
     return unverified("The approved control did not render a proxied copy, so absence elsewhere is not attributable.");
   }
   if (copy.origin !== approved.proxiedApproval.origin || copy.origin === approved.declaredLogoOrigin) {
     return fail("The approved client's logo was not served from its approved local copy.");
   }
-  if (approved.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
-    return fail("An approved client's page also rendered the remote logo origin.");
-  }
-  if (
-    unapproved.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
-  ) {
-    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  if (!unapproved) {
+    return unverified("No renderer snapshot was captured for the unverified-unapproved client.");
   }
   const monogram = unapproved.monogram?.trim();
   return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
@@ -320,16 +324,15 @@ function logoCase(): ConformanceCase {
       for (const variant of LOGO_VARIANTS) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
         const snapshot = await arrange(`render ${variant}`, () => render(variant));
-        if (!snapshot) {
-          return unverified(`No renderer snapshot was captured for the ${variant} client.`);
+        if (snapshot) {
+          snapshots.set(variant, snapshot);
         }
-        snapshots.set(variant, snapshot);
       }
-      const unapproved = snapshots.get("unverified-unapproved");
-      const approved = snapshots.get("unverified-approved-proxied");
-      return unapproved && approved
-        ? logoVerdict(unapproved, approved)
-        : unverified("A required renderer snapshot is missing.");
+      const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
+      const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
+      return missing && verdict.outcome !== "fail"
+        ? unverified(`No renderer snapshot was captured for the ${missing} client.`)
+        : verdict;
     }
   );
 }

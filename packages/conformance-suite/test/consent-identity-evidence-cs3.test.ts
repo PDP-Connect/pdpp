@@ -155,3 +155,62 @@ test("AS-52: a clean capture passes; a missing control or snapshot with nothing 
   assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(quiet) }), "not-verified");
   assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(null) }), "not-verified");
 });
+
+const LOGO = "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved";
+const REMOTE = "https://client.invalid";
+const LOCAL = "https://consent.invalid";
+
+type LogoRender = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture["logoRender"]>>>>;
+
+function render(change: Partial<LogoRender> = {}): LogoRender {
+  return { declaredLogoOrigin: REMOTE, displayName: "Client", monogram: "C", renderedImages: [], ...change };
+}
+
+const proxied = render({
+  proxiedApproval: { origin: LOCAL },
+  renderedImages: [{ fromClientLogo: true, origin: LOCAL }],
+});
+
+function logos(
+  unapproved: LogoRender | null,
+  approved: LogoRender | null
+): NonNullable<SelectionFixture["logoRender"]> {
+  const byVariant: Record<string, LogoRender | null> = {
+    "unverified-unapproved": unapproved,
+    "unverified-approved-proxied": approved,
+    verified: render(),
+  };
+  return async (variant) => byVariant[variant] ?? null;
+}
+
+const leaked = render({ renderedImages: [{ fromClientLogo: true, origin: REMOTE }] });
+
+// P1-10 (AS-7): an observed remote-logo leak fails whatever control or snapshot is missing.
+test("AS-7: an unapproved client's rendered remote logo fails when the approved control rendered no copy", async () => {
+  assert.equal(await outcome(LOGO, { logoRender: logos(leaked, render()) }), "fail");
+});
+
+test("AS-7: an unapproved client's rendered remote logo fails when the approved snapshot is missing", async () => {
+  assert.equal(await outcome(LOGO, { logoRender: logos(leaked, null) }), "fail");
+});
+
+test("AS-7: an approved client's page rendering the remote origin fails when the control rendered no proxied copy", async () => {
+  const remote = render({ renderedImages: [{ fromClientLogo: false, origin: REMOTE }] });
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), remote) }), "fail");
+});
+
+test("AS-7: a clean capture passes; a missing proxied control with no leak is Not verified", async () => {
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), proxied) }), "pass");
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), render()) }), "not-verified");
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), null) }), "not-verified");
+});
+
+test("AS-7: a missing verified-client snapshot keeps a clean result Not verified", async () => {
+  const byVariant: Record<string, LogoRender | null> = {
+    "unverified-unapproved": render(),
+    "unverified-approved-proxied": proxied,
+    verified: null,
+  };
+  const noVerified: NonNullable<SelectionFixture["logoRender"]> = async (variant) => byVariant[variant] ?? null;
+  assert.equal(await outcome(LOGO, { logoRender: noVerified }), "not-verified");
+});
