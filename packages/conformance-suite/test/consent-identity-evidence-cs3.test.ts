@@ -97,3 +97,14 @@ test("AS-48 address: a connection made before its policy decision fails even whe
   });
   assert.equal(await outcome(ADDRESS, { declarationFetch }), "fail");
 });
+
+// P1-9 (AS-48): a pass needs a connected, validated HTTPS retrieval in the accepted control.
+test("AS-48 retrieval: an empty audit is not a pass", async () => {
+  const refused = unconnectedHop();
+  const declarationFetch = audit({
+    "accepted-pointer": { attempts: [], outcome: "accepted" },
+    "redirect-outside-policy": { attempts: [refused], outcome: "rejected" },
+    "remote-schema-reference": { attempts: [], outcome: "rejected" },
+  });
+  assert.equal(await outcome(RETRIEVAL, { declarationFetch }), "not-verified");
+});

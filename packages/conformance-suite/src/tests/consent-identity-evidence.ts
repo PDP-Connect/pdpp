@@ -106,6 +106,10 @@ function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): str
     : undefined;
 }
 
+function validatedHttpsConnection(attempt: DeclarationFetchAttempt): boolean {
+  return attempt.url.startsWith("https://") && !!attempt.connection && !!attempt.validation;
+}
+
 function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
   for (const [scenario, trace] of traces) {
     const offence = trace.attempts.map((attempt) => attemptOffence(scenario, attempt)).find(Boolean);
@@ -128,6 +132,12 @@ function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
   }
   if (gap !== undefined) {
     return unverified(gap);
+  }
+  if (!traces.get("accepted-pointer")?.attempts.some(validatedHttpsConnection)) {
+    return unverified("The accepted control recorded no connected, policy-validated HTTPS retrieval to compare with.");
+  }
+  if (!traces.get("remote-schema-reference")?.attempts.some(validatedHttpsConnection)) {
+    return unverified("The remote-schema scenario never retrieved its pointer, so its refusal cannot be attributed.");
   }
   return outside?.attempts.some((attempt) => attempt.hop > 0)
     ? pass()
