@@ -20,10 +20,23 @@ const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
 
-function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
-  const authorization = createAuthorizationStandIn();
+async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
+  // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
+  const authorization = createAuthorizationStandIn(undefined, {
+    supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+  });
   authorization.fault(fault);
-  return runFamilyCase(testCase, { families: { authorization } });
+  if (testCase.verdict !== "per-record") {
+    return await runFamilyCase(testCase, { families: { authorization } });
+  }
+  // A case that states its records apart fails when any record fails and passes only when every one passes.
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const chosen =
+    results.find(({ outcome }) => outcome === "fail") ??
+    results.find(({ outcome }) => outcome !== "pass") ??
+    results[0];
+  assert.ok(chosen);
+  return { ...chosen, caseId: testCase.caseId };
 }
 
 test("every authorization case passes clean and contributes to the scoped report", async () => {
@@ -42,7 +55,14 @@ test("every authorization case passes clean and contributes to the scoped report
   const results = (
     await Promise.all(
       AUTHORIZATION_CASES.map((testCase) =>
-        runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } })
+        runFamilyAssertions(testCase, {
+          // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
+          families: {
+            authorization: createAuthorizationStandIn(undefined, {
+              supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+            }),
+          },
+        })
       )
     )
   ).flat();
@@ -491,3 +511,81 @@ test("AS-51d is Not verified without a refresh token or a declaration revision c
   const result = await runFamilyCase(FROZEN_FLOOR, { families: { authorization: { ...stand, controls } } });
   assert.equal(result.outcome, "not-verified");
 });
+
+// ---- AS-36d: a supported processing permission is issued exactly as requested, or the request is refused.
+
+const PROCESSING_PERMISSION = /processing permission/u;
+const processingCase = () => {
+  const found = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === "AS-36d");
+  assert.ok(found);
+  return found;
+};
+const by = (results: Awaited<ReturnType<typeof runFamilyAssertions>>) =>
+  Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result]));
+
+/** The stand-in behind a front that edits the grant in each token response, as a defective AS would issue it. */
+function issuing(edit: (grant: Record<string, unknown>) => Record<string, unknown>) {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  return {
+    stand,
+    family: {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) {
+          return response;
+        }
+        const body = (await response.clone().json()) as {
+          authorization_details?: { grant?: Record<string, unknown> }[];
+        };
+        const [first] = body.authorization_details ?? [];
+        if (first?.grant) {
+          first.grant = edit(first.grant);
+        }
+        return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+      },
+    },
+  };
+}
+
+test("AS-36d passes a target that issues the requested permission set exactly, beside an ordinary control", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
+  assert.equal(results["AS-36d"]?.outcome, "pass", JSON.stringify(results["AS-36d"]));
+  assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+});
+
+test("AS-36d is Not verified, naming the missing permission fixture, when the target supplies none", async () => {
+  const stand = createAuthorizationStandIn();
+  assert.equal(stand.processingPermission, undefined);
+  const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
+  assert.equal(results["AS-36d"]?.outcome, "not-verified", JSON.stringify(results["AS-36d"]));
+  assert.match(JSON.stringify(results["AS-36d"]), PROCESSING_PERMISSION);
+  assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+});
+
+for (const [name, edit] of [
+  [
+    "adds a permission the detail did not request",
+    (grant: Record<string, unknown>) => ({
+      ...grant,
+      processing_permissions: [
+        ...((grant.processing_permissions as string[] | undefined) ?? []),
+        "urn:conformance:processing:extra",
+      ],
+    }),
+  ],
+  [
+    "drops the permission the detail requested",
+    ({ processing_permissions: _dropped, ...grant }: Record<string, unknown>) => grant,
+  ],
+] as const) {
+  test(`AS-36d fails a target that ${name}`, async () => {
+    const { family } = issuing((grant) =>
+      grant.processing_permissions === undefined && name.startsWith("adds") ? grant : edit(grant)
+    );
+    const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: family } }));
+    assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
+    assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+  });
+}

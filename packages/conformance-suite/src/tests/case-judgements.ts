@@ -76,15 +76,15 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-53a/authorization-family-omission-and-required-ineligibility": ALL,
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ALL,
   "AS-22a/authorization-family-closed-declaration-enums-and-languages": {
-    "AS-22c": "a MAY-reject choice has no observable obligation",
+    "AS-22c":
+      "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
   },
   "AS-23a/authorization-family-same-revision-representative-approval": ALL,
-  "AS-36d/authorization-family-no-implicit-processing-authority": {
-    "AS-36d": "the detail requests no processing permission, so the condition of this record is absent",
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
-    "AS-48b": "per-redirect and final-URL validation needs a deployment capture, not this synthetic resolver",
-    "AS-48c": "validating the address just before each connection needs a deployment capture",
+    "AS-48b":
+      "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",
+    "AS-48c":
+      "needs the operator's record of the socket destination for each connection, with the address validated immediately before it; the client wire cannot show which address the connection used",
   },
   "AS-50a/authorization-family-hosted-identity-and-policy": ALL,
   // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
@@ -109,9 +109,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
   "RS-23e/blob-fetch-requires-instance-id": {
     "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
-  },
-  "RS-20d/owner-tombstones-say-why": {
-    "RS-20c": "the case reads with an owner token and never sees a client tombstone",
   },
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",

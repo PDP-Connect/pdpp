@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
@@ -84,6 +85,100 @@ async function representativeStage(
   const staged = await stage(family, selection(), { representativeSessions, expiresAt: expiry }, client);
   return { ...staged, observation: input(staged.review.representative, "Representative review and approval events") };
 }
+
+/**
+ * What an AS issues for a detail that carries a processing permission it supports: exactly the requested set, or
+ * nothing. `undefined` means the AS refused the request, which Core permits; any other result is the grant issued.
+ */
+async function issuedPermissions(family: AuthorizationFamily, permission: string) {
+  const detail = selection({ processing_permissions: [permission] });
+  const client = await oauth(family);
+  const response = await client.direct([detail]);
+  if (!response.headers.get("location")) {
+    return;
+  }
+  const review = await reviewFrom(family, response);
+  const { query, code } = await (async () => {
+    const result = await review.finish("approve", review.revision);
+    const params = callback(result, family.client);
+    return { query: params, code: params?.get("code") };
+  })();
+  void query;
+  if (!code) {
+    return;
+  }
+  const body = record(await (await client.redeem(code)).json());
+  const details = body.authorization_details;
+  const grant = Array.isArray(details) ? record(record(details[0]).grant) : {};
+  const inspected = input(family.introspect, "Authenticated RS grant observation");
+  const token = input(text(body.access_token), "A token for the grant issued with a processing permission");
+  const rs = record(await inspected(token));
+  const introspected = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
+  return { grant: grant.processing_permissions, introspected: introspected.processing_permissions };
+}
+
+const sameStrings = (value: unknown, expected: readonly string[]) =>
+  Array.isArray(value) && value.length === expected.length && expected.every((item) => value.includes(item));
+
+const processingAuthority: FamilyCase<"authorization"> = {
+  ...defineAuthorizationCase(["AS-36d", "6.8-24b"], "no-implicit-processing-authority", async (family) => {
+    const legacy = await issue(
+      family,
+      selection({
+        purpose_code: "https://pdpp.dev/purpose/ai_training",
+        purpose_description: "Literal earlier-draft purpose for synthetic ordinary access.",
+      })
+    );
+    const inspected = input(family.introspect, "Authenticated RS grant observation");
+    const token = input(text(legacy.body.access_token), "An ordinary grant under the earlier purpose spelling");
+    const rs = record(await inspected(token));
+    const result = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
+    const control = observed(
+      "Ordinary owner approval, token result and authenticated resource context",
+      legacy.response?.status === 200 &&
+        legacy.grant.purpose_code === "https://pdpp.dev/purpose/ai_training" &&
+        !("processing_permissions" in legacy.grant) &&
+        !("processing_permissions" in result) &&
+        result.grant_id === legacy.grant.grant_id,
+      "The earlier training purpose spelling grants ordinary access without any processing permission.",
+      "An ordinary grant gained processing authority that the client did not request."
+    );
+    // The control alone shows the second half of the sentence. A control that failed is itself a violation.
+    if (control.outcome === "fail" || family.processingPermission === undefined) {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d":
+            control.outcome === "fail"
+              ? control
+              : {
+                  outcome: "not-verified",
+                  missingInput:
+                    "A supported processing permission that the AS advertises and its owner review can approve, to request one and compare the issued set",
+                  cause: "target",
+                },
+        },
+      };
+    }
+    const permission = family.processingPermission;
+    const issued = await issuedPermissions(family, permission);
+    return {
+      byRecord: {
+        "6.8-24b": control,
+        "AS-36d": observed(
+          "A detail requesting one supported processing permission, the token result and authenticated resource context",
+          issued === undefined ||
+            (sameStrings(issued.grant, [permission]) && sameStrings(issued.introspected, [permission])),
+          issued === undefined
+            ? "The request for a supported permission was refused, which is the allowed alternative to issuing it."
+            : "The grant and its introspection carried exactly the requested permission set, and the ordinary control carried none.",
+          `The grant carried ${JSON.stringify(issued?.grant)} and its introspection ${JSON.stringify(issued?.introspected)}, not exactly ${JSON.stringify([permission])}.`
+        ),
+      },
+    };
+  }),
+  verdict: "per-record",
+};
 
 export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
@@ -293,29 +388,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     }
   }),
 
-  defineAuthorizationCase(["AS-36d", "6.8-24b"], "no-implicit-processing-authority", async (family) => {
-    const legacy = await issue(
-      family,
-      selection({
-        purpose_code: "https://pdpp.dev/purpose/ai_training",
-        purpose_description: "Literal earlier-draft purpose for synthetic ordinary access.",
-      })
-    );
-    const inspected = input(family.introspect, "Authenticated RS grant observation");
-    const token = input(text(legacy.body.access_token), "An ordinary grant under the earlier purpose spelling");
-    const rs = record(await inspected(token));
-    const result = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
-    return observed(
-      "Ordinary owner approval, token result and authenticated resource context",
-      legacy.response?.status === 200 &&
-        legacy.grant.purpose_code === "https://pdpp.dev/purpose/ai_training" &&
-        !("processing_permissions" in legacy.grant) &&
-        !("processing_permissions" in result) &&
-        result.grant_id === legacy.grant.grant_id,
-      "The earlier training purpose spelling grants ordinary access without any processing permission.",
-      "An ordinary grant gained processing authority that the client did not request."
-    );
-  }),
+  processingAuthority,
 
   defineAuthorizationCase(["AS-48a", "AS-48b", "AS-48c", "AS-48d"], "retrieval-policy-audit", async (family) => {
     const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
@@ -361,8 +434,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     // shape. Admission is shown only by the owner-interaction handoff of this same transaction.
     const staged = await valid.stage([selection()]);
     const control =
-      (await accepted(staged.response)) &&
-      (valid.pushedRequests || !!(await reviewFrom(family, await staged.open())));
+      (await accepted(staged.response)) && (valid.pushedRequests || !!(await reviewFrom(family, await staged.open())));
     const invalid = await mismatch.submit([selection()]);
     const policy = await denied.direct([selection()]);
     return observed(

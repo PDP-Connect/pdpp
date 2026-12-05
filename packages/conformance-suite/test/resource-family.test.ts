@@ -6,16 +6,19 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import type { ResourceFault } from "../src/harness/families/resources.ts";
+import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
+import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
+
+const UNOBSERVED = /^Observation of /u;
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
 const RENAMED: ResourceNames = {
@@ -38,10 +41,27 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, nam
   const peer = await startResourceStandIn(names);
   try {
     peer.fault(fault);
-    return await runFamilyCase(testCase, { families: { resources: peer } });
+    return await collapsed(testCase, { resources: peer });
   } finally {
     await peer.close();
   }
+}
+
+/**
+ * A case's outcome as one, run once: a case that states its records apart fails if any record fails and
+ * passes only if every record it judges passes. A record the case declares unobserved is not part of it.
+ */
+async function collapsed(testCase: FamilyCase<"resources">, families: { readonly resources: ResourcesFamily }) {
+  const results = await runFamilyAssertions(testCase, { families });
+  const judged = results.filter(
+    (result) => !(result.outcome === "not-verified" && UNOBSERVED.test(result.missingInput))
+  );
+  const chosen =
+    judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
+  if (chosen === undefined) {
+    throw new Error(`${testCase.caseId} produced no outcome for any record`);
+  }
+  return { ...chosen, caseId: testCase.caseId };
 }
 
 test("resource case records match Core and cite the inventory", () => {
@@ -138,6 +158,8 @@ async function through(
   peer: Awaited<ReturnType<typeof startResourceStandIn>>,
   edit: {
     readonly request?: (url: URL, method: string) => Response | undefined;
+    /** Changes the URL the stand-in is asked for, as a defective target would read it. */
+    readonly url?: (url: URL) => URL;
     readonly reply?: (body: string) => string;
   }
 ) {
@@ -150,7 +172,7 @@ async function through(
       outgoing.end(await refused.text());
       return;
     }
-    const forwarded = await fetch(url, {
+    const forwarded = await fetch(edit.url ? edit.url(url) : url, {
       method: incoming.method ?? "GET",
       headers: { authorization: incoming.headers.authorization ?? "" },
     });
@@ -496,3 +518,154 @@ test("RS-1 is not verified, naming the owner token, when nothing failed and the 
     await peer.close();
   }
 });
+
+// ---- RS-23a: every served record and tombstone carries the grant's handle, not just some handle.
+
+type Rewrite = (row: Record<string, unknown>) => Record<string, unknown>;
+
+/** The stand-in behind a front that rewrites each JSON list row it serves. */
+async function withRows(
+  rewrite: Rewrite,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => {
+      try {
+        const parsed = JSON.parse(body) as { data?: unknown };
+        return Array.isArray(parsed.data)
+          ? JSON.stringify({ ...parsed, data: parsed.data.map((row) => rewrite(row as Record<string, unknown>)) })
+          : body;
+      } catch {
+        return body;
+      }
+    },
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("RS-23a fails a record served with a handle the grant does not list", async () => {
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: "someone-elses-handle" }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a record served under the other listed instance's handle", async () => {
+  const { first, second } = DEFAULT_NAMES.instances;
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: row.instance_id === first ? second : first }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a tombstone served with another handle, and a tombstone with none", async () => {
+  for (const handle of ["someone-elses-handle", undefined]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withRows(
+      (row) => {
+        if (row.deleted !== true) {
+          return row;
+        }
+        const { instance_id: _handle, ...rest } = row;
+        return handle === undefined ? rest : { ...rest, instance_id: handle };
+      },
+      async (family) => {
+        const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+        assert.equal(result.outcome, "fail", `${String(handle)}: ${JSON.stringify(result)}`);
+      }
+    );
+  }
+});
+
+// ---- RS-20c beside RS-20d: the client's tombstone and the owner's are judged apart.
+
+const outcomes = async (family: { readonly resources: ResourcesFamily }) => {
+  const results = await runFamilyAssertions(byId("RS-20d"), { families: family });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result.outcome]));
+};
+
+test("the owner-tombstone case judges a clean store's client tombstone and owner tombstone as passes", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    assert.deepEqual(await outcomes({ resources: peer }), { "RS-20d": "pass", "RS-20c": "pass" });
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a client tombstone that carries an owner-only member fails RS-20c and leaves RS-20d standing", async () => {
+  await withRows(
+    (row) => (row.deleted === true && !("removal" in row) ? { ...row, removal: "deleted" } : row),
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "pass", "RS-20c": "fail" });
+    }
+  );
+});
+
+test("an owner tombstone without its reason fails RS-20d and leaves the client's RS-20c standing", async () => {
+  await withRows(
+    (row) => {
+      const { removal: _removal, ...rest } = row;
+      return row.deleted === true ? rest : row;
+    },
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "fail", "RS-20c": "pass" });
+    }
+  );
+});
+
+// ---- RS-21a: one binding dimension at a time, beside a control that the same context continues.
+
+const rejectsEveryContinuation = (url: URL) =>
+  url.searchParams.has("cursor") || (url.searchParams.get("changes_since") ?? "beginning") !== "beginning"
+    ? Response.json(
+        { error: { type: "invalid_request_error", code: "invalid_cursor", message: "no" } },
+        { status: 400 }
+      )
+    : undefined;
+
+test("RS-21a fails a server that refuses every cursor, because refusing a mismatch shows nothing without a continuation that works", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
+  try {
+    const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+for (const dimension of ["fields"]) {
+  test(`RS-21a fails a server that does not bind a page cursor to its ${dimension}`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      url: (url) => {
+        const edited = new URL(url);
+        if (edited.searchParams.has("cursor")) {
+          edited.searchParams.delete(dimension);
+        }
+        return edited;
+      },
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}

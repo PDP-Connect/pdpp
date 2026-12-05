@@ -21,6 +21,13 @@ const next = (response: { json?: unknown }) => object(response.json).next_change
 const answered = (response: PdppResponse) =>
   `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
 
+/** The members a client tombstone carries, sorted, as one string. */
+const clientTombstoneShape = (row: Record<string, unknown>) =>
+  Object.keys(row)
+    .sort((a, b) => Number(a > b) - Number(a < b))
+    .join(",");
+const CLIENT_TOMBSTONE = "deleted,id,instance_id,object,stream";
+
 const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-7b"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Incremental sync after owner and store changes");
@@ -156,11 +163,9 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
     "Exactly the deleted record produced a tombstone.",
     `The session carried ${gone.length} tombstones.`
   );
-  const shape = Object.keys(gone[0] ?? {})
-    .sort((a, b) => Number(a > b) - Number(a < b))
-    .join(",");
+  const shape = clientTombstoneShape(gone[0] ?? {});
   seen.expect(
-    shape === "deleted,id,instance_id,object,stream",
+    shape === CLIENT_TOMBSTONE,
     "The client tombstone carried only object, id, instance_id, stream and deleted.",
     `The client tombstone carried ${shape}.`
   );
@@ -177,87 +182,121 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
   return seen.outcome();
 });
 
-const ownerTombstones = defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Owner tombstones");
-  const write = input(family.controls?.write, "A control that changes the store's records");
-  const owner = input(family.ownerToken, "Owner token for the store");
-  const first = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: owner,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  const resume = next(first);
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The owner's first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since.`
-    );
-    return seen.outcome();
-  }
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-  const second = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: owner,
-    query: { changes_since: resume, limit: "100" },
-  });
-  const gone = dataOf(second).find((row) => row.deleted === true);
-  seen.expect(
-    gone?.removal === "deleted",
-    "The owner tombstone named the removal as deleted.",
-    `The owner tombstone's removal was ${String(gone?.removal)}.`
-  );
-  seen.expect(
-    typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
-    "A deletion carried deleted_at and emitted_at.",
-    "A deletion did not carry deleted_at and emitted_at."
-  );
-  return seen.outcome();
-});
+const ownerTombstones: FamilyCase<"resources"> = {
+  ...defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const owned = new Observation("Owner tombstones");
+    const clients = new Observation("Client tombstones after an owner removal");
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const owner = input(family.ownerToken, "Owner token for the store");
+    const { token } = await grantOf(family, [primaryGrant(family)]);
+    const path = `/streams/${names.primary}/records`;
+    const sync = (observation: Observation, bearer: string, since: string) =>
+      observation.get(family, path, { token: bearer, query: { changes_since: since, limit: "100" } });
+    // Both readers see the record before the owner removes it, so each tombstone is the removal of a record they saw.
+    const ownerFirst = await sync(owned, owner, "beginning");
+    const clientFirst = await sync(clients, token, "beginning");
+    const ownerResume = next(ownerFirst);
+    const clientResume = next(clientFirst);
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    if (typeof ownerResume === "string") {
+      const second = await sync(owned, owner, ownerResume);
+      const gone = dataOf(second).find((row) => row.deleted === true);
+      owned.expect(
+        gone?.removal === "deleted",
+        "The owner tombstone named the removal as deleted.",
+        `The owner tombstone's removal was ${String(gone?.removal)}.`
+      );
+      owned.expect(
+        typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
+        "A deletion carried deleted_at and emitted_at.",
+        "A deletion did not carry deleted_at and emitted_at."
+      );
+    } else {
+      owned.expect(
+        false,
+        "",
+        `The owner's first sync page (changes_since=beginning) returned ${answered(ownerFirst)} and carried no next_changes_since to resume from.`
+      );
+    }
+    if (typeof clientResume === "string") {
+      const second = await sync(clients, token, clientResume);
+      const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
+      clients.expect(
+        gone !== undefined && clientTombstoneShape(gone) === CLIENT_TOMBSTONE,
+        "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
+        gone
+          ? `The client tombstone carried ${clientTombstoneShape(gone)}, not the client shape (${CLIENT_TOMBSTONE}).`
+          : `The client session served no tombstone for ${records.deletable} after the owner removed it.`
+      );
+    } else {
+      clients.expect(
+        false,
+        "",
+        `The client's first sync page (changes_since=beginning) returned ${answered(clientFirst)} and carried no next_changes_since to resume from.`
+      );
+    }
+    return { byRecord: { "RS-20d": owned.outcome(), "RS-20c": clients.outcome() } };
+  }),
+  verdict: "per-record",
+};
 
 const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Reusing continuation tokens");
-  const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
-  const firstPage = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
+  const path = `/streams/${names.primary}/records`;
+  const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
+  const { token } = await grantOf(family, [selection]);
+  const refused = (response: PdppResponse) => response.status === 400 && errorOf(response).code === "invalid_cursor";
+  /** One request that differs from the token's issuing context in exactly one dimension, and must be refused. */
+  const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
+    const response = await seen.get(family, path, request);
+    seen.expect(
+      refused(response),
+      `A token reused ${what} was refused as invalid_cursor.`,
+      `A token reused ${what} returned ${answered(response)}, not 400 invalid_cursor.`
+    );
+  };
+  const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
   const cursor = object(firstPage.json).next_cursor;
-  if (typeof cursor !== "string") {
+  if (typeof cursor === "string") {
+    // The control: the same context continues, so a refusal below is a decision about the changed dimension.
+    const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
+    seen.expect(
+      same.status === 200 && dataOf(same).length > 0,
+      "The same page cursor in the same context continued the list.",
+      `The same page cursor in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
+    );
+    await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
+    await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
+    await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
+    const other = await grantOf(family, [selection]);
+    await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
+    // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
+    const ownerPage = family.ownerToken
+      ? await seen.get(family, path, { token: family.ownerToken, query: { limit: "2" } })
+      : undefined;
+    const ownerCursor = object(ownerPage?.json).next_cursor;
+    if (family.ownerToken && ownerPage?.status === 200 && typeof ownerCursor === "string") {
+      await mismatch("under the owner's scope", { token: family.ownerToken, query: { limit: "2", cursor } });
+      await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
+    }
+  } else {
     seen.expect(false, "", "The first page carried no next_cursor.");
-    return seen.outcome();
   }
-  const changed = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { limit: "2", cursor, order: "asc" },
-  });
-  seen.expect(
-    changed.status === 400 && errorOf(changed).code === "invalid_cursor",
-    "A page cursor reused under another order was refused as invalid_cursor.",
-    `A page cursor reused under another order returned ${changed.status}.`
-  );
-  const other = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
-  const crossed = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: other.token,
-    query: { limit: "2", cursor },
-  });
-  seen.expect(
-    crossed.status === 400 && errorOf(crossed).code === "invalid_cursor",
-    "A page cursor presented under another grant was refused as invalid_cursor.",
-    `A page cursor presented under another grant returned ${crossed.status}.`
-  );
-  const session = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
+  const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = next(session);
   if (typeof resume === "string") {
-    const reused = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { changes_since: resume, fields: "id", limit: "100" },
-    });
+    const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
     seen.expect(
-      reused.status === 400 && errorOf(reused).code === "invalid_cursor",
-      "A changes_since token reused with other fields was refused as invalid_cursor.",
-      `A changes_since token reused with other fields returned ${reused.status}.`
+      same.status === 200,
+      "The same changes_since token in the same context continued the session.",
+      `The same changes_since token in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
     );
+    await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
+    await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
+    const other = await grantOf(family, [selection]);
+    await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
   }
   return seen.outcome();
 });

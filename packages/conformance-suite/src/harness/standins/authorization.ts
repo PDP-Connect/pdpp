@@ -27,6 +27,8 @@ const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PAR_LIFETIME = 60;
 const POSITIVE_DAYS = /^P0*[1-9]\d*D$/u;
 const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
+/** The one processing permission this stand-in supports: advertised, and issued exactly as requested. */
+const SUPPORTED_PERMISSION = "urn:conformance:processing:supported";
 const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
 const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
@@ -161,7 +163,10 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
     const { retention: _retention, ...ordinary } = detail;
     return ordinary;
   }
-  if (fault === "AS-14a") {
+  const asked = detail.processing_permissions;
+  const isSupportedRequest = Array.isArray(asked) && asked.length > 0 && asked.every((p) => p === SUPPORTED_PERMISSION);
+  // The AS-14a fault ignores a malformed or unsupported permission; a supported one is the AS-36d case's subject.
+  if (fault === "AS-14a" && !isSupportedRequest) {
     const { processing_permissions: _permissions, ...ordinary } = detail;
     return ordinary;
   }
@@ -278,6 +283,11 @@ export interface AuthorizationStandInOptions {
   readonly deploymentPurpose?: "production" | "test" | null;
   /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
   readonly pushedRequests?: boolean;
+  /**
+   * Support one processing permission: advertise it and issue it exactly as requested. Off by default, because
+   * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
+   */
+  readonly supportsProcessingPermission?: boolean;
 }
 
 export function createAuthorizationStandIn(
@@ -394,7 +404,14 @@ export function createAuthorizationStandIn(
       return;
     }
     const checked = omitPublicCheck(detail, fault);
-    if (!validDataAccessDetail(checked)) {
+    // A supported permission passes the closed-form check below only when set aside; the detail keeps it.
+    const { processing_permissions: requested, ...withoutRequest } = checked;
+    const supportedRequest =
+      options.supportsProcessingPermission &&
+      Array.isArray(requested) &&
+      requested.length > 0 &&
+      requested.every((permission) => permission === SUPPORTED_PERMISSION);
+    if (!validDataAccessDetail(supportedRequest ? withoutRequest : checked)) {
       return;
     }
     if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
@@ -518,7 +535,9 @@ export function createAuthorizationStandIn(
       return json(400, { error: "unsupported_response_type" });
     }
     if (!prepareDetails(params)) {
-      return json(400, { error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details" });
+      return json(400, {
+        error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
+      });
     }
     const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
     pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
@@ -532,7 +551,7 @@ export function createAuthorizationStandIn(
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
       authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
-      pdpp_processing_permissions_supported: [],
+      pdpp_processing_permissions_supported: options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : [],
     };
   }
 
@@ -544,6 +563,7 @@ export function createAuthorizationStandIn(
     hostedClients,
     declarations,
     representativeSessions: REPRESENTATIVE_SESSIONS,
+    ...(options.supportsProcessingPermission ? { processingPermission: SUPPORTED_PERMISSION } : {}),
     async introspect(token) {
       if (!(running && stateReadable)) {
         return { active: false };
@@ -648,16 +668,27 @@ export function createAuthorizationStandIn(
       const authorized = representatives?.authorized ?? true;
       const grantors = representatives?.grantors;
       const ownerSources = authorized ? eligibleDeclaration(declaration, clientId) : [];
+      // A supported permission is set aside for approval and issued as requested; any other value stays in the
+      // detail, where the fixture's closed-form check refuses it.
+      const permissions = Array.isArray(detail.processing_permissions) ? detail.processing_permissions : [];
+      const supportedPermissions =
+        options.supportsProcessingPermission &&
+        permissions.length > 0 &&
+        permissions.every((permission) => permission === SUPPORTED_PERMISSION)
+          ? permissions
+          : [];
+      const { processing_permissions: _set, ...withoutPermissions } = detail;
+      const approvable = supportedPermissions.length > 0 ? withoutPermissions : detail;
       const requested =
-        fault === "AS-30a" && Array.isArray(detail.streams)
+        fault === "AS-30a" && Array.isArray(approvable.streams)
           ? {
-              ...detail,
-              streams: detail.streams.map((row) => {
+              ...approvable,
+              streams: approvable.streams.map((row) => {
                 const { minimum: _minimum, ...stream } = object(row) ?? {};
                 return stream;
               }),
             }
-          : detail;
+          : approvable;
       const terms = approveDetail(requested, ownerSources, {
         chooseStream: (_request, stream) => choice.streams?.[stream.name],
       });
@@ -765,6 +796,14 @@ export function createAuthorizationStandIn(
               ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
                 ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
                 : {}),
+              ...(supportedPermissions.length > 0
+                ? {
+                    processing_permissions:
+                      fault === "AS-36d"
+                        ? [...supportedPermissions, "urn:conformance:processing:unrequested"]
+                        : supportedPermissions,
+                  }
+                : {}),
               ...(fault === "AS-3a" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
             };
             retained = structuredClone({
@@ -787,7 +826,8 @@ export function createAuthorizationStandIn(
             params,
             {
               error:
-                (fault === "AS-57a" && privateVariant) || (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
+                (fault === "AS-57a" && privateVariant) ||
+                (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
                   ? "invalid_authorization_details"
                   : "access_denied",
             },
