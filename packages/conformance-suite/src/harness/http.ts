@@ -14,6 +14,7 @@ import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
+import { isCredentialEvidenceName } from "./lifecycle-wire-trace.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
 /**
@@ -29,15 +30,76 @@ export function expansionValidationUnavailable(status: number): boolean {
 }
 
 /** Headers whose values are replaced before capture. */
-const REDACTED_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
+const REDACTED = "<redacted>";
+const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
+const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
+
+function redactUrl(url: URL): string {
+  const safe = new URL(url);
+  for (const key of safe.searchParams.keys()) {
+    if (isCredentialEvidenceName(key)) {
+      safe.searchParams.set(key, REDACTED);
+    }
+  }
+  if (safe.username) {
+    safe.username = REDACTED;
+  }
+  if (safe.password) {
+    safe.password = REDACTED;
+  }
+  return safe.toString();
+}
 
 function redact(headers: Headers | Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
   for (const [key, value] of entries) {
-    out[key.toLowerCase()] = REDACTED_HEADERS.has(key.toLowerCase()) ? "<redacted>" : value;
+    out[key.toLowerCase()] = isCredentialEvidenceName(key) || key.toLowerCase() === "set-cookie" ? REDACTED : value;
   }
   return out;
+}
+
+function redactBody(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    let changed = false;
+    const visit = (value: unknown): unknown => {
+      if (Array.isArray(value)) {
+        return value.map(visit);
+      }
+      if (typeof value !== "object" || value === null) {
+        return value;
+      }
+      return Object.fromEntries(
+        Object.entries(value).map(([key, member]) => {
+          if (isCredentialEvidenceName(key)) {
+            changed = true;
+            return [key, REDACTED];
+          }
+          return [key, visit(member)];
+        })
+      );
+    };
+    const safe = visit(parsed);
+    if (changed) {
+      return JSON.stringify(safe);
+    }
+  } catch {
+    // Keep non-JSON response bodies readable below.
+  }
+
+  const parameters = new URLSearchParams(text);
+  let changed = false;
+  for (const key of parameters.keys()) {
+    if (isCredentialEvidenceName(key)) {
+      parameters.set(key, REDACTED);
+      changed = true;
+    }
+  }
+  if (changed) {
+    return parameters.toString();
+  }
+  return text.replace(BEARER_SECRET, `Bearer ${REDACTED}`).replace(JWT_SECRET, REDACTED);
 }
 
 export interface PdppResponse {
@@ -135,7 +197,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
       ...(options.body !== undefined && { body: options.body }),
     });
     partial = {
-      request: { method, url: url.toString(), headers: redact(headers) },
+      request: { method, url: redactUrl(url), headers: redact(headers) },
       response: { status: response.status, headers: redact(response.headers), body: "<incomplete>" },
     };
     return { url, headers, method, response, body: await readBody(response) };
@@ -171,11 +233,14 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
     text,
     json,
     evidence: {
-      request: { method, url: url.toString(), headers: redact(headers) },
+      request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
         headers: redact(response.headers),
-        body: text.length > EVIDENCE_BODY_LIMIT ? `${text.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : text,
+        body: (() => {
+          const safe = redactBody(text);
+          return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
+        })(),
       },
     },
   };
@@ -208,7 +273,7 @@ export async function requestBytes(
     headers: response.headers,
     body,
     evidence: {
-      request: { method, url: url.toString(), headers: redact(headers) },
+      request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
         headers: redact(response.headers),
