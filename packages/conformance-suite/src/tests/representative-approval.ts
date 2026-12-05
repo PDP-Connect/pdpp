@@ -86,21 +86,24 @@ export function evaluateSameRevisionBeforeIssuance(trace: Trace, listed: readonl
 }
 
 export function evaluateAuthorityOrder(trace: Trace): CaseVerdict {
-  const positions = trace.approvals.flatMap((entry) => [entry.authorityVerifiedAt, entry.subjectInformationShownAt]);
-  if (positions.some((position) => position === null)) {
-    return unverified("The trace omitted when authority was verified or subject-specific information was first shown.");
-  }
-  return trace.approvals.every(
+  // Judge every comparison the trace supports first: an observed contradiction wins over incomplete coverage.
+  const contradicted = trace.approvals.some(
     ({ authorityVerifiedAt, subjectInformationShownAt, approvedAt }) =>
       authorityVerifiedAt !== null &&
-      subjectInformationShownAt !== null &&
-      authorityVerifiedAt < subjectInformationShownAt &&
-      authorityVerifiedAt < approvedAt
+      (authorityVerifiedAt >= approvedAt ||
+        (subjectInformationShownAt !== null && authorityVerifiedAt >= subjectInformationShownAt))
+  );
+  if (contradicted) {
+    return fail(
+      "A grantor saw subject-specific information or had an approval accepted before the AS verified their authority."
+    );
+  }
+  return trace.approvals.some(
+    ({ authorityVerifiedAt, subjectInformationShownAt }) =>
+      authorityVerifiedAt === null || subjectInformationShownAt === null
   )
-    ? pass()
-    : fail(
-        "A grantor saw subject-specific information or had an approval accepted before the AS verified their authority."
-      );
+    ? unverified("The trace omitted when authority was verified or subject-specific information was first shown.")
+    : pass();
 }
 
 function sameBindings(left: RepresentativeBindings, right: readonly GrantorBinding[]): boolean {
@@ -127,11 +130,12 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   }
   const states = surfaces.map((surface) => {
     const text = (surface?.text ?? "").toLowerCase();
+    // Both labels appearing together does not say the grantor acts for the subject: require the stated relationship.
     return Boolean(
       surface?.capacityLabel.trim() &&
         surface.subjectLabel.trim() &&
         text.includes(surface.capacityLabel.toLowerCase()) &&
-        text.includes(surface.subjectLabel.toLowerCase())
+        text.replace(/\s+/gu, " ").includes(`on behalf of ${surface.subjectLabel.toLowerCase()}`)
     );
   });
   return states.every(Boolean)

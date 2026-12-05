@@ -158,6 +158,35 @@ const approvalDefects: readonly {
     change: (t) => ({ ...t, approvals: t.approvals.map((a) => ({ ...a, authorityVerifiedAt: null })) }),
   },
   {
+    name: "an out-of-order grantor is not hidden by another grantor with an incomplete trace",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, subjectInformationShownAt: 5 } : { ...a, subjectInformationShownAt: null }
+      ),
+    }),
+  },
+  {
+    name: "an approval accepted at the verification instant is not hidden by an incomplete trace",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, approvedAt: 11, subjectInformationShownAt: null } : { ...a, subjectInformationShownAt: null }
+      ),
+    }),
+  },
+  {
+    name: "an incomplete trace without a contradiction stays unverified",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    expected: "not-verified",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) => (i ? { ...a, subjectInformationShownAt: null } : a)),
+    }),
+  },
+  {
     name: "the artifact drops a grantor",
     slug: "artifact-and-retained-evidence-bind-each-grantor-and-capacity",
     change: (t) => ({ ...t, artifact: { ...t.artifact, grantors: [PARENT] } }),
@@ -191,6 +220,18 @@ const approvalDefects: readonly {
     change: (t) => ({
       ...t,
       approvals: t.approvals.map((a) => ({ ...a, surface: { ...SURFACE, text: "Please confirm this request." } })),
+    }),
+  },
+  {
+    name: "both labels appear without a stated approval on the subject's behalf",
+    slug: "approval-surface-states-the-subject-and-capacity",
+    expected: "not-verified",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a) => ({
+        ...a,
+        surface: { ...SURFACE, text: "Alex Example has a pending request. The parent approved earlier." },
+      })),
     }),
   },
   {
