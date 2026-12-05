@@ -106,7 +106,11 @@ function startStub(): Promise<{ server: Server; url: string }> {
         res.setHeader("PDPP-Version", "0.1");
         return json(res, 200, {
           object: "list",
-          data: [{ id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } }],
+          // Two distinct times, so the window case has a bound with a record on each side.
+          data: [
+            { id: "r1", data: { updated_at: "2026-01-01T00:00:00Z" } },
+            { id: "r0", data: { updated_at: "2025-01-01T00:00:00Z" } },
+          ],
           has_more: false,
         });
       }
