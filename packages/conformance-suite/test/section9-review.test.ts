@@ -465,6 +465,53 @@ test("the publisher check rejects a missing, misclassified or misattributed asse
   }
 });
 
+test("the publisher check rejects a migrated legacy row whose outcome contradicts its legacy outcome", () => {
+  const row = (legacyOutcome: string, outcome: string) => ({
+    caseId: "AS-1/a",
+    legacyOutcome,
+    outcome,
+    ...(outcome === "not-verified" && { reason: "Supply the input." }),
+  });
+  const inspect = (rows: readonly object[]) => {
+    const tallies: Record<string, number> = {};
+    for (const { legacyOutcome } of rows as { legacyOutcome: string }[]) {
+      tallies[legacyOutcome] = (tallies[legacyOutcome] ?? 0) + 1;
+    }
+    return inspectReportClassification(
+      Buffer.from(
+        JSON.stringify({
+          kind: "migrated-legacy-assessment",
+          rows: rows.map((entry, index) => ({ ...entry, caseId: `AS-1/c${index}` })),
+          legacyTallies: tallies,
+          exitCode: 1,
+        })
+      )
+    ).checks[0]?.status;
+  };
+  for (const [legacy, outcome] of [
+    ["pass", "pass"],
+    ["fail", "fail"],
+    ["advisory", "advisory"],
+    ["skip", "not-verified"],
+    ["unsupported", "not-verified"],
+    ["not-tested", "not-verified"],
+    ["not-applicable", "not-verified"],
+    ["not-verified", "not-verified"],
+  ] as const) {
+    assert.equal(inspect([row(legacy, outcome)]), "pass", `${legacy} -> ${outcome}`);
+  }
+  for (const [legacy, outcome] of [
+    ["fail", "pass"],
+    ["pass", "fail"],
+    ["advisory", "pass"],
+    ["fail", "not-verified"],
+    ["skip", "pass"],
+    ["pass", "bogus"],
+  ] as const) {
+    assert.equal(inspect([row(legacy, outcome)]), "fail", `${legacy} -> ${outcome}`);
+  }
+});
+
 test("an offline client plan includes conditional applicability and its role-specific proof procedures", async () => {
   const { rolePlan } = await import("../src/plan.ts");
   const plan = rolePlan("client");

@@ -7,6 +7,8 @@ import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
+/** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
+const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
 
 function object(value: unknown): Record<string, unknown> {
@@ -33,6 +35,11 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
     ...(migrated.some((row) => row.outcome === "not-applicable") ? ["not-applicable-without-evidence"] : []),
     ...(migrated.some((row) => row.outcome === "not-verified" && !row.reason) ? ["missing-reason"] : []),
+    ...(migrated.some(
+      (row) => row.outcome !== (CARRIED.has(String(row.legacyOutcome)) ? row.legacyOutcome : "not-verified")
+    )
+      ? ["outcome-polarity"]
+      : []),
     ...Object.keys(legacy)
       .filter((key) => legacy[key] !== tally(key))
       .map((key) => `tally-${key}`),
