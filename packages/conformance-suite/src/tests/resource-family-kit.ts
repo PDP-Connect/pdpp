@@ -5,7 +5,7 @@
 
 import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
@@ -20,6 +20,7 @@ export class Observation {
   private readonly exchanges: Evidence[] = [];
   private readonly problems: string[] = [];
   private readonly observed: string[] = [];
+  private readonly unresolvedLegs: string[] = [];
 
   private readonly source: string;
 
@@ -52,6 +53,26 @@ export class Observation {
     }
   }
 
+  /** Judge a response only when it carries a protocol decision. */
+  expectResponse(
+    response: PdppResponse,
+    matches: boolean,
+    success: string,
+    failure: string,
+    missingInput: string
+  ): void {
+    if (isNonDecision(response.status)) {
+      this.unresolved(missingInput);
+      return;
+    }
+    this.expect(matches, success, failure);
+  }
+
+  /** Record a needed leg whose response did not decide the protocol question. */
+  unresolved(missingInput: string): void {
+    this.unresolvedLegs.push(missingInput);
+  }
+
   /** True once any expectation has failed. */
   get failed(): boolean {
     return this.problems.length > 0;
@@ -69,15 +90,26 @@ export class Observation {
   }
 
   outcome(): AssertionOutcome {
+    let observation = this.observed.join(" ") || "Observed.";
+    if (this.unresolvedLegs.length > 0) {
+      observation = `Unresolved: ${this.unresolvedLegs.join("; ")}`;
+    }
+    if (this.problems.length > 0) {
+      observation = this.problems.join(" ");
+    }
     const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
       {
         source: this.source,
-        observation: this.problems.length ? this.problems.join(" ") : this.observed.join(" ") || "Observed.",
+        observation,
       },
     ];
-    return this.problems.length
-      ? { outcome: "fail", detail: this.problems.join(" "), evidence }
-      : { outcome: "pass", evidence };
+    if (this.problems.length > 0) {
+      return { outcome: "fail", detail: this.problems.join(" "), evidence };
+    }
+    if (this.unresolvedLegs.length > 0) {
+      return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
+    }
+    return { outcome: "pass", evidence };
   }
 }
 

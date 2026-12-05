@@ -3,8 +3,8 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { BlobFixture } from "../harness/adapter.ts";
+import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
@@ -394,11 +394,11 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return fail("The blob reference fetch_url did not carry the record's instance_id exactly once.", evidence);
       }
       const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
-      if (served?.origin !== new URL(adapter.baseUrl).origin || served.pathname !== endpoint) {
-        return fail("The blob reference fetch_url does not address this blob on the resource server.", evidence);
+      if (!served) {
+        return fail("The blob reference fetch_url was not an absolute or resolvable URL.", evidence);
       }
       // The control is the served fetch_url itself. A redirect is captured, not followed.
-      const withInstance = await requestCoreBytes(adapter.baseUrl, `${served.pathname}${served.search}`, { token });
+      const withInstance = await requestCoreBytes(served.origin, `${served.pathname}${served.search}`, { token });
       evidence.push(withInstance.evidence);
       const without = await requestCore(adapter.baseUrl, endpoint, { token, redirect: "manual" });
       evidence.push(without.evidence);

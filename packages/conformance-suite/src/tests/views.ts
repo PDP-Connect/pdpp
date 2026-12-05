@@ -243,6 +243,12 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
       const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
+      if (after.status === 200 && recordsExposing(after.json, widenWith)) {
+        return fail(
+          `After field '${widenWith}' was added to view '${declared.view}', the ORIGINAL access token began returning that field. Core Section 5 "View evolution": grants are bound to the field set resolved at issuance and \`fields\` in the StreamGrant is authoritative, not the view name — adding a field to a view never silently widens an existing grant. Re-consent is required before a client reaches new fields. The owner approved ${JSON.stringify(declared.fields)}; the client now receives '${widenWith}' as well.`,
+          evidence
+        );
+      }
       if (
         after.status !== 200 ||
         typeof after.json !== "object" ||
@@ -251,13 +257,6 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       ) {
         return unverified(
           `The after-widen read returned HTTP ${after.status} without a decoded record page, so the original token's scope cannot be compared.`,
-          evidence
-        );
-      }
-      const leaked = recordsExposing(after.json, widenWith);
-      if (leaked) {
-        return fail(
-          `After field '${widenWith}' was added to view '${declared.view}', the ORIGINAL access token began returning that field. Core Section 5 "View evolution": grants are bound to the field set resolved at issuance and \`fields\` in the StreamGrant is authoritative, not the view name — adding a field to a view never silently widens an existing grant. Re-consent is required before a client reaches new fields. The owner approved ${JSON.stringify(declared.fields)}; the client now receives '${widenWith}' as well.`,
           evidence
         );
       }

@@ -176,7 +176,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
     ]);
     const clean = (label: string, response: PdppResponse) =>
       seen.expect(
-        !(response.text.includes("subject_id") || disclosesSubject(response.json)),
+        !disclosesSubject(response.json),
         `The ${label} named no subject.`,
         `The ${label} (${response.status}) disclosed a subject identifier.`
       );

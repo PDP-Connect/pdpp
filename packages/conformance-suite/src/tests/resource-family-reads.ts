@@ -27,9 +27,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
 };
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
-const NAMES = /^.*:\s*/u;
-const TRAILING_DOT = /\.$/u;
-const COMMA_SEPARATOR = /,\s*/u;
 
 const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], async (family) => {
   const { instances, time } = family.fixture.cast;
@@ -300,7 +297,8 @@ const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"],
   });
   const error = errorOf(response);
   const message = String(error.message ?? "");
-  const named = message.replace(NAMES, "").replace(TRAILING_DOT, "").split(COMMA_SEPARATOR);
+  const fieldTokens = message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+  const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
   seen.expect(
     response.status === 403 &&
       error.code === "field_not_granted" &&
@@ -310,7 +308,7 @@ const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"],
     `The mixed request returned ${response.status} ${String(error.code)}; it must be 403 field_not_granted with no records.`
   );
   seen.expect(
-    sameSet(named, ["body", "created_at"]) && !message.includes("title"),
+    sameSet(named, ["body", "created_at"]),
     "The error named exactly the ungranted fields.",
     `The error message "${message}" did not name exactly body and created_at.`
   );

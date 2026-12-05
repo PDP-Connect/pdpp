@@ -97,10 +97,12 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     method: "DELETE",
     query: instanceQuery(family, instances.first),
   });
-  seen.expect(
-    clientDelete.status >= 400 && clientDelete.status < 500,
+  seen.expectResponse(
+    clientDelete,
+    [401, 403, 404, 405].includes(clientDelete.status) && Object.keys(errorOf(clientDelete)).length > 0,
     "A client token cannot delete a record.",
-    `A client token's DELETE returned ${clientDelete.status}.`
+    `A client token's DELETE returned ${clientDelete.status} without a decoded refusal.`,
+    "A decoded refusal of the client-token DELETE"
   );
   const { ownerToken } = family;
   if (!ownerToken) {

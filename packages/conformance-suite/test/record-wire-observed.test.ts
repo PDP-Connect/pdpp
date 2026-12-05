@@ -107,15 +107,17 @@ it("a blob fetch passes when the served fetch_url returns the stored bytes and o
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
-for (const [label, fetchUrl] of [
-  ["another host", "https://other.example/v1/blobs/B?instance_id=i1"],
-  ["another blob", "/v1/blobs/different?instance_id=i1"],
-] as const) {
-  it(`a blob fetch does not pass when fetch_url names ${label}`, async () => {
-    const result = await blobRun({ fetchUrl, named: served });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-  });
-}
+it("a blob fetch does not pass when fetch_url names another host", async () => {
+  // Core 566 and 2354 require instance_id on fetch_url, not same-origin delivery. This mock cannot
+  // answer the external host, so the suite has no byte evidence and must not fail the target.
+  const result = await blobRun({ fetchUrl: "https://other.example/v1/blobs/B?instance_id=i1", named: served });
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a blob fetch fails when fetch_url names another blob", async () => {
+  const result = await blobRun({ fetchUrl: "/v1/blobs/different?instance_id=i1", named: served });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
 
 it("a blob fetch does not pass when the instance-bearing read returns other bytes", async () => {
   const result = await blobRun({
