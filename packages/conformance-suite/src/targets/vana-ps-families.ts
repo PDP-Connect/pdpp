@@ -126,14 +126,22 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 body: JSON.stringify(document),
               });
               if (response.ok) {
-                const acknowledgement = (await response.json().catch(() => undefined)) as
-                  | { accepted?: unknown; status?: unknown }
+                // The Personal Server's route contract (personal-server-ts routes/pdpp-declarations.ts): acceptance
+                // is 200 with the snapshot now retained for the key, never a bare 2xx.
+                const snapshot = (await response.json().catch(() => undefined)) as
+                  | { source_id?: unknown; digest?: unknown }
+                  | null
                   | undefined;
-                if (acknowledgement?.accepted === true || acknowledgement?.status === "accepted") {
+                if (
+                  typeof snapshot?.source_id === "string" &&
+                  snapshot.source_id !== "" &&
+                  typeof snapshot.digest === "string" &&
+                  snapshot.digest !== ""
+                ) {
                   return "accepted";
                 }
                 throw new MissingFamilyInput(
-                  `A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered ${response.status} without one)`
+                  `A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered ${response.status} without the retained snapshot)`
                 );
               }
               // Only a structured 4xx that is not about the caller, route or load judges the document.

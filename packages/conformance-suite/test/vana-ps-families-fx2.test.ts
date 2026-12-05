@@ -29,5 +29,21 @@ it("does not treat an empty 2xx or a non-decision status mentioning validation a
   await assert.rejects(() => admit(Response.json({ error: "validation_failed" }, { status: 401 })), MissingFamilyInput);
   await assert.rejects(() => admit(Response.json({ error: "validation_failed" }, { status: 404 })), MissingFamilyInput);
   assert.equal(await admit(Response.json({ error: "validation_failed" }, { status: 400 })), "rejected");
-  assert.equal(await admit(Response.json({ accepted: true }, { status: 201 })), "accepted");
+  assert.equal(
+    await admit(
+      Response.json({
+        source_id: "https://source.example",
+        source_kind: "connector",
+        version: "r1",
+        digest: "sha256:abc",
+        streams: ["items"],
+      })
+    ),
+    "accepted"
+  );
+});
+
+it("does not take an invented acknowledgment shape for the route's retained snapshot", async () => {
+  await assert.rejects(() => admit(Response.json({ accepted: true })), MissingFamilyInput);
+  await assert.rejects(() => admit(Response.json({ version: "r1" })), MissingFamilyInput);
 });

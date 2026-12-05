@@ -88,7 +88,15 @@ test("the token family reads with the token over the server's own stream route a
 
 test("declaration admission posts the operator credential and maps the server's decision", async () => {
   const { calls, http } = fakeServer((call) =>
-    call.body.includes("bad") ? json({ error: "invalid_document" }, 400) : json({ accepted: true })
+    call.body.includes("bad")
+      ? json({ error: "invalid_document" }, 400)
+      : json({
+          source_id: "https://source.example",
+          source_kind: "connector",
+          version: "r1",
+          digest: "sha256:abc",
+          streams: ["items"],
+        })
   );
   const registry = vanaFamilies(config, http).authorization?.declarations;
   assert.ok(registry);
