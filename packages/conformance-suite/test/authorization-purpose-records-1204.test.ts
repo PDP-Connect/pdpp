@@ -29,7 +29,7 @@ function reviewing(
 
 test("the case states AS-6a, AS-6b and AS-6c as separate records", async () => {
   const clean = await records(createAuthorizationStandIn());
-  assert.deepEqual(Object.keys(clean).sort(), ["AS-6a", "AS-6b", "AS-6c"]);
+  assert.deepEqual(Object.keys(clean).sort((a, b) => a.localeCompare(b)), ["AS-6a", "AS-6b", "AS-6c"]);
   assert.equal(clean["AS-6a"], "pass");
   assert.equal(clean["AS-6b"], "pass");
 });
