@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "886851d155dc65b6025025ad32e9562a666caad346468cb0ae9b63aeb6334b09",
+    "suiteSha256": "f65046df8b24ff3b5344cd02304357cd44daeebfa7eea2a7a4c335aab5d4d8f8",
     "reportVersion": "2"
   },
   "numbered": {
@@ -253,7 +253,7 @@
     "AS-16/consent-time-field-not-declared-in-schema-refused": "pass",
     "AS-16/declaration-equivocation-refused-and-prior-content-retained": "fail",
     "AS-16/duplicate-stream-in-a-selection-preset-refused": "not-verified",
-    "AS-16/embedded-schema-remote-reference-refused": "pass",
+    "AS-16/embedded-schema-remote-reference-refused": "not-verified",
     "AS-16/key-field-not-declared-in-schema-refused": "pass",
     "AS-16/provider-native-source-id-mismatch-refused": "not-verified",
     "AS-18/introspection-requires-authentication": "pass",
@@ -1826,6 +1826,7 @@
     "authorization-server/8.15-10": "not-verified",
     "authorization-server/8.3-18": "not-verified",
     "authorization-server/8.3-22": "not-verified",
+    "authorization-server/8.3-3": "not-verified",
     "authorization-server/8.3-4": "not-verified",
     "authorization-server/8.3-5": "not-verified",
     "authorization-server/8.3-6": "not-verified",

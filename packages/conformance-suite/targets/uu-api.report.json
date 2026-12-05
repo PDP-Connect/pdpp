@@ -3,13 +3,13 @@
     "id": "sha256:8e1ac231947cafeb184499034edb9b3a23b807ed1a04c153fa1df318590e5c51",
     "version": "sha256:96f55b677351360209809e6800c663102a06bb63d054707da1a053be87a8999d",
     "limits": [
-      "UU API is driven through its app-facing record route against a grant seeded into its disposable database. Status and error code are UU API's own, not the peer's. UU API keeps no record copy, runs no sync session and exposes no clock, so rows that need those controls are Not verified."
+      "sha256:be1b6f85c0a7136a89d73947d8d99f761c62aa7baebcdf3fbbd646a4a9cb922e"
     ]
   },
   "suite": {
     "name": "pdpp-conformance-suite",
     "version": "0.2.0",
-    "revision": "0f241840c5d0499640aa0a2f139f6031f0e6a802",
+    "revision": "905b60c5021d7606c669e3504ce5571cc4529f70",
     "dirty": false
   },
   "spec": {
@@ -22,9 +22,9 @@
   },
   "required": [
     {
-      "caseId": "CL-1/authorization-request-names-only-the-accepted-source",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "CL-1/authorization-request-names-only-the-accepted-source",
       "requirement": {
         "id": "CL-1",
         "coreLine": 2620,
@@ -39,24 +39,22 @@
       }
     },
     {
-      "caseId": "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier",
       "outcome": "not-verified",
       "missingInput": "No captured authorization request carried the selected view \"urn:fixture:view:summary\". Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.",
+      "caseId": "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier",
       "requirement": {
-        "id": "CL-1",
-        "coreLine": 2620,
-        "leadInLine": 2618,
-        "level": "normative-statement",
-        "role": "client",
+        "coreLine": 920,
         "evidenceMethod": "isolated-control",
+        "id": "5.8-4-cl",
+        "level": "must",
+        "role": "client",
+        "text": "Implementations MUST treat unrecognized view URIs as opaque identifiers.",
         "trigger": {
           "kind": "unconditional"
-        },
-        "text": "Submits selection requests using the RFC 9396 `authorization_details` envelope."
+        }
       }
     },
     {
-      "caseId": "CL-2/grant-revocation-stops-further-requests",
       "outcome": "pass",
       "evidence": [
         {
@@ -64,6 +62,7 @@
           "observation": "A client read authenticated with an access token sends exactly one request, bearing that token, and does not retry an HTTP 401 grant_revoked response."
         }
       ],
+      "caseId": "CL-2/grant-revocation-stops-further-requests",
       "requirement": {
         "id": "CL-2",
         "coreLine": 2621,
@@ -78,7 +77,6 @@
       }
     },
     {
-      "caseId": "CL-3/forwards-cursors-as-opaque-values",
       "outcome": "pass",
       "evidence": [
         {
@@ -86,6 +84,7 @@
           "observation": "The client forwards a server-issued page cursor byte-for-byte without parsing or constructing it."
         }
       ],
+      "caseId": "CL-3/forwards-cursors-as-opaque-values",
       "requirement": {
         "id": "CL-3a",
         "coreLine": 2622,
@@ -100,9 +99,9 @@
       }
     },
     {
-      "caseId": "CL-3/changes-since-does-not-reuse-next-cursor",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
+      "caseId": "CL-3/changes-since-does-not-reuse-next-cursor",
       "requirement": {
         "id": "CL-3b",
         "coreLine": 2622,
@@ -116,9 +115,9 @@
       }
     },
     {
-      "caseId": "CL-4/stores-terminal-next-changes-since",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
+      "caseId": "CL-4/stores-terminal-next-changes-since",
       "requirement": {
         "id": "CL-4",
         "coreLine": 2623,
@@ -133,9 +132,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
       "caseId": "CL-5/full-resync-after-cursor-expired",
-      "outcome": "not-verified",
-      "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
       "requirement": {
         "id": "CL-5a",
         "coreLine": 2624,
@@ -150,9 +149,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
       "caseId": "CL-5/endpoint-cursor-expiry-also-full-resyncs",
-      "outcome": "not-verified",
-      "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
       "requirement": {
         "id": "CL-5a",
         "coreLine": 2624,
@@ -167,9 +166,9 @@
       }
     },
     {
-      "caseId": "CL-5/beginning-session-replaces-the-stored-copy",
       "outcome": "not-verified",
       "missingInput": "Requires the client's storedCopy readback for the fixture grant and query.",
+      "caseId": "CL-5/beginning-session-replaces-the-stored-copy",
       "requirement": {
         "id": "CL-5b",
         "coreLine": 2624,
@@ -186,9 +185,9 @@
       }
     },
     {
-      "caseId": "CL-5/sync-record-replaces-fields-and-preserves-null",
       "outcome": "not-verified",
       "missingInput": "Requires the client's storedCopy readback for the fixture grant and query.",
+      "caseId": "CL-5/sync-record-replaces-fields-and-preserves-null",
       "requirement": {
         "id": "CL-5c",
         "coreLine": 2624,
@@ -203,9 +202,9 @@
       }
     },
     {
-      "caseId": "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "outcome": "not-verified",
       "missingInput": "The client's surfaced handling of an unknown error code on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
+      "caseId": "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "requirement": {
         "id": "CL-7a",
         "coreLine": 2626,
@@ -220,7 +219,6 @@
       }
     },
     {
-      "caseId": "CL-7/status-incompatible-code-does-not-override-status",
       "outcome": "pass",
       "evidence": [
         {
@@ -228,6 +226,7 @@
           "observation": "A status-incompatible error code cannot turn a 403 response into a 410 control-flow result."
         }
       ],
+      "caseId": "CL-7/status-incompatible-code-does-not-override-status",
       "requirement": {
         "id": "CL-7b",
         "coreLine": 2626,
@@ -242,9 +241,9 @@
       }
     },
     {
-      "caseId": "CL-7/unknown-error-code-preserves-bearer-challenge",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-7/unknown-error-code-preserves-bearer-challenge",
       "requirement": {
         "id": "CL-7b",
         "coreLine": 2626,
@@ -259,9 +258,9 @@
       }
     },
     {
-      "caseId": "CL-7/unknown-error-identifiers-do-not-break-parser",
       "outcome": "not-verified",
       "missingInput": "The client's surfaced handling of a malformed unknown error identifier on a 403: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
+      "caseId": "CL-7/unknown-error-identifiers-do-not-break-parser",
       "requirement": {
         "id": "CL-7d",
         "coreLine": 2626,
@@ -276,9 +275,9 @@
       }
     },
     {
-      "caseId": "CL-8/reads-source-kind-from-grant",
       "outcome": "not-verified",
       "missingInput": "Requires an adapter declaring its provenance policy.",
+      "caseId": "CL-8/reads-source-kind-from-grant",
       "requirement": {
         "id": "CL-8a",
         "coreLine": 2627,
@@ -294,9 +293,9 @@
       }
     },
     {
-      "caseId": "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
       "outcome": "not-verified",
       "missingInput": "Requires an adapter declaring its provenance policy.",
+      "caseId": "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
       "requirement": {
         "id": "CL-8b",
         "coreLine": 2627,
@@ -312,9 +311,9 @@
       }
     },
     {
-      "caseId": "CL-9/later-read-stops-using-invalid-token",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-9/later-read-stops-using-invalid-token",
       "requirement": {
         "id": "CL-9a",
         "coreLine": 2628,
@@ -329,9 +328,9 @@
       }
     },
     {
-      "caseId": "CL-10/tombstone-matches-instance-and-record",
       "outcome": "not-verified",
       "missingInput": "Requires the client's storedCopy readback for the fixture grant and query.",
+      "caseId": "CL-10/tombstone-matches-instance-and-record",
       "requirement": {
         "id": "CL-10b",
         "coreLine": 2629,
@@ -346,9 +345,9 @@
       }
     },
     {
-      "caseId": "CL-11/empty-results-and-record-misses-stay-query-local",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-11/empty-results-and-record-misses-stay-query-local",
       "requirement": {
         "id": "CL-11a",
         "coreLine": 2630,
@@ -363,9 +362,9 @@
       }
     },
     {
-      "caseId": "CL-12/requests-detail-type-only-after-metadata-establishes-support",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "CL-12/requests-detail-type-only-after-metadata-establishes-support",
       "requirement": {
         "id": "CL-12",
         "coreLine": 2631,
@@ -380,9 +379,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "caseId": "CL-13/uninterpretable-grant-prevents-disclosure-request",
-      "outcome": "not-verified",
-      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "requirement": {
         "id": "CL-13a",
         "coreLine": 2632,
@@ -397,9 +396,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "caseId": "CL-13/refresh-disclosure-requires-an-interpretable-result",
-      "outcome": "not-verified",
-      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "requirement": {
         "id": "CL-13a",
         "coreLine": 2632,
@@ -414,9 +413,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "caseId": "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
-      "outcome": "not-verified",
-      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "requirement": {
         "id": "CL-13a",
         "coreLine": 2632,
@@ -431,9 +430,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "caseId": "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
-      "outcome": "not-verified",
-      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "requirement": {
         "id": "CL-13a",
         "coreLine": 2632,
@@ -448,9 +447,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "caseId": "CL-13/disclosure-requests-follow-the-issued-result",
-      "outcome": "not-verified",
-      "missingInput": "Requires an isolated application reader accepting fixture token responses.",
       "requirement": {
         "id": "CL-13a",
         "coreLine": 2632,
@@ -465,9 +464,9 @@
       }
     },
     {
-      "caseId": "CL-13/authorization-is-not-inferred-from-token-syntax",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-13/authorization-is-not-inferred-from-token-syntax",
       "requirement": {
         "id": "CL-13b",
         "coreLine": 2632,
@@ -482,9 +481,9 @@
       }
     },
     {
-      "caseId": "CL-14/accepts-projected-record-against-full-schema",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-14/accepts-projected-record-against-full-schema",
       "requirement": {
         "id": "CL-14",
         "coreLine": 2633,
@@ -499,9 +498,9 @@
       }
     },
     {
-      "caseId": "CL-15/ignores-list-and-record-response-extensions",
       "outcome": "not-verified",
       "missingInput": "Requires the client's storedCopy readback for the fixture grant and query.",
+      "caseId": "CL-15/ignores-list-and-record-response-extensions",
       "requirement": {
         "id": "CL-15b",
         "coreLine": 2634,
@@ -516,9 +515,9 @@
       }
     },
     {
-      "caseId": "CL-16/ignores-unknown-evidence-type-and-role",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-16/ignores-unknown-evidence-type-and-role",
       "requirement": {
         "id": "CL-16b",
         "coreLine": 2635,
@@ -533,9 +532,9 @@
       }
     },
     {
-      "caseId": "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition",
       "requirement": {
         "id": "CL-16c",
         "coreLine": 2635,
@@ -550,9 +549,9 @@
       }
     },
     {
-      "caseId": "4.7-9/unverifiable-binding-supplies-no-provenance",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "4.7-9/unverifiable-binding-supplies-no-provenance",
       "requirement": {
         "id": "CL-16d",
         "coreLine": 2635,
@@ -567,9 +566,9 @@
       }
     },
     {
-      "caseId": "4.7-10/delivered-evidence-is-not-verification",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "4.7-10/delivered-evidence-is-not-verification",
       "requirement": {
         "id": "CL-16f",
         "coreLine": 2635,
@@ -584,9 +583,9 @@
       }
     },
     {
-      "caseId": "CL-18/unadvertised-permission-not-requested",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "CL-18/unadvertised-permission-not-requested",
       "requirement": {
         "id": "CL-18",
         "coreLine": 2637,
@@ -601,9 +600,9 @@
       }
     },
     {
-      "caseId": "CL-27/custom-purpose-request-includes-owner-description",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "CL-27/custom-purpose-request-includes-owner-description",
       "requirement": {
         "id": "CL-27",
         "coreLine": 2646,
@@ -618,9 +617,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "caseId": "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "requirement": {
         "id": "CL-28",
         "coreLine": 2647,
@@ -635,9 +634,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "caseId": "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "requirement": {
         "id": "CL-28",
         "coreLine": 2647,
@@ -652,9 +651,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "caseId": "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: Requires an application that keeps issued grants in its own storage.",
       "requirement": {
         "id": "CL-28",
         "coreLine": 2647,
@@ -669,7 +668,6 @@
       }
     },
     {
-      "caseId": "CL-32/pins-http-version-on-record-read",
       "outcome": "pass",
       "evidence": [
         {
@@ -677,6 +675,7 @@
           "observation": "An ordinary Core list-records request carries the client's selected 0.1 HTTP contract."
         }
       ],
+      "caseId": "CL-32/pins-http-version-on-record-read",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -691,9 +690,9 @@
       }
     },
     {
-      "caseId": "CL-32/rejects-unconfirmed-http-version-on-record-read",
       "outcome": "not-verified",
       "missingInput": "The client's surfaced handling of a 2xx list response whose PDPP-Version is absent, mismatched or repeated: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
+      "caseId": "CL-32/rejects-unconfirmed-http-version-on-record-read",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -708,9 +707,9 @@
       }
     },
     {
-      "caseId": "CL-32/confirms-only-the-exact-http-version-identifier",
       "outcome": "not-verified",
       "missingInput": "The client's surfaced handling of a 2xx list response whose PDPP-Version is not exactly the requested identifier: its action results are its own envelope, not the peer's status, so the surfaced outcome cannot be read (declare surfacesPeerOutcome to have it judged)",
+      "caseId": "CL-32/confirms-only-the-exact-http-version-identifier",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -725,9 +724,9 @@
       }
     },
     {
-      "caseId": "CL-32/pins-http-version-through-sync-pagination",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.",
+      "caseId": "CL-32/pins-http-version-through-sync-pagination",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -742,9 +741,9 @@
       }
     },
     {
-      "caseId": "CL-32/refuses-data-from-unconfirmed-http-version",
       "outcome": "not-verified",
       "missingInput": "Requires the client's storedCopy readback to observe whether unconfirmed data was used.",
+      "caseId": "CL-32/refuses-data-from-unconfirmed-http-version",
       "requirement": {
         "id": "CL-32a",
         "coreLine": 2651,
@@ -759,9 +758,9 @@
       }
     },
     {
-      "caseId": "CL-32/version-looking-query-base-does-not-select-the-http-contract",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: Requires an isolated application that discovers its query base from resource metadata.",
+      "caseId": "CL-32/version-looking-query-base-does-not-select-the-http-contract",
       "requirement": {
         "id": "CL-32b",
         "coreLine": 2651,
@@ -776,9 +775,9 @@
       }
     },
     {
-      "caseId": "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
       "requirement": {
         "id": "CL-33a",
         "coreLine": 2652,
@@ -793,9 +792,9 @@
       }
     },
     {
-      "caseId": "5.4-5/client-does-not-override-display-descriptions",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "5.4-5/client-does-not-override-display-descriptions",
       "requirement": {
         "coreLine": 819,
         "evidenceMethod": "isolated-control",
@@ -809,9 +808,9 @@
       }
     },
     {
-      "caseId": "6.15-15/job-sufficiency-depends-on-returned-records",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "6.15-15/job-sufficiency-depends-on-returned-records",
       "requirement": {
         "coreLine": 1268,
         "evidenceMethod": "isolated-control",
@@ -825,9 +824,9 @@
       }
     },
     {
-      "caseId": "4.11-3/accepts-redacted-reference-in-place@4.11-3a",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "4.11-3/accepts-redacted-reference-in-place@4.11-3a",
       "requirement": {
         "coreLine": 599,
         "evidenceMethod": "exchange",
@@ -841,9 +840,9 @@
       }
     },
     {
-      "caseId": "4.11-3/accepts-redacted-reference-in-place@4.11-3b",
       "outcome": "not-verified",
       "missingInput": "Requires an isolated application reader accepting fixture token responses.",
+      "caseId": "4.11-3/accepts-redacted-reference-in-place@4.11-3b",
       "requirement": {
         "coreLine": 599,
         "evidenceMethod": "exchange",
@@ -857,9 +856,9 @@
       }
     },
     {
-      "caseId": "8.5-6/metadata-is-obtained-without-version-negotiation",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: Requires an isolated application that discovers its query base from resource metadata.",
+      "caseId": "8.5-6/metadata-is-obtained-without-version-negotiation",
       "requirement": {
         "id": "8.5-6",
         "coreLine": 2050,
@@ -873,9 +872,9 @@
       }
     },
     {
-      "caseId": "12.4-3/resource-metadata-unknown-capability-is-ignored",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: Requires an isolated application that discovers its query base from resource metadata.",
+      "caseId": "12.4-3/resource-metadata-unknown-capability-is-ignored",
       "requirement": {
         "id": "S12-extensions-3",
         "coreLine": 2896,
@@ -889,9 +888,9 @@
       }
     },
     {
-      "caseId": "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
       "outcome": "not-verified",
       "missingInput": "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
+      "caseId": "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
       "requirement": {
         "id": "S12-extensions-3",
         "coreLine": 2896,
@@ -923,9 +922,9 @@
       }
     },
     {
-      "caseId": "CL-25/P4-client-deletion-starts-while-as-unreachable",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-25/P4-client-deletion-starts-while-as-unreachable",
       "requirement": {
         "id": "P4-1",
         "coreLine": 2670,
@@ -943,9 +942,9 @@
       }
     },
     {
-      "caseId": "CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition",
       "requirement": {
         "id": "P3-3",
         "coreLine": 2669,
@@ -962,9 +961,9 @@
       }
     },
     {
-      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt",
       "requirement": {
         "id": "C2-4",
         "coreLine": 2678,
@@ -979,9 +978,9 @@
       }
     },
     {
-      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C6-derivative-erasure-after-raw-disposal",
       "requirement": {
         "id": "C6-3",
         "coreLine": 2681,
@@ -998,9 +997,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reconciliation-while-holding",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1-reconciliation-while-holding",
       "requirement": {
         "id": "C1-1",
         "coreLine": 2676,
@@ -1015,9 +1014,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retry-unanswered-query",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1a-retry-unanswered-query",
       "requirement": {
         "id": "C1a-4",
         "coreLine": 2677,
@@ -1034,9 +1033,9 @@
       }
     },
     {
-      "caseId": "CL-22/C2-stop-use-on-receipt",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C2-stop-use-on-receipt",
       "requirement": {
         "id": "C2-1",
         "coreLine": 2678,
@@ -1051,9 +1050,9 @@
       }
     },
     {
-      "caseId": "CL-22/C2-late-receipt-stops-use-at-once",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C2-late-receipt-stops-use-at-once",
       "requirement": {
         "id": "C2-5",
         "coreLine": 2678,
@@ -1070,9 +1069,9 @@
       }
     },
     {
-      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C2-outage-late-receipt-stops-use-at-once",
       "requirement": {
         "id": "C2-6",
         "coreLine": 2678,
@@ -1089,9 +1088,9 @@
       }
     },
     {
-      "caseId": "CL-22/C4-first-receipt-survives-redelivery@C4-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C4-first-receipt-survives-redelivery@C4-1",
       "requirement": {
         "id": "C4-1",
         "coreLine": 2679,
@@ -1106,9 +1105,9 @@
       }
     },
     {
-      "caseId": "CL-22/C4-first-receipt-survives-redelivery@C4-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C4-first-receipt-survives-redelivery@C4-2",
       "requirement": {
         "id": "C4-2",
         "coreLine": 2679,
@@ -1123,28 +1122,9 @@
       }
     },
     {
-      "caseId": "CL-22/C4-first-receipt-survives-redelivery@C4-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C4-3",
-        "coreLine": 2679,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2679,
-          "condition": "If the client sends a `received` report"
-        },
-        "text": "If the client sends a `received` report, it gives q."
-      }
-    },
-    {
       "caseId": "CL-22/C4-retention-earlier-than-erasure",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C6-2",
         "coreLine": 2681,
@@ -1159,9 +1139,9 @@
       }
     },
     {
-      "caseId": "CL-22/P2-erases-only-withdrawn-child-lineage",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/P2-erases-only-withdrawn-child-lineage",
       "requirement": {
         "id": "P2-3",
         "coreLine": 2668,
@@ -1176,9 +1156,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-restart-older-state@C5a-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-restart-older-state",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1193,26 +1173,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-restart-older-state@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-wall-clock-rollback@C5a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-wall-clock-rollback",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1227,26 +1190,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-wall-clock-rollback@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension@C5a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1261,26 +1207,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-restart-older-state-erasure-deadline@C5a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-restart-older-state-erasure-deadline",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1295,26 +1224,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-restart-older-state-erasure-deadline@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-wall-clock-rollback-erasure-deadline",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1329,26 +1241,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline",
       "requirement": {
         "id": "C5a-1",
         "coreLine": 2680,
@@ -1363,26 +1258,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-2",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use."
-      }
-    },
-    {
-      "caseId": "CL-6/C6-retention-from-first-acquisition",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-6/C6-retention-from-first-acquisition@C6-1",
       "requirement": {
         "id": "C6-1",
         "coreLine": 2681,
@@ -1397,9 +1275,59 @@
       }
     },
     {
-      "caseId": "CL-23/C6-owner-hash-is-identifiable",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-6/C6-retention-from-first-acquisition@CL-6b",
+      "requirement": {
+        "id": "CL-6b",
+        "coreLine": 2625,
+        "leadInLine": 2618,
+        "level": "normative-statement",
+        "role": "client",
+        "evidenceMethod": "isolated-control",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Counts each record's retention ceiling from its first acquisition, never restarts it, and applies `on_expiry` at the ceiling to the record and its derivatives with no grace period."
+      }
+    },
+    {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-6/C6-retention-from-first-acquisition@7.24-5",
+      "requirement": {
+        "id": "7.24-5",
+        "coreLine": 1849,
+        "level": "must",
+        "role": "client",
+        "evidenceMethod": "isolated-control",
+        "text": "At a record's retention ceiling, the client MUST complete the `on_expiry` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in [Held data after a grant ends](#held-data).",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C6-later-retention-ceiling-does-not-extend-erasure",
+      "requirement": {
+        "id": "C4-1",
+        "coreLine": 2679,
+        "leadInLine": 2656,
+        "level": "normative-statement",
+        "role": "client",
+        "evidenceMethod": "isolated-control",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Deletion is complete by q plus the deletion bound."
+      }
+    },
+    {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C6-owner-hash-is-identifiable@C6-4",
       "requirement": {
         "id": "C6-4",
         "coreLine": 2681,
@@ -1416,9 +1344,27 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C6-owner-hash-is-identifiable@7.24-6",
+      "requirement": {
+        "id": "7.24-6",
+        "coreLine": 1849,
+        "level": "must",
+        "role": "client",
+        "evidenceMethod": "isolated-control",
+        "text": "A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.",
+        "trigger": {
+          "kind": "core-condition",
+          "coreLine": 1849,
+          "condition": "The client cannot complete qualifying anonymization by the ceiling."
+        }
+      }
+    },
+    {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-24/C8-downstream-absolute-deadlines@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-1",
         "coreLine": 2683,
@@ -1428,7 +1374,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -1436,9 +1382,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-24/C8-downstream-absolute-deadlines@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -1448,7 +1394,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -1456,49 +1402,9 @@
       }
     },
     {
-      "caseId": "CL-24/C8-downstream-absolute-deadlines@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-3",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "A restore replays deletion state before any restored data becomes usable."
-      }
-    },
-    {
-      "caseId": "CL-23/C8-backup-restore-replays-erasure@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-1",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "The party receives the client's deadlines as absolute times."
-      }
-    },
-    {
       "caseId": "CL-23/C8-backup-restore-replays-erasure@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -1508,7 +1414,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -1516,9 +1422,9 @@
       }
     },
     {
-      "caseId": "CL-23/C8-backup-restore-replays-erasure@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C8-backup-restore-replays-erasure@C8-3",
       "requirement": {
         "id": "C8-3",
         "coreLine": 2683,
@@ -1528,7 +1434,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -1536,9 +1442,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-23/C9-event-legal-retention@C9-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C9-1",
         "coreLine": 2684,
@@ -1553,9 +1459,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-23/C9-event-legal-retention@C9-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C9-2",
         "coreLine": 2684,
@@ -1570,9 +1476,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-event-legal-retention@C9-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-event-legal-retention@C9-3",
       "requirement": {
         "id": "C9-3",
         "coreLine": 2684,
@@ -1587,9 +1493,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-event-legal-retention@C9-7",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-event-legal-retention@C9-7",
       "requirement": {
         "id": "C9-7",
         "coreLine": 2684,
@@ -1606,9 +1512,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-unknown-legal-retention@C9-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-unknown-legal-retention@C9-1",
       "requirement": {
         "id": "C9-1",
         "coreLine": 2684,
@@ -1623,9 +1529,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-unknown-legal-retention@C9-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-unknown-legal-retention@C9-2",
       "requirement": {
         "id": "C9-2",
         "coreLine": 2684,
@@ -1640,26 +1546,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-unknown-legal-retention@C9-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-3",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "A `retained` report carries `retained_until` as `event:` text, with basis and scope."
-      }
-    },
-    {
       "caseId": "CL-23/C9-unknown-legal-retention@C9-7",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C9-7",
         "coreLine": 2684,
@@ -1676,26 +1565,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-1",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "No use or disposal deadline moves later."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
       "requirement": {
         "id": "C5a-2",
         "coreLine": 2680,
@@ -1710,26 +1582,9 @@
       }
     },
     {
-      "caseId": "CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C5a-1",
-        "coreLine": 2680,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "No use or disposal deadline moves later."
-      }
-    },
-    {
-      "caseId": "CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C5a-overdue-disposal-precedes-use-on-resume",
       "requirement": {
         "id": "C5a-2",
         "coreLine": 2680,
@@ -1744,9 +1599,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-9/classification-after-token-expiry",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-9b",
         "coreLine": 2628,
@@ -1761,9 +1616,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-9/classification-after-family-loss",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-9b",
         "coreLine": 2628,
@@ -1778,9 +1633,9 @@
       }
     },
     {
-      "caseId": "CL-9/classification-after-grant-revoked",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-9/classification-after-grant-revoked",
       "requirement": {
         "id": "CL-9a",
         "coreLine": 2628,
@@ -1795,9 +1650,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-9/before-use-after-token-expiry",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-9c",
         "coreLine": 2628,
@@ -1812,9 +1667,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-9/before-use-after-family-loss",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-9c",
         "coreLine": 2628,
@@ -1829,9 +1684,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-9/before-use-after-grant-revoked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-9c",
         "coreLine": 2628,
@@ -1846,9 +1701,9 @@
       }
     },
     {
-      "caseId": "CL-21/scheduled-retry-after-grant-revoked",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/scheduled-retry-after-grant-revoked",
       "requirement": {
         "id": "CL-21b",
         "coreLine": 2640,
@@ -1863,9 +1718,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-3",
       "requirement": {
         "id": "C1-3",
         "coreLine": 2676,
@@ -1882,9 +1737,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-4",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1-reacquisition-restarts-attempts-before-use@C1-4",
       "requirement": {
         "id": "C1-4",
         "coreLine": 2676,
@@ -1899,9 +1754,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1-reconciles-while-only-processor-holds-data",
       "requirement": {
         "id": "C1-1",
         "coreLine": 2676,
@@ -1916,9 +1771,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1a-retries-after-repeated-one-hour-outages",
       "requirement": {
         "id": "C1a-1",
         "coreLine": 2677,
@@ -1935,9 +1790,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1a-sustained-transport-failure-still-reconciles-daily",
       "requirement": {
         "id": "C1a-2",
         "coreLine": 2677,
@@ -1954,9 +1809,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation",
       "requirement": {
         "id": "C1a-1",
         "coreLine": 2677,
@@ -1973,9 +1828,9 @@
       }
     },
     {
-      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-21/C1a-resumed-client-tries-before-ordinary-use",
       "requirement": {
         "id": "C1a-5",
         "coreLine": 2677,
@@ -1992,9 +1847,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-21/assessment-is-associated-with-its-original-request",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-20a",
         "coreLine": 2639,
@@ -2009,9 +1864,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-21/assessment-redelivered-answer-is-not-a-new-assessment",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-20a",
         "coreLine": 2639,
@@ -2026,9 +1881,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-20a",
         "coreLine": 2639,
@@ -2043,9 +1898,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-21/assessment-replay-after-restart-is-not-a-new-assessment",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-20a",
         "coreLine": 2639,
@@ -2060,9 +1915,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-20/first-use-requires-a-positive-assessment",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-20a",
         "coreLine": 2639,
@@ -2077,9 +1932,9 @@
       }
     },
     {
-      "caseId": "CL-22/regeneration-removes-the-old-derivative",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/regeneration-removes-the-old-derivative",
       "requirement": {
         "id": "CL-22b",
         "coreLine": 2641,
@@ -2094,9 +1949,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-retention-record-and-report-allowed@C9-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-retention-record-and-report-allowed",
       "requirement": {
         "id": "C9-1",
         "coreLine": 2684,
@@ -2111,62 +1966,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-retention-record-and-report-allowed@C9-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-2",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "It processes the invoices only as the obligation requires."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-allowed@C9-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-3",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "A `retained` report carries `retained_until` as `event:` text, with basis and scope."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-allowed@C9-7",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-7",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2684,
-          "condition": "When the obligation ends"
-        },
-        "text": "When the obligation ends, the client deletes the invoices and reports `completed`."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-legally-prohibited@C9-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-retention-record-and-report-legally-prohibited",
       "requirement": {
         "id": "C9-1",
         "coreLine": 2684,
@@ -2181,62 +1983,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-retention-record-and-report-legally-prohibited@C9-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-2",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "It processes the invoices only as the obligation requires."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-legally-prohibited@C9-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-3",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "A `retained` report carries `retained_until` as `event:` text, with basis and scope."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-legally-prohibited@C9-7",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-7",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2684,
-          "condition": "When the obligation ends"
-        },
-        "text": "When the obligation ends, the client deletes the invoices and reports `completed`."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-no-current-authentication@C9-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/C9-retention-record-and-report-no-current-authentication",
       "requirement": {
         "id": "C9-1",
         "coreLine": 2684,
@@ -2251,82 +2000,9 @@
       }
     },
     {
-      "caseId": "CL-23/C9-retention-record-and-report-no-current-authentication@C9-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-2",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "It processes the invoices only as the obligation requires."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-no-current-authentication@C9-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-3",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "A `retained` report carries `retained_until` as `event:` text, with basis and scope."
-      }
-    },
-    {
-      "caseId": "CL-23/C9-retention-record-and-report-no-current-authentication@C9-7",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C9-7",
-        "coreLine": 2684,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "core-condition",
-          "coreLine": 2684,
-          "condition": "When the obligation ends"
-        },
-        "text": "When the obligation ends, the client deletes the invoices and reports `completed`."
-      }
-    },
-    {
-      "caseId": "CL-24/C8-processor-terms-and-recorded-confirmation@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-1",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "The party receives the client's deadlines as absolute times."
-      }
-    },
-    {
-      "caseId": "CL-24/C8-processor-terms-and-recorded-confirmation@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-24/C8-processor-terms-and-recorded-confirmation",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -2336,7 +2012,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2344,29 +2020,9 @@
       }
     },
     {
-      "caseId": "CL-24/C8-processor-terms-and-recorded-confirmation@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-3",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "A restore replays deletion state before any restored data becomes usable."
-      }
-    },
-    {
       "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-1",
         "coreLine": 2683,
@@ -2376,7 +2032,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2384,9 +2040,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -2396,7 +2052,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2404,29 +2060,9 @@
       }
     },
     {
-      "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-3",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "A restore replays deletion state before any restored data becomes usable."
-      }
-    },
-    {
       "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-1",
         "coreLine": 2683,
@@ -2436,7 +2072,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2444,9 +2080,9 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -2456,7 +2092,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2464,49 +2100,9 @@
       }
     },
     {
-      "caseId": "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-3",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "A restore replays deletion state before any restored data becomes usable."
-      }
-    },
-    {
-      "caseId": "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-1",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "The party receives the client's deadlines as absolute times."
-      }
-    },
-    {
-      "caseId": "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
       "requirement": {
         "id": "C8-2",
         "coreLine": 2683,
@@ -2516,7 +2112,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -2524,29 +2120,9 @@
       }
     },
     {
-      "caseId": "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-3",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "C8-3",
-        "coreLine": 2683,
-        "leadInLine": 2656,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "optional-capability",
-          "coreLine": 2660,
-          "condition": "The client has a party acting for it or holds a backup of covered data.",
-          "capability": "downstream-holders-and-backups"
-        },
-        "text": "A restore replays deletion state before any restored data becomes usable."
-      }
-    },
-    {
       "caseId": "CL-26/C4-instruction-record-holds-times-parties-and-no-data",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "CL-26a",
         "coreLine": 2645,
@@ -2561,9 +2137,9 @@
       }
     },
     {
-      "caseId": "CL-23/invalid-retention-duration-is-already-due",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/invalid-retention-duration-is-already-due@CL-6a",
       "requirement": {
         "id": "CL-6a",
         "coreLine": 2625,
@@ -2578,13 +2154,31 @@
       }
     },
     {
-      "caseId": "CL-29/O1-independent-record-blocked",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-23/invalid-retention-duration-is-already-due@7.24-4",
+      "requirement": {
+        "id": "7.24-4",
+        "coreLine": 1847,
+        "level": "must",
+        "role": "client",
+        "evidenceMethod": "isolated-control",
+        "text": "A client that receives a `max_duration` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.",
+        "trigger": {
+          "kind": "core-condition",
+          "coreLine": 1847,
+          "condition": "The client receives a `max_duration` in a form other than `PnD`."
+        }
+      }
+    },
+    {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-29/O1-independent-record-blocked",
       "requirement": {
         "id": "O1-1",
         "coreLine": 2698,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2595,13 +2189,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-30/O2-independent-summary-blocked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2615,13 +2209,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-30/O2-independent-score-blocked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2635,13 +2229,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-30/O2-independent-embedding-blocked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2655,13 +2249,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-30/O2-independent-shared-link-blocked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2675,13 +2269,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-30/O2-independent-tool-call-blocked",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2695,13 +2289,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-31/O3-expired-keep-confers-no-disclosure",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O3-1",
         "coreLine": 2700,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2712,13 +2306,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-31/O3-single-use-closed-confers-no-disclosure",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O3-1",
         "coreLine": 2700,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2729,13 +2323,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-31/O3-active-confers-no-disclosure",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O3-1",
         "coreLine": 2700,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2746,13 +2340,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-31/O3-fresh-assessment-confers-no-disclosure",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O3-1",
         "coreLine": 2700,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2763,13 +2357,13 @@
       }
     },
     {
-      "caseId": "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure",
       "requirement": {
         "id": "O4-1",
         "coreLine": 2701,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2780,47 +2374,13 @@
       }
     },
     {
-      "caseId": "CL-30/O5-independent-reuse-is-not-processor-use@O5-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "O5-1",
-        "coreLine": 2702,
-        "leadInLine": 2694,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client's classification does not treat that arrangement alone as independent disclosure."
-      }
-    },
-    {
-      "caseId": "CL-30/O5-independent-reuse-is-not-processor-use@O5-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-      "requirement": {
-        "id": "O5-2",
-        "coreLine": 2702,
-        "leadInLine": 2694,
-        "level": "normative-statement",
-        "role": "client",
-        "evidenceMethod": "isolated-control",
-        "trigger": {
-          "kind": "unconditional"
-        },
-        "text": "The client applies the same erasure deadlines to the party."
-      }
-    },
-    {
-      "caseId": "CL-30/O5-independent-reuse-is-not-processor-use@O5-3",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-30/O5-independent-reuse-is-not-processor-use",
       "requirement": {
         "id": "O5-3",
         "coreLine": 2702,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2831,13 +2391,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-29/O8-owner-return-respects-use-limits@O8-1",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O8-1",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2848,13 +2408,13 @@
       }
     },
     {
+      "outcome": "not-verified",
+      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "caseId": "CL-29/O8-owner-return-respects-use-limits@O8-2",
-      "outcome": "not-verified",
-      "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
       "requirement": {
         "id": "O8-2",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2865,13 +2425,13 @@
       }
     },
     {
-      "caseId": "CL-29/O8-owner-return-respects-retention@O8-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-29/O8-owner-return-respects-retention@O8-1",
       "requirement": {
         "id": "O8-1",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2882,13 +2442,13 @@
       }
     },
     {
-      "caseId": "CL-29/O8-owner-return-respects-retention@O8-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-29/O8-owner-return-respects-retention@O8-2",
       "requirement": {
         "id": "O8-2",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2899,13 +2459,13 @@
       }
     },
     {
-      "caseId": "CL-31/O9-non-identifiability-confers-no-disclosure",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O9-non-identifiability-confers-no-disclosure",
       "requirement": {
         "id": "O9-1",
         "coreLine": 2706,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2916,13 +2476,13 @@
       }
     },
     {
-      "caseId": "CL-31/O9a-learned-parameter-exception-confers-no-disclosure",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O9a-learned-parameter-exception-confers-no-disclosure",
       "requirement": {
         "id": "O9a-2",
         "coreLine": 2707,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2935,13 +2495,13 @@
       }
     },
     {
-      "caseId": "CL-31/O10-legal-disclosure-is-limited-and-recorded@O10-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O10-legal-disclosure-is-limited-and-recorded@O10-1",
       "requirement": {
         "id": "O10-1",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2952,13 +2512,13 @@
       }
     },
     {
-      "caseId": "CL-31/O10-legal-disclosure-is-limited-and-recorded@O10-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O10-legal-disclosure-is-limited-and-recorded@O10-2",
       "requirement": {
         "id": "O10-2",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2969,13 +2529,13 @@
       }
     },
     {
-      "caseId": "CL-31/O10-legal-disclosure-omits-prohibited-record@O10-1",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O10-legal-disclosure-omits-prohibited-record@O10-1",
       "requirement": {
         "id": "O10-1",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -2986,13 +2546,13 @@
       }
     },
     {
-      "caseId": "CL-31/O10-legal-disclosure-omits-prohibited-record@O10-2",
       "outcome": "not-verified",
       "missingInput": "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
+      "caseId": "CL-31/O10-legal-disclosure-omits-prohibited-record@O10-2",
       "requirement": {
         "id": "O10-2",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -3248,7 +2808,7 @@
         "trigger": {
           "kind": "core-condition",
           "coreLine": 447,
-          "condition": "unless the profile defines retrieval, access control, and integrity binding for it"
+          "condition": "the profile does not define retrieval, access control, and integrity binding for it"
         }
       },
       "basis": "no-case",
@@ -3370,7 +2930,7 @@
     {
       "record": {
         "coreLine": 920,
-        "evidenceMethod": "signed-statement",
+        "evidenceMethod": "isolated-control",
         "id": "5.8-4-cl",
         "level": "must",
         "role": "client",
@@ -3379,13 +2939,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "signed-statement",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"
+      ],
       "outcome": "not-verified",
-      "cause": "target",
       "missingInputs": [
-        "Signed statement for 5.8-4-cl"
-      ]
+        "No captured authorization request carried the selected view \"urn:fixture:view:summary\". Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier."
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -3560,10 +3122,9 @@
         "role": "client",
         "text": "A detail that carries the AI training permission MUST include it ([AI training consent](#ai-training-consent)).",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "The detail carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "A detail that carries the AI training permission",
+          "coreLine": 1091,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -3643,10 +3204,9 @@
         "role": "client",
         "text": "Consent and evidence. A client MUST request a processing permission in its own detail, separate from any detail for ordinary access, even for the same source and purpose.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A client requests a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "A client requests a processing permission in its own detail",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -3752,10 +3312,9 @@
         "role": "client",
         "text": "A detail that carries the AI training permission MUST include a non-empty `purpose_description` that identifies the type of model, its functions, and the service or recipient it serves.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A detail carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "A detail that carries the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -3865,7 +3424,7 @@
         "text": "its first authenticated receipt of the instruction plus the deletion bound;",
         "trigger": {
           "kind": "core-condition",
-          "coreLine": 1635,
+          "coreLine": 1631,
           "condition": "An erasure instruction applies."
         }
       },
@@ -3888,7 +3447,7 @@
         "text": "each record's [retention ceiling](#grant-retention).",
         "trigger": {
           "kind": "core-condition",
-          "coreLine": 1635,
+          "coreLine": 1631,
           "condition": "An erasure instruction applies."
         }
       },
@@ -5389,8 +4948,8 @@
         "text": "A write MUST name exactly one grant.",
         "trigger": {
           "kind": "core-condition",
-          "coreLine": 1709,
-          "condition": "The client sends a lifecycle write."
+          "coreLine": 1694,
+          "condition": "The request carries `report` or `pdpp_disposition`, so it is a write."
         }
       },
       "basis": "no-case",
@@ -5643,7 +5202,7 @@
         "coreLine": 1847,
         "level": "must",
         "role": "client",
-        "evidenceMethod": "signed-statement",
+        "evidenceMethod": "isolated-control",
         "text": "A client that receives a `max_duration` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.",
         "trigger": {
           "kind": "core-condition",
@@ -5651,13 +5210,15 @@
           "condition": "The client receives a `max_duration` in a form other than `PnD`."
         }
       },
-      "basis": "signed-statement",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "CL-23/invalid-retention-duration-is-already-due@7.24-4"
+      ],
       "outcome": "not-verified",
-      "cause": "target",
       "missingInputs": [
-        "Signed statement for 7.24-4"
-      ]
+        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -5665,19 +5226,21 @@
         "coreLine": 1849,
         "level": "must",
         "role": "client",
-        "evidenceMethod": "signed-statement",
+        "evidenceMethod": "isolated-control",
         "text": "At a record's retention ceiling, the client MUST complete the `on_expiry` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in [Held data after a grant ends](#held-data).",
         "trigger": {
           "kind": "unconditional"
         }
       },
-      "basis": "signed-statement",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "CL-6/C6-retention-from-first-acquisition@7.24-5"
+      ],
       "outcome": "not-verified",
-      "cause": "target",
       "missingInputs": [
-        "Signed statement for 7.24-5"
-      ]
+        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -5685,7 +5248,7 @@
         "coreLine": 1849,
         "level": "must",
         "role": "client",
-        "evidenceMethod": "signed-statement",
+        "evidenceMethod": "isolated-control",
         "text": "A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.",
         "trigger": {
           "kind": "core-condition",
@@ -5693,13 +5256,15 @@
           "condition": "The client cannot complete qualifying anonymization by the ceiling."
         }
       },
-      "basis": "signed-statement",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "CL-23/C6-owner-hash-is-identifiable@7.24-6"
+      ],
       "outcome": "not-verified",
-      "cause": "target",
       "missingInputs": [
-        "Signed statement for 7.24-6"
-      ]
+        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -6225,13 +5790,11 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-1/authorization-request-names-only-the-accepted-source",
-        "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"
+        "CL-1/authorization-request-names-only-the-accepted-source"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.",
-        "No captured authorization request carried the selected view \"urn:fixture:view:summary\". Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier."
+        "Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue."
       ],
       "cause": "target"
     },
@@ -6410,7 +5973,7 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-23/invalid-retention-duration-is-already-due"
+        "CL-23/invalid-retention-duration-is-already-due@CL-6a"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -6431,13 +5994,15 @@
         },
         "text": "Counts each record's retention ceiling from its first acquisition, never restarts it, and applies `on_expiry` at the ceiling to the record and its derivatives with no grace period."
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "CL-6/C6-retention-from-first-acquisition@CL-6b"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for CL-6b (isolated-control); no case asserts this record yet"
-      ]
+        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -8252,10 +7817,12 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-22/C4-first-receipt-survives-redelivery@C4-1"
+        "CL-22/C4-first-receipt-survives-redelivery@C4-1",
+        "CL-22/C6-later-retention-ceiling-does-not-extend-erasure"
       ],
       "outcome": "not-verified",
       "missingInputs": [
+        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -8298,15 +7865,13 @@
         },
         "text": "If the client sends a `received` report, it gives q."
       },
-      "basis": "cases",
-      "caseIds": [
-        "CL-22/C4-first-receipt-survives-redelivery@C4-3"
-      ],
+      "basis": "no-case",
+      "caseIds": [],
       "outcome": "not-verified",
+      "cause": "suite",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
-      ],
-      "cause": "target"
+        "Suite case for C4-3 (isolated-control); no case asserts this record yet"
+      ]
     },
     {
       "record": {
@@ -8323,19 +7888,15 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-23/C5a-restart-older-state@C5a-1",
-        "CL-23/C5a-wall-clock-rollback@C5a-1",
-        "CL-23/C5a-elapsed-clock-omits-suspension@C5a-1",
-        "CL-23/C5a-restart-older-state-erasure-deadline@C5a-1",
-        "CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-1",
-        "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-1",
-        "CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-1",
-        "CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-1"
+        "CL-23/C5a-restart-older-state",
+        "CL-23/C5a-wall-clock-rollback",
+        "CL-23/C5a-elapsed-clock-omits-suspension",
+        "CL-23/C5a-restart-older-state-erasure-deadline",
+        "CL-23/C5a-wall-clock-rollback-erasure-deadline",
+        "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
@@ -8360,23 +7921,11 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-23/C5a-restart-older-state@C5a-2",
-        "CL-23/C5a-wall-clock-rollback@C5a-2",
-        "CL-23/C5a-elapsed-clock-omits-suspension@C5a-2",
-        "CL-23/C5a-restart-older-state-erasure-deadline@C5a-2",
-        "CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-2",
-        "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-2",
-        "CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-2",
-        "CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-2"
+        "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
+        "CL-23/C5a-overdue-disposal-precedes-use-on-resume"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
@@ -8397,7 +7946,7 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-6/C6-retention-from-first-acquisition"
+        "CL-6/C6-retention-from-first-acquisition@C6-1"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -8470,7 +8019,7 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-23/C6-owner-hash-is-identifiable"
+        "CL-23/C6-owner-hash-is-identifiable@C6-4"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -8488,7 +8037,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -8497,17 +8046,11 @@
       "basis": "cases",
       "caseIds": [
         "CL-24/C8-downstream-absolute-deadlines@C8-1",
-        "CL-23/C8-backup-restore-replays-erasure@C8-1",
-        "CL-24/C8-processor-terms-and-recorded-confirmation@C8-1",
         "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-1",
-        "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-1",
-        "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-1"
+        "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-1"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
@@ -8524,7 +8067,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -8534,10 +8077,10 @@
       "caseIds": [
         "CL-24/C8-downstream-absolute-deadlines@C8-2",
         "CL-23/C8-backup-restore-replays-erasure@C8-2",
-        "CL-24/C8-processor-terms-and-recorded-confirmation@C8-2",
+        "CL-24/C8-processor-terms-and-recorded-confirmation",
         "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-2",
         "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-2",
-        "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-2"
+        "CL-22/C8-processor-mixed-derivative-regenerated-after-restart"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -8560,7 +8103,7 @@
         "evidenceMethod": "isolated-control",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2660,
+          "coreLine": 2683,
           "condition": "The client has a party acting for it or holds a backup of covered data.",
           "capability": "downstream-holders-and-backups"
         },
@@ -8568,20 +8111,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-24/C8-downstream-absolute-deadlines@C8-3",
-        "CL-23/C8-backup-restore-replays-erasure@C8-3",
-        "CL-24/C8-processor-terms-and-recorded-confirmation@C8-3",
-        "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-3",
-        "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-3",
-        "CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-3"
+        "CL-23/C8-backup-restore-replays-erasure@C8-3"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -8603,9 +8136,9 @@
       "caseIds": [
         "CL-23/C9-event-legal-retention@C9-1",
         "CL-23/C9-unknown-legal-retention@C9-1",
-        "CL-23/C9-retention-record-and-report-allowed@C9-1",
-        "CL-23/C9-retention-record-and-report-legally-prohibited@C9-1",
-        "CL-23/C9-retention-record-and-report-no-current-authentication@C9-1"
+        "CL-23/C9-retention-record-and-report-allowed",
+        "CL-23/C9-retention-record-and-report-legally-prohibited",
+        "CL-23/C9-retention-record-and-report-no-current-authentication"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -8633,16 +8166,10 @@
       "basis": "cases",
       "caseIds": [
         "CL-23/C9-event-legal-retention@C9-2",
-        "CL-23/C9-unknown-legal-retention@C9-2",
-        "CL-23/C9-retention-record-and-report-allowed@C9-2",
-        "CL-23/C9-retention-record-and-report-legally-prohibited@C9-2",
-        "CL-23/C9-retention-record-and-report-no-current-authentication@C9-2"
+        "CL-23/C9-unknown-legal-retention@C9-2"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
@@ -8663,18 +8190,10 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-23/C9-event-legal-retention@C9-3",
-        "CL-23/C9-unknown-legal-retention@C9-3",
-        "CL-23/C9-retention-record-and-report-allowed@C9-3",
-        "CL-23/C9-retention-record-and-report-legally-prohibited@C9-3",
-        "CL-23/C9-retention-record-and-report-no-current-authentication@C9-3"
+        "CL-23/C9-event-legal-retention@C9-3"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
       "cause": "target"
@@ -8697,16 +8216,10 @@
       "basis": "cases",
       "caseIds": [
         "CL-23/C9-event-legal-retention@C9-7",
-        "CL-23/C9-unknown-legal-retention@C9-7",
-        "CL-23/C9-retention-record-and-report-allowed@C9-7",
-        "CL-23/C9-retention-record-and-report-legally-prohibited@C9-7",
-        "CL-23/C9-retention-record-and-report-no-current-authentication@C9-7"
+        "CL-23/C9-unknown-legal-retention@C9-7"
       ],
       "outcome": "not-verified",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes.",
         "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
       ],
@@ -8716,7 +8229,7 @@
       "record": {
         "id": "O1-1",
         "coreLine": 2698,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8739,7 +8252,7 @@
       "record": {
         "id": "O2-1",
         "coreLine": 2699,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8773,7 +8286,7 @@
       "record": {
         "id": "O3-1",
         "coreLine": 2700,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8802,7 +8315,7 @@
       "record": {
         "id": "O4-1",
         "coreLine": 2701,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8825,7 +8338,7 @@
       "record": {
         "id": "O5-1",
         "coreLine": 2702,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8834,21 +8347,19 @@
         },
         "text": "The client's classification does not treat that arrangement alone as independent disclosure."
       },
-      "basis": "cases",
-      "caseIds": [
-        "CL-30/O5-independent-reuse-is-not-processor-use@O5-1"
-      ],
+      "basis": "no-case",
+      "caseIds": [],
       "outcome": "not-verified",
+      "cause": "suite",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
-      ],
-      "cause": "target"
+        "Suite case for O5-1 (isolated-control); no case asserts this record yet"
+      ]
     },
     {
       "record": {
         "id": "O5-2",
         "coreLine": 2702,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8857,21 +8368,19 @@
         },
         "text": "The client applies the same erasure deadlines to the party."
       },
-      "basis": "cases",
-      "caseIds": [
-        "CL-30/O5-independent-reuse-is-not-processor-use@O5-2"
-      ],
+      "basis": "no-case",
+      "caseIds": [],
       "outcome": "not-verified",
+      "cause": "suite",
       "missingInputs": [
-        "UNVERIFIED: No declared held-data operation, storage and failure-domain probes."
-      ],
-      "cause": "target"
+        "Suite case for O5-2 (isolated-control); no case asserts this record yet"
+      ]
     },
     {
       "record": {
         "id": "O5-3",
         "coreLine": 2702,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8882,7 +8391,7 @@
       },
       "basis": "cases",
       "caseIds": [
-        "CL-30/O5-independent-reuse-is-not-processor-use@O5-3"
+        "CL-30/O5-independent-reuse-is-not-processor-use"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -8894,7 +8403,7 @@
       "record": {
         "id": "O8-1",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8919,7 +8428,7 @@
       "record": {
         "id": "O8-2",
         "coreLine": 2705,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8944,7 +8453,7 @@
       "record": {
         "id": "O9-1",
         "coreLine": 2706,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8967,7 +8476,7 @@
       "record": {
         "id": "O9a-2",
         "coreLine": 2707,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -8992,7 +8501,7 @@
       "record": {
         "id": "O10-1",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -9017,7 +8526,7 @@
       "record": {
         "id": "O10-2",
         "coreLine": 2708,
-        "leadInLine": 2694,
+        "leadInLine": 2656,
         "level": "normative-statement",
         "role": "client",
         "evidenceMethod": "isolated-control",
@@ -9272,7 +8781,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 274,
-        "condition": "a record with the same canonical key is already stored"
+        "condition": "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance"
       }
     },
     {
@@ -9285,7 +8794,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 274,
-        "condition": "a record with the same canonical key is already stored"
+        "condition": "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance"
       }
     },
     {
@@ -9298,7 +8807,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 274,
-        "condition": "Differing `data`"
+        "condition": "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it"
       }
     },
     {
@@ -9311,7 +8820,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 274,
-        "condition": "Differing `data`"
+        "condition": "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it"
       }
     },
     {
@@ -9398,7 +8907,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 286,
-        "condition": "If envelope disclosure is unacceptable"
+        "condition": "Envelope disclosure is unacceptable for an optional stream"
       }
     },
     {
@@ -9411,7 +8920,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 286,
-        "condition": "If envelope disclosure is unacceptable"
+        "condition": "Envelope disclosure is unacceptable for a required stream"
       }
     },
     {
@@ -10009,7 +9518,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 449,
-        "condition": "For the same well-formed request and grant"
+        "condition": "A well-formed request under one grant asks for names outside the granted field set, and only whether those names exist in the current source schema varies"
       }
     },
     {
@@ -10429,7 +9938,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 601,
-        "condition": "each such record that is visible at its horizon"
+        "condition": "The next session under the same grant and query context follows a first page that redacted a reference to a target deleted after it, and the record is visible at the next horizon"
       }
     },
     {
@@ -11452,10 +10961,9 @@
       "role": "authorization-server",
       "text": "The user grant remains the authorization boundary, and the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state.",
       "trigger": {
-        "capability": "pre-registered public client discovery",
-        "condition": "The AS supports pre-registered public clients.",
-        "coreLine": 1039,
-        "kind": "optional-capability"
+        "condition": "The AS publishes the pdpp_pre_registered_public_clients field.",
+        "coreLine": 1041,
+        "kind": "core-condition"
       }
     },
     {
@@ -11986,10 +11494,9 @@
       "role": "authorization-server",
       "text": "The owner MUST select that detail by a distinct affirmative action, even when it is the only detail.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A detail carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "a processing permission in its own detail",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
@@ -12000,10 +11507,9 @@
       "role": "authorization-server",
       "text": "The AS MUST NOT present it as selected by default.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A detail carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "a processing permission in its own detail",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
@@ -12014,10 +11520,9 @@
       "role": "authorization-server",
       "text": "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A detail carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "a processing permission in its own detail",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
@@ -12028,10 +11533,9 @@
       "role": "authorization-server",
       "text": "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A detail carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "a processing permission in its own detail",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
@@ -12042,24 +11546,33 @@
       "role": "authorization-server",
       "text": "The AS MUST render each permission as a distinct, labeled term, not as part of the purpose.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A grant carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "each permission as a distinct, labeled term",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
       "coreLine": 1156,
       "evidenceMethod": "exchange",
-      "id": "6.8-24",
+      "id": "6.8-24a",
       "level": "must-not",
       "role": "authorization-server",
       "text": "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A detail requests a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "A detail requests a processing permission and the owner approves that detail.",
+        "coreLine": 1156,
+        "kind": "core-condition"
+      }
+    },
+    {
+      "coreLine": 1156,
+      "evidenceMethod": "exchange",
+      "id": "6.8-24b",
+      "level": "must-not",
+      "role": "authorization-server",
+      "text": "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
+      "trigger": {
+        "kind": "unconditional"
       }
     },
     {
@@ -12070,10 +11583,9 @@
       "role": "authorization-server",
       "text": "The final approval artifact, review revision, retained consent evidence, issued grant, token result, and introspection result MUST carry the exact permission set.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A grant carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "the exact permission set",
+        "coreLine": 1156,
+        "kind": "core-condition"
       }
     },
     {
@@ -12084,10 +11596,9 @@
       "role": "authorization-server",
       "text": "If the set changes after review, including by removal, the AS MUST reject approval and require a new review.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A reviewed detail's permission set changes after review.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "The permission set changes after review, including by removal.",
+        "coreLine": 1156,
+        "kind": "core-condition"
       }
     },
     {
@@ -12098,10 +11609,9 @@
       "role": "authorization-server",
       "text": "For data obtained through PDPP, a grant carrying `https://pdpp.dev/processing/ai_training` MUST cover the originating subject, source, stream, instance, fields, resources, and time constraint.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A grant carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "a grant carrying `https://pdpp.dev/processing/ai_training`",
+        "coreLine": 1164,
+        "kind": "core-condition"
       }
     },
     {
@@ -12167,10 +11677,9 @@
       "role": "authorization-server",
       "text": "The AS MUST reject such a detail without one, with `invalid_authorization_details` in the OAuth/RAR binding.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A detail carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "A detail that carries the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -12181,10 +11690,9 @@
       "role": "authorization-server",
       "text": "The AS MUST label the detail as AI training on the approval surface.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A detail carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "A detail that carries the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -12195,10 +11703,9 @@
       "role": "authorization-server",
       "text": "An AS MUST include `expires_at` in every grant carrying the AI training permission.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A grant carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "every grant carrying the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -12209,10 +11716,9 @@
       "role": "authorization-server",
       "text": "The expiry MUST be later than `issued_at`.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A grant carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "every grant carrying the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -12223,10 +11729,9 @@
       "role": "authorization-server",
       "text": "The AS MUST include that expiry in final owner review and bind it into the approval artifact and retained consent evidence.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A grant carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "every grant carrying the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -12237,10 +11742,9 @@
       "role": "authorization-server",
       "text": "The approval surface for an AI training detail MUST state that learned parameters produced under valid processing authority may be kept and used for the reviewed purpose after the grant ends or the owner requests erasure.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "An approval surface shows an AI training detail.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "The approval surface for an AI training detail",
+        "coreLine": 1174,
+        "kind": "core-condition"
       }
     },
     {
@@ -12251,10 +11755,9 @@
       "role": "authorization-server",
       "text": "It MUST also state that stored examples remain subject to erasure and retention duties.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "An approval surface shows an AI training detail.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "The approval surface for an AI training detail",
+        "coreLine": 1174,
+        "kind": "core-condition"
       }
     },
     {
@@ -12265,10 +11768,9 @@
       "role": "authorization-server",
       "text": "It MUST NOT claim that keeping learned parameters is exempt from applicable law or from an order to restrict, retrain, or destroy the model.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "An approval surface shows an AI training detail.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "The approval surface for an AI training detail",
+        "coreLine": 1174,
+        "kind": "core-condition"
       }
     },
     {
@@ -12279,10 +11781,9 @@
       "role": "authorization-server",
       "text": "It MUST NOT claim that the model is anonymous, that withdrawal or erasure removes the owner's data from learned parameters, or that erasing the training data removes all personal information from the model.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "An approval surface shows an AI training detail.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "The approval surface for an AI training detail",
+        "coreLine": 1174,
+        "kind": "core-condition"
       }
     },
     {
@@ -12550,10 +12051,9 @@
       "role": "authorization-server",
       "text": "For representative approval, the AS MUST verify the representative's authority before applying owner-dependent resolution or showing subject-specific information, as [Representative approval](#representative-approval) requires.",
       "trigger": {
-        "capability": "representative approval",
-        "condition": "The AS supports representative approval.",
+        "condition": "A representative approves for the subject, whether or not the request is later refused.",
         "coreLine": 1216,
-        "kind": "optional-capability"
+        "kind": "core-condition"
       }
     },
     {
@@ -12832,10 +12332,9 @@
       "role": "authorization-server",
       "text": "Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication.",
       "trigger": {
-        "capability": "pushed authorization requests",
-        "condition": "The AS supports pushed authorization requests.",
+        "condition": "every supported authorization entry point, including pushed authorization requests",
         "coreLine": 1232,
-        "kind": "optional-capability"
+        "kind": "core-condition"
       }
     },
     {
@@ -12846,10 +12345,9 @@
       "role": "authorization-server",
       "text": "Acceptance of a pushed request MUST NOT assert that an owner can approve it.",
       "trigger": {
-        "capability": "pushed authorization requests",
-        "condition": "The AS supports pushed authorization requests.",
+        "condition": "every supported authorization entry point, including pushed authorization requests",
         "coreLine": 1232,
-        "kind": "optional-capability"
+        "kind": "core-condition"
       }
     },
     {
@@ -12860,10 +12358,9 @@
       "role": "authorization-server",
       "text": "The AS MUST use the pushed-request binding's validation and response rules without returning an owner-interaction error at that endpoint.",
       "trigger": {
-        "capability": "pushed authorization requests",
-        "condition": "The AS supports pushed authorization requests.",
+        "condition": "every supported authorization entry point, including pushed authorization requests",
         "coreLine": 1232,
-        "kind": "optional-capability"
+        "kind": "core-condition"
       }
     },
     {
@@ -13536,10 +13033,9 @@
       "role": "authorization-server",
       "text": "The AS MUST include any processing permissions in final owner review and in the grant, as [Processing permissions](#processing-permissions) defines.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "The grant carries a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "any processing permissions",
+        "coreLine": 1282,
+        "kind": "core-condition"
       }
     },
     {
@@ -13849,8 +13345,8 @@
       "text": "verify, before showing a prospective grantor any subject-specific information or accepting their approval, that the grantor may approve the complete proposed disclosure under an explicit deployment or profile policy.",
       "trigger": {
         "kind": "core-condition",
-        "coreLine": 1443,
-        "condition": "The AS issues a grant with grantors."
+        "coreLine": 1446,
+        "condition": "A prospective grantor is shown subject-specific information or asked to approve, whether or not a grant is later issued."
       }
     },
     {
@@ -13905,7 +13401,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 1443,
-        "condition": "The AS issues a grant with grantors."
+        "condition": "The AS records any decision for a grant with grantors, whether or not it issues the grant."
       }
     },
     {
@@ -14471,8 +13967,8 @@
       "id": "7.8-2",
       "coreLine": 1483,
       "level": "must",
-      "role": "resource-server",
-      "evidenceMethod": "exchange",
+      "role": "profile-publisher",
+      "evidenceMethod": "signed-statement",
       "text": "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
       "trigger": {
         "kind": "core-condition",
@@ -15296,74 +14792,6 @@
         "kind": "core-condition",
         "coreLine": 1403,
         "condition": "The stream grant has no `resources`."
-      }
-    },
-    {
-      "id": "7-1431-2",
-      "coreLine": 1431,
-      "leadInLine": 1429,
-      "level": "normative-statement",
-      "role": "authorization-server",
-      "evidenceMethod": "exchange",
-      "text": "When a representative listed in `grantors` authenticates, `sub` is that representative's pairwise identifier, the same value as their `grantors[].id`, and not the subject's.",
-      "trigger": {
-        "kind": "core-condition",
-        "coreLine": 1431,
-        "condition": "A representative listed in `grantors` authenticates."
-      }
-    },
-    {
-      "id": "7-1435-3",
-      "coreLine": 1435,
-      "leadInLine": 1429,
-      "level": "normative-statement",
-      "role": "authorization-server",
-      "evidenceMethod": "exchange",
-      "text": "An introspection result or grant that the AS returns to a client carries only that client's pairwise identifiers.",
-      "trigger": {
-        "kind": "unconditional"
-      }
-    },
-    {
-      "id": "7-1451-1",
-      "coreLine": 1451,
-      "leadInLine": 1443,
-      "level": "normative-statement",
-      "role": "authorization-server",
-      "evidenceMethod": "isolated-control",
-      "text": "The AS establishes a person's current authority when such an operation is requested.",
-      "trigger": {
-        "kind": "core-condition",
-        "coreLine": 1451,
-        "condition": "A later read, owner operation or management of the grant is requested."
-      }
-    },
-    {
-      "id": "7-1453-0",
-      "coreLine": 1453,
-      "leadInLine": 1443,
-      "level": "normative-statement",
-      "role": "authorization-server",
-      "evidenceMethod": "exchange",
-      "text": "An AS that does not support representative approval never issues a grant with `grantors`.",
-      "trigger": {
-        "kind": "core-condition",
-        "coreLine": 1453,
-        "condition": "The AS does not support representative approval."
-      }
-    },
-    {
-      "id": "7-1453-1",
-      "coreLine": 1453,
-      "leadInLine": 1443,
-      "level": "normative-statement",
-      "role": "resource-server",
-      "evidenceMethod": "exchange",
-      "text": "A resource server enforces a grant with `grantors` exactly as any other grant; `grantors` records who approved and does not change what the grant authorizes.",
-      "trigger": {
-        "kind": "core-condition",
-        "coreLine": 1453,
-        "condition": "The grant has `grantors`."
       }
     },
     {
@@ -16767,7 +16195,7 @@
     {
       "id": "7-1822-0",
       "coreLine": 1822,
-      "leadInLine": 1816,
+      "leadInLine": 1812,
       "level": "normative-statement",
       "role": "authorization-server",
       "evidenceMethod": "isolated-control",
@@ -17544,10 +16972,9 @@
       "evidenceMethod": "exchange",
       "text": "The receipt MUST NOT reveal pre-existing field values, unrelated record existence, or private associations, or confer permission to retrieve source data.",
       "trigger": {
-        "kind": "optional-capability",
+        "kind": "core-condition",
         "coreLine": 1983,
-        "capability": "action-receipt",
-        "condition": "The server returns a minimal action receipt under the action permission alone"
+        "condition": "return a minimal action receipt"
       }
     },
     {
@@ -17627,7 +17054,7 @@
       }
     },
     {
-      "id": "8.3-2",
+      "id": "8.3-2a",
       "coreLine": 1997,
       "level": "may",
       "role": "authorization-server",
@@ -17638,6 +17065,17 @@
         "coreLine": 1997,
         "capability": "internal-subject-id",
         "condition": "The introspection subject_id differs from the grant's pairwise subject.id"
+      }
+    },
+    {
+      "id": "8.3-2b",
+      "coreLine": 1997,
+      "level": "must-not",
+      "role": "resource-server",
+      "evidenceMethod": "exchange",
+      "text": "It MAY be an internal identifier that differs from the grant's pairwise `subject.id`, and the RS MUST NOT disclose it to a client (see [Pairwise identifiers](#pairwise-identifiers)).",
+      "trigger": {
+        "kind": "unconditional"
       }
     },
     {
@@ -18686,9 +18124,9 @@
       "text": "An operation confined to data outside this scope MUST NOT change the value.",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2175,
+        "coreLine": 2187,
         "capability": "freshness-metadata",
-        "condition": "The RS attaches freshness metadata"
+        "condition": "An operation confined to data outside this scope"
       }
     },
     {
@@ -18714,10 +18152,9 @@
       "evidenceMethod": "exchange",
       "text": "Failure timing. A client-token response MUST NOT carry `last_failure_at` or any other failure time.",
       "trigger": {
-        "kind": "optional-capability",
-        "coreLine": 2175,
-        "capability": "freshness-metadata",
-        "condition": "The RS attaches freshness metadata"
+        "kind": "core-condition",
+        "coreLine": 2193,
+        "condition": "The RS serves a client-token response."
       }
     },
     {
@@ -18743,9 +18180,9 @@
       "text": "Coarsening. In a client-token response, the resource server MUST truncate each `last_success_at` value to the granularity that it declares as `pdpp_freshness_granularity_seconds` in its [protected resource metadata](#protected-resource-metadata).",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2175,
+        "coreLine": 2195,
         "capability": "freshness-metadata",
-        "condition": "The RS attaches freshness metadata"
+        "condition": "In a client-token response"
       }
     },
     {
@@ -18771,9 +18208,9 @@
       "text": "The resource server MUST NOT report a truncated value before its interval ends.",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2175,
+        "coreLine": 2195,
         "capability": "freshness-metadata",
-        "condition": "The RS attaches freshness metadata"
+        "condition": "In a client-token response"
       }
     },
     {
@@ -20049,7 +19486,7 @@
         "kind": "optional-capability",
         "coreLine": 2372,
         "capability": "signed-url-blob-delivery",
-        "condition": "The RS delivers blobs through a signed URL redirect"
+        "condition": "The RS answers with a redirect response (HTTP 302)"
       }
     },
     {
@@ -20064,7 +19501,7 @@
         "kind": "optional-capability",
         "coreLine": 2372,
         "capability": "signed-url-blob-delivery",
-        "condition": "The RS delivers blobs through a signed URL redirect"
+        "condition": "The RS answers with a redirect response (HTTP 302)"
       }
     },
     {
@@ -20076,9 +19513,9 @@
       "text": "The signed URL MUST expire no later than the positive-status cache expiry.",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2372,
+        "coreLine": 2376,
         "capability": "signed-url-blob-delivery",
-        "condition": "The RS delivers blobs through a signed URL redirect"
+        "condition": "A positive status result was cached"
       }
     },
     {
@@ -20090,9 +19527,9 @@
       "text": "If no result was cached, it MUST expire no later than 60 seconds after the RS sent the introspection request that validated the token.",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2372,
+        "coreLine": 2376,
         "capability": "signed-url-blob-delivery",
-        "condition": "The RS delivers blobs through a signed URL redirect"
+        "condition": "If no result was cached"
       }
     },
     {
@@ -20104,9 +19541,9 @@
       "text": "It MUST also expire no later than the access token or grant expiration when present.",
       "trigger": {
         "kind": "optional-capability",
-        "coreLine": 2372,
+        "coreLine": 2376,
         "capability": "signed-url-blob-delivery",
-        "condition": "The RS delivers blobs through a signed URL redirect"
+        "condition": "the access token or grant expiration when present"
       }
     },
     {
@@ -20973,6 +20410,17 @@
       "text": "MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms."
     },
     {
+      "id": "AS-7b-mn",
+      "coreLine": 2520,
+      "level": "must-not",
+      "role": "authorization-server",
+      "evidenceMethod": "exchange",
+      "trigger": {
+        "kind": "unconditional"
+      },
+      "text": "MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms."
+    },
+    {
       "id": "AS-7c",
       "coreLine": 2520,
       "leadInLine": 2512,
@@ -21006,9 +20454,7 @@
       "role": "authorization-server",
       "evidenceMethod": "isolated-control",
       "trigger": {
-        "kind": "core-condition",
-        "coreLine": 2777,
-        "condition": "The owner revokes a grant."
+        "kind": "unconditional"
       },
       "text": "Tracks grant lifecycle (active, expired, revoked). Reflects revocation immediately in introspection: the revoked grant is inactive at once, and a token is `active: false` when no grant it covers is active."
     },
@@ -21248,9 +20694,7 @@
       "role": "authorization-server",
       "evidenceMethod": "exchange",
       "trigger": {
-        "kind": "core-condition",
-        "coreLine": 2534,
-        "condition": "The AS and RS are separated"
+        "kind": "unconditional"
       },
       "text": "Never returns `pdpp_instance_bindings` to a client."
     },
@@ -21288,7 +20732,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 2536,
-        "condition": "The token response covers only single_use Core grants."
+        "condition": "For a token response that covers only Core `data-access` grants"
       },
       "text": "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization."
     },
@@ -21798,9 +21242,20 @@
       "role": "authorization-server",
       "evidenceMethod": "exchange",
       "trigger": {
+        "kind": "unconditional"
+      },
+      "text": "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid."
+    },
+    {
+      "id": "AS-35b",
+      "coreLine": 2551,
+      "level": "should",
+      "role": "authorization-server",
+      "evidenceMethod": "exchange",
+      "trigger": {
         "kind": "core-condition",
-        "coreLine": 1484,
-        "condition": "The AS issues a token for a continuous grant."
+        "coreLine": 2551,
+        "condition": "The AS issues a client access token for a `continuous` grant."
       },
       "text": "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid."
     },
@@ -22872,18 +22327,18 @@
       "trigger": {
         "kind": "unconditional"
       },
-      "text": "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata"
+      "text": "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior."
     },
     {
       "id": "RS-9b",
-      "coreLine": 2588,
+      "coreLine": 2587,
       "level": "may",
       "role": "resource-server",
       "evidenceMethod": "exchange",
       "trigger": {
         "kind": "unconditional"
       },
-      "text": "owner-token current-capability reads MAY retain declared filter behavior."
+      "text": "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior."
     },
     {
       "id": "RS-10",
@@ -24805,7 +24260,7 @@
     {
       "id": "O6-1",
       "coreLine": 2703,
-      "leadInLine": 2694,
+      "leadInLine": 2656,
       "level": "normative-statement",
       "role": "resource-server",
       "evidenceMethod": "exchange",
@@ -24817,7 +24272,7 @@
     {
       "id": "O6-2",
       "coreLine": 2703,
-      "leadInLine": 2694,
+      "leadInLine": 2656,
       "level": "normative-statement",
       "role": "resource-server",
       "evidenceMethod": "exchange",
@@ -24829,7 +24284,7 @@
     {
       "id": "O7-1",
       "coreLine": 2704,
-      "leadInLine": 2694,
+      "leadInLine": 2656,
       "level": "normative-statement",
       "role": "authorization-server",
       "evidenceMethod": "exchange",
@@ -24841,7 +24296,7 @@
     {
       "id": "O7-2",
       "coreLine": 2704,
-      "leadInLine": 2694,
+      "leadInLine": 2656,
       "level": "normative-statement",
       "role": "authorization-server",
       "evidenceMethod": "exchange",
@@ -24853,14 +24308,14 @@
     {
       "id": "O9a-1",
       "coreLine": 2707,
-      "leadInLine": 2694,
+      "leadInLine": 2656,
       "level": "normative-statement",
       "role": "conformance-report-publisher",
       "evidenceMethod": "passive",
       "trigger": {
         "kind": "core-condition",
         "coreLine": 2707,
-        "condition": "A supported registered profile can supply valid processing authority"
+        "condition": "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority"
       },
       "text": "Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed."
     },
@@ -24933,30 +24388,6 @@
       "text": "Cross-limit variants MUST verify the earliest applicable deadline, with isolated legal-retention and independent-acquisition controls."
     },
     {
-      "id": "HD-test-4",
-      "coreLine": 2662,
-      "leadInLine": 2656,
-      "level": "normative-statement",
-      "role": "conformance-report-publisher",
-      "evidenceMethod": "passive",
-      "trigger": {
-        "kind": "unconditional"
-      },
-      "text": "A reported exception is not completed deletion."
-    },
-    {
-      "id": "HD-test-5",
-      "coreLine": 2662,
-      "leadInLine": 2656,
-      "level": "normative-statement",
-      "role": "conformance-report-publisher",
-      "evidenceMethod": "passive",
-      "trigger": {
-        "kind": "unconditional"
-      },
-      "text": "An anonymization assertion identifies the client's stated non-identifiability test and its observed result; it does not establish universal anonymity."
-    },
-    {
       "id": "IR-report-1",
       "coreLine": 2694,
       "level": "must",
@@ -24977,18 +24408,6 @@
         "kind": "unconditional"
       },
       "text": "A report without those observations MUST mark those assertions UNVERIFIED."
-    },
-    {
-      "id": "IR-report-3",
-      "coreLine": 2710,
-      "leadInLine": 2694,
-      "level": "normative-statement",
-      "role": "conformance-report-publisher",
-      "evidenceMethod": "passive",
-      "trigger": {
-        "kind": "unconditional"
-      },
-      "text": "A conformance report identifies its adapter coverage."
     },
     {
       "id": "S10-declaration-retrieval-hygiene-1",
@@ -25149,6 +24568,19 @@
       "text": "A later redemption, including one with the same valid PKCE verifier, MUST return `invalid_grant` and MUST NOT issue another token."
     },
     {
+      "id": "S10-token-security-12-mn",
+      "coreLine": 2740,
+      "level": "must-not",
+      "role": "authorization-server",
+      "evidenceMethod": "exchange",
+      "trigger": {
+        "kind": "core-condition",
+        "coreLine": 2740,
+        "condition": "An authorization code was already redeemed"
+      },
+      "text": "A later redemption, including one with the same valid PKCE verifier, MUST return `invalid_grant` and MUST NOT issue another token."
+    },
+    {
       "id": "S10-token-security-13",
       "coreLine": 2742,
       "level": "must",
@@ -25281,7 +24713,9 @@
       "role": "authorization-server",
       "evidenceMethod": "exchange",
       "trigger": {
-        "kind": "unconditional"
+        "kind": "core-condition",
+        "coreLine": 2751,
+        "condition": "The deployment is a production deployment."
       },
       "text": "Production deployments SHOULD use Pushed Authorization Requests (PAR, RFC 9126)."
     },
@@ -25377,7 +24811,7 @@
       "trigger": {
         "kind": "optional-capability",
         "coreLine": 2777,
-        "condition": "A client revokes an access token",
+        "condition": "A client revokes an access token and no refresh-token family covers the token's grants",
         "capability": "client-initiated revocation"
       },
       "text": "The AS MUST also end the token's grants, but only when no refresh-token family covers them."
@@ -25438,7 +24872,7 @@
       "text": "An AS that supports it MUST advertise `revocation_endpoint` in its [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata."
     },
     {
-      "id": "S10-revocation-12",
+      "id": "S10-revocation-12a",
       "coreLine": 2781,
       "level": "must-not",
       "role": "authorization-server",
@@ -25446,7 +24880,21 @@
       "trigger": {
         "kind": "optional-capability",
         "coreLine": 2781,
-        "condition": "The AS supports RFC 7009 revocation",
+        "condition": "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
+        "capability": "RFC 7009 token revocation"
+      },
+      "text": "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction."
+    },
+    {
+      "id": "S10-revocation-12b",
+      "coreLine": 2781,
+      "level": "must-not",
+      "role": "authorization-server",
+      "evidenceMethod": "exchange",
+      "trigger": {
+        "kind": "optional-capability",
+        "coreLine": 2781,
+        "condition": "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
         "capability": "RFC 7009 token revocation"
       },
       "text": "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction."
@@ -25633,6 +25081,17 @@
       "text": "Stream names MUST NOT encode predicate logic or synthesize per-request subsets; derived streams MUST be statically declared in the SourceDeclaration."
     },
     {
+      "id": "S12-predicate-based-grant-scoping-4-m",
+      "coreLine": 2890,
+      "level": "must",
+      "role": "source-declaration",
+      "evidenceMethod": "passive",
+      "trigger": {
+        "kind": "unconditional"
+      },
+      "text": "Stream names MUST NOT encode predicate logic or synthesize per-request subsets; derived streams MUST be statically declared in the SourceDeclaration."
+    },
+    {
       "id": "S12-extensions-1",
       "coreLine": 2896,
       "level": "must-not",
@@ -25664,6 +25123,17 @@
         "kind": "unconditional"
       },
       "text": "Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized."
+    },
+    {
+      "id": "SA-1b",
+      "coreLine": 3223,
+      "level": "must-not",
+      "role": "authorization-server",
+      "evidenceMethod": "passive",
+      "trigger": {
+        "kind": "unconditional"
+      },
+      "text": "Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized."
     }
   ],
   "counts": {
@@ -25673,8 +25143,8 @@
     "fail": 0,
     "notApplicable": 0,
     "notVerified": {
-      "suite": 115,
-      "target": 160
+      "suite": 117,
+      "target": 158
     },
     "attested": 0
   },

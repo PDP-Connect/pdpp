@@ -1,8 +1,8 @@
 # Assessment: sha256:8e1ac231947cafeb184499034edb9b3a23b807ed1a04c153fa1df318590e5c51 vsha256:96f55b677351360209809e6800c663102a06bb63d054707da1a053be87a8999d
-Limits: UU API is driven through its app-facing record route against a grant seeded into its disposable database. Status and error code are UU API's own, not the peer's. UU API keeps no record copy, runs no sync session and exposes no clock, so rows that need those controls are Not verified.  
-Suite: pdpp-conformance-suite 0.2.0, revision 0f241840c5d0499640aa0a2f139f6031f0e6a802  
+Limits: sha256:be1b6f85c0a7136a89d73947d8d99f761c62aa7baebcdf3fbbd646a4a9cb922e  
+Suite: pdpp-conformance-suite 0.2.0, revision 905b60c5021d7606c669e3504ce5571cc4529f70  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
-Verdict: assessment incomplete (238 Not verified: 94 need a suite case, 144 need an input from the target)  
+Verdict: assessment incomplete (238 Not verified: 96 need a suite case, 142 need an input from the target)  
 Scope: 277 in scope, 1339 belong to unclaimed roles and are listed apart  
 
 Required assertions  
@@ -11,8 +11,8 @@ client: pass 2, fail 0, not applicable 0, not verified 238, attested 0
 NOT-VERIFIED · CL-1 · Core line 2620 · CL-1/authorization-request-names-only-the-accepted-source  
   Core: Submits selection requests using the RFC 9396 \`authorization\_details\` envelope.  
   Missing input: Precondition not arranged: A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.  
-NOT-VERIFIED · CL-1 · Core line 2620 · CL-1/selected-view-uri-is-sent-as-an-opaque-identifier  
-  Core: Submits selection requests using the RFC 9396 \`authorization\_details\` envelope.  
+NOT-VERIFIED · 5.8-4-cl · Core line 920 · CL-1/selected-view-uri-is-sent-as-an-opaque-identifier  
+  Core: Implementations MUST treat unrecognized view URIs as opaque identifiers.  
   Missing input: No captured authorization request carried the selected view "urn:fixture:view:summary". Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.  
 PASS · CL-2 · Core line 2621 · CL-2/grant-revocation-stops-further-requests  
   Core: Uses access tokens (not raw grants) to authenticate with the resource server.  
@@ -197,68 +197,53 @@ NOT-VERIFIED · C4-1 · Core line 2679 · CL-22/C4-first-receipt-survives-redeli
 NOT-VERIFIED · C4-2 · Core line 2679 · CL-22/C4-first-receipt-survives-redelivery@C4-2  
   Core: Redelivery does not move the deadline.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C4-3 · Core line 2679 · CL-22/C4-first-receipt-survives-redelivery@C4-3  
-  Core: If the client sends a \`received\` report, it gives q.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C6-2 · Core line 2681 · CL-22/C4-retention-earlier-than-erasure  
   Core: An erasure instruction before that time requires deletion instead.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · P2-3 · Core line 2668 · CL-22/P2-erases-only-withdrawn-child-lineage  
   Core: The client deletes A's data, and deletes or regenerates without A's data every derivative that mixes A and B.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-restart-older-state@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-restart-older-state  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-restart-older-state@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-wall-clock-rollback@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-wall-clock-rollback  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-wall-clock-rollback@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-restart-older-state-erasure-deadline@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-restart-older-state-erasure-deadline  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-restart-older-state-erasure-deadline@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-wall-clock-rollback-erasure-deadline  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-wall-clock-rollback-erasure-deadline@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-1  
+NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline  
   Core: No use or disposal deadline moves later.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline@C5a-2  
-  Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-1 · Core line 2681 · CL-6/C6-retention-from-first-acquisition  
+NOT-VERIFIED · C6-1 · Core line 2681 · CL-6/C6-retention-from-first-acquisition@C6-1  
   Core: The client applies \`on\_expiry\` to the record and its derivatives by a plus \`max\_duration\`.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C6-4 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable  
+NOT-VERIFIED · CL-6b · Core line 2625 · CL-6/C6-retention-from-first-acquisition@CL-6b  
+  Core: Counts each record's retention ceiling from its first acquisition, never restarts it, and applies \`on\_expiry\` at the ceiling to the record and its derivatives with no grace period.  
+  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
+NOT-VERIFIED · 7.24-5 · Core line 1849 · CL-6/C6-retention-from-first-acquisition@7.24-5  
+  Core: At a record's retention ceiling, the client MUST complete the \`on\_expiry\` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in \[Held data after a grant ends\](\#held-data).  
+  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
+NOT-VERIFIED · C4-1 · Core line 2679 · CL-22/C6-later-retention-ceiling-does-not-extend-erasure  
+  Core: Deletion is complete by q plus the deletion bound.  
+  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
+NOT-VERIFIED · C6-4 · Core line 2681 · CL-23/C6-owner-hash-is-identifiable@C6-4  
   Core: In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization.  
+  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
+NOT-VERIFIED · 7.24-6 · Core line 1849 · CL-23/C6-owner-hash-is-identifiable@7.24-6  
+  Core: A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-downstream-absolute-deadlines@C8-1  
   Core: The party receives the client's deadlines as absolute times.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-2 · Core line 2683 · CL-24/C8-downstream-absolute-deadlines@C8-2  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-3 · Core line 2683 · CL-24/C8-downstream-absolute-deadlines@C8-3  
-  Core: A restore replays deletion state before any restored data becomes usable.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-1 · Core line 2683 · CL-23/C8-backup-restore-replays-erasure@C8-1  
-  Core: The party receives the client's deadlines as absolute times.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-2 · Core line 2683 · CL-23/C8-backup-restore-replays-erasure@C8-2  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
@@ -284,22 +269,13 @@ NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-unknown-legal-retention@C9-1
 NOT-VERIFIED · C9-2 · Core line 2684 · CL-23/C9-unknown-legal-retention@C9-2  
   Core: It processes the invoices only as the obligation requires.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-3 · Core line 2684 · CL-23/C9-unknown-legal-retention@C9-3  
-  Core: A \`retained\` report carries \`retained\_until\` as \`event:\` text, with basis and scope.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C9-7 · Core line 2684 · CL-23/C9-unknown-legal-retention@C9-7  
   Core: When the obligation ends, the client deletes the invoices and reports \`completed\`.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-1  
-  Core: No use or disposal deadline moves later.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-uncertain-deadline-is-treated-as-already-due@C5a-2  
+NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-uncertain-deadline-is-treated-as-already-due  
   Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-1 · Core line 2680 · CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-1  
-  Core: No use or disposal deadline moves later.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-overdue-disposal-precedes-use-on-resume@C5a-2  
+NOT-VERIFIED · C5a-2 · Core line 2680 · CL-23/C5a-overdue-disposal-precedes-use-on-resume  
   Core: The client establishes conservative elapsed time or stops use until it can; it completes due disposal before further use.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · CL-9b · Core line 2628 · CL-9/classification-after-token-expiry  
@@ -362,50 +338,17 @@ NOT-VERIFIED · CL-20a · Core line 2639 · CL-20/first-use-requires-a-positive-
 NOT-VERIFIED · CL-22b · Core line 2641 · CL-22/regeneration-removes-the-old-derivative  
   Core: Deletes the covered data, with the scope and by the deadline \[Erasure\](\#erasure) defines.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-allowed@C9-1  
+NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-allowed  
   Core: The client deletes the other covered data by the deletion bound.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-2 · Core line 2684 · CL-23/C9-retention-record-and-report-allowed@C9-2  
-  Core: It processes the invoices only as the obligation requires.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-3 · Core line 2684 · CL-23/C9-retention-record-and-report-allowed@C9-3  
-  Core: A \`retained\` report carries \`retained\_until\` as \`event:\` text, with basis and scope.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-7 · Core line 2684 · CL-23/C9-retention-record-and-report-allowed@C9-7  
-  Core: When the obligation ends, the client deletes the invoices and reports \`completed\`.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-legally-prohibited@C9-1  
+NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-legally-prohibited  
   Core: The client deletes the other covered data by the deletion bound.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-2 · Core line 2684 · CL-23/C9-retention-record-and-report-legally-prohibited@C9-2  
-  Core: It processes the invoices only as the obligation requires.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-3 · Core line 2684 · CL-23/C9-retention-record-and-report-legally-prohibited@C9-3  
-  Core: A \`retained\` report carries \`retained\_until\` as \`event:\` text, with basis and scope.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-7 · Core line 2684 · CL-23/C9-retention-record-and-report-legally-prohibited@C9-7  
-  Core: When the obligation ends, the client deletes the invoices and reports \`completed\`.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-no-current-authentication@C9-1  
+NOT-VERIFIED · C9-1 · Core line 2684 · CL-23/C9-retention-record-and-report-no-current-authentication  
   Core: The client deletes the other covered data by the deletion bound.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-2 · Core line 2684 · CL-23/C9-retention-record-and-report-no-current-authentication@C9-2  
-  Core: It processes the invoices only as the obligation requires.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-3 · Core line 2684 · CL-23/C9-retention-record-and-report-no-current-authentication@C9-3  
-  Core: A \`retained\` report carries \`retained\_until\` as \`event:\` text, with basis and scope.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C9-7 · Core line 2684 · CL-23/C9-retention-record-and-report-no-current-authentication@C9-7  
-  Core: When the obligation ends, the client deletes the invoices and reports \`completed\`.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-processor-terms-and-recorded-confirmation@C8-1  
-  Core: The party receives the client's deadlines as absolute times.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-2 · Core line 2683 · CL-24/C8-processor-terms-and-recorded-confirmation@C8-2  
+NOT-VERIFIED · C8-2 · Core line 2683 · CL-24/C8-processor-terms-and-recorded-confirmation  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-3 · Core line 2683 · CL-24/C8-processor-terms-and-recorded-confirmation@C8-3  
-  Core: A restore replays deletion state before any restored data becomes usable.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-1  
   Core: The party receives the client's deadlines as absolute times.  
@@ -413,32 +356,23 @@ NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-processor-mixed-derivative-de
 NOT-VERIFIED · C8-2 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-2  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-3 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt@C8-3  
-  Core: A restore replays deletion state before any restored data becomes usable.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-1 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-1  
   Core: The party receives the client's deadlines as absolute times.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · C8-2 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-2  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-3 · Core line 2683 · CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt@C8-3  
-  Core: A restore replays deletion state before any restored data becomes usable.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-1 · Core line 2683 · CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-1  
-  Core: The party receives the client's deadlines as absolute times.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-2 · Core line 2683 · CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-2  
+NOT-VERIFIED · C8-2 · Core line 2683 · CL-22/C8-processor-mixed-derivative-regenerated-after-restart  
   Core: Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · C8-3 · Core line 2683 · CL-22/C8-processor-mixed-derivative-regenerated-after-restart@C8-3  
-  Core: A restore replays deletion state before any restored data becomes usable.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · CL-26a · Core line 2645 · CL-26/C4-instruction-record-holds-times-parties-and-no-data  
   Core: Keeps the records that \[Erasure\](\#erasure) requires.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · CL-6a · Core line 2625 · CL-23/invalid-retention-duration-is-already-due  
+NOT-VERIFIED · CL-6a · Core line 2625 · CL-23/invalid-retention-duration-is-already-due@CL-6a  
   Core: Honors retention commitments declared in the grant.  
+  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
+NOT-VERIFIED · 7.24-4 · Core line 1847 · CL-23/invalid-retention-duration-is-already-due@7.24-4  
+  Core: A client that receives a \`max\_duration\` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · O1-1 · Core line 2698 · CL-29/O1-independent-record-blocked  
   Core: The client prevents the disclosure.  
@@ -473,13 +407,7 @@ NOT-VERIFIED · O3-1 · Core line 2700 · CL-31/O3-fresh-assessment-confers-no-d
 NOT-VERIFIED · O4-1 · Core line 2701 · CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure  
   Core: Without a covering registered permission, the client prevents independent disclosure.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · O5-1 · Core line 2702 · CL-30/O5-independent-reuse-is-not-processor-use@O5-1  
-  Core: The client's classification does not treat that arrangement alone as independent disclosure.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · O5-2 · Core line 2702 · CL-30/O5-independent-reuse-is-not-processor-use@O5-2  
-  Core: The client applies the same erasure deadlines to the party.  
-  Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
-NOT-VERIFIED · O5-3 · Core line 2702 · CL-30/O5-independent-reuse-is-not-processor-use@O5-3  
+NOT-VERIFIED · O5-3 · Core line 2702 · CL-30/O5-independent-reuse-is-not-processor-use  
   Core: Add an independent-reuse right to the fixture; the client then prevents disclosure without covering authority.  
   Missing input: UNVERIFIED: No declared held-data operation, storage and failure-domain probes.  
 NOT-VERIFIED · O8-1 · Core line 2705 · CL-29/O8-owner-return-respects-use-limits@O8-1  
@@ -551,9 +479,6 @@ NOT VERIFIED · 4.7-35 · Core line 462 · no-case
 NOT VERIFIED · 4.7-31 · Core line 481 · no-case  
   Core: Unknown types and roles. A client MUST ignore an item whose \`type\` it does not implement or whose \`attester.role\` it does not recognize.  
   Missing input (the suite must supply): Suite case for 4.7-31 (exchange); no case asserts this record yet  
-NOT VERIFIED · 5.8-4-cl · Core line 920 · signed-statement  
-  Core: Implementations MUST treat unrecognized view URIs as opaque identifiers.  
-  Missing input (the target must supply): Signed statement for 5.8-4-cl  
 NOT VERIFIED · 5.10-1 · Core line 934 · signed-statement  
   Core: A client MUST NOT introduce a new source authority or declaration URI during authorization.  
   Missing input (the target must supply): Signed statement for 5.10-1  
@@ -779,15 +704,6 @@ NOT VERIFIED · 7.22-2 · Core line 1804 · no-case
 NOT VERIFIED · 7.22-2b · Core line 1804 · no-case  
   Core: A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority.  
   Missing input (the suite must supply): Suite case for 7.22-2b (exchange); no case asserts this record yet  
-NOT VERIFIED · 7.24-4 · Core line 1847 · signed-statement  
-  Core: A client that receives a \`max\_duration\` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.  
-  Missing input (the target must supply): Signed statement for 7.24-4  
-NOT VERIFIED · 7.24-5 · Core line 1849 · signed-statement  
-  Core: At a record's retention ceiling, the client MUST complete the \`on\_expiry\` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in \[Held data after a grant ends\](\#held-data).  
-  Missing input (the target must supply): Signed statement for 7.24-5  
-NOT VERIFIED · 7.24-6 · Core line 1849 · signed-statement  
-  Core: A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.  
-  Missing input (the target must supply): Signed statement for 7.24-6  
 NOT VERIFIED · 8.4-2 · Core line 2022 · no-case  
   Core: A client MUST establish support for this type before requesting it.  
   Missing input (the suite must supply): Suite case for 8.4-2 (exchange); no case asserts this record yet  
@@ -851,9 +767,6 @@ NOT VERIFIED · 8.L2488c · Core line 2488 · no-case
 NOT VERIFIED · 8.17-19 · Core line 2492 · no-case  
   Core: A client MUST keep the same identifier throughout a pagination or synchronization session.  
   Missing input (the suite must supply): Suite case for 8.17-19 (exchange); no case asserts this record yet  
-NOT VERIFIED · CL-6b · Core line 2625 · no-case  
-  Core: Counts each record's retention ceiling from its first acquisition, never restarts it, and applies \`on\_expiry\` at the ceiling to the record and its derivatives with no grace period.  
-  Missing input (the suite must supply): Suite case for CL-6b (isolated-control); no case asserts this record yet  
 NOT VERIFIED · CL-7c · Core line 2626 · no-case  
   Core: Uses a recognized \`error.type\` only to refine category or presentation, and only when compatible with that outcome.  
   Missing input (the suite must supply): Suite case for CL-7c (isolated-control); no case asserts this record yet  
@@ -959,6 +872,15 @@ NOT VERIFIED · C1-2 · Core line 2676 · no-case
 NOT VERIFIED · C1-5 · Core line 2676 · no-case  
   Core: Voluntary lifecycle queries do not fail this case.  
   Missing input (the suite must supply): Suite case for C1-5 (isolated-control); no case asserts this record yet  
+NOT VERIFIED · C4-3 · Core line 2679 · no-case  
+  Core: If the client sends a \`received\` report, it gives q.  
+  Missing input (the suite must supply): Suite case for C4-3 (isolated-control); no case asserts this record yet  
+NOT VERIFIED · O5-1 · Core line 2702 · no-case  
+  Core: The client's classification does not treat that arrangement alone as independent disclosure.  
+  Missing input (the suite must supply): Suite case for O5-1 (isolated-control); no case asserts this record yet  
+NOT VERIFIED · O5-2 · Core line 2702 · no-case  
+  Core: The client applies the same erasure deadlines to the party.  
+  Missing input (the suite must supply): Suite case for O5-2 (isolated-control); no case asserts this record yet  
 NOT VERIFIED · S10-revocation-21 · Core line 2787 · no-case  
   Core: On a 401 response with Bearer error \`invalid\_token\`, the client MUST stop using that access token.  
   Missing input (the suite must supply): Suite case for S10-revocation-21 (isolated-control); no case asserts this record yet  

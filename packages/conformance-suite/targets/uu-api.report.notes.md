@@ -2,9 +2,9 @@
 
 Report: `uu-api.report.json` and `uu-api.report.md`, one run of `scripts/uu-api-target.sh` against UU API
 `c421ab74354f40440320d55b89600fffb7873679` (Node 24.22.1, `test-sandbox --net none --pg 18`, synthetic data,
-fake auth, no hosted secrets), by suite revision `0f241840c5d0499640aa0a2f139f6031f0e6a802` (the report names it in its
+fake auth, no hosted secrets), by suite revision `905b60c5021d7606c669e3504ce5571cc4529f70` (the report names it in its
 `suite` field). Counts: in scope 277; pass 2 (CL-2, CL-3a); fail 0; not applicable 0; not verified 275
-(target 160, suite 115).
+(target 158, suite 117).
 
 ## CL-2 passes now: the earlier Fail was an artefact
 
@@ -12,7 +12,13 @@ The earlier report showed CL-2 as a Fail. That was an artefact of the harness, a
 the peer-issued token, and CL-2 is judged from the peer's wire log (one request, access token, no retry), not from
 UU API's own envelope. It is a Pass on the same UU API commit as before.
 
-## Records that moved since the previous report
+## Records that moved in the 12-04 re-run
+
+Pass and Fail did not change. CL-6b moved from suite to target (a case now asserts it and needs a declared held-data
+deployment). C4-3, O5-1 and O5-2 moved from target to suite: the runner gives a verdict only to the records a case
+observes, and the held-data cases do not observe those three (`HELD_DATA_UNOBSERVED_CELLS`).
+
+## Records that moved since the report before that
 
 - CL-2: Fail to Pass (above).
 - CL-7a, CL-7d: Pass to Not verified (cause target). Their cases now need the client's surfaced outcome of a peer 403,

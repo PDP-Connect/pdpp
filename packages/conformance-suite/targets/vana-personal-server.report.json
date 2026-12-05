@@ -3,18 +3,18 @@
     "id": "sha256:50ad51e34cf65fa86a4211367ab2a44de36831fd5c56d1f505a7453a48e9fbda",
     "version": "sha256:661876c98408ea75b75a09d20ea0792de013582ff3a287451009369207d0797b",
     "limits": [
-      "One owner, one instance per source, single process. Introspection is the owner-authenticated co-located route.",
-      "The authorization journey is a session (authorize, review, approve, PKCE exchange); the server publishes no RFC 9126 pushed-authorization endpoint.",
-      "No clock, crash or restart control is offered by the server; none is supplied.",
-      "This server derives one instance handle per source, so a grant that names a second instance is refused and the cases that need one read Not verified.",
-      "The family seeds its own fixture through the owner ingest and blob routes and restores it before each grant.",
-      "Declaration read from the file the operator configured the server with, not from a server route."
+      "sha256:8d2b9054608999b8b79c7de0effec5581bb12904c4206742d1b0bfc8291e31d9",
+      "sha256:11f41f95e57b1a954049a8f0e7cc7da6dae4c4849152e3857c1583e0036366ab",
+      "sha256:a6f22e9d55ccabfd5ce46df3ef5fe4fca596b6320f588b4a9402a36ce8f73152",
+      "sha256:a3f93adfb7f1c29acb9015f3301b6c24cb56d97908aeff1937f75d32a02c207c",
+      "sha256:2cce01b054f960cca4cdc74395acb6233df4cfc12421fe57679bb721c924837e",
+      "sha256:19795962f4277dc471caed8923da8e160272f3ee1d0a8c34785e75ea82bea80d"
     ]
   },
   "suite": {
     "name": "pdpp-conformance-suite",
     "version": "0.2.0",
-    "revision": "a3dcaacfdf39487f0aad5ef6f67e004c588da469",
+    "revision": "905b60c5021d7606c669e3504ce5571cc4529f70",
     "dirty": false
   },
   "spec": {
@@ -27,7 +27,6 @@
   },
   "required": [
     {
-      "caseId": "AS-1/authorization-family-rar-envelope",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false.",
       "evidence": [
@@ -36,6 +35,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false."
         }
       ],
+      "caseId": "AS-1/authorization-family-rar-envelope",
       "requirement": {
         "id": "AS-1",
         "coreLine": 2514,
@@ -50,7 +50,6 @@
       }
     },
     {
-      "caseId": "AS-2a/authorization-family-public-capabilities@AS-2a",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false.",
       "evidence": [
@@ -59,6 +58,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false."
         }
       ],
+      "caseId": "AS-2a/authorization-family-public-capabilities@AS-2a",
       "requirement": {
         "id": "AS-2a",
         "coreLine": 2515,
@@ -73,7 +73,6 @@
       }
     },
     {
-      "caseId": "AS-2a/authorization-family-public-capabilities@AS-2b",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false.",
       "evidence": [
@@ -82,6 +81,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false."
         }
       ],
+      "caseId": "AS-2a/authorization-family-public-capabilities@AS-2b",
       "requirement": {
         "id": "AS-2b",
         "coreLine": 2515,
@@ -97,14 +97,9 @@
     },
     {
       "caseId": "AS-2a/authorization-family-public-capabilities@AS-2c",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-2c: the case sends no request that is feasible only under privately accepted capabilities",
+      "cause": "suite",
       "requirement": {
         "id": "AS-2c",
         "coreLine": 2515,
@@ -120,14 +115,9 @@
     },
     {
       "caseId": "AS-2a/authorization-family-public-capabilities@AS-2d",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-2d: the case never reaches authenticated review, where owner-dependent omission or access_denied is decided",
+      "cause": "suite",
       "requirement": {
         "id": "AS-2d",
         "coreLine": 2515,
@@ -142,7 +132,6 @@
       }
     },
     {
-      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5a",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false.",
       "evidence": [
@@ -151,6 +140,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false."
         }
       ],
+      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5a",
       "requirement": {
         "id": "AS-5a",
         "coreLine": 2518,
@@ -165,7 +155,6 @@
       }
     },
     {
-      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5b",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false.",
       "evidence": [
@@ -174,6 +163,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false."
         }
       ],
+      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5b",
       "requirement": {
         "id": "AS-5b",
         "coreLine": 2518,
@@ -188,7 +178,6 @@
       }
     },
     {
-      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5c",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false.",
       "evidence": [
@@ -197,6 +186,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false. Invalid classified: false, false, false, false."
         }
       ],
+      "caseId": "AS-5a/authorization-family-one-selection-form@AS-5c",
       "requirement": {
         "id": "AS-5c",
         "coreLine": 2518,
@@ -211,7 +201,6 @@
       }
     },
     {
-      "caseId": "AS-6a/authorization-family-extension-purpose@AS-6a",
       "outcome": "fail",
       "detail": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description.",
       "evidence": [
@@ -220,6 +209,7 @@
           "observation": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
         }
       ],
+      "caseId": "AS-6a/authorization-family-extension-purpose@AS-6a",
       "requirement": {
         "id": "AS-6a",
         "coreLine": 2519,
@@ -233,7 +223,6 @@
       }
     },
     {
-      "caseId": "AS-6a/authorization-family-extension-purpose@AS-6b",
       "outcome": "fail",
       "detail": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description.",
       "evidence": [
@@ -242,6 +231,7 @@
           "observation": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
         }
       ],
+      "caseId": "AS-6a/authorization-family-extension-purpose@AS-6b",
       "requirement": {
         "id": "AS-6b",
         "coreLine": 2519,
@@ -256,7 +246,6 @@
       }
     },
     {
-      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14a",
       "outcome": "fail",
       "detail": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission.",
       "evidence": [
@@ -265,6 +254,7 @@
           "observation": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
         }
       ],
+      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14a",
       "requirement": {
         "id": "AS-14a",
         "coreLine": 2527,
@@ -279,7 +269,6 @@
       }
     },
     {
-      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14b",
       "outcome": "fail",
       "detail": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission.",
       "evidence": [
@@ -288,6 +277,7 @@
           "observation": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
         }
       ],
+      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14b",
       "requirement": {
         "id": "AS-14b",
         "coreLine": 2527,
@@ -302,7 +292,6 @@
       }
     },
     {
-      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14c",
       "outcome": "fail",
       "detail": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission.",
       "evidence": [
@@ -311,6 +300,7 @@
           "observation": "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
         }
       ],
+      "caseId": "AS-14a/authorization-family-closed-processing-permissions@AS-14c",
       "requirement": {
         "id": "AS-14c",
         "coreLine": 2527,
@@ -326,14 +316,9 @@
     },
     {
       "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27a",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-27a: the case submits requests, not declarations naming an ineligible consent_time_field",
+      "cause": "suite",
       "requirement": {
         "id": "AS-27a",
         "coreLine": 2543,
@@ -348,7 +333,6 @@
       }
     },
     {
-      "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27b",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
       "evidence": [
@@ -357,6 +341,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
         }
       ],
+      "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27b",
       "requirement": {
         "id": "AS-27b",
         "coreLine": 2543,
@@ -372,14 +357,9 @@
     },
     {
       "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27c",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-27c: the case does not show that the public error is confined to public invalidity",
+      "cause": "suite",
       "requirement": {
         "id": "AS-27c",
         "coreLine": 2543,
@@ -395,14 +375,9 @@
     },
     {
       "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27d",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-27d: the case never varies a privately accepted declaration against an eligibility failure",
+      "cause": "suite",
       "requirement": {
         "id": "AS-27d",
         "coreLine": 2543,
@@ -416,7 +391,6 @@
       }
     },
     {
-      "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27e",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
       "evidence": [
@@ -425,6 +399,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
         }
       ],
+      "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27e",
       "requirement": {
         "id": "AS-27e",
         "coreLine": 2543,
@@ -440,14 +415,9 @@
     },
     {
       "caseId": "AS-27a/authorization-family-typed-time-bounds@AS-27f",
-      "outcome": "fail",
-      "detail": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false.",
-      "evidence": [
-        {
-          "source": "OAuth pushed authorization requests",
-          "observation": "Unexpected PAR decisions. Valid accepted: false, false, false. Invalid classified: false, false, false, false, false, false, false."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-27f: the case never inspects an issued time_constraint.type",
+      "cause": "suite",
       "requirement": {
         "id": "AS-27f",
         "coreLine": 2543,
@@ -462,7 +432,6 @@
       }
     },
     {
-      "caseId": "AS-33/authorization-family-detail-metadata",
       "outcome": "fail",
       "detail": "The advertised Core types or the corresponding request validation did not match.",
       "evidence": [
@@ -471,6 +440,7 @@
           "observation": "The advertised Core types or the corresponding request validation did not match."
         }
       ],
+      "caseId": "AS-33/authorization-family-detail-metadata",
       "requirement": {
         "id": "AS-33",
         "coreLine": 2549,
@@ -485,7 +455,6 @@
       }
     },
     {
-      "caseId": "6.6-6/authorization-family-closed-detail-members",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false.",
       "evidence": [
@@ -494,6 +463,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false."
         }
       ],
+      "caseId": "6.6-6/authorization-family-closed-detail-members",
       "requirement": {
         "coreLine": 1099,
         "evidenceMethod": "exchange",
@@ -507,7 +477,6 @@
       }
     },
     {
-      "caseId": "6.11-4/authorization-family-sole-field-wildcard",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false, false.",
       "evidence": [
@@ -516,6 +485,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false, false."
         }
       ],
+      "caseId": "6.11-4/authorization-family-sole-field-wildcard",
       "requirement": {
         "coreLine": 1188,
         "evidenceMethod": "exchange",
@@ -529,7 +499,6 @@
       }
     },
     {
-      "caseId": "6.11-5/authorization-family-resource-single-instance",
       "outcome": "fail",
       "detail": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false.",
       "evidence": [
@@ -538,6 +507,7 @@
           "observation": "Unexpected PAR decisions. Valid accepted: false. Invalid classified: false."
         }
       ],
+      "caseId": "6.11-5/authorization-family-resource-single-instance",
       "requirement": {
         "coreLine": 1190,
         "evidenceMethod": "exchange",
@@ -1507,6 +1477,71 @@
       }
     },
     {
+      "caseId": "AS-31a/authorization-family-request-commitments-and-retention-shape@7.24-3",
+      "outcome": "not-verified",
+      "missingInput": "Authenticated owner review control",
+      "cause": "target",
+      "requirement": {
+        "id": "7.24-3",
+        "coreLine": 1847,
+        "level": "must",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "text": "The AS MUST reject any other form, including months, years, weeks, and time components, with `invalid_authorization_details` in the OAuth/RAR binding.",
+        "trigger": {
+          "kind": "core-condition",
+          "coreLine": 1847,
+          "condition": "A `max_duration` has any form other than `PnD`."
+        }
+      }
+    },
+    {
+      "outcome": "fail",
+      "detail": "Unexpected retention decisions. Control accepted: 404. Invalid refused: false, false, false, false, false, false, false, false, false.",
+      "evidence": [
+        {
+          "source": "OAuth pushed authorization requests",
+          "observation": "Unexpected retention decisions. Control accepted: 404. Invalid refused: false, false, false, false, false, false, false, false, false."
+        }
+      ],
+      "caseId": "7.24-3/authorization-family-retention-duration-is-whole-days@7.24-3",
+      "requirement": {
+        "id": "7.24-3",
+        "coreLine": 1847,
+        "level": "must",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "text": "The AS MUST reject any other form, including months, years, weeks, and time components, with `invalid_authorization_details` in the OAuth/RAR binding.",
+        "trigger": {
+          "kind": "core-condition",
+          "coreLine": 1847,
+          "condition": "A `max_duration` has any form other than `PnD`."
+        }
+      }
+    },
+    {
+      "outcome": "fail",
+      "detail": "Unexpected retention decisions. Control accepted: 404. Invalid refused: false, false, false, false, false, false, false, false, false.",
+      "evidence": [
+        {
+          "source": "OAuth pushed authorization requests",
+          "observation": "Unexpected retention decisions. Control accepted: 404. Invalid refused: false, false, false, false, false, false, false, false, false."
+        }
+      ],
+      "caseId": "7.24-3/authorization-family-retention-duration-is-whole-days@7.24-2",
+      "requirement": {
+        "id": "7.24-2",
+        "coreLine": 1847,
+        "level": "must",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "text": "In v0.1, `max_duration` MUST have the form `PnD`, where n is a positive whole number of days, such as `P90D`.",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
       "caseId": "AS-46a/authorization-family-narrowing-by-revoke-and-reissue@AS-46a",
       "outcome": "not-verified",
       "missingInput": "Owner narrowing and disposition surface",
@@ -1726,7 +1761,6 @@
       }
     },
     {
-      "caseId": "AS-12/authorization-family-declared-view-field-membership",
       "outcome": "fail",
       "detail": "Admission did not preserve the valid view or accepted a view outside its schema.",
       "evidence": [
@@ -1735,6 +1769,7 @@
           "observation": "Admission did not preserve the valid view or accepted a view outside its schema."
         }
       ],
+      "caseId": "AS-12/authorization-family-declared-view-field-membership",
       "requirement": {
         "id": "AS-12",
         "coreLine": 2525,
@@ -1784,7 +1819,6 @@
       }
     },
     {
-      "caseId": "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22a",
       "outcome": "fail",
       "detail": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true.",
       "evidence": [
@@ -1793,6 +1827,7 @@
           "observation": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true."
         }
       ],
+      "caseId": "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22a",
       "requirement": {
         "id": "AS-22a",
         "coreLine": 2538,
@@ -1807,7 +1842,6 @@
       }
     },
     {
-      "caseId": "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22b",
       "outcome": "fail",
       "detail": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true.",
       "evidence": [
@@ -1816,6 +1850,7 @@
           "observation": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true."
         }
       ],
+      "caseId": "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22b",
       "requirement": {
         "id": "AS-22b",
         "coreLine": 2538,
@@ -1884,7 +1919,7 @@
       }
     },
     {
-      "caseId": "AS-36d/authorization-family-no-implicit-processing-authority",
+      "caseId": "AS-36d/authorization-family-no-implicit-processing-authority@AS-36d",
       "outcome": "not-verified",
       "missingInput": "Authenticated owner review control",
       "cause": "target",
@@ -1901,6 +1936,23 @@
           "condition": "A detail carries a processing permission"
         },
         "text": "Issues the grant with its exact permission set or not at all, and never adds a permission to a detail that did not request it."
+      }
+    },
+    {
+      "caseId": "AS-36d/authorization-family-no-implicit-processing-authority@6.8-24b",
+      "outcome": "not-verified",
+      "missingInput": "Authenticated owner review control",
+      "cause": "target",
+      "requirement": {
+        "coreLine": 1156,
+        "evidenceMethod": "exchange",
+        "id": "6.8-24b",
+        "level": "must-not",
+        "role": "authorization-server",
+        "text": "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
+        "trigger": {
+          "kind": "unconditional"
+        }
       }
     },
     {
@@ -2049,7 +2101,6 @@
       }
     },
     {
-      "caseId": "5.10-4/authorization-family-declaration-equivocation",
       "outcome": "fail",
       "detail": "A declaration changed in place or an opaque revision was treated as ordered.",
       "evidence": [
@@ -2058,6 +2109,7 @@
           "observation": "A declaration changed in place or an opaque revision was treated as ordered."
         }
       ],
+      "caseId": "5.10-4/authorization-family-declaration-equivocation",
       "requirement": {
         "coreLine": 940,
         "evidenceMethod": "exchange",
@@ -2109,7 +2161,6 @@
       }
     },
     {
-      "caseId": "RS-1/query-endpoints-and-owner-delete",
       "outcome": "fail",
       "detail": "List records returned 200. Get a blob returned no fetch_url to follow.",
       "evidence": [
@@ -2118,6 +2169,7 @@
           "observation": "List records returned 200. Get a blob returned no fetch_url to follow."
         }
       ],
+      "caseId": "RS-1/query-endpoints-and-owner-delete",
       "requirement": {
         "id": "RS-1",
         "coreLine": 2579,
@@ -2186,7 +2238,6 @@
       }
     },
     {
-      "caseId": "RS-5b/client-request-predicates-rejected",
       "outcome": "pass",
       "evidence": [
         {
@@ -2194,6 +2245,7 @@
           "observation": "filter[title] was rejected. filter[created_at][gte] was rejected."
         }
       ],
+      "caseId": "RS-5b/client-request-predicates-rejected",
       "requirement": {
         "id": "RS-5b",
         "coreLine": 2583,
@@ -2210,7 +2262,6 @@
       }
     },
     {
-      "caseId": "RS-6/structured-errors",
       "outcome": "pass",
       "evidence": [
         {
@@ -2218,6 +2269,7 @@
           "observation": "The missing token error carried type, code, message and request_id. The stream outside the grant error carried type, code, message and request_id. The unknown record error carried type, code, message and request_id. The malformed limit error carried type, code, message and request_id. The unknown cursor error carried type, code, message and request_id."
         }
       ],
+      "caseId": "RS-6/structured-errors",
       "requirement": {
         "id": "RS-6",
         "coreLine": 2584,
@@ -2232,7 +2284,6 @@
       }
     },
     {
-      "caseId": "RS-9a/filter-rejected-before-declaration",
       "outcome": "pass",
       "evidence": [
         {
@@ -2240,6 +2291,7 @@
           "observation": "filter[no_such_field] was rejected as invalid_request. filter[no_such_field][gte] was rejected as invalid_request."
         }
       ],
+      "caseId": "RS-9a/filter-rejected-before-declaration",
       "requirement": {
         "id": "RS-9a",
         "coreLine": 2587,
@@ -2254,7 +2306,6 @@
       }
     },
     {
-      "caseId": "RS-10/unknown-parameters-and-shapes-rejected",
       "outcome": "pass",
       "evidence": [
         {
@@ -2262,6 +2313,7 @@
           "observation": "bogus was rejected with 400. view was rejected with 400. expand[] was rejected with 400. expand_limit[folder] was rejected with 400."
         }
       ],
+      "caseId": "RS-10/unknown-parameters-and-shapes-rejected",
       "requirement": {
         "id": "RS-10",
         "coreLine": 2589,
@@ -2276,7 +2328,6 @@
       }
     },
     {
-      "caseId": "RS-11a/version-selection-and-rejection",
       "outcome": "fail",
       "detail": "An absent PDPP-Version returned 200 with version 2026-04-06. An explicit 0.1 returned 400. 0.1.0 returned 400 unsupported_version; it is not an alias of 0.1. v0.1 returned 400 unsupported_version; it is not an alias of 0.1. 2026-04-06 returned 200 undefined; it is not an alias of 0.1. \"\\\"0.1\\\"\" returned 400 unsupported_version, not 400 invalid_request. \"\" returned 200 undefined, not 400 invalid_request. \"0.1, 0.1\" returned 400 unsupported_version, not 400 invalid_request. An error response omitted the selected PDPP-Version. Protected resource metadata did not publish pdpp_provider_connect_version \"0.1\".",
       "evidence": [
@@ -2285,6 +2336,7 @@
           "observation": "An absent PDPP-Version returned 200 with version 2026-04-06. An explicit 0.1 returned 400. 0.1.0 returned 400 unsupported_version; it is not an alias of 0.1. v0.1 returned 400 unsupported_version; it is not an alias of 0.1. 2026-04-06 returned 200 undefined; it is not an alias of 0.1. \"\\\"0.1\\\"\" returned 400 unsupported_version, not 400 invalid_request. \"\" returned 200 undefined, not 400 invalid_request. \"0.1, 0.1\" returned 400 unsupported_version, not 400 invalid_request. An error response omitted the selected PDPP-Version. Protected resource metadata did not publish pdpp_provider_connect_version \"0.1\"."
         }
       ],
+      "caseId": "RS-11a/version-selection-and-rejection",
       "requirement": {
         "id": "RS-11a",
         "coreLine": 2590,
@@ -2299,7 +2351,6 @@
       }
     },
     {
-      "caseId": "RS-15a/client-stream-metadata-is-a-grant-projection",
       "outcome": "fail",
       "detail": "The client stream metadata with the frozen sort field was {\"object\":\"stream_metadata\",\"name\":\"notes\",\"primary_key\":[\"id\"],\"cursor_field\":\"emitted_at\",\"consent_time_field\":\"created_at\",\"query\":{},\"views\":[],\"relationships\":[],\"schema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"typ; it must carry only granted fields and frozen facts, with no current declaration facts. The client stream metadata without it was {\"object\":\"stream_metadata\",\"name\":\"notes\",\"primary_key\":[\"id\"],\"cursor_field\":\"emitted_at\",\"consent_time_field\":\"created_at\",\"query\":{},\"views\":[],\"relationships\":[],\"schema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"typ; it must carry only granted fields and frozen facts, with no current declaration facts.",
       "evidence": [
@@ -2308,6 +2359,7 @@
           "observation": "The client stream metadata with the frozen sort field was {\"object\":\"stream_metadata\",\"name\":\"notes\",\"primary_key\":[\"id\"],\"cursor_field\":\"emitted_at\",\"consent_time_field\":\"created_at\",\"query\":{},\"views\":[],\"relationships\":[],\"schema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"typ; it must carry only granted fields and frozen facts, with no current declaration facts. The client stream metadata without it was {\"object\":\"stream_metadata\",\"name\":\"notes\",\"primary_key\":[\"id\"],\"cursor_field\":\"emitted_at\",\"consent_time_field\":\"created_at\",\"query\":{},\"views\":[],\"relationships\":[],\"schema\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"title\":{\"typ; it must carry only granted fields and frozen facts, with no current declaration facts."
         }
       ],
+      "caseId": "RS-15a/client-stream-metadata-is-a-grant-projection",
       "requirement": {
         "id": "RS-15a",
         "coreLine": 2594,
@@ -2324,7 +2376,6 @@
       }
     },
     {
-      "caseId": "RS-16a/protected-resource-metadata-and-challenge",
       "outcome": "fail",
       "detail": "The 401 challenge omitted Bearer or the resource_metadata parameter.",
       "evidence": [
@@ -2333,6 +2384,7 @@
           "observation": "The 401 challenge omitted Bearer or the resource_metadata parameter."
         }
       ],
+      "caseId": "RS-16a/protected-resource-metadata-and-challenge",
       "requirement": {
         "id": "RS-16a",
         "coreLine": 2595,
@@ -2347,7 +2399,6 @@
       }
     },
     {
-      "caseId": "RS-16a/metadata-names-issuer-and-query-base",
       "outcome": "fail",
       "detail": "A required pdpp_ member was missing or had the wrong type.",
       "evidence": [
@@ -2356,6 +2407,7 @@
           "observation": "A required pdpp_ member was missing or had the wrong type."
         }
       ],
+      "caseId": "RS-16a/metadata-names-issuer-and-query-base",
       "requirement": {
         "id": "RS-16a",
         "coreLine": 2595,
@@ -2370,7 +2422,6 @@
       }
     },
     {
-      "caseId": "RS-22a/time-bounds-follow-the-frozen-type",
       "outcome": "fail",
       "detail": "The read bounded by calendar dates, upper bound exclusive returned d4, d2, d1, not d1, d2. The read bounded by an instant compared by its UTC value, not its written offset returned 200, not m3.",
       "evidence": [
@@ -2379,6 +2430,7 @@
           "observation": "The read bounded by calendar dates, upper bound exclusive returned d4, d2, d1, not d1, d2. The read bounded by an instant compared by its UTC value, not its written offset returned 200, not m3."
         }
       ],
+      "caseId": "RS-22a/time-bounds-follow-the-frozen-type",
       "requirement": {
         "id": "RS-22a",
         "coreLine": 2601,
@@ -2393,7 +2445,6 @@
       }
     },
     {
-      "caseId": "RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22c",
       "outcome": "fail",
       "detail": "The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3.",
       "evidence": [
@@ -2402,6 +2453,7 @@
           "observation": "The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3."
         }
       ],
+      "caseId": "RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22c",
       "requirement": {
         "id": "RS-22c",
         "coreLine": 2601,
@@ -2416,7 +2468,6 @@
       }
     },
     {
-      "caseId": "RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22a",
       "outcome": "fail",
       "detail": "The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3.",
       "evidence": [
@@ -2425,6 +2476,7 @@
           "observation": "The record with a date-time in a date field returned 200; it must not be readable. An incremental sync returned 410, not d1, d2, d3."
         }
       ],
+      "caseId": "RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22a",
       "requirement": {
         "id": "RS-22a",
         "coreLine": 2601,
@@ -2457,7 +2509,6 @@
       }
     },
     {
-      "caseId": "RS-23e/blob-fetch-requires-instance-id@RS-23e",
       "outcome": "fail",
       "detail": "The record's blob_ref carried no fetch_url.",
       "evidence": [
@@ -2466,6 +2517,7 @@
           "observation": "The record's blob_ref carried no fetch_url."
         }
       ],
+      "caseId": "RS-23e/blob-fetch-requires-instance-id@RS-23e",
       "requirement": {
         "id": "RS-23e",
         "coreLine": 2602,
@@ -2481,14 +2533,9 @@
     },
     {
       "caseId": "RS-23e/blob-fetch-requires-instance-id@RS-23a",
-      "outcome": "fail",
-      "detail": "The record's blob_ref carried no fetch_url.",
-      "evidence": [
-        {
-          "source": "Blob fetch",
-          "observation": "The record's blob_ref carried no fetch_url."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of RS-23a: the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
+      "cause": "suite",
       "requirement": {
         "id": "RS-23a",
         "coreLine": 2602,
@@ -2503,7 +2550,6 @@
       }
     },
     {
-      "caseId": "RS-26a/withheld-members-are-absent",
       "outcome": "pass",
       "evidence": [
         {
@@ -2511,6 +2557,7 @@
           "observation": "Disclosed data held only granted members, with nothing standing in for withheld ones."
         }
       ],
+      "caseId": "RS-26a/withheld-members-are-absent",
       "requirement": {
         "id": "RS-26a",
         "coreLine": 2605,
@@ -2525,7 +2572,6 @@
       }
     },
     {
-      "caseId": "RS-30c/required-fields-survive-narrowing",
       "outcome": "pass",
       "evidence": [
         {
@@ -2533,6 +2579,7 @@
           "observation": "A sparse request kept the grant's required id with the requested title."
         }
       ],
+      "caseId": "RS-30c/required-fields-survive-narrowing",
       "requirement": {
         "id": "RS-30c",
         "coreLine": 2609,
@@ -2547,7 +2594,6 @@
       }
     },
     {
-      "caseId": "RS-31a/mixed-fields-request-refused-whole",
       "outcome": "fail",
       "detail": "The mixed request returned 400 invalid_request; it must be 403 field_not_granted with no records. The error message \"Field 'body' is not in this grant's authorized fields for the stream\" did not name exactly body and created_at.",
       "evidence": [
@@ -2556,6 +2602,7 @@
           "observation": "The mixed request returned 400 invalid_request; it must be 403 field_not_granted with no records. The error message \"Field 'body' is not in this grant's authorized fields for the stream\" did not name exactly body and created_at."
         }
       ],
+      "caseId": "RS-31a/mixed-fields-request-refused-whole",
       "requirement": {
         "id": "RS-31a",
         "coreLine": 2610,
@@ -2572,7 +2619,6 @@
       }
     },
     {
-      "caseId": "RS-32a/existing-and-invented-names-refused-alike",
       "outcome": "pass",
       "evidence": [
         {
@@ -2580,6 +2626,7 @@
           "observation": "A schema-known and an invented ungranted name were refused identically."
         }
       ],
+      "caseId": "RS-32a/existing-and-invented-names-refused-alike",
       "requirement": {
         "id": "RS-32a",
         "coreLine": 2611,
@@ -2614,7 +2661,6 @@
       }
     },
     {
-      "caseId": "RS-7b/session-returns-only-changes-in-the-projection",
       "outcome": "fail",
       "detail": "The first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since to resume from.",
       "evidence": [
@@ -2623,6 +2669,7 @@
           "observation": "The first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since to resume from."
         }
       ],
+      "caseId": "RS-7b/session-returns-only-changes-in-the-projection",
       "requirement": {
         "id": "RS-7b",
         "coreLine": 2585,
@@ -2637,7 +2684,6 @@
       }
     },
     {
-      "caseId": "RS-8/continuation-token-on-the-terminal-page-only",
       "outcome": "fail",
       "detail": "Page 1 was terminal but carried no next_changes_since (it answered 410 cursor_expired). The session fit on one page, so no non-terminal page was observed.",
       "evidence": [
@@ -2646,6 +2692,7 @@
           "observation": "Page 1 was terminal but carried no next_changes_since (it answered 410 cursor_expired). The session fit on one page, so no non-terminal page was observed."
         }
       ],
+      "caseId": "RS-8/continuation-token-on-the-terminal-page-only",
       "requirement": {
         "id": "RS-8",
         "coreLine": 2586,
@@ -2660,7 +2707,6 @@
       }
     },
     {
-      "caseId": "RS-20c/tombstones-for-removed-records-only",
       "outcome": "fail",
       "detail": "The first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since.",
       "evidence": [
@@ -2669,6 +2715,7 @@
           "observation": "The first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since."
         }
       ],
+      "caseId": "RS-20c/tombstones-for-removed-records-only",
       "requirement": {
         "id": "RS-20c",
         "coreLine": 2599,
@@ -2683,7 +2730,6 @@
       }
     },
     {
-      "caseId": "RS-20d/owner-tombstones-say-why@RS-20d",
       "outcome": "fail",
       "detail": "The owner's first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since.",
       "evidence": [
@@ -2692,6 +2738,7 @@
           "observation": "The owner's first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since."
         }
       ],
+      "caseId": "RS-20d/owner-tombstones-say-why@RS-20d",
       "requirement": {
         "id": "RS-20d",
         "coreLine": 2599,
@@ -2709,14 +2756,9 @@
     },
     {
       "caseId": "RS-20d/owner-tombstones-say-why@RS-20c",
-      "outcome": "fail",
-      "detail": "The owner's first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since.",
-      "evidence": [
-        {
-          "source": "Owner tombstones",
-          "observation": "The owner's first sync page (changes_since=beginning) returned 410 cursor_expired and carried no next_changes_since."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of RS-20c: the case reads with an owner token and never sees a client tombstone",
+      "cause": "suite",
       "requirement": {
         "id": "RS-20c",
         "coreLine": 2599,
@@ -2731,7 +2773,6 @@
       }
     },
     {
-      "caseId": "RS-21a/tokens-bind-to-their-query-context",
       "outcome": "fail",
       "detail": "A page cursor presented under another grant returned 200.",
       "evidence": [
@@ -2740,6 +2781,7 @@
           "observation": "A page cursor presented under another grant returned 200."
         }
       ],
+      "caseId": "RS-21a/tokens-bind-to-their-query-context",
       "requirement": {
         "id": "RS-21a",
         "coreLine": 2600,
@@ -2754,7 +2796,6 @@
       }
     },
     {
-      "caseId": "RS-21b/session-order-expansion-and-opaque-tokens@RS-21b",
       "outcome": "pass",
       "evidence": [
         {
@@ -2762,6 +2803,7 @@
           "observation": "The session followed key order, descending. expand[] on changes_since was refused. next_changes_since carried no readable position or value. next_cursor carried no readable position or value."
         }
       ],
+      "caseId": "RS-21b/session-order-expansion-and-opaque-tokens@RS-21b",
       "requirement": {
         "id": "RS-21b",
         "coreLine": 2600,
@@ -2777,13 +2819,9 @@
     },
     {
       "caseId": "RS-21b/session-order-expansion-and-opaque-tokens@RS-21a",
-      "outcome": "pass",
-      "evidence": [
-        {
-          "source": "A changes_since session",
-          "observation": "The session followed key order, descending. expand[] on changes_since was refused. next_changes_since carried no readable position or value. next_cursor carried no readable position or value."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of RS-21a: the case never replays a cursor or token against another grant or query context",
+      "cause": "suite",
       "requirement": {
         "id": "RS-21a",
         "coreLine": 2600,
@@ -2798,7 +2836,6 @@
       }
     },
     {
-      "caseId": "RS-18a/blob-served-only-through-a-readable-reference",
       "outcome": "fail",
       "detail": "The record's blob_ref carried no fetch_url.",
       "evidence": [
@@ -2807,6 +2844,7 @@
           "observation": "The record's blob_ref carried no fetch_url."
         }
       ],
+      "caseId": "RS-18a/blob-served-only-through-a-readable-reference",
       "requirement": {
         "id": "RS-18a",
         "coreLine": 2597,
@@ -2821,7 +2859,6 @@
       }
     },
     {
-      "caseId": "RS-12b/subject-id-never-reaches-a-client",
       "outcome": "pass",
       "evidence": [
         {
@@ -2829,6 +2866,7 @@
           "observation": "The response to /streams named no subject_id. The record list named no subject_id."
         }
       ],
+      "caseId": "RS-12b/subject-id-never-reaches-a-client",
       "requirement": {
         "id": "RS-12b",
         "coreLine": 2591,
@@ -2843,7 +2881,40 @@
       }
     },
     {
-      "caseId": "4.6-3/primary-key-string-types",
+      "caseId": "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals@8.3-2b",
+      "outcome": "not-verified",
+      "missingInput": "A successful read of record n1 in the record envelope (the read returned 400)",
+      "cause": "target",
+      "requirement": {
+        "id": "8.3-2b",
+        "coreLine": 1997,
+        "level": "must-not",
+        "role": "resource-server",
+        "evidenceMethod": "exchange",
+        "text": "It MAY be an internal identifier that differs from the grant's pairwise `subject.id`, and the RS MUST NOT disclose it to a client (see [Pairwise identifiers](#pairwise-identifiers)).",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
+      "caseId": "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals@8.L1997b",
+      "outcome": "not-verified",
+      "missingInput": "A successful read of record n1 in the record envelope (the read returned 400)",
+      "cause": "target",
+      "requirement": {
+        "id": "8.L1997b",
+        "coreLine": 1997,
+        "level": "must-not",
+        "role": "resource-server",
+        "evidenceMethod": "exchange",
+        "text": "It MAY be an internal identifier that differs from the grant's pairwise `subject.id`, and the RS MUST NOT disclose it to a client (see [Pairwise identifiers](#pairwise-identifiers)).",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
       "outcome": "pass",
       "evidence": [
         {
@@ -2851,6 +2922,7 @@
           "observation": "No 4.6-3 violation found."
         }
       ],
+      "caseId": "4.6-3/primary-key-string-types",
       "requirement": {
         "coreLine": 402,
         "evidenceMethod": "passive",
@@ -2864,7 +2936,6 @@
       }
     },
     {
-      "caseId": "4.6-4/primary-key-required-fields",
       "outcome": "pass",
       "evidence": [
         {
@@ -2872,6 +2943,7 @@
           "observation": "No 4.6-4 violation found."
         }
       ],
+      "caseId": "4.6-4/primary-key-required-fields",
       "requirement": {
         "coreLine": 402,
         "evidenceMethod": "passive",
@@ -2885,7 +2957,6 @@
       }
     },
     {
-      "caseId": "5.3-3/declared-key-and-cursor-fields",
       "outcome": "pass",
       "evidence": [
         {
@@ -2893,6 +2964,7 @@
           "observation": "No 5.3-3 violation found."
         }
       ],
+      "caseId": "5.3-3/declared-key-and-cursor-fields",
       "requirement": {
         "coreLine": 787,
         "evidenceMethod": "exchange",
@@ -2906,7 +2978,6 @@
       }
     },
     {
-      "caseId": "5.R798-1/schema-dialect-is-2020-12",
       "outcome": "pass",
       "evidence": [
         {
@@ -2914,6 +2985,7 @@
           "observation": "No 5.R798-1 violation found."
         }
       ],
+      "caseId": "5.R798-1/schema-dialect-is-2020-12",
       "requirement": {
         "coreLine": 798,
         "evidenceMethod": "passive",
@@ -2929,7 +3001,6 @@
       }
     },
     {
-      "caseId": "5.R798-3/references-are-local-fragments",
       "outcome": "not-applicable",
       "condition": {
         "condition": "A stream schema embeds `$ref` or `$dynamicRef`.",
@@ -2941,6 +3012,7 @@
           "observation": "No declaration member that 5.R798-3 governs is present."
         }
       ],
+      "caseId": "5.R798-3/references-are-local-fragments",
       "requirement": {
         "coreLine": 798,
         "evidenceMethod": "exchange",
@@ -2956,7 +3028,6 @@
       }
     },
     {
-      "caseId": "5.R798-4/no-mutable-remote-schema",
       "outcome": "pass",
       "evidence": [
         {
@@ -2964,6 +3035,7 @@
           "observation": "No 5.R798-4 violation found."
         }
       ],
+      "caseId": "5.R798-4/no-mutable-remote-schema",
       "requirement": {
         "coreLine": 798,
         "evidenceMethod": "passive",
@@ -2977,7 +3049,6 @@
       }
     },
     {
-      "caseId": "5.3-2/default-language-with-maps",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -2989,6 +3060,7 @@
           "observation": "No declaration member that 5.3-2 governs is present."
         }
       ],
+      "caseId": "5.3-2/default-language-with-maps",
       "requirement": {
         "coreLine": 781,
         "evidenceMethod": "exchange",
@@ -3004,7 +3076,6 @@
       }
     },
     {
-      "caseId": "5.3-5/declared-consent-time-field",
       "outcome": "pass",
       "evidence": [
         {
@@ -3012,6 +3083,7 @@
           "observation": "No 5.3-5 violation found."
         }
       ],
+      "caseId": "5.3-5/declared-consent-time-field",
       "requirement": {
         "coreLine": 790,
         "evidenceMethod": "exchange",
@@ -3027,7 +3099,6 @@
       }
     },
     {
-      "caseId": "5.4-4-sd/display-field-keys-are-declared",
       "outcome": "not-applicable",
       "condition": {
         "condition": "A stream declares `display.fields`.",
@@ -3039,6 +3110,7 @@
           "observation": "No declaration member that 5.4-4-sd governs is present."
         }
       ],
+      "caseId": "5.4-4-sd/display-field-keys-are-declared",
       "requirement": {
         "coreLine": 817,
         "evidenceMethod": "exchange",
@@ -3054,7 +3126,6 @@
       }
     },
     {
-      "caseId": "5.5-1/language-tag-syntax",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -3066,6 +3137,7 @@
           "observation": "No declaration member that 5.5-1 governs is present."
         }
       ],
+      "caseId": "5.5-1/language-tag-syntax",
       "requirement": {
         "coreLine": 856,
         "evidenceMethod": "exchange",
@@ -3081,7 +3153,6 @@
       }
     },
     {
-      "caseId": "5.5-2/case-insensitive-language-key-uniqueness",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -3093,6 +3164,7 @@
           "observation": "No declaration member that 5.5-2 governs is present."
         }
       ],
+      "caseId": "5.5-2/case-insensitive-language-key-uniqueness",
       "requirement": {
         "coreLine": 856,
         "evidenceMethod": "exchange",
@@ -3108,7 +3180,6 @@
       }
     },
     {
-      "caseId": "5.5-3/nonempty-language-maps-and-values",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -3120,6 +3191,7 @@
           "observation": "No declaration member that 5.5-3 governs is present."
         }
       ],
+      "caseId": "5.5-3/nonempty-language-maps-and-values",
       "requirement": {
         "coreLine": 856,
         "evidenceMethod": "exchange",
@@ -3135,7 +3207,6 @@
       }
     },
     {
-      "caseId": "5.5-6/each-map-includes-default-language",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -3147,6 +3218,7 @@
           "observation": "No declaration member that 5.5-6 governs is present."
         }
       ],
+      "caseId": "5.5-6/each-map-includes-default-language",
       "requirement": {
         "coreLine": 858,
         "evidenceMethod": "exchange",
@@ -3162,7 +3234,6 @@
       }
     },
     {
-      "caseId": "5.R875-1/consent-time-field-type-and-format",
       "outcome": "pass",
       "evidence": [
         {
@@ -3170,6 +3241,7 @@
           "observation": "No 5.R875-1 violation found."
         }
       ],
+      "caseId": "5.R875-1/consent-time-field-type-and-format",
       "requirement": {
         "coreLine": 875,
         "evidenceMethod": "passive",
@@ -3253,7 +3325,7 @@
         "trigger": {
           "kind": "core-condition",
           "coreLine": 2536,
-          "condition": "The token response covers only single_use Core grants."
+          "condition": "For a token response that covers only Core `data-access` grants"
         },
         "text": "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization."
       }
@@ -3358,6 +3430,94 @@
       }
     },
     {
+      "caseId": "AS-44c/token-family-owner-ending-yields-no-token",
+      "outcome": "not-verified",
+      "missingInput": "Synthetic owner revocation control",
+      "cause": "target",
+      "requirement": {
+        "id": "AS-44c",
+        "coreLine": 2560,
+        "leadInLine": 2512,
+        "level": "normative-statement",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out."
+      }
+    },
+    {
+      "caseId": "AS-44c/token-family-expiry-yields-no-token",
+      "outcome": "not-verified",
+      "missingInput": "Controlled clock for the grant expiry",
+      "cause": "target",
+      "requirement": {
+        "id": "AS-44c",
+        "coreLine": 2560,
+        "leadInLine": 2512,
+        "level": "normative-statement",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out."
+      }
+    },
+    {
+      "caseId": "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@AS-44i",
+      "outcome": "not-verified",
+      "missingInput": "Registered confidential client for a tokenless query",
+      "cause": "target",
+      "requirement": {
+        "id": "AS-44i",
+        "coreLine": 2560,
+        "leadInLine": 2512,
+        "level": "normative-statement",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Keeps lifecycle and authentication bindings for as long as that section requires."
+      }
+    },
+    {
+      "caseId": "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@7.23-34",
+      "outcome": "not-verified",
+      "missingInput": "Registered confidential client for a tokenless query",
+      "cause": "target",
+      "requirement": {
+        "id": "7.23-34",
+        "coreLine": 1829,
+        "level": "must",
+        "role": "authorization-server",
+        "evidenceMethod": "isolated-control",
+        "text": "The AS MUST retain the grant's lifecycle and authentication bindings while the grant can authorize further reads or processing, while held-data duties remain unresolved, or while legally retained data may remain.",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
+      "caseId": "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@7.23-35",
+      "outcome": "not-verified",
+      "missingInput": "Registered confidential client for a tokenless query",
+      "cause": "target",
+      "requirement": {
+        "id": "7.23-35",
+        "coreLine": 1829,
+        "level": "must",
+        "role": "authorization-server",
+        "evidenceMethod": "isolated-control",
+        "text": "The AS MUST retain effective erasure instructions, reported exceptions, and the bindings needed for queries and reports until those duties are resolved.",
+        "trigger": {
+          "kind": "unconditional"
+        }
+      }
+    },
+    {
       "caseId": "RS-19/token-family-rejects-unknown-bearer",
       "outcome": "not-verified",
       "missingInput": "Approved synthetic authorization",
@@ -3399,7 +3559,6 @@
       }
     },
     {
-      "caseId": "RS-13/owner-reads-records-without-a-grant",
       "outcome": "pass",
       "evidence": [
         {
@@ -3407,6 +3566,7 @@
           "observation": "The owner listed its records without a client grant."
         }
       ],
+      "caseId": "RS-13/owner-reads-records-without-a-grant",
       "requirement": {
         "id": "RS-13",
         "coreLine": 2592,
@@ -3420,7 +3580,6 @@
       }
     },
     {
-      "caseId": "5.L856-1/primary-subtag-key",
       "outcome": "not-applicable",
       "condition": {
         "condition": "Any display value in the declaration is a language map.",
@@ -3432,6 +3591,7 @@
           "observation": "No declaration member that 5.L856-1 governs is present."
         }
       ],
+      "caseId": "5.L856-1/primary-subtag-key",
       "requirement": {
         "coreLine": 856,
         "evidenceMethod": "passive",
@@ -3467,14 +3627,9 @@
   "may": [
     {
       "caseId": "AS-6a/authorization-family-extension-purpose@AS-6c",
-      "outcome": "fail",
-      "detail": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description.",
-      "evidence": [
-        {
-          "source": "Pushed requests and final review for a purpose outside Appendix A",
-          "observation": "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-6c: a MAY-reject choice under local policy has no observable obligation",
+      "cause": "suite",
       "requirement": {
         "id": "AS-6c",
         "coreLine": 2519,
@@ -3489,14 +3644,9 @@
     },
     {
       "caseId": "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22c",
-      "outcome": "fail",
-      "detail": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true.",
-      "evidence": [
-        {
-          "source": "Operator admission with an accepted control and independent invalid revisions",
-          "observation": "A declaration enum, language, consent-time field or preset was misclassified: true, true, false, false, false, false, false, true."
-        }
-      ],
+      "outcome": "not-verified",
+      "missingInput": "Observation of AS-22c: a MAY-reject choice has no observable obligation",
+      "cause": "suite",
       "requirement": {
         "id": "AS-22c",
         "coreLine": 2538,
@@ -3510,7 +3660,6 @@
       }
     },
     {
-      "caseId": "5.4-1/display-is-an-object",
       "outcome": "pass",
       "evidence": [
         {
@@ -3518,6 +3667,7 @@
           "observation": "No 5.4-1 violation found."
         }
       ],
+      "caseId": "5.4-1/display-is-an-object",
       "requirement": {
         "coreLine": 811,
         "evidenceMethod": "exchange",
@@ -3533,7 +3683,6 @@
       }
     },
     {
-      "caseId": "5.R875-2/consent-time-field-null-form",
       "outcome": "not-applicable",
       "condition": {
         "condition": "The consent time field's schema allows null.",
@@ -3545,6 +3694,7 @@
           "observation": "No declaration member that 5.R875-2 governs is present."
         }
       ],
+      "caseId": "5.R875-2/consent-time-field-null-form",
       "requirement": {
         "coreLine": 875,
         "evidenceMethod": "exchange",
@@ -3560,7 +3710,6 @@
       }
     },
     {
-      "caseId": "5.8-1/suggested-views-shape",
       "outcome": "not-applicable",
       "condition": {
         "condition": "A stream suggests views.",
@@ -3572,6 +3721,7 @@
           "observation": "No declaration member that 5.8-1 governs is present."
         }
       ],
+      "caseId": "5.8-1/suggested-views-shape",
       "requirement": {
         "coreLine": 916,
         "evidenceMethod": "exchange",
@@ -7623,10 +7773,9 @@
         "role": "authorization-server",
         "text": "The owner MUST select that detail by a distinct affirmative action, even when it is the only detail.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A detail carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "a processing permission in its own detail",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7646,10 +7795,9 @@
         "role": "authorization-server",
         "text": "The AS MUST NOT present it as selected by default.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A detail carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "a processing permission in its own detail",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7669,10 +7817,9 @@
         "role": "authorization-server",
         "text": "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A detail carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "a processing permission in its own detail",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7692,10 +7839,9 @@
         "role": "authorization-server",
         "text": "The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A detail carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "a processing permission in its own detail",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7715,10 +7861,9 @@
         "role": "authorization-server",
         "text": "The AS MUST render each permission as a distinct, labeled term, not as part of the purpose.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A grant carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "each permission as a distinct, labeled term",
+          "coreLine": 1154,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7763,13 +7908,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "AS-36d/authorization-family-no-implicit-processing-authority@6.8-24b"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for 6.8-24b (exchange); no case asserts this record yet"
-      ]
+        "Authenticated owner review control"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -7780,10 +7927,9 @@
         "role": "authorization-server",
         "text": "The final approval artifact, review revision, retained consent evidence, issued grant, token result, and introspection result MUST carry the exact permission set.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "A grant carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "the exact permission set",
+          "coreLine": 1156,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7825,10 +7971,9 @@
         "role": "authorization-server",
         "text": "For data obtained through PDPP, a grant carrying `https://pdpp.dev/processing/ai_training` MUST cover the originating subject, source, stream, instance, fields, resources, and time constraint.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A grant carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "a grant carrying `https://pdpp.dev/processing/ai_training`",
+          "coreLine": 1164,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7948,10 +8093,9 @@
         "role": "authorization-server",
         "text": "The AS MUST reject such a detail without one, with `invalid_authorization_details` in the OAuth/RAR binding.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A detail carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "A detail that carries the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7971,10 +8115,9 @@
         "role": "authorization-server",
         "text": "The AS MUST label the detail as AI training on the approval surface.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A detail carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "A detail that carries the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -7994,10 +8137,9 @@
         "role": "authorization-server",
         "text": "An AS MUST include `expires_at` in every grant carrying the AI training permission.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A grant carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "every grant carrying the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -8017,10 +8159,9 @@
         "role": "authorization-server",
         "text": "The expiry MUST be later than `issued_at`.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A grant carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "every grant carrying the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -8040,10 +8181,9 @@
         "role": "authorization-server",
         "text": "The AS MUST include that expiry in final owner review and bind it into the approval artifact and retained consent evidence.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "A grant carries the AI training permission.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "every grant carrying the AI training permission",
+          "coreLine": 1172,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -8063,10 +8203,9 @@
         "role": "authorization-server",
         "text": "The approval surface for an AI training detail MUST state that learned parameters produced under valid processing authority may be kept and used for the reviewed purpose after the grant ends or the owner requests erasure.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "An approval surface shows an AI training detail.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "The approval surface for an AI training detail",
+          "coreLine": 1174,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -8086,10 +8225,9 @@
         "role": "authorization-server",
         "text": "It MUST also state that stored examples remain subject to erasure and retention duties.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "An approval surface shows an AI training detail.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "The approval surface for an AI training detail",
+          "coreLine": 1174,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -8109,10 +8247,9 @@
         "role": "authorization-server",
         "text": "It MUST NOT claim that keeping learned parameters is exempt from applicable law or from an order to restrict, retrain, or destroy the model.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "An approval surface shows an AI training detail.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "The approval surface for an AI training detail",
+          "coreLine": 1174,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -8132,10 +8269,9 @@
         "role": "authorization-server",
         "text": "It MUST NOT claim that the model is anonymous, that withdrawal or erasure removes the owner's data from learned parameters, or that erasing the training data removes all personal information from the model.",
         "trigger": {
-          "capability": "ai-training-permission",
-          "condition": "An approval surface shows an AI training detail.",
-          "coreLine": 1124,
-          "kind": "optional-capability"
+          "condition": "The approval surface for an AI training detail",
+          "coreLine": 1174,
+          "kind": "core-condition"
         }
       },
       "basis": "signed-statement",
@@ -9123,10 +9259,9 @@
         "role": "authorization-server",
         "text": "Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication.",
         "trigger": {
-          "capability": "pushed authorization requests",
-          "condition": "The AS supports pushed authorization requests.",
+          "condition": "every supported authorization entry point, including pushed authorization requests",
           "coreLine": 1232,
-          "kind": "optional-capability"
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -9146,10 +9281,9 @@
         "role": "authorization-server",
         "text": "Acceptance of a pushed request MUST NOT assert that an owner can approve it.",
         "trigger": {
-          "capability": "pushed authorization requests",
-          "condition": "The AS supports pushed authorization requests.",
+          "condition": "every supported authorization entry point, including pushed authorization requests",
           "coreLine": 1232,
-          "kind": "optional-capability"
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -9169,10 +9303,9 @@
         "role": "authorization-server",
         "text": "The AS MUST use the pushed-request binding's validation and response rules without returning an owner-interaction error at that endpoint.",
         "trigger": {
-          "capability": "pushed authorization requests",
-          "condition": "The AS supports pushed authorization requests.",
+          "condition": "every supported authorization entry point, including pushed authorization requests",
           "coreLine": 1232,
-          "kind": "optional-capability"
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -10358,10 +10491,9 @@
         "role": "authorization-server",
         "text": "The AS MUST include any processing permissions in final owner review and in the grant, as [Processing permissions](#processing-permissions) defines.",
         "trigger": {
-          "capability": "processing-permissions",
-          "condition": "The grant carries a processing permission.",
-          "coreLine": 1144,
-          "kind": "optional-capability"
+          "condition": "any processing permissions",
+          "coreLine": 1282,
+          "kind": "core-condition"
         }
       },
       "basis": "no-case",
@@ -16309,13 +16441,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@7.23-34"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for 7.23-34 (isolated-control); no case asserts this record yet"
-      ]
+        "Registered confidential client for a tokenless query"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -16329,13 +16463,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@7.23-35"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for 7.23-35 (isolated-control); no case asserts this record yet"
-      ]
+        "Registered confidential client for a tokenless query"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -16413,13 +16549,12 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
-      "outcome": "not-verified",
-      "cause": "suite",
-      "missingInputs": [
-        "Suite case for 7.24-2 (exchange); no case asserts this record yet"
-      ]
+      "basis": "cases",
+      "caseIds": [
+        "7.24-3/authorization-family-retention-duration-is-whole-days@7.24-2"
+      ],
+      "outcome": "fail",
+      "missingInputs": []
     },
     {
       "record": {
@@ -16435,13 +16570,13 @@
           "condition": "A `max_duration` has any form other than `PnD`."
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
-      "outcome": "not-verified",
-      "cause": "suite",
-      "missingInputs": [
-        "Suite case for 7.24-3 (exchange); no case asserts this record yet"
-      ]
+      "basis": "cases",
+      "caseIds": [
+        "AS-31a/authorization-family-request-commitments-and-retention-shape@7.24-3",
+        "7.24-3/authorization-family-retention-duration-is-whole-days@7.24-3"
+      ],
+      "outcome": "fail",
+      "missingInputs": []
     },
     {
       "record": {
@@ -17051,10 +17186,9 @@
         "evidenceMethod": "exchange",
         "text": "The receipt MUST NOT reveal pre-existing field values, unrelated record existence, or private associations, or confer permission to retrieve source data.",
         "trigger": {
-          "kind": "optional-capability",
+          "kind": "core-condition",
           "coreLine": 1983,
-          "capability": "action-receipt",
-          "condition": "The server returns a minimal action receipt under the action permission alone"
+          "condition": "return a minimal action receipt"
         }
       },
       "basis": "no-case",
@@ -17230,13 +17364,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals@8.3-2b"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for 8.3-2b (exchange); no case asserts this record yet"
-      ]
+        "A successful read of record n1 in the record envelope (the read returned 400)"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -17250,13 +17386,15 @@
           "kind": "unconditional"
         }
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals@8.L1997b"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for 8.L1997b (exchange); no case asserts this record yet"
-      ]
+        "A successful read of record n1 in the record envelope (the read returned 400)"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -18985,9 +19123,9 @@
         "text": "An operation confined to data outside this scope MUST NOT change the value.",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2175,
+          "coreLine": 2187,
           "capability": "freshness-metadata",
-          "condition": "The RS attaches freshness metadata"
+          "condition": "An operation confined to data outside this scope"
         }
       },
       "basis": "no-case",
@@ -19077,9 +19215,9 @@
         "text": "Coarsening. In a client-token response, the resource server MUST truncate each `last_success_at` value to the granularity that it declares as `pdpp_freshness_granularity_seconds` in its [protected resource metadata](#protected-resource-metadata).",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2175,
+          "coreLine": 2195,
           "capability": "freshness-metadata",
-          "condition": "The RS attaches freshness metadata"
+          "condition": "In a client-token response"
         }
       },
       "basis": "no-case",
@@ -19123,9 +19261,9 @@
         "text": "The resource server MUST NOT report a truncated value before its interval ends.",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2175,
+          "coreLine": 2195,
           "capability": "freshness-metadata",
-          "condition": "The RS attaches freshness metadata"
+          "condition": "In a client-token response"
         }
       },
       "basis": "no-case",
@@ -21373,9 +21511,9 @@
         "text": "The signed URL MUST expire no later than the positive-status cache expiry.",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2372,
+          "coreLine": 2376,
           "capability": "signed-url-blob-delivery",
-          "condition": "The RS answers with a redirect response (HTTP 302)"
+          "condition": "A positive status result was cached"
         }
       },
       "basis": "no-case",
@@ -21396,9 +21534,9 @@
         "text": "If no result was cached, it MUST expire no later than 60 seconds after the RS sent the introspection request that validated the token.",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2372,
+          "coreLine": 2376,
           "capability": "signed-url-blob-delivery",
-          "condition": "The RS answers with a redirect response (HTTP 302)"
+          "condition": "If no result was cached"
         }
       },
       "basis": "no-case",
@@ -21419,9 +21557,9 @@
         "text": "It MUST also expire no later than the access token or grant expiration when present.",
         "trigger": {
           "kind": "optional-capability",
-          "coreLine": 2372,
+          "coreLine": 2376,
           "capability": "signed-url-blob-delivery",
-          "condition": "The RS answers with a redirect response (HTTP 302)"
+          "condition": "the access token or grant expiration when present"
         }
       },
       "basis": "no-case",
@@ -22613,8 +22751,11 @@
       "caseIds": [
         "AS-2a/authorization-family-public-capabilities@AS-2c"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-2c: the case sends no request that is feasible only under privately accepted capabilities"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -22633,8 +22774,11 @@
       "caseIds": [
         "AS-2a/authorization-family-public-capabilities@AS-2d"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-2d: the case never reaches authenticated review, where owner-dependent omission or access_denied is decided"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -22820,8 +22964,11 @@
       "caseIds": [
         "AS-6a/authorization-family-extension-purpose@AS-6c"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-6c: a MAY-reject choice under local policy has no observable obligation"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -22867,6 +23014,26 @@
         "Isolated requester metadata and trust control"
       ],
       "cause": "target"
+    },
+    {
+      "record": {
+        "id": "AS-7b-mn",
+        "coreLine": 2520,
+        "level": "must-not",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "MUST attribute `client_claims` to the client and MUST NOT present them as protocol-enforced terms."
+      },
+      "basis": "no-case",
+      "caseIds": [],
+      "outcome": "not-verified",
+      "cause": "suite",
+      "missingInputs": [
+        "Suite case for AS-7b-mn (exchange); no case asserts this record yet"
+      ]
     },
     {
       "record": {
@@ -23432,7 +23599,7 @@
         "trigger": {
           "kind": "core-condition",
           "coreLine": 2536,
-          "condition": "The token response covers only single_use Core grants."
+          "condition": "For a token response that covers only Core `data-access` grants"
         },
         "text": "For a token response that covers only Core `data-access` grants, issues a refresh token only when at least one covered grant is `continuous`. Never extends a `single_use` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns `invalid_grant`, and requires fresh authorization."
       },
@@ -23548,8 +23715,11 @@
       "caseIds": [
         "AS-22a/authorization-family-closed-declaration-enums-and-languages@AS-22c"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-22c: a MAY-reject choice has no observable obligation"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -23753,8 +23923,11 @@
       "caseIds": [
         "AS-27a/authorization-family-typed-time-bounds@AS-27a"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-27a: the case submits requests, not declarations naming an ineligible consent_time_field"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -23793,8 +23966,11 @@
       "caseIds": [
         "AS-27a/authorization-family-typed-time-bounds@AS-27c"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-27c: the case does not show that the public error is confined to public invalidity"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -23812,8 +23988,11 @@
       "caseIds": [
         "AS-27a/authorization-family-typed-time-bounds@AS-27d"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-27d: the case never varies a privately accepted declaration against an eligibility failure"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -23852,8 +24031,11 @@
       "caseIds": [
         "AS-27a/authorization-family-typed-time-bounds@AS-27f"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "Observation of AS-27f: the case never inspects an issued time_constraint.type"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -24494,7 +24676,7 @@
       },
       "basis": "cases",
       "caseIds": [
-        "AS-36d/authorization-family-no-implicit-processing-authority"
+        "AS-36d/authorization-family-no-implicit-processing-authority@AS-36d"
       ],
       "outcome": "not-verified",
       "missingInputs": [
@@ -25049,13 +25231,17 @@
         },
         "text": "Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out."
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "AS-44c/token-family-owner-ending-yields-no-token",
+        "AS-44c/token-family-expiry-yields-no-token"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for AS-44c (exchange); no case asserts this record yet"
-      ]
+        "Synthetic owner revocation control",
+        "Controlled clock for the grant expiry"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -25181,13 +25367,15 @@
         },
         "text": "Keeps lifecycle and authentication bindings for as long as that section requires."
       },
-      "basis": "no-case",
-      "caseIds": [],
+      "basis": "cases",
+      "caseIds": [
+        "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed@AS-44i"
+      ],
       "outcome": "not-verified",
-      "cause": "suite",
       "missingInputs": [
-        "Suite case for AS-44i (exchange); no case asserts this record yet"
-      ]
+        "Registered confidential client for a tokenless query"
+      ],
+      "cause": "target"
     },
     {
       "record": {
@@ -26977,8 +27165,12 @@
         "RS-23a/instance-handles-on-records-and-reads",
         "RS-23e/blob-fetch-requires-instance-id@RS-23a"
       ],
-      "outcome": "fail",
-      "missingInputs": []
+      "outcome": "not-verified",
+      "missingInputs": [
+        "An approved client grant for the case's synthetic selection",
+        "Observation of RS-23a: the case sees instance_id on a blob fetch_url only, not on every record and tombstone served"
+      ],
+      "cause": "suite"
     },
     {
       "record": {
@@ -29790,6 +29982,28 @@
     },
     {
       "record": {
+        "id": "S10-token-security-12-mn",
+        "coreLine": 2740,
+        "level": "must-not",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "core-condition",
+          "coreLine": 2740,
+          "condition": "An authorization code was already redeemed"
+        },
+        "text": "A later redemption, including one with the same valid PKCE verifier, MUST return `invalid_grant` and MUST NOT issue another token."
+      },
+      "basis": "no-case",
+      "caseIds": [],
+      "outcome": "not-verified",
+      "cause": "suite",
+      "missingInputs": [
+        "Suite case for S10-token-security-12-mn (exchange); no case asserts this record yet"
+      ]
+    },
+    {
+      "record": {
         "id": "S10-token-security-13",
         "coreLine": 2742,
         "level": "must",
@@ -30144,7 +30358,7 @@
         "trigger": {
           "kind": "optional-capability",
           "coreLine": 2777,
-          "condition": "A client revokes an access token",
+          "condition": "A client revokes an access token and no refresh-token family covers the token's grants",
           "capability": "client-initiated revocation"
         },
         "text": "The AS MUST also end the token's grants, but only when no refresh-token family covers them."
@@ -30250,7 +30464,7 @@
     },
     {
       "record": {
-        "id": "S10-revocation-12",
+        "id": "S10-revocation-12a",
         "coreLine": 2781,
         "level": "must-not",
         "role": "authorization-server",
@@ -30258,7 +30472,7 @@
         "trigger": {
           "kind": "optional-capability",
           "coreLine": 2781,
-          "condition": "The AS supports RFC 7009 revocation",
+          "condition": "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
           "capability": "RFC 7009 token revocation"
         },
         "text": "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction."
@@ -30268,7 +30482,30 @@
       "outcome": "not-verified",
       "cause": "suite",
       "missingInputs": [
-        "Suite case for S10-revocation-12 (exchange); no case asserts this record yet"
+        "Suite case for S10-revocation-12a (exchange); no case asserts this record yet"
+      ]
+    },
+    {
+      "record": {
+        "id": "S10-revocation-12b",
+        "coreLine": 2781,
+        "level": "must-not",
+        "role": "authorization-server",
+        "evidenceMethod": "exchange",
+        "trigger": {
+          "kind": "optional-capability",
+          "coreLine": 2781,
+          "condition": "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
+          "capability": "RFC 7009 token revocation"
+        },
+        "text": "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction."
+      },
+      "basis": "no-case",
+      "caseIds": [],
+      "outcome": "not-verified",
+      "cause": "suite",
+      "missingInputs": [
+        "Suite case for S10-revocation-12b (exchange); no case asserts this record yet"
       ]
     },
     {
@@ -30563,6 +30800,26 @@
       "cause": "suite",
       "missingInputs": [
         "Suite case for S12-predicate-based-grant-scoping-4 (passive); no case asserts this record yet"
+      ]
+    },
+    {
+      "record": {
+        "id": "S12-predicate-based-grant-scoping-4-m",
+        "coreLine": 2890,
+        "level": "must",
+        "role": "source-declaration",
+        "evidenceMethod": "passive",
+        "trigger": {
+          "kind": "unconditional"
+        },
+        "text": "Stream names MUST NOT encode predicate logic or synthesize per-request subsets; derived streams MUST be statically declared in the SourceDeclaration."
+      },
+      "basis": "no-case",
+      "caseIds": [],
+      "outcome": "not-verified",
+      "cause": "suite",
+      "missingInputs": [
+        "Suite case for S12-predicate-based-grant-scoping-4-m (passive); no case asserts this record yet"
       ]
     },
     {
@@ -30915,7 +31172,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 447,
-        "condition": "unless the profile defines retrieval, access control, and integrity binding for it"
+        "condition": "the profile does not define retrieval, access control, and integrity binding for it"
       }
     },
     {
@@ -31084,7 +31341,7 @@
     },
     {
       "coreLine": 920,
-      "evidenceMethod": "signed-statement",
+      "evidenceMethod": "isolated-control",
       "id": "5.8-4-cl",
       "level": "must",
       "role": "client",
@@ -31193,10 +31450,9 @@
       "role": "client",
       "text": "A detail that carries the AI training permission MUST include it ([AI training consent](#ai-training-consent)).",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "The detail carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "A detail that carries the AI training permission",
+        "coreLine": 1091,
+        "kind": "core-condition"
       }
     },
     {
@@ -31434,10 +31690,9 @@
       "role": "client",
       "text": "Consent and evidence. A client MUST request a processing permission in its own detail, separate from any detail for ordinary access, even for the same source and purpose.",
       "trigger": {
-        "capability": "processing-permissions",
-        "condition": "A client requests a processing permission.",
-        "coreLine": 1144,
-        "kind": "optional-capability"
+        "condition": "A client requests a processing permission in its own detail",
+        "coreLine": 1154,
+        "kind": "core-condition"
       }
     },
     {
@@ -31498,10 +31753,9 @@
       "role": "client",
       "text": "A detail that carries the AI training permission MUST include a non-empty `purpose_description` that identifies the type of model, its functions, and the service or recipient it serves.",
       "trigger": {
-        "capability": "ai-training-permission",
-        "condition": "A detail carries the AI training permission.",
-        "coreLine": 1124,
-        "kind": "optional-capability"
+        "condition": "A detail that carries the AI training permission",
+        "coreLine": 1172,
+        "kind": "core-condition"
       }
     },
     {
@@ -32660,7 +32914,7 @@
       "coreLine": 1847,
       "level": "must",
       "role": "client",
-      "evidenceMethod": "signed-statement",
+      "evidenceMethod": "isolated-control",
       "text": "A client that receives a `max_duration` in any other form MUST treat it as invalid and fail closed: it treats each covered record's retention ceiling as already reached.",
       "trigger": {
         "kind": "core-condition",
@@ -32673,7 +32927,7 @@
       "coreLine": 1849,
       "level": "must",
       "role": "client",
-      "evidenceMethod": "signed-statement",
+      "evidenceMethod": "isolated-control",
       "text": "At a record's retention ceiling, the client MUST complete the `on_expiry` action for that record and its derivatives, with no further grace period, subject to the learned-parameter exception in [Held data after a grant ends](#held-data).",
       "trigger": {
         "kind": "unconditional"
@@ -32684,7 +32938,7 @@
       "coreLine": 1849,
       "level": "must",
       "role": "client",
-      "evidenceMethod": "signed-statement",
+      "evidenceMethod": "isolated-control",
       "text": "A client that cannot complete qualifying anonymization by the ceiling MUST delete the data by then.",
       "trigger": {
         "kind": "core-condition",
@@ -34602,7 +34856,7 @@
       "trigger": {
         "kind": "core-condition",
         "coreLine": 2707,
-        "condition": "A supported registered profile can supply valid processing authority"
+        "condition": "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority"
       },
       "text": "Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed."
     },
@@ -34882,14 +35136,14 @@
     }
   ],
   "counts": {
-    "inScope": 1266,
+    "inScope": 1270,
     "outOfScope": 346,
     "pass": 18,
-    "fail": 44,
+    "fail": 37,
     "notApplicable": 10,
     "notVerified": {
-      "suite": 1064,
-      "target": 130
+      "suite": 1068,
+      "target": 137
     },
     "attested": 0
   },
