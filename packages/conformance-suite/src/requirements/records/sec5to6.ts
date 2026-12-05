@@ -584,7 +584,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "5.R942-3a",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST reject a declaration that requires automatic retrieval of a remote schema.",
+    text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
     trigger: {
       condition: "The AS retrieves a declaration that requires automatic retrieval of a remote schema.",
       coreLine: 942,
@@ -597,7 +597,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "5.R942-3b",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST fail closed when any check fails while retrieving a declaration.",
+    text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
     trigger: { condition: "Any retrieval check is performed.", coreLine: 942, kind: "core-condition" },
   },
   {
@@ -1103,7 +1103,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.R1090-5a",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding.",
+    text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding, and MUST display that description.",
     trigger: {
       kind: "core-condition",
       coreLine: 1090,
@@ -1116,7 +1116,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.R1090-5b",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST display a supplied `purpose_description` during consent.",
+    text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding, and MUST display that description.",
     trigger: {
       kind: "core-condition",
       coreLine: 1090,
@@ -1375,7 +1375,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.8-12a",
     level: "must",
     role: "profile-publisher",
-    text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers.",
+    text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers, and MUST make the processor refuse an input acquired under any grant the credential does not name.",
     trigger: {
       kind: "core-condition",
       coreLine: 1148,
@@ -1388,7 +1388,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.8-12b",
     level: "must",
     role: "client",
-    text: "The processor MUST refuse an input acquired under any grant the credential does not name.",
+    text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers, and MUST make the processor refuse an input acquired under any grant the credential does not name.",
     trigger: {
       kind: "core-condition",
       coreLine: 1148,
@@ -1833,7 +1833,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.11-1a",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST omit a declined optional stream from the grant.",
+    text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
     trigger: { condition: "The owner declines an optional stream.", coreLine: 1183, kind: "core-condition" },
   },
   {
@@ -1842,7 +1842,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     id: "6.11-1b",
     level: "must",
     role: "authorization-server",
-    text: "The AS MUST retain a `required` stream or refuse issuance.",
+    text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
     trigger: {
       condition: "The request contains a required stream and the owner attempts to decline it.",
       coreLine: 1183,

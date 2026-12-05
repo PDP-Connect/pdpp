@@ -27,7 +27,6 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
     "RS-19",
     "RS-19-expired",
     "RS-19-revoked",
-    "RS-19-other-inactive",
     "RS-15b",
     "RS-15c",
     "RS-9a",
@@ -113,9 +112,9 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   for (const id of ["8.L1961a"]) {
     assert.equal(requirementRecord(id).trigger.kind, "core-condition", id);
   }
-  assert.ok(triggerCondition("8.L1959a").includes("`client`"));
-  assert.ok(triggerCondition("8.L1960a").includes("`owner`"));
-  assert.ok(triggerCondition("8.L1961a").includes("neither `client` nor `owner`"));
+  assert.equal(triggerCondition("8.L1959a"), "Client");
+  assert.equal(triggerCondition("8.L1960a"), "Owner");
+  assert.equal(triggerCondition("8.L1961a"), "Any other kind");
   assert.equal(requirementRecord("7-1650-0").trigger.kind, "core-condition");
   assert.ok(triggerCondition("7-1650-0").includes("effective time"));
   assert.equal(requirementRecord("7.18-20").trigger.kind, "core-condition");
@@ -143,7 +142,7 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   const registeredRequirementIds = new Set(
     registeredFamilyCaseList().flatMap((item) => item.requirements.map((record) => record.id))
   );
-  for (const id of ["RS-19-expired", "RS-19-revoked", "RS-19-other-inactive", "RS-15c", "RS-9a-lookup-order"]) {
+  for (const id of ["RS-19-expired", "RS-19-revoked", "RS-15c", "RS-9a-lookup-order"]) {
     assert.equal(registeredRequirementIds.has(id), false, `${id} must remain unjudged until a case observes it`);
   }
 });

@@ -1775,7 +1775,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2587,
       condition: "A client-token record read supplies an exact or range filter parameter.",
     },
-    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request`.",
+    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
     id: "RS-9a-lookup-order",
@@ -1789,7 +1789,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2587,
       condition: "An ordered oracle observes a client-token filter request before declaration metadata lookup.",
     },
-    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata.",
+    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
     id: "RS-9b",
@@ -1802,7 +1802,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2587,
       condition: "An owner-token current-capability read supplies a declared filter.",
     },
-    text: "Owner-token current-capability reads MAY retain declared filter behavior.",
+    text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
     id: "RS-10",
@@ -1890,7 +1890,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     trigger: { kind: "core-condition", coreLine: 2594, condition: "A client-token stream-metadata read is made." },
-    text: "MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary.",
+    text: "MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.",
   },
   {
     id: "RS-15c",
@@ -1903,7 +1903,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2594,
       condition: "A client-token stream-metadata read follows a source-declaration change after grant issuance.",
     },
-    text: "MUST NOT surface a source-declaration change made after grant issuance.",
+    text: "MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.",
   },
   {
     id: "RS-16a",
@@ -2008,7 +2008,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     trigger: { kind: "core-condition", coreLine: 2036, condition: "The RS receives an unrecognized bearer token." },
-    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for an unrecognized bearer token.',
+    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
   {
     id: "RS-19-expired",
@@ -2022,7 +2022,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2598,
       condition: "Authenticated context establishes that the token's grant has expired.",
     },
-    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for an expired access token and uses `grant_expired` only when authenticated context establishes that cause.',
+    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
   {
     id: "RS-19-revoked",
@@ -2036,21 +2036,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2598,
       condition: "Authenticated context establishes that the token's grant has been revoked.",
     },
-    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for a revoked access token and uses `grant_revoked` only when authenticated context establishes that cause.',
-  },
-  {
-    id: "RS-19-other-inactive",
-    coreLine: 2598,
-    leadInLine: 2577,
-    level: "normative-statement",
-    role: "resource-server",
-    evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2598,
-      condition: "An access token is inactive and authenticated context establishes neither expiry nor revocation.",
-    },
-    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` and uses `authentication_error` when authenticated context establishes neither expiry nor revocation.',
+    text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
   {
     id: "RS-20a",
@@ -5084,7 +5070,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 2743,
       condition: "On upgrade, a live refresh family has no persisted bearer linkage",
     },
-    text: "Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens.",
+    text: "Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens and MUST require fresh authorization.",
   },
   {
     id: "S10-token-security-21b",
@@ -5098,7 +5084,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       condition:
         "On upgrade, a live refresh family has no persisted bearer linkage and the covered bearer is presented for renewal.",
     },
-    text: "An implementation MUST require fresh authorization for a live refresh family without persisted bearer linkage.",
+    text: "Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens and MUST require fresh authorization.",
   },
   {
     id: "S10-grant-integrity-1",

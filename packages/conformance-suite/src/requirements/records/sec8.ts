@@ -53,7 +53,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Client: requires an active resolved authorization context (`active: true`, a resolved grant).",
-    trigger: { kind: "core-condition", coreLine: 1959, condition: "The introspected token kind is `client`." },
+    trigger: { kind: "core-condition", coreLine: 1959, condition: "Client" },
   },
   {
     id: "8.L1959b",
@@ -63,7 +63,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Verifies that the requested stream appears in the grant's `streams` list.",
-    trigger: { kind: "core-condition", coreLine: 1959, condition: "The introspected token kind is `client`." },
+    trigger: { kind: "core-condition", coreLine: 1959, condition: "Client" },
   },
   {
     id: "8.L1959c",
@@ -73,7 +73,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Selects records only from the explicitly granted `instance_ids` and enforces the grant's `time_constraint`, `fields`, and `resources` constraints.",
-    trigger: { kind: "core-condition", coreLine: 1959, condition: "The introspected token kind is `client`." },
+    trigger: { kind: "core-condition", coreLine: 1959, condition: "Client" },
   },
   {
     id: "8.L1960a",
@@ -83,7 +83,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Owner: enforces subject, source, connection, and operation scope derived from the introspection response.",
-    trigger: { kind: "core-condition", coreLine: 1960, condition: "The introspected token kind is `owner`." },
+    trigger: { kind: "core-condition", coreLine: 1960, condition: "Owner" },
   },
   {
     id: "8.L1960b",
@@ -93,7 +93,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Does not require or synthesize a client grant — an owner token carries none.",
-    trigger: { kind: "core-condition", coreLine: 1960, condition: "The introspected token kind is `owner`." },
+    trigger: { kind: "core-condition", coreLine: 1960, condition: "Owner" },
   },
   {
     id: "8.L1961a",
@@ -106,7 +106,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1961,
-      condition: "The introspected token kind is neither `client` nor `owner`.",
+      condition: "Any other kind",
     },
   },
   {
@@ -676,7 +676,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     evidenceMethod: "exchange",
-    text: "A separated RS MUST resolve each handle only through this member.",
+    text: "A separated RS MUST resolve each handle only through this member and MUST fail closed when a binding is missing.",
     trigger: {
       kind: "core-condition",
       coreLine: 2014,
@@ -689,7 +689,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     evidenceMethod: "exchange",
-    text: "A separated RS MUST fail closed when a binding is missing.",
+    text: "A separated RS MUST resolve each handle only through this member and MUST fail closed when a binding is missing.",
     trigger: {
       kind: "core-condition",
       coreLine: 2014,
@@ -853,7 +853,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     evidenceMethod: "exchange",
-    text: "The RS MUST derive the `subject_id` from the introspection response.",
+    text: "The RS MUST derive the `subject_id` from the introspection response and MUST reject any request attempting to access data outside that subject's scope.",
     trigger: {
       kind: "core-condition",
       coreLine: 2026,
@@ -866,7 +866,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     evidenceMethod: "exchange",
-    text: "The RS MUST reject any request attempting to access data outside that subject's scope.",
+    text: "The RS MUST derive the `subject_id` from the introspection response and MUST reject any request attempting to access data outside that subject's scope.",
     trigger: {
       kind: "core-condition",
       coreLine: 2026,
