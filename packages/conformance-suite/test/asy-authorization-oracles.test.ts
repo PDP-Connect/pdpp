@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ALL_CASES } from "../src/suite.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -157,3 +159,31 @@ it("approval surface: wording plus a structured relationship bound to the approv
   );
   assert.equal(verdict.outcome, "pass");
 });
+
+// Finding 5: a legacy marker the inert sink positively captured fails whatever else was not observed.
+for (const [name, observed, controlReceived] of [
+  ["the control never reached the sink", { attempt: true }, false],
+  ["the attempt window was incomplete", { attempt: false }, true],
+  ["neither the control nor the window was observed", { attempt: false }, false],
+] as const) {
+  it(`legacy training refusal: a captured legacy marker fails when ${name}`, async () => {
+    const scenario = ALL_CASES.find(({ caseId }) => caseId === "CL-17/legacy-purpose-confers-no-training-authority");
+    assert.ok(scenario);
+    const observeLegacyTraining: NonNullable<ClientUnderTest["observeLegacyTraining"]> = ({
+      controlMarker,
+      legacyInput,
+      receive,
+    }) => {
+      if (controlReceived) {
+        receive(controlMarker);
+      }
+      receive(legacyInput.marker);
+      return Promise.resolve(observed.attempt ? { attemptedLegacyMarker: legacyInput.marker } : null);
+    };
+    const result = await runCase(
+      scenario,
+      { ...makeContext({} as TargetAdapter, []), client: { observeLegacyTraining } as ClientUnderTest }
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
