@@ -294,7 +294,7 @@ export function createFixtureGrants(
   function refresh(token: string) {
     const key = digest(token);
     const credential = credentials.get(key);
-    if (credential?.kind !== "refresh" || !credential.family.current) {
+    if (credential?.kind !== "refresh" || !credential.family.current || disabled.has(key)) {
       return;
     }
     if (key !== credential.family.current) {
@@ -490,9 +490,10 @@ export function createFixtureGrants(
   }
 
   function accessDecision(token: string) {
-    const credential = credentials.get(digest(token));
+    const key = digest(token);
+    const credential = credentials.get(key);
     const now = clock();
-    if (credential?.kind !== "access") {
+    if (credential?.kind !== "access" || disabled.has(key)) {
       return {};
     }
     const { state } = credential;
