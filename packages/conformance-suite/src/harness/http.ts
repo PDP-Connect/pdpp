@@ -33,11 +33,17 @@ export function expansionValidationUnavailable(status: number): boolean {
 const REDACTED = "<redacted>";
 const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
 const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
+const PRIVATE_COMPONENT = /private/iu;
+const PRIVATE_KEY_NAME = /private[_ -]?key/iu;
+
+function credentialEvidenceName(key: string): boolean {
+  return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
+}
 
 function redactUrl(url: URL): string {
   const safe = new URL(url);
   for (const key of safe.searchParams.keys()) {
-    if (isCredentialEvidenceName(key)) {
+    if (credentialEvidenceName(key)) {
       safe.searchParams.set(key, REDACTED);
     }
   }
@@ -54,7 +60,7 @@ function redact(headers: Headers | Record<string, string>): Record<string, strin
   const out: Record<string, string> = {};
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
   for (const [key, value] of entries) {
-    out[key.toLowerCase()] = isCredentialEvidenceName(key) || key.toLowerCase() === "set-cookie" ? REDACTED : value;
+    out[key.toLowerCase()] = credentialEvidenceName(key) || key.toLowerCase() === "set-cookie" ? REDACTED : value;
   }
   return out;
 }
@@ -75,8 +81,7 @@ function redactBody(text: string): string {
           const normalizedKey = key.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
           const normalizedParent = parentKey.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
           const protocolErrorCode = normalizedKey === "code" && normalizedParent === "error";
-          const plainPrivateField = normalizedKey === "private";
-          if (isCredentialEvidenceName(key) && !protocolErrorCode && !plainPrivateField) {
+          if (credentialEvidenceName(key) && !protocolErrorCode) {
             changed = true;
             return [key, REDACTED];
           }
@@ -95,7 +100,7 @@ function redactBody(text: string): string {
   const parameters = new URLSearchParams(text);
   let changed = false;
   for (const key of parameters.keys()) {
-    if (isCredentialEvidenceName(key)) {
+    if (credentialEvidenceName(key)) {
       parameters.set(key, REDACTED);
       changed = true;
     }
