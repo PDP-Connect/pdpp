@@ -10,8 +10,8 @@ import type { DeclarationCheck, Issue } from "./declaration.ts";
 import { checkDeclaration, isObject } from "./declaration.ts";
 import type { SourceDeclarationEvidence } from "./declaration-evidence.ts";
 import { declarationEvidence } from "./declaration-evidence.ts";
-import type { SourceTarget } from "./target.ts";
 import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
+import type { SourceTarget } from "./target.ts";
 import { parseJson, readTarget, sha256 } from "./target.ts";
 
 type Status = "pass" | "fail" | "not-tested";
@@ -34,6 +34,7 @@ interface SourceReport {
   declaration_evidence: readonly SourceDeclarationEvidence[];
   declaration_sha256: string;
   deployment_revision: string;
+  deployment_revision_basis: "declared";
   endpoint_inventory: Check & { probes: Array<Check & { index: number }> };
   governance: "review-and-registration-external";
   protocol_version: "0.1.0";
@@ -341,6 +342,7 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
     status: outcome([declaration, endpoint_inventory, records]),
     declaration,
     declaration_evidence: declarationEvidence(declaration),
+    deployment_revision_basis: "declared",
     endpoint_inventory,
     records,
     governance: "review-and-registration-external",

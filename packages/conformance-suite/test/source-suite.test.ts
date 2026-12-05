@@ -1123,7 +1123,7 @@ test("CLI requires an explicit read opt-in and produces a JSON report for a loop
   assert.equal(JSON.parse(stdout.join("")).status, "pass");
 });
 
-test("Source exact rerun preserves the original and refuses changed local pins before any probe", async (t) => {
+test("Source refuses exact reruns without an observed immutable deployment revision", async (t) => {
   const fixture = await sourceFixture(t);
   const scratch = await mkdtemp(join(tmpdir(), "source-rerun-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
@@ -1142,11 +1142,10 @@ test("Source exact rerun preserves the original and refuses changed local pins b
   const originalBytes = await readFile(original, "utf8");
   const originalReport = JSON.parse(originalBytes);
   const before = fixture.requests.length;
-  assert.equal(await runSourceCli([...args, "--match-report", original, "--json", replay], OWNER_TOKEN, output), 0);
-  const replayReport = JSON.parse(await readFile(replay, "utf8"));
-  assert.equal(replayReport.status, "pass");
-  assert.equal(replayReport.target_sha256, originalReport.target_sha256);
-  assert.ok(fixture.requests.length > before);
+  assert.equal(await runSourceCli([...args, "--match-report", original, "--json", replay], OWNER_TOKEN, output), 2);
+  assert.ok(stderr.pop()?.includes("observed immutable deployment revision"));
+  assert.equal(fixture.requests.length, before, "an unverifiable exact rerun must stop before reading the Source");
+  assert.equal(originalReport.deployment_revision_basis, "declared");
 
   const observed = fixture.requests.length;
   await writeFile(target, JSON.stringify({ ...fixture.manifest, deployment_revision: "different-fixture" }));

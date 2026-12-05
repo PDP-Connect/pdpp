@@ -168,7 +168,8 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion: string;
   readonly baseUrl: string;
-  readonly queryBase: string | undefined;
+  queryBase: string | undefined;
+  readonly queryBaseRequired = true;
   readonly wellKnownPath: string | undefined;
   readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
@@ -203,6 +204,15 @@ export class HttpTargetAdapter implements TargetAdapter {
       // Any HTTP status means something is listening and speaking HTTP. Whether
       // the document is correct is RS-16's job to judge, not setup's.
       reachable = probe.status > 0;
+      if (this.queryBase === undefined && probe.status === 200) {
+        const body = probe.json;
+        if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+          const advertised = (body as Record<string, unknown>).pdpp_core_query_base;
+          if (typeof advertised === "string" && isQueryBasePath(advertised)) {
+            this.queryBase = advertised;
+          }
+        }
+      }
     } catch (error) {
       throw new Error(
         `Target ${this.targetId} is not reachable at ${this.baseUrl}: ${
@@ -315,6 +325,29 @@ export class HttpTargetAdapter implements TargetAdapter {
 
   async expiredGrantToken(stream: string): Promise<string | null> {
     return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
+  }
+}
+
+function isQueryBasePath(value: string): boolean {
+  if (
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.includes("?") ||
+    value.includes("#")
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value, "https://query-base.invalid");
+    return (
+      parsed.origin === "https://query-base.invalid" &&
+      parsed.pathname === value &&
+      parsed.search === "" &&
+      parsed.hash === ""
+    );
+  } catch {
+    return false;
   }
 }
 
