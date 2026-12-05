@@ -243,16 +243,16 @@ async function checkStream(
 async function probeEndpoint(endpoint: SourceTarget["endpoints"][number]): Promise<Check> {
   const read = await readTarget(endpoint.url, endpoint.method);
   if (read.kind === "unavailable") {
-    return { status: "not-tested", code: read.code };
+    return { status: "not-tested", diagnostic: true, code: read.code };
   }
   const http_status = read.status;
   if (http_status >= 200 && http_status < 300) {
     return { status: "pass", diagnostic: true, http_status };
   }
   if (endpoint.public && (http_status === 404 || http_status === 410)) {
-    return { status: "fail", code: "declared-public-endpoint-missing", http_status };
+    return { status: "fail", diagnostic: true, code: "declared-public-endpoint-missing", http_status };
   }
-  return { status: "not-tested", code: "declared-endpoint-inaccessible", http_status };
+  return { status: "not-tested", diagnostic: true, code: "declared-endpoint-inaccessible", http_status };
 }
 
 async function checkServedDeclaration(target: SourceTarget): Promise<{
@@ -327,7 +327,7 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
   const inventory = target.endpointInventoryComplete
     ? ({ status: "pass" } as const)
     : ({ status: "not-tested", code: "endpoint-inventory-incomplete" } as const);
-  const endpoint_inventory = { ...inventory, status: outcome([inventory, ...probes]), probes };
+  const endpoint_inventory = { ...inventory, probes };
 
   const recordChecks: StreamCheck[] = [];
   for (const stream of streams) {

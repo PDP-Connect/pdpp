@@ -91,10 +91,10 @@ describe("a synchronized stream is reported complete only on a Section 8 list en
           return;
         }
         page += 1;
-        const terminal = page === 128;
+        const isTerminal = page === 128;
         return {
           status: 200,
-          body: terminal
+          body: isTerminal
             ? { object: "list", data: [], has_more: false, next_changes_since: "c-128" }
             : { object: "list", data: [], has_more: true, next_cursor: `fresh-${page}` },
           headers: { "PDPP-Version": "0.1" },
@@ -122,6 +122,24 @@ it("captures form bodies as last-value fields and preserves the received form te
     assert.ok(request);
     assert.deepEqual(request.body, { grant_id: "last" });
     assert.equal(request.rawBody, "grant_id=first&grant_id=last");
+  } finally {
+    await fixture.close();
+  }
+});
+
+it("refuses an oversized token request before buffering or logging its body", async () => {
+  const fixture = await startClientFixture({ access_token: "fixture-token" });
+  try {
+    const response = await fetch(`${fixture.url}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ padding: "x".repeat(2 * 1024 * 1024) }),
+    });
+    assert.equal(response.status, 413);
+    assert.equal(
+      fixture.requestLog().some(({ path }) => path === "/token"),
+      false
+    );
   } finally {
     await fixture.close();
   }

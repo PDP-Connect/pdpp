@@ -174,7 +174,9 @@ function logControl(evidence: LiveUpstreamScopeEvidence): Finding {
 
 const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
   readWindowsOverlap(evidence)
-    ? []
+    ? evidence.log.entries.filter(
+        ({ at, requestId }) => requestId === read.requestId && at >= read.sentAt && at <= read.completedAt
+      )
     : evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
 
 function overlapViolation(evidence: LiveUpstreamScopeEvidence): Finding | null {

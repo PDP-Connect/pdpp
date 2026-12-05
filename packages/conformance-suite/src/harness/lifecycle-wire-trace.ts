@@ -278,7 +278,7 @@ const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
 // A `name=value` pair at the start of the text or after a separator: a bare form body, a query or a fragment.
 const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
 const NAME_VALUE_CREDENTIAL =
-  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credentials?|client[_ -]?secret|secret|password|passwd)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
+  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credentials?|client[_ -]?secret|client[_ -]?id|secret|password|passwd|api[_ -]?key|token)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^ES256K$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
@@ -323,18 +323,47 @@ function compareKeys(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-export function canonicalJson(value: unknown): string {
+const MAX_EVIDENCE_DEPTH = 64;
+interface CredentialVisit {
+  readonly depth: number;
+  readonly found?: true;
+  readonly path: string;
+  readonly value: unknown;
+}
+
+function canonicalJsonAtDepth(value: unknown, depth: number): string {
+  if (depth > MAX_EVIDENCE_DEPTH) {
+    throw new RangeError("Lifecycle evidence exceeds the maximum nesting depth.");
+  }
   if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
+    return `[${value.map((member) => canonicalJsonAtDepth(member, depth + 1)).join(",")}]`;
   }
   if (value !== null && typeof value === "object") {
     const members = Object.entries(value)
       .filter(([, member]) => member !== undefined)
       .toSorted(([a], [b]) => compareKeys(a, b))
-      .map(([key, member]) => `${JSON.stringify(key)}:${canonicalJson(member)}`);
+      .map(([key, member]) => `${JSON.stringify(key)}:${canonicalJsonAtDepth(member, depth + 1)}`);
     return `{${members.join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+export const canonicalJson = (value: unknown): string => canonicalJsonAtDepth(value, 0);
+
+function credentialChildren(value: unknown, path: string, depth: number): CredentialVisit[] {
+  if (Array.isArray(value)) {
+    return value.map((member, index) => ({ value: member, path: `${path}[${index}]`, depth: depth + 1 }));
+  }
+  if (value === null || typeof value !== "object") {
+    return [];
+  }
+  return Object.entries(value).map(([key, member]) => {
+    const memberPath = `${path}.${key}`;
+    const found = credentialFieldPath(key, member, path, memberPath);
+    return found
+      ? { value: undefined, path: found, depth: 0, found: true }
+      : { value: member, path: memberPath, depth: depth + 1 };
+  });
 }
 
 export const claimsDigest = (claims: WireClaims): string => sha256(canonicalJson(claims));
@@ -454,30 +483,57 @@ function carriesCredential(text: string): boolean {
 
 /** Name the first credential-shaped value, or return null. Traces carry digests only. */
 export function findCredentialMaterial(value: unknown, path = "trace"): string | null {
-  if (typeof value === "string") {
-    return carriesCredential(value) ? path : null;
-  }
-  if (Array.isArray(value)) {
-    for (const [index, member] of value.entries()) {
-      const found = findCredentialMaterial(member, `${path}[${index}]`);
-      if (found) {
-        return found;
-      }
+  const pending: CredentialVisit[] = [{ value, path, depth: 0 }];
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current) {
+      continue;
     }
-    return null;
-  }
-  if (value !== null && typeof value === "object") {
-    for (const [key, member] of Object.entries(value)) {
-      const memberPath = `${path}.${key}`;
-      const found = credentialFieldPath(key, member, path, memberPath) ?? findCredentialMaterial(member, memberPath);
-      if (found) {
-        return found;
+    if (current.found) {
+      return current.path;
+    }
+    if (current.depth > MAX_EVIDENCE_DEPTH) {
+      return current.path;
+    }
+    if (typeof current.value === "string") {
+      if (carriesCredential(current.value)) {
+        return current.path;
+      }
+      continue;
+    }
+    const children = credentialChildren(current.value, current.path, current.depth);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+      if (child) {
+        pending.push(child);
       }
     }
   }
   return null;
 }
 
+function exceedsEvidenceDepth(value: unknown): boolean {
+  const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  while (pending.length) {
+    const current = pending.pop();
+    if (!current) {
+      continue;
+    }
+    if (current.depth > MAX_EVIDENCE_DEPTH) {
+      return true;
+    }
+    if (Array.isArray(current.value)) {
+      for (const member of current.value) {
+        pending.push({ value: member, depth: current.depth + 1 });
+      }
+    } else if (current.value !== null && typeof current.value === "object") {
+      for (const member of Object.values(current.value)) {
+        pending.push({ value: member, depth: current.depth + 1 });
+      }
+    }
+  }
+  return false;
+}
 const base64urlOfHex = (hex: string) => Buffer.from(hex, "hex").toString("base64url");
 const urlKey = (value: string): string | null => {
   try {
@@ -1570,8 +1626,13 @@ const validTrace = new Ajv({ allErrors: true, ownProperties: true, strictNumbers
   traceShape
 );
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This is the case evaluator; the depth guard is one fail-closed input precondition.
 export function evaluateWire(trace: unknown, expected: WireExpectations, group: WireGroup): WireEvaluation {
   const problems: string[] = [];
+  if (exceedsEvidenceDepth(trace)) {
+    problems.push("The lifecycle evidence exceeds the maximum nesting depth.");
+    return { problems, findings: [] };
+  }
   if (!Number.isFinite(expected.proofWindowMs) || expected.proofWindowMs < 0) {
     problems.push("The AS proof acceptance window must be finite and nonnegative.");
   }

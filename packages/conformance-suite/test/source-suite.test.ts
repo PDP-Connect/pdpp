@@ -759,7 +759,7 @@ test("probe indexes follow the endpoint order bound by the target digest", async
   fixture.manifest.endpoint_inventory.endpoints.reverse();
   const reversed = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
 
-  assert.equal(forward.status, "fail");
+  assert.equal(forward.status, "pass");
   assert.equal(reversed.status, forward.status);
   assert.equal(forward.declaration.status, "pass");
   assert.deepEqual(reversed.declaration, forward.declaration);
@@ -767,12 +767,31 @@ test("probe indexes follow the endpoint order bound by the target digest", async
   assert.notEqual(reversed.target_sha256, forward.target_sha256);
   assert.deepEqual(forward.endpoint_inventory.probes, [
     { index: 0, status: "pass", diagnostic: true, http_status: 204 },
-    { index: 1, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
+    { index: 1, status: "fail", diagnostic: true, code: "declared-public-endpoint-missing", http_status: 404 },
   ]);
   assert.deepEqual(reversed.endpoint_inventory.probes, [
-    { index: 0, status: "fail", code: "declared-public-endpoint-missing", http_status: 404 },
+    { index: 0, status: "fail", diagnostic: true, code: "declared-public-endpoint-missing", http_status: 404 },
     { index: 1, status: "pass", diagnostic: true, http_status: 204 },
   ]);
+});
+
+test("diagnostic endpoint replies do not change the normative source assessment", async (t) => {
+  const healthy = await sourceFixture(t);
+  const limited = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname === "/public") {
+        response.writeHead(429).end();
+        return true;
+      }
+      return false;
+    },
+  });
+  const healthyReport = await runSourceSuite(parseSourceTarget(healthy.manifest), OWNER_TOKEN);
+  const limitedReport = await runSourceSuite(parseSourceTarget(limited.manifest), OWNER_TOKEN);
+  assert.equal(limitedReport.endpoint_inventory.status, healthyReport.endpoint_inventory.status);
+  assert.equal(limitedReport.status, healthyReport.status);
+  assert.equal(limitedReport.endpoint_inventory.probes[0]?.diagnostic, true);
+  assert.equal(limitedReport.endpoint_inventory.probes[0]?.status, "not-tested");
 });
 
 test("Source keeps record evidence incomplete when the pinned declaration cannot be verified", async (t) => {

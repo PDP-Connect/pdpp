@@ -53,6 +53,12 @@ it("rejects plural credential containers and common secret labels in captured ev
   }
 });
 
+it("rejects credential names in free-text trace strings", () => {
+  for (const note of ["password: sentinel", "passwd: sentinel", "api_key: sentinel", "token: sentinel"]) {
+    assert.notEqual(findCredentialMaterial({ note }), null);
+  }
+});
+
 interface Row {
   at: number;
   claims: WireClaims;

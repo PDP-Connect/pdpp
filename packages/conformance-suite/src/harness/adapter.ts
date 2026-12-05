@@ -104,7 +104,7 @@ const CREDENTIAL_VALUE =
   /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code)[\w-]*"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;&}]+)/giu;
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const CREDENTIAL_KEY =
-  /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie)/iu;
+  /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
 export function redactCredentials(text: string): string {

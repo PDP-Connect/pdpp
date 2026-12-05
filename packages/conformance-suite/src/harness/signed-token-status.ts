@@ -212,6 +212,7 @@ function tokenControls(as: AsStatusRecords): Finding[] {
   const comparable =
     revoked.tokenSha256 !== control.tokenSha256 &&
     revoked.grantId !== control.grantId &&
+    control.issuedAt < control.expiresAt &&
     revoked.expiresAt === control.expiresAt &&
     revoked.expiresAt > revoked.issuedAt &&
     sameSet(revoked.scope, control.scope);
@@ -250,6 +251,7 @@ const inactiveAnswers = (as: AsStatusRecords) =>
   as.lookups.filter(
     ({ tokenSha256, at }) =>
       tokenSha256 === as.issued.revoked.tokenSha256 &&
+      at >= as.issued.revoked.issuedAt &&
       at >= as.revocation.acknowledgedAt &&
       at < as.issued.revoked.expiresAt
   );
@@ -257,12 +259,20 @@ const inactiveAnswers = (as: AsStatusRecords) =>
 function asObservations(as: AsStatusRecords): { readonly checks: Finding[]; readonly controls: Finding[] } {
   const { revoked, control } = as.issued;
   const before = as.lookups.some(
-    ({ tokenSha256, at, active }) => tokenSha256 === revoked.tokenSha256 && at < as.revocation.receivedAt && active
+    ({ tokenSha256, at, active }) =>
+      tokenSha256 === revoked.tokenSha256 &&
+      at >= revoked.issuedAt &&
+      at < revoked.expiresAt &&
+      at < as.revocation.receivedAt &&
+      active
   );
   const after = inactiveAnswers(as);
   const controlAnswers = as.lookups.filter(
     ({ tokenSha256, at }) =>
-      tokenSha256 === control.tokenSha256 && at >= as.revocation.acknowledgedAt && at < control.expiresAt
+      tokenSha256 === control.tokenSha256 &&
+      at >= control.issuedAt &&
+      at >= as.revocation.acknowledgedAt &&
+      at < control.expiresAt
   );
   const pairedControl = after.some((answer) =>
     controlAnswers.some(({ at, active }) => active && Math.abs(at - answer.at) <= CONTROL_WINDOW_MS)
@@ -372,6 +382,8 @@ function judgedReads({ as, rs }: Records) {
     rs.reads.some(
       (read) =>
         read.tokenSha256 === revoked.tokenSha256 &&
+        read.at >= revoked.issuedAt &&
+        read.at < revoked.expiresAt &&
         read.path === path &&
         read.at < as.revocation.receivedAt &&
         read.status === 200 &&
@@ -379,7 +391,11 @@ function judgedReads({ as, rs }: Records) {
         read.decision === "served"
     );
   const after = rs.reads.filter(
-    (read) => read.tokenSha256 === revoked.tokenSha256 && read.at > deadline && read.at < revoked.expiresAt
+    (read) =>
+      read.tokenSha256 === revoked.tokenSha256 &&
+      read.at >= revoked.issuedAt &&
+      read.at > deadline &&
+      read.at < revoked.expiresAt
   );
   const posts = after.filter((post) => accepted(post.path));
   return {
@@ -393,6 +409,7 @@ function judgedReads({ as, rs }: Records) {
           read.status === 200 &&
           read.rows > 0 &&
           read.decision === "served" &&
+          read.at >= control.issuedAt &&
           read.at < control.expiresAt &&
           Math.abs(read.at - post.at) <= CONTROL_WINDOW_MS
       ),
@@ -428,7 +445,16 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
   if (
     checks.some(
       (candidate) =>
-        candidate.active !== expectActive || Math.abs(candidate.startedAt - read.at) > CROSS_LOG_TOLERANCE_MS
+        candidate.active !== expectActive ||
+        candidate.startedAt <
+          (read.tokenSha256 === as.issued.revoked.tokenSha256
+            ? as.issued.revoked.issuedAt
+            : as.issued.control.issuedAt) ||
+        candidate.startedAt >=
+          (read.tokenSha256 === as.issued.revoked.tokenSha256
+            ? as.issued.revoked.expiresAt
+            : as.issued.control.expiresAt) ||
+        Math.abs(candidate.startedAt - read.at) > CROSS_LOG_TOLERANCE_MS
     )
   ) {
     return "the recorded resolution disagrees with the read or predates it";
@@ -444,6 +470,10 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
     });
     const correlatedLookups = as.lookups.filter((answer) => {
       if (answer.caller !== "resource-server" || answer.tokenSha256 !== read.tokenSha256) {
+        return false;
+      }
+      const issued = answer.tokenSha256 === as.issued.revoked.tokenSha256 ? as.issued.revoked : as.issued.control;
+      if (answer.at < issued.issuedAt || answer.at >= issued.expiresAt) {
         return false;
       }
       const closest = requestChecks.reduce<(typeof requestChecks)[number] | undefined>((current, candidate) => {
