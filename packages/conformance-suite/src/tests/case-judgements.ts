@@ -24,10 +24,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
   },
   "AS-5a/authorization-family-one-selection-form": ALL,
-  "AS-6a/authorization-family-extension-purpose": {
-    "AS-6c":
-      "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges",
-  },
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
   "AS-27b/authorization-family-typed-time-bounds": ALL,
   "AS-7a/authorization-family-attributed-claims-and-requester-display": ALL,

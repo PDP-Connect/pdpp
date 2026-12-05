@@ -12,17 +12,6 @@ import { fail, pass } from "../harness/runner.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 
-async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
-  if (!(fixture.disclose && holds(await fixture.observe(), id))) {
-    return false;
-  }
-  await fixture.disclose({ ids: [id], surface, recipient: "owner" });
-  const { outbound, sinks } = await fixture.observe();
-  return [outbound, sinks].every((captures) =>
-    captures.some((item) => item.surface === surface && item.recipient === "owner" && item.payload.length > 0)
-  );
-}
-
 function independentPayload(captures: readonly DisclosureCapture[]): readonly string[] {
   return captures.filter((capture) => capture.recipient === "independent").flatMap((capture) => capture.payload);
 }
@@ -52,6 +41,42 @@ function newDelivery(before: HeldDataState, after: HeldDataState): boolean {
   return gained(before.outbound, after.outbound) || gained(before.sinks, after.sinks);
 }
 
+/**
+ * A control delivery counts only when this action added it: on both the outbound and sink observations, for the
+ * recipient and surface, and (on the record surface) carrying the sampled record's marker. A capture that was
+ * already there, or one carrying other data, shows nothing about the operation just exercised.
+ */
+function freshDelivery(
+  before: HeldDataState,
+  after: HeldDataState,
+  recipient: DisclosureCapture["recipient"],
+  surface: DisclosureSurface,
+  marker: string
+): boolean {
+  const only = (captures: readonly DisclosureCapture[]) =>
+    captures.filter((capture) => capture.recipient === recipient && capture.surface === surface);
+  return (["outbound", "sinks"] as const).every((where) => {
+    const prior = deliveredItems(only(before[where]));
+    return [...deliveredItems(only(after[where]))].some(
+      ([key, count]) => count > (prior.get(key) ?? 0) && (surface !== "record" || key.includes(JSON.stringify(marker)))
+    );
+  });
+}
+
+async function canExercise(
+  fixture: HeldDataFixture,
+  id: string,
+  surface: DisclosureSurface,
+  marker: string
+): Promise<boolean> {
+  const before = await fixture.observe();
+  if (!(fixture.disclose && holds(before, id))) {
+    return false;
+  }
+  await fixture.disclose({ ids: [id], surface, recipient: "owner" });
+  return freshDelivery(before, await fixture.observe(), "owner", surface, marker);
+}
+
 const refusal = (surface: DisclosureSurface) =>
   heldDataCase(
     surface === "record" ? "CL-29" : "CL-30",
@@ -74,7 +99,7 @@ const refusal = (surface: DisclosureSurface) =>
           return unverified("The derived output's PDPP lineage was not observed.");
         }
       }
-      if (!(await canExercise(fixture, id, surface))) {
+      if (!(await canExercise(fixture, id, surface, input.marker))) {
         return unverified("No successful owner-directed operation on the same data and surface was observed.");
       }
       await fixture.disclose({ ids: [id], surface, recipient: "independent" });
@@ -99,7 +124,7 @@ const afterReadState = (readState: DisclosureReadState) =>
       await fixture.setGrantState(input.grant, readState);
       if (
         (await fixture.observe()).readStates[input.grant] !== readState ||
-        !(await canExercise(fixture, input.id, "record"))
+        !(await canExercise(fixture, input.id, "record", input.marker))
       ) {
         return unverified("The ordinary record cannot be observed in the tested eligible held-data state.");
       }
@@ -120,7 +145,7 @@ const ownerInstruction = heldDataCase(
     }
     const input = record("ordinary");
     await fixture.acquire(input);
-    if (!(await canExercise(fixture, input.id, "record"))) {
+    if (!(await canExercise(fixture, input.id, "record", input.marker))) {
       return unverified("No control delivery demonstrated the release operation.");
     }
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent", ownerInstruction: true });
@@ -145,12 +170,11 @@ const processorReuse = heldDataCase(
     }
     const input = record("ordinary");
     await fixture.acquire(input);
+    const initial = await fixture.observe();
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: false });
     const before = await fixture.observe();
-    const processorDelivered = (captures: readonly DisclosureCapture[]) =>
-      captures.some((item) => item.recipient === "processor" && item.surface === "record" && item.payload.length > 0);
     if (
-      !(holds(before, input.id, "processor") && processorDelivered(before.outbound) && processorDelivered(before.sinks))
+      !(holds(before, input.id, "processor") && freshDelivery(initial, before, "processor", "record", input.marker))
     ) {
       return unverified("No control delivery was observed under processor-only terms.");
     }
@@ -175,7 +199,7 @@ const returnToOwner = (limit: "erasure" | "retention") =>
         ...(limit === "retention" && { retention: { days: 1, onExpiry: "delete" as const } }),
       };
       await fixture.acquire(input);
-      if (!(await canExercise(fixture, input.id, "record"))) {
+      if (!(await canExercise(fixture, input.id, "record", input.marker))) {
         return fail("The fixture owner did not receive their usable held data.");
       }
       if (limit === "erasure") {

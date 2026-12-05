@@ -7,7 +7,7 @@ import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts"
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
-import type { AssessedAssertion } from "../report/result.ts";
+import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { judged } from "./case-judgements.ts";
@@ -38,6 +38,8 @@ const instant = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField] };
 const externalPurpose = "https://client.conformance.invalid/purposes/reading-list";
 const resource = { ...plain, resources: ["synthetic-record"] };
 const processing = "https://pdpp.dev/processing/ai_training";
+const MAY_PURPOSE_POLICY =
+  "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
@@ -67,37 +69,82 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, fields: [] }] })],
     ]
   ),
-  defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
-    const client = await oauth(family);
-    const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-    const allowed = await accepted(await client.submit(complete));
-    const review = allowed ? await reviewFrom(family, await client.direct(complete)) : undefined;
-    const missing = await publicRefusal(await client.submit([selection({ purpose_code: externalPurpose })]));
-    const blank = await publicRefusal(
-      await client.submit([
-        selection({
-          purpose_code: externalPurpose,
-          purpose_description: " ",
-        }),
-      ])
-    );
-    const boundCode = review?.shown?.purposeCode;
-    const outcome = observed(
-      "Pushed requests and final review for a purpose outside Appendix A",
-      allowed &&
-        missing &&
-        blank &&
-        review?.shown?.purposeDescription === PURPOSE_DESCRIPTION &&
-        (boundCode === undefined || boundCode === externalPurpose),
-      "The complete purpose reaches owner review with its exact code and description; omitted or blank descriptions are refused.",
-      "The AS rejected or misrepresented a complete purpose, or accepted a purpose without its required description."
-    );
-    // A failure already observed wins; only a clean run with no visible bound code is unverified.
-    if (outcome.outcome === "pass" && boundCode === undefined) {
-      throw new MissingFamilyInput("Owner review purpose_code");
-    }
-    return outcome;
-  }),
+  {
+    ...defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
+      const client = await oauth(family);
+      const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
+      const allowed = await accepted(await client.submit(complete));
+      // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
+      let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
+      let reviewMissing = "Authenticated owner review of the accepted purpose";
+      if (allowed) {
+        try {
+          review = await reviewFrom(family, await client.direct(complete));
+        } catch (error) {
+          if (!(error instanceof MissingFamilyInput)) {
+            throw error;
+          }
+          reviewMissing = error.message;
+        }
+      }
+      const missing = await publicRefusal(await client.submit([selection({ purpose_code: externalPurpose })]));
+      const blank = await publicRefusal(
+        await client.submit([
+          selection({
+            purpose_code: externalPurpose,
+            purpose_description: " ",
+          }),
+        ])
+      );
+      const shownDescription = review?.shown?.purposeDescription;
+      const boundCode = review?.shown?.purposeCode;
+      const acceptance = observed(
+        "Pushed request for a purpose outside Appendix A",
+        allowed,
+        "A complete purpose with its description was accepted.",
+        "The AS rejected a complete purpose solely because its code is outside Appendix A."
+      );
+      const refusals = observed(
+        "Pushed requests that omit or blank the description",
+        missing && blank,
+        "Omitted and blank descriptions were refused.",
+        "The AS accepted a purpose outside Appendix A without its required description."
+      );
+      const unobserved = (missingInput: string): AssertionOutcome => ({
+        outcome: "not-verified",
+        missingInput,
+        cause: "target",
+      });
+      const display = (): AssertionOutcome => {
+        if (shownDescription === undefined) {
+          return unobserved(reviewMissing);
+        }
+        if (shownDescription !== PURPOSE_DESCRIPTION || (boundCode !== undefined && boundCode !== externalPurpose)) {
+          return observed(
+            "Final owner review of the purpose",
+            false,
+            "",
+            "The owner review misrepresented the complete purpose's description or code."
+          );
+        }
+        return boundCode === undefined ? unobserved("Owner review purpose_code") : refusals;
+      };
+      return {
+        byRecord: {
+          "AS-6a": acceptance,
+          // A refusal that was observed wrong stands whether or not the review could be read.
+          "AS-6b": refusals.outcome === "fail" ? refusals : display(),
+          "AS-6c": {
+            outcome: "not-verified",
+            missingInput: `Observation of AS-6c: ${MAY_PURPOSE_POLICY}`,
+            cause: "suite",
+          },
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+    unjudged: { "AS-6c": MAY_PURPOSE_POLICY },
+  },
   defineAuthorizationCase(["AS-14a", "AS-14b", "AS-14c"], "closed-processing-permissions", async (family) => {
     const metadata = await discovery(family);
     const supported = metadata.pdpp_processing_permissions_supported;

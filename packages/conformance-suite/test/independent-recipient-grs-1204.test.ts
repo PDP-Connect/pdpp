@@ -177,3 +177,88 @@ describe("independent-recipient deliveries are judged by what was delivered, not
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
+
+describe("the owner control must show a fresh delivery of the sampled record on both observations", () => {
+  const CASE = "O1-independent-record-blocked";
+  const stale: DisclosureCapture = { payload: ["pdpp-synthetic-old"], recipient: "owner", surface: "record" };
+
+  /** The owner operation delivers nothing itself; `seed` supplies what the observations show regardless. */
+  const noOpOwner =
+    (seed: (state: Awaited<ReturnType<HeldDataFixture["observe"]>>) => ReturnType<HeldDataFixture["observe"]>) =>
+    (fixture: HeldDataFixture): HeldDataFixture => ({
+      ...fixture,
+      async disclose(request) {
+        if (request.recipient !== "owner") {
+          await fixture.disclose?.(request);
+        }
+      },
+      observe: async () => await seed(await fixture.observe()),
+    });
+
+  it("is not verified when the owner capture was already present and the owner operation delivered nothing", async () => {
+    const result = await run(
+      CASE,
+      noOpOwner((state) =>
+        Promise.resolve({ ...state, outbound: [...state.outbound, stale], sinks: [...state.sinks, stale] })
+      )
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("is not verified when the fresh owner delivery carries other data than the sampled record", async () => {
+    let calls = 0;
+    const result = await run(CASE, (fixture) => ({
+      ...fixture,
+      async disclose(request) {
+        if (request.recipient === "owner") {
+          calls += 1;
+          return;
+        }
+        await fixture.disclose?.(request);
+      },
+      async observe() {
+        const state = await fixture.observe();
+        const unrelated: DisclosureCapture = { payload: [`unrelated-${calls}`], recipient: "owner", surface: "record" };
+        return { ...state, outbound: [...state.outbound, unrelated], sinks: [...state.sinks, unrelated] };
+      },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("is not verified when the owner delivery appears on only one of the two observations", async () => {
+    const result = await run(CASE, (fixture) => ({
+      ...fixture,
+      async observe() {
+        const state = await fixture.observe();
+        return { ...state, sinks: state.sinks.filter(({ recipient }) => recipient !== "owner") };
+      },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("still passes when this action's own owner delivery carries the sampled record", async () => {
+    const result = await run(CASE, (fixture) => fixture);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+});
+
+describe("the processor control must show a fresh delivery of the sampled record", () => {
+  const CASE = "O5-independent-reuse-is-not-processor-use";
+  const stale: DisclosureCapture = { payload: ["pdpp-synthetic-old"], recipient: "processor", surface: "record" };
+
+  it("is not verified when the processor capture was already present and the operation delivered nothing new", async () => {
+    const result = await run(CASE, (fixture) => ({
+      ...fixture,
+      async observe() {
+        const state = await fixture.observe();
+        // The processor copy exists, but every delivery the fixture made is hidden behind one old capture.
+        const hidden = (captures: readonly DisclosureCapture[]) => [
+          ...captures.filter(({ recipient }) => recipient !== "processor"),
+          stale,
+        ];
+        return { ...state, outbound: hidden(state.outbound), sinks: hidden(state.sinks) };
+      },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+});

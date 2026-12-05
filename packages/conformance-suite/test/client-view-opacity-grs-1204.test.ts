@@ -50,3 +50,66 @@ describe("CL-1 view opacity: an unsent first identifier does not hide a later re
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
+
+describe("CL-1 view opacity: an observed wrong redemption wins over the application reporting failure", () => {
+  async function runRedeemed(reportOk: boolean) {
+    assert.ok(viewCase);
+    const base = await createPdppClientUnderTest();
+    const issued = base.fixture.issuedAuthorizations;
+    assert.ok(issued);
+    const client: ClientUnderTest = {
+      ...base,
+      authorize: async (selection) => {
+        const result = await base.authorize(selection);
+        return reportOk ? result : { ok: false, status: 500 };
+      },
+      fixture: {
+        ...base.fixture,
+        issuedAuthorizations: () =>
+          issued().map((entry) => ({
+            ...entry,
+            selection: {
+              ...entry.selection,
+              streams: (entry.selection.streams as { name: string; view: string }[]).map((row) => ({
+                ...row,
+                view: row.view.toLowerCase(),
+              })),
+            },
+          })),
+      },
+    };
+    try {
+      return await runCase(viewCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+    } finally {
+      await base.fixture.close();
+    }
+  }
+
+  it("fails when the fixture redeemed a different view and the application then reported failure", async () => {
+    const result = await runRedeemed(false);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+
+  it("fails the same way when the application reported success", async () => {
+    const result = await runRedeemed(true);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+
+  it("stays unverified when the application reports failure and nothing contradicts the view", async () => {
+    assert.ok(viewCase);
+    const base = await createPdppClientUnderTest();
+    const client: ClientUnderTest = {
+      ...base,
+      authorize: async (selection) => {
+        await base.authorize(selection);
+        return { ok: false, status: 500 };
+      },
+    };
+    try {
+      const result = await runCase(viewCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    } finally {
+      await base.fixture.close();
+    }
+  });
+});

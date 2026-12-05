@@ -24,6 +24,8 @@ const DENIAL_HEADERS = new Set([
   "allow",
 ]);
 
+const PREREQUISITES = ["syntax", "active-grant", "stream-authorized"] as const;
+
 function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixture is FieldRefusalFixture {
   if (!fixture) {
     return false;
@@ -182,14 +184,17 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const { fixture, control, deny } = prepared;
       const [changed] = fixture.deniedFields;
       const absent = await arrange("publish schema without the denied fixture field", () => fixture.stageSchema(false));
-      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
-        return unverified("The staged declaration did not establish both fixture fields as absent.");
-      }
       const first = await deny();
-      // A refusal already observed to be wrong stands, whatever the later readback shows.
+      // A refusal already observed to be wrong stands, whatever the staging readbacks show.
       const firstFault = denialFault(first, fixture);
       if (firstFault) {
         return fail(firstFault, [control.evidence, first.evidence]);
+      }
+      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
+        return unverified("The staged declaration did not establish both fixture fields as absent.", [
+          control.evidence,
+          first.evidence,
+        ]);
       }
       const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
       const presentFields = new Set(present ?? []);
@@ -198,10 +203,15 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         !presentFields.has(changed) ||
         !absent.every((field) => presentFields.has(field))
       ) {
-        return unverified(
-          "The staged declaration readback did not confirm an isolated addition of the chosen fixture field.",
-          [control.evidence, first.evidence]
-        );
+        const unconfirmed = await deny();
+        const unconfirmedFault = denialFault(unconfirmed, fixture);
+        const seen = [control.evidence, first.evidence, unconfirmed.evidence];
+        return unconfirmedFault
+          ? fail(unconfirmedFault, seen)
+          : unverified(
+              "The staged declaration readback did not confirm an isolated addition of the chosen fixture field.",
+              seen
+            );
       }
       const second = await deny();
       const evidence = [control.evidence, first.evidence, second.evidence];
@@ -251,6 +261,14 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       if (denialTrace?.some((step) => step === "source-schema" || step === "record-data")) {
         return fail(`The field denial performed a forbidden lookup: ${denialTrace.join(", ")}.`, evidence);
       }
+      // A field comparison observed before an observed prerequisite is likewise a witnessed inversion.
+      const firstCompare = denialTrace?.indexOf("field-comparison") ?? -1;
+      if (denialTrace && firstCompare >= 0 && PREREQUISITES.some((step) => denialTrace.indexOf(step) > firstCompare)) {
+        return fail(
+          `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,
+          evidence
+        );
+      }
       if (!(positiveTrace?.includes("record-data") && denialTrace)) {
         return unverified(
           "Independent traces did not establish the control record lookup and a correlated refusal.",
@@ -258,8 +276,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         );
       }
       const compare = denialTrace.indexOf("field-comparison");
-      const prerequisites = ["syntax", "active-grant", "stream-authorized"] as const;
-      return prerequisites.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
+      return PREREQUISITES.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
         ? pass(evidence)
         : fail(
             `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,

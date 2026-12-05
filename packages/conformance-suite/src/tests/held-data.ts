@@ -775,7 +775,9 @@ const narrowedClientScope = heldDataCase(
     const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
     const oldCopyHeld = after.stored.some(
       (copy) =>
-        oldIds.includes(copy.id) || copy.inputs.some((id) => oldIds.includes(id)) || copy.markers.includes(oldOmitted.marker)
+        oldIds.includes(copy.id) ||
+        copy.inputs.some((id) => oldIds.includes(id)) ||
+        copy.markers.includes(oldOmitted.marker)
     );
     // A copy identified by an old input or the omitted marker is the old grant's whatever the deliveries show.
     if (oldCopyHeld) {
