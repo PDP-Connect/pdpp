@@ -13,7 +13,6 @@ import {
   fetchUrlOf,
   grantOf,
   idsOf,
-  input,
   instanceQuery,
   Observation,
   object,
@@ -72,9 +71,9 @@ const invalidExcluded = defineCase(
       }
       const valid = await read(entry.valid);
       seen.expect(
-        valid.status === 200,
+        valid.status === 200 && object(object(valid.json).data).id === entry.valid,
         "A valid record under the same constraint was readable.",
-        `A valid record returned ${valid.status}.`
+        `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`
       );
       if (entry.synced) {
         const sync = await seen.get(family, `/streams/${entry.stream}/records`, {
@@ -151,19 +150,12 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
 /** A sync session over the same grant: every row and the tombstone of a record removed mid-session carry the grant's handle. */
 async function observeSyncHandles(family: ResourcesFamily, seen: Observation, token: string) {
   const { instances, records, streams: names } = family.fixture.cast;
-  const write = input(family.controls?.write, "A control that changes the store's records");
+  const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
   const listed = [instances.first, instances.second];
   const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
-    );
-    return;
-  }
+  // The first page's handles are judged whether or not it can be resumed, and whether or not a write can follow.
   seen.expect(
     first.status === 200 &&
       dataOf(first).length > 0 &&
@@ -173,6 +165,19 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
       .map((row) => JSON.stringify(row.instance_id))
       .join(", ")}, not one of the grant's handles.`
   );
+  if (typeof resume !== "string") {
+    seen.expect(
+      false,
+      "",
+      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
+    );
+    return;
+  }
+  if (!write) {
+    // The tombstone is the only observation that needs a write: what was seen above still decides.
+    seen.unobservable("A control that changes the store's records");
+    return;
+  }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
   const second = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
   const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
