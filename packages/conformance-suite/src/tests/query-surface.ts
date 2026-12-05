@@ -47,6 +47,17 @@ function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
 }
 
+/** The `id` of every record a list body carries. */
+function listIds(json: unknown): string[] {
+  const data = asList(json)?.data;
+  return Array.isArray(data)
+    ? data.flatMap((row) => {
+        const id = typeof row === "object" && row !== null ? (row as { id?: unknown }).id : undefined;
+        return typeof id === "string" ? [id] : [];
+      })
+    : [];
+}
+
 function isSyncList(body: ListBody | undefined): body is ListBody & Required<Pick<ListBody, "data" | "has_more">> {
   return body !== undefined && typeof body.has_more === "boolean" && Array.isArray(body.data);
 }
@@ -1259,6 +1270,20 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (sameOrder.status !== 200) {
         return fail(
           `A cursor replayed under the same order value that produced it was refused (${sameOrder.status}). Section 8 binds a cursor to its direction, not against it: following next_cursor with an unchanged order is the ordinary pagination path.`,
+          [first.evidence, sameOrder.evidence]
+        );
+      }
+      // A 200 is not yet a page: the control passes only on a decoded list envelope and, where the
+      // fixture seeded a second record, on a record the first page did not serve.
+      const continued = asList(sameOrder.json);
+      const firstIds = new Set(listIds(first.json));
+      const continuedIds = listIds(sameOrder.json);
+      if (
+        !(Array.isArray(continued?.data) && typeof continued.has_more === "boolean") ||
+        (got.stream.recordCount >= 2 && !continuedIds.some((id) => !firstIds.has(id)))
+      ) {
+        return fail(
+          "A cursor replayed under the same order value that produced it returned 200 but not the next page of the seeded stream (a list envelope carrying a record the first page did not serve). The ordinary pagination control did not hold, so a refusal of the flipped order cannot be attributed to the order binding.",
           [first.evidence, sameOrder.evidence]
         );
       }
