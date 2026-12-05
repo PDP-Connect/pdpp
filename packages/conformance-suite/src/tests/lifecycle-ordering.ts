@@ -59,6 +59,16 @@ async function acceptsCurrentWrite(fixture: LifecycleFixture, query: LifecycleCl
   );
 }
 
+/** The pending write must be refused by the authority recheck itself; a server error or an empty reply is no decision. */
+function writeRefusal(wire: PdppResponse, actual: Readonly<Record<string, unknown>>) {
+  const refused = actual.error === "current_authentication_required";
+  if (wire.status < 400 && !refused) {
+    return fail("The pending write succeeded using authority ended before its decision.");
+  }
+  const structured = wire.status < 500 && typeof object(wire.json).error === "string";
+  return refused || structured ? undefined : unverified("The pending write returned no structured authority decision.");
+}
+
 const inFlight = (operation: "query" | "write") =>
   lifecycleCase(
     operation === "query" ? "AS-40" : "AS-44",
@@ -87,9 +97,9 @@ const inFlight = (operation: "query" | "write") =>
           ? pass()
           : fail("A late-computed lifecycle query relied on a stale positive assessment.");
       }
-      const denied = wire.status >= 400 || actual.error === "current_authentication_required";
-      if (!denied) {
-        return fail("The pending write succeeded using authority ended before its decision.");
+      const refusal = writeRefusal(wire, actual);
+      if (refusal) {
+        return refusal;
       }
       await fixture.advanceTo(T0 + 5 * HOUR);
       return matches(entry(await query(grant), grant), "revoked", "permitted", endedAt)

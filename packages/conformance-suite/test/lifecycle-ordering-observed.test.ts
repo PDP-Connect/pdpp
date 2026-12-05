@@ -1,0 +1,49 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// AS-44 ordering cases. A reply that is not an authority decision must not count as one, an
+// acknowledgement must be followed by the state it promises, and a failure the case already observed
+// must not turn into Not verified because a later input is missing.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { json, lifecycleTarget, runWithWireEdit, unchanged } from "./fixtures/lifecycle-target.ts";
+
+const scenario = (suffix: string) => {
+  const found = LIFECYCLE_ORDERING_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(found, suffix);
+  return found;
+};
+const WRITE = "pending-lifecycle-write-rechecks-ordered-authority";
+
+it("passes the ordinary run of every ordering case", async () => {
+  for (const testCase of LIFECYCLE_ORDERING_CASES) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each run opens and closes its own test service.
+    const result = await runWithWireEdit(testCase, lifecycleTarget(), unchanged);
+    assert.equal(result.outcome, "pass", `${testCase.caseId}: ${result.detail ?? ""}`);
+  }
+});
+
+for (const [label, reply] of [
+  ["a bare 500", () => json(500, "")],
+  ["a 503 with an empty body", () => json(503, "")],
+  ["a 4xx with no error body", () => json(400, "")],
+] as const) {
+  it(`the pending write is not refused by ${label}`, async () => {
+    let writes = 0;
+    const result = await runWithWireEdit(scenario(WRITE), lifecycleTarget(), async (request, forward) => {
+      if (!request.body.includes("pdpp_disposition=delete")) {
+        return null;
+      }
+      writes += 1;
+      if (writes !== 2) {
+        return null;
+      }
+      await forward();
+      return reply();
+    });
+    assert.equal(writes, 2);
+    assert.notEqual(result.outcome, "pass", result.detail ?? "");
+  });
+}
