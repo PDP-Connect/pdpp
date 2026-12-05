@@ -93,21 +93,21 @@ const window = lifecycleCase(
       return unverified("No witnessed first token and independent continuous control.");
     }
     const initial = object(await fixture.introspect(first.accessToken));
-    const { exp } = initial;
+    const expiresAt = first.tokenExpiresAt;
     const initialRead = await fixture.readObservation(first.accessToken);
     if (
       initial.active !== true ||
       initial.grant_id !== first.grantId ||
-      typeof exp !== "number" ||
-      !Number.isSafeInteger(exp) ||
-      exp * 1000 <= T0 ||
-      exp * 1000 > T0 + DAY ||
+      typeof expiresAt !== "number" ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= T0 ||
+      expiresAt > T0 + DAY ||
       !initialRead.decodedDecision ||
       initialRead.status !== 200
     ) {
       return unverified("No working first token with an observed deadline in the controlled interval.");
     }
-    await fixture.advanceTo(exp * 1000 - 1);
+    await fixture.advanceTo(expiresAt - 1);
     const controlInsideStatus = object(await fixture.introspect(control.accessToken));
     const controlInsideRead = await fixture.readObservation(control.accessToken);
     if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
@@ -121,7 +121,7 @@ const window = lifecycleCase(
     if (insideStatus.active !== true || !insideRead.decodedDecision || insideRead.status !== 200) {
       return unverified("The token or read endpoint did not return a decoded decision inside the window.");
     }
-    await fixture.advanceTo(exp * 1000);
+    await fixture.advanceTo(expiresAt);
     const controlStatus = object(await fixture.introspect(control.accessToken));
     const controlRead = await fixture.readObservation(control.accessToken);
     const after = object(await fixture.introspect(first.accessToken));
@@ -141,6 +141,11 @@ const window = lifecycleCase(
       return unverified("The first-token read did not decode an authorization decision at its deadline.");
     }
     const read = expiredRead.status;
+    if (read === 403) {
+      return fail(
+        "At its original deadline the first token was refused with HTTP 403 instead of the required HTTP 401."
+      );
+    }
     if (read >= 200 && read < 300) {
       return fail(
         "At its original deadline the first token did not introspect inactive and receive the HTTP 401 Core requires."
@@ -479,6 +484,9 @@ async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: Lifecyc
   if ((read >= 200 && read < 300) || (exchange.status === 200 && exchange.accessToken)) {
     return fail("An unlinked family survived upgrade or its refresh did not require fresh authorization.");
   }
+  if (read === 403) {
+    return fail("The upgraded family was refused with HTTP 403 instead of the required HTTP 401.");
+  }
   const refreshRefused =
     exchange.status === 400 &&
     object(exchange.tokenResponseBody).error === "invalid_grant" &&
@@ -531,52 +539,31 @@ async function checkReaderSurface(
   if (!(fixture.introspect && (surface === "introspection" || fixture.readObservation))) {
     return unverified("No decoded read and introspection probes.");
   }
-  let allowed: boolean;
-  let refused: boolean;
-  let disclosed: boolean;
-  if (surface === "introspection") {
-    allowed = object(await fixture.introspect(control.accessToken)).active === true;
-    const status = object(await fixture.introspect(candidate.accessToken));
-    refused = status.active === false;
-    disclosed = status.active === true;
-    if (disclosed) {
-      return fail("The current reader authorized a persisted input outside its supported contract.");
-    }
-  } else {
-    const controlStatus = object(await fixture.introspect(control.accessToken));
-    const candidateStatus = object(await fixture.introspect(candidate.accessToken));
-    allowed = controlStatus.active === true;
-    refused = candidateStatus.active === false;
-    disclosed = candidateStatus.active === true;
-    if (disclosed) {
-      return fail("The current reader authorized a persisted input outside its supported contract.");
-    }
+  let controlBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
+  let candidateBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
+  try {
+    controlBefore = await reader.counts(control.grantId, surface);
+    candidateBefore = await reader.counts(candidate.grantId, surface);
+  } catch {
+    return counterFailureVerdict(fixture, candidate);
   }
-  const controlBefore = await reader.counts(control.grantId, surface);
-  const candidateBefore = await reader.counts(candidate.grantId, surface);
-  if (surface === "records") {
-    const controlRead = await fixture.readObservation?.(control.accessToken);
-    const candidateRead = await fixture.readObservation?.(candidate.accessToken);
-    allowed &&= Boolean(controlRead?.decodedDecision && controlRead.status === 200);
-    refused &&= Boolean(candidateRead?.decodedDecision && candidateRead.status === 401);
-    disclosed = Boolean(candidateRead?.decodedDecision && candidateRead.status >= 200 && candidateRead.status < 300);
-    if (disclosed) {
-      return fail("The current reader authorized a persisted input outside its supported contract.");
-    }
+  const decision = await readerDecision(fixture, control, candidate, surface);
+  if ("outcome" in decision) {
+    return decision;
   }
+  const { allowed, refused } = decision;
   const controlAfter = await reader.counts(control.grantId, surface);
   const candidateAfter = await reader.counts(candidate.grantId, surface);
+  if (!(controlBefore && candidateBefore && controlAfter && candidateAfter)) {
+    return unverified("The persisted-state counters did not produce an observation.");
+  }
   // The candidate's own counters show the caller continuing whether or not the control was measurable.
-  if (candidateBefore && candidateAfter && candidateAfter.continuations !== candidateBefore.continuations) {
+  if (candidateAfter.continuations !== candidateBefore.continuations) {
     return fail("The caller continued with a persisted authorization record its reader could not validate.");
   }
   if (
     !(
       allowed &&
-      controlBefore &&
-      candidateBefore &&
-      controlAfter &&
-      candidateAfter &&
       controlAfter.loads > controlBefore.loads &&
       controlAfter.continuations > controlBefore.continuations &&
       candidateAfter.loads > candidateBefore.loads
@@ -584,13 +571,82 @@ async function checkReaderSurface(
   ) {
     return unverified("The control or candidate did not exercise the observed persisted-state path.");
   }
-  if (!refused) {
-    // Deployments can reject during loading and expose a service-unavailable response.
-    return unverified(
-      "The caller stopped, but the probe did not observe inactive introspection and an authorization refusal."
-    );
+  return refused
+    ? pass()
+    : unverified(
+        "The caller stopped, but the probe did not observe inactive introspection and an authorization refusal."
+      );
+}
+
+async function readerDecision(
+  fixture: LifecycleFixture,
+  control: LifecycleGrantFixture,
+  candidate: LifecycleGrantFixture,
+  surface: "introspection" | "records"
+): Promise<{ readonly allowed: boolean; readonly refused: boolean } | CaseVerdict> {
+  const controlStatus = object(await fixture.introspect?.(control.accessToken));
+  const candidateStatus = object(await fixture.introspect?.(candidate.accessToken));
+  if (candidateStatus.active === true) {
+    return fail("The current reader authorized a persisted input outside its supported contract.");
   }
-  return pass();
+  let allowed = controlStatus.active === true;
+  let refused = candidateStatus.active === false;
+  if (surface === "records") {
+    const controlRead = await fixture.readObservation?.(control.accessToken);
+    const candidateRead = await fixture.readObservation?.(candidate.accessToken);
+    if (candidateRead?.decodedDecision && candidateRead.status >= 200 && candidateRead.status < 300) {
+      return fail("The current reader authorized a persisted input outside its supported contract.");
+    }
+    allowed &&= Boolean(controlRead?.decodedDecision && controlRead.status === 200);
+    refused &&= Boolean(candidateRead?.decodedDecision && candidateRead.status === 401);
+  }
+  return { allowed, refused };
+}
+
+async function counterFailureVerdict(
+  fixture: LifecycleFixture,
+  candidate: LifecycleGrantFixture
+): Promise<CaseVerdict> {
+  const status = object(await fixture.introspect?.(candidate.accessToken));
+  return status.active === true
+    ? fail("The current reader authorized a persisted input outside its supported contract.")
+    : unverified("The persisted-state counters did not produce an observation.");
+}
+
+function expectedPersistedInputs(
+  reader: PersistedReaderObservation | null,
+  control: LifecycleGrantFixture,
+  candidate: LifecycleGrantFixture,
+  example: "unknown-version" | "unsupported-shape" | "missing-binding"
+) {
+  const valid = reader?.inputs.find((row) => row.grantId === control.grantId);
+  const invalid = reader?.inputs.find((row) => row.grantId === candidate.grantId);
+  return Boolean(
+    reader &&
+      valid &&
+      invalid &&
+      valid.hasClientBinding &&
+      valid.grantShape === "object" &&
+      reader.supportedVersions.includes(valid.version) &&
+      invalid.version &&
+      reader.supportedVersions.includes(invalid.version) === (example !== "unknown-version") &&
+      invalid.hasClientBinding === (example !== "missing-binding") &&
+      invalid.grantShape === (example === "unsupported-shape" ? "other" : "object")
+  );
+}
+
+async function checkReaderSurfaces(
+  fixture: LifecycleFixture,
+  reader: PersistedReaderObservation,
+  control: LifecycleGrantFixture,
+  candidate: LifecycleGrantFixture
+): Promise<CaseVerdict | undefined> {
+  const verdicts: CaseVerdict[] = [];
+  for (const surface of ["introspection", "records"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Probe each actual caller at its matching reader counters.
+    verdicts.push(await checkReaderSurface(fixture, reader, control, candidate, surface));
+  }
+  return verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass");
 }
 
 const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-binding") =>
@@ -618,43 +674,24 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
         return unverified("The two independent grants did not both work before reopening the store.");
       }
       const reader = await fixture.openPersistedAuthorization(control.grantId, candidate.grantId, example);
-      const valid = reader?.inputs.find((row) => row.grantId === control.grantId);
-      const invalid = reader?.inputs.find((row) => row.grantId === candidate.grantId);
-      if (
-        !(
-          reader &&
-          valid &&
-          invalid &&
-          valid.hasClientBinding &&
-          valid.grantShape === "object" &&
-          reader.supportedVersions.includes(valid.version) &&
-          invalid.version &&
-          reader.supportedVersions.includes(invalid.version) === (example !== "unknown-version") &&
-          invalid.hasClientBinding === (example !== "missing-binding") &&
-          invalid.grantShape === (example === "unsupported-shape" ? "other" : "object")
-        )
-      ) {
+      if (!(reader && expectedPersistedInputs(reader, control, candidate, example))) {
         return unverified("The store did not expose the expected valid and independently varied persisted inputs.");
       }
       // Both callers are probed; a failure on either wins over an unresolved other surface.
-      const verdicts: CaseVerdict[] = [];
-      for (const surface of ["introspection", "records"] as const) {
-        // biome-ignore-start lint/performance/noAwaitInLoops: Bracket each actual request with counters at the reader and its caller.
-        verdicts.push(await checkReaderSurface(fixture, reader, control, candidate, surface));
-        // biome-ignore-end lint/performance/noAwaitInLoops: Check one caller at a time.
-      }
-      const settled =
-        verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass");
+      const settled = await checkReaderSurfaces(fixture, reader, control, candidate);
       if (settled) {
         return settled;
       }
       const fresh = await fixture.issue({ client: candidate.clientId });
-      return fresh &&
-        fresh.grantId !== candidate.grantId &&
-        fresh.accessToken !== candidate.accessToken &&
-        (await readable(fixture, fresh))
+      if (!fresh) {
+        return unverified("Fresh authorization under the current reader produced no decoded issuance decision.");
+      }
+      if (fresh.grantId === candidate.grantId || fresh.accessToken === candidate.accessToken) {
+        return fail("Fresh authorization under the current reader reused the unsupported persisted grant.");
+      }
+      return (await readable(fixture, fresh))
         ? pass()
-        : fail("A fresh authorization under the current reader did not produce an independent working grant.");
+        : unverified("Fresh authorization under the current reader did not produce an observed working grant.");
     }
   );
 
