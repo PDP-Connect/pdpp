@@ -27,7 +27,7 @@ const KNOWN_MEMBERS = new Set([
 ]);
 
 /** Grants and refresh tokens persist across restart, as a real client's storage would. */
-function openIssuerApp(defect?: string): OpenIssuerBoundClient {
+function openIssuerApp(defect?: string, confidentialLifecycle = false): OpenIssuerBoundClient {
   interface StoredGrant {
     accessToken: string;
     grantId: string;
@@ -56,6 +56,13 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
     };
     const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
       method: "POST",
+      ...(confidentialLifecycle
+        ? {
+            headers: {
+              Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
+            },
+          }
+        : {}),
       body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
     });
     const body = (await response.json()) as { grants?: { held_data?: string }[] };
@@ -73,6 +80,13 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
         };
         const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
           method: "POST",
+          ...(confidentialLifecycle
+            ? {
+                headers: {
+                  Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
+                },
+              }
+            : {}),
           body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
         });
         const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
@@ -97,6 +111,13 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
         const retained = defect === "report-retained";
         const response = await fetch(destination, {
           method: "POST",
+          ...(confidentialLifecycle && defect !== "report-with-retired-token"
+            ? {
+                headers: {
+                  Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
+                },
+              }
+            : {}),
           body: new URLSearchParams({
             grant_id: grant.grantId,
             token: defect === "report-with-retired-token" ? grant.accessToken : grant.refreshToken,
@@ -229,7 +250,7 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
             refresh: _refresh,
             reportLifecycle,
             ...app
-          } = await openIssuerApp(behavior)();
+          } = await openIssuerApp(behavior, true)();
           if (behavior === "no-report-hook") {
             return app;
           }
@@ -386,13 +407,14 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
     try {
       const missing = await runCase(c, context);
       assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+      const confidentialLifecycle = caseId.startsWith("CL-28/lifecycle-report");
       const run = (defect?: string) =>
         runCase(c, {
           ...context,
           client: {
             ...client,
             openDiscoveredReader: openReader(defect),
-            openIssuerBoundClient: openIssuerApp(defect),
+            openIssuerBoundClient: openIssuerApp(defect, confidentialLifecycle),
           },
         });
       const clean = await run();

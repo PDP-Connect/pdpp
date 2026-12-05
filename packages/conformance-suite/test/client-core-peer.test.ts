@@ -1091,7 +1091,11 @@ test("a restart succeeds when another process has tried to take the fixture port
     thief.listen(port, "127.0.0.1", () => resolve(true));
   });
   t.after(() => new Promise<void>((resolve) => (stolen ? thief.close(() => resolve()) : resolve())));
-  assert.equal(stolen, false, `the crashed fixture released port ${port} (${(thief.address() as AddressInfo | null)?.port})`);
+  assert.equal(
+    stolen,
+    false,
+    `the crashed fixture released port ${port} (${(thief.address() as AddressInfo | null)?.port})`
+  );
 
   await controls.restart();
   assert.equal(new URL(metadataUrl).port, String(port));

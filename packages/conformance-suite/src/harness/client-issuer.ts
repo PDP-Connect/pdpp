@@ -29,6 +29,7 @@ export interface IssuerFixture {
 }
 
 const CLIENT_ID = "fixture-client";
+const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
 const STREAM = {
   name: "fixture_stream",
   fields: ["id"],
@@ -55,7 +56,10 @@ export async function startIssuerFixture(
   let bootstrap = true;
   let mintSeedRefresh = false;
   const authorization = createFixtureAuthorization(
-    { clientId: CLIENT_ID },
+    {
+      clientId: CLIENT_ID,
+      ...(options.erasureReportTrial ? { clientSecret: LIFECYCLE_CLIENT_SECRET } : {}),
+    },
     { sources: [{ id: SHARED_SOURCE_ID, kind: "connector", version: "1", streams: [STREAM] }] },
     {
       lifecyclePath,
