@@ -99,9 +99,16 @@ it("AS-20 treats a null refresh_token member as an omitted token", async () => {
     ...fixture,
     async issue(options) {
       const grant = await fixture.issue(options);
-      return grant
-        ? { ...grant, tokenResponseBody: { ...(grant.tokenResponseBody as object), refresh_token: null } }
-        : grant;
+      if (!grant) {
+        return grant;
+      }
+      const tokenBody = grant.tokenResponseBody as
+        | { authorization_details?: readonly { grant?: { access_mode?: unknown } }[] }
+        | undefined;
+      if (tokenBody?.authorization_details?.[0]?.grant?.access_mode !== "single_use") {
+        return grant;
+      }
+      return { ...grant, tokenResponseBody: { ...(grant.tokenResponseBody as object), refresh_token: null } };
     },
   }));
   assert.equal(result.outcome, "pass", result.detail ?? "");

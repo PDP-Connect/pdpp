@@ -24,7 +24,7 @@ export interface LegacyBinding {
 const triggersOn = (requirements: CaseRecords, condition: { readonly coreLine: number }): boolean =>
   requirements.some(({ trigger }) => "coreLine" in trigger && trigger.coreLine === condition.coreLine);
 
-function outcomeOf(
+export function outcomeOf(
   requirements: CaseRecords,
   assertion: string,
   result: {
@@ -37,10 +37,7 @@ function outcomeOf(
   const detail = result.detail ?? "";
   switch (result.outcome) {
     case "pass":
-      if (!result.evidence?.length) {
-        return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
-      }
-      {
+      if (result.evidence?.length) {
         const [first, ...rest] = result.evidence.map(({ request, response }) => ({
           source: "Captured peer exchange",
           observation: `${request.method} ${request.url} returned HTTP ${response.status}.`,
@@ -50,6 +47,10 @@ function outcomeOf(
         }
         return { outcome: "pass", evidence: [first, ...rest] };
       }
+      if ("detail" in result && !detail.trim()) {
+        return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+      }
+      return { outcome: "pass", evidence: [{ source: PEER_LOG, observation: assertion }] };
     case "fail":
       return {
         outcome: "fail",

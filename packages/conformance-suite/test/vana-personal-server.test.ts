@@ -128,7 +128,9 @@ test("only a structured refusal of the document is a declaration refusal; any ot
     })
   );
   const { http } = fakeServer(() => json({ error: "declaration_equivocation" }, 409));
-  assert.equal(await vanaFamilies(config, http).authorization?.declarations?.admit({}), "rejected");
+  const admit = vanaFamilies(config, http).authorization?.declarations?.admit;
+  assert.ok(admit);
+  await assert.rejects(admit({}), MissingFamilyInput, "a conflict status alone does not establish document refusal");
 });
 
 test("controls the server lacks stay named missing inputs rather than guesses", async () => {
