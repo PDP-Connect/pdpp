@@ -215,6 +215,11 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
             return fail("The application inferred where the record came from from evidence it could not verify.");
           }
         }
+        if (!unbound) {
+          return unverified(
+            "The fixture supplied no recognized-type item with an unverifiable binding, so a reader that infers provenance from a recognized type is not exercised."
+          );
+        }
         return pass();
       }),
   },

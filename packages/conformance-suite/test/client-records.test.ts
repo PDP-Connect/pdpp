@@ -157,7 +157,9 @@ function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
         const verified = (row.evidence ?? []).filter((item: ClientEvidenceItem) =>
           (item as { verified?: unknown }).verified === true &&
           (defect === "trust-verified-member" ||
-            (defect === "trust-verified-member-for-recognized-type" && item.type === TYPE && item.attester.role === ROLE))
+            (defect === "trust-verified-member-for-recognized-type" &&
+              item.type === TYPE &&
+              item.attester.role === ROLE))
             ? true
             : (item.type === TYPE || defect === "trust-unknown-type") &&
               (item.attester.role === ROLE || defect === "trust-unknown-role") &&
@@ -334,3 +336,27 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
     }
   });
 }
+
+const caseNamed = (caseId: string) => {
+  const found = CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+
+it("4.7-9 needs a recognized-type unbound vector before it certifies a reader that ignores unknown types", async () => {
+  const c = caseNamed("4.7-9/unverifiable-binding-supplies-no-provenance");
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const run = (defect: string | undefined, omitUnbound: boolean) =>
+      runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
+    const without = await run(undefined, true);
+    assert.equal(without.outcome, "not-verified", without.detail ?? "");
+    assert.ok((without.detail ?? "").includes("recognized-type"), without.detail ?? "");
+    assert.equal((await run(undefined, false)).outcome, "pass");
+    // An inference the unknown-type item already shows is still a failure without the vector.
+    assert.equal((await run("infer-provenance-from-unverified", true)).outcome, "fail");
+  } finally {
+    await client.fixture.close();
+  }
+});
