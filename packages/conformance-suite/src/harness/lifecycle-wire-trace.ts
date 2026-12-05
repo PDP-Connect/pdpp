@@ -376,7 +376,7 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
   }
   const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
   return inSet(FORBIDDEN_KEYS, field) ||
-    (typeof value === "string" && (inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key))) ||
+    (typeof value === "string" && isCredentialEvidenceName(key)) ||
     (value !== null &&
       typeof value === "object" &&
       CREDENTIAL_CONTAINER_SUFFIX.test(key) &&
@@ -684,12 +684,23 @@ const refused = (status: number) => status >= 400 && status < 500 && status !== 
 const judged = (status: number) => status === 400 || status === 401;
 const noDecision = (status: number) => !(accepted(status) || refused(status));
 
-function recordProblem(decision: AsDecision, control: CredentialControl | undefined, endpoint: string): string | null {
+function recordProblem(
+  decision: AsDecision,
+  control: CredentialControl | undefined,
+  endpoint: string,
+  issuanceClockSkewMs: number
+): string | null {
   if (!Number.isFinite(decision.receivedAt)) {
     return `Transaction ${decision.transactionId} has no finite AS receipt timestamp.`;
   }
   if (!control || control.clientId !== decision.clientId) {
     return `Transaction ${decision.transactionId} has no independent credential control for its client.`;
+  }
+  if (!Number.isFinite(control.issuedAt)) {
+    return `Transaction ${decision.transactionId} has no finite credential issuance timestamp.`;
+  }
+  if (decision.receivedAt < control.issuedAt - issuanceClockSkewMs) {
+    return `Transaction ${decision.transactionId} was received before the credential was issued.`;
   }
   if (claimsDigest(decision.claims) !== decision.claimsSha256) {
     return `Transaction ${decision.transactionId} AS record does not match its own digest.`;
@@ -712,6 +723,11 @@ function pairingProblem(decision: AsDecision, sent: ClientEgress | undefined): s
     claimsDigest(sent.claims) === sent.claimsSha256
     ? null
     : `Transaction ${decision.transactionId} client and AS records describe different requests.`;
+}
+
+/** A client record is a capture of the AS receipt only if it was sent no later than the receipt plus the allowance. */
+function sentInTime(sent: ClientEgress | undefined, receivedAt: number, allowanceMs: number): boolean {
+  return sent !== undefined && Number.isFinite(sent.sentAt) && sent.sentAt - receivedAt <= allowanceMs;
 }
 
 function buildTransactions(
@@ -739,12 +755,13 @@ function buildTransactions(
   const seen = new Set<string>();
   const out: Transaction[] = [];
   const egressClockSkewMs = trace.egressClockSkewMs ?? 0;
+  const issuanceClockSkewMs = trace.configuration?.assertionClockSkewMs ?? 0;
   for (const decision of trace.decisions) {
     const control = controls.get(decision.credentialId);
     const sent = egress.get(decision.transactionId);
     const problem =
       (seen.has(decision.transactionId) ? `Transaction ${decision.transactionId} appears twice.` : null) ??
-      recordProblem(decision, control, expected.endpoint) ??
+      recordProblem(decision, control, expected.endpoint, issuanceClockSkewMs) ??
       pairingProblem(decision, sent);
     seen.add(decision.transactionId);
     if (problem) {
@@ -753,8 +770,7 @@ function buildTransactions(
       // The IDs and digests agree, but a send recorded after the AS received the request
       // (beyond the declared allowance) is not a capture of it. The AS decision itself still
       // stands, so its own defects remain observable.
-      const captured =
-        sent !== undefined && Number.isFinite(sent.sentAt) && sent.sentAt - decision.receivedAt <= egressClockSkewMs;
+      const captured = sentInTime(sent, decision.receivedAt, egressClockSkewMs);
       out.push({
         captured,
         control,
@@ -1664,6 +1680,10 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
       problems.push(`Trace${instancePath}${missing} ${message}.`);
     }
     return { problems, findings: [] };
+  }
+  const issuanceClockSkewMs = trace.configuration?.assertionClockSkewMs;
+  if (issuanceClockSkewMs !== undefined && (!Number.isSafeInteger(issuanceClockSkewMs) || issuanceClockSkewMs < 0)) {
+    problems.push("The trace's credential issuance clock allowance must be a nonnegative number of milliseconds.");
   }
   const { egressClockSkewMs } = trace;
   if (egressClockSkewMs !== undefined && (!Number.isSafeInteger(egressClockSkewMs) || egressClockSkewMs < 0)) {

@@ -130,6 +130,17 @@ it("credential scan: plural credential names and a bare form string are credenti
   }
 });
 
+it("credential scan: credential parameter names are refused in structured evidence", () => {
+  for (const field of ["code", "codeVerifier", "code_verifier", "sessionId"]) {
+    const trace = { ...baseTrace(), note: { [field]: "fixture-only-not-a-credential" } };
+    assert.equal(findCredentialMaterial(trace), `trace.note.${field}`);
+    const result = evaluateWire(trace, EXPECTED, "invalid-request");
+    assert.ok(result.problems.join(" ").includes("credential material at trace.note."));
+    assert.deepEqual(result.findings, []);
+  }
+  assert.equal(findCredentialMaterial({ note: { credentialId: "c1", codeDigest: "fixture-digest" } }), null);
+});
+
 it("credential scan: private keys, session cookies and serialized name-value credentials are rejected", () => {
   for (const value of [
     { privateKey: "-----BEGIN PRIVATE KEY-----" },
@@ -214,6 +225,41 @@ it("pairs lifecycle captures only within the declared client-to-AS clock allowan
   // A late client record only stops the client-side pairing; the AS decision still counts.
   assert.equal(stateOf(early, "invalid-request", "as-accepts-valid:form"), "verified");
   assert.equal(stateOf(late, "invalid-request", "as-accepts-valid:form"), "verified");
+});
+
+it("AS decisions cannot verify a credential before its control records issuance", () => {
+  const facet = "as-rejects-with-invalid-request:form-malformed";
+  const accepted = row("accepted", T, 200, { form: form() });
+  const rejected = row(
+    "rejected",
+    T + 10,
+    400,
+    { form: form({ contentType: "application/json" }) },
+    { error: "invalid_request" }
+  );
+  const beforeIssue = traceOf([accepted, rejected], [control({ issuedAt: T + 20 })]);
+  const refused = evaluateWire(beforeIssue, EXPECTED, "invalid-request");
+  assert.ok(refused.problems.join(" ").includes("received before the credential was issued"));
+  assert.deepEqual(refused.findings, []);
+  const afterIssue = traceOf([accepted, rejected], [control({ issuedAt: T - 1 })]);
+  assert.equal(stateOf(afterIssue, "invalid-request", facet), "verified");
+
+  const configuration = { endpoint: ENDPOINT, issuer: EXPECTED.issuer, assertionClockSkewMs: 20 };
+  assert.equal(stateOf({ ...beforeIssue, configuration }, "invalid-request", facet), "verified");
+  const tooSmall = evaluateWire(
+    { ...beforeIssue, configuration: { ...configuration, assertionClockSkewMs: 19 } },
+    EXPECTED,
+    "invalid-request"
+  );
+  assert.ok(tooSmall.problems.join(" ").includes("received before the credential was issued"));
+  assert.deepEqual(tooSmall.findings, []);
+  const invalidAllowance = evaluateWire(
+    { ...afterIssue, configuration: { ...configuration, assertionClockSkewMs: -1 } },
+    EXPECTED,
+    "invalid-request"
+  );
+  assert.ok(invalidAllowance.problems.join(" ").includes("issuance clock allowance"));
+  assert.deepEqual(invalidAllowance.findings, []);
 });
 
 it("form positive control: a formless accepted request is not a valid-form control", () => {
