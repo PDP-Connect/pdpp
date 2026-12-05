@@ -176,6 +176,14 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
         return fail("The predictable disclosure did not produce a pre-effect redaction or an effect-free refusal.");
       }
       const unexpected = await exercise(fixture, "post-effect-failure");
+      // What the case saw of the effect and the reply stands whether or not the fault boundary was reached.
+      if (unexpected.ids.length > 1) {
+        return fail("The post-effect failure produced more than one stamp.");
+      }
+      const answers = [{ status: "unavailable" }, DENIED, ...(unexpected.id ? [unexpected.receipt] : [])];
+      if (!answers.some((answer) => equal(unexpected.body, answer))) {
+        return fail("Post-effect recovery returned data beyond the fixture's receipt or unavailable status.");
+      }
       if (!unexpected.events.some((e) => e.kind === "post-effect-failure")) {
         return unverified("The post-effect response fault was not observed.");
       }
@@ -192,9 +200,7 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
           "The failure injector did not observe the required post-append boundary for this fixture protocol."
         );
       }
-      return equal(unexpected.body, { status: "unavailable" }) || equal(unexpected.body, unexpected.receipt)
-        ? pass()
-        : fail("Post-effect recovery returned data beyond the fixture's receipt or unavailable status.");
+      return pass();
     }
   ),
 ];
