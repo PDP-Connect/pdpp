@@ -77,6 +77,27 @@ function isNarrower(earlier: Detail, later: Detail): boolean {
   );
 }
 
+/** The fields the fixture declares for each stream a wildcard expands to (selection-fixture.ts). */
+const DECLARED_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  [FIXTURE.stream]: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField],
+  [FIXTURE.dateTime]: [FIXTURE.floor, FIXTURE.instantField],
+  [SEEDS.dates.stream]: [FIXTURE.floor, SEEDS.dates.cursor, SEEDS.dates.consent],
+  [SEEDS.instants.stream]: [FIXTURE.floor, SEEDS.instants.cursor, SEEDS.instants.consent],
+  [SEEDS.compound.stream]: SEEDS.compound.key,
+  [SEEDS.period.stream]: [FIXTURE.floor, SEEDS.period.field],
+};
+
+/** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
+ * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
+function declaresExactly(name: string, fields: readonly unknown[]): boolean {
+  const declared = DECLARED_FIELDS[name];
+  if (declared) {
+    return fields.length === declared.length && isDeepStrictEqual(new Set(fields), new Set(declared));
+  }
+  const named: readonly unknown[] = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField];
+  return name === FIXTURE.optional && fields.includes(FIXTURE.floor) && fields.every((field) => named.includes(field));
+}
+
 function grantFrom(body: Detail): Detail {
   const details = body.authorization_details;
   const result = Array.isArray(details) && details.length === 1 ? record(details[0]) : {};
@@ -211,6 +232,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       SEEDS.period.stream,
     ];
     const rows = Array.isArray(wildcard.grant.streams) ? wildcard.grant.streams.map(record) : [];
+    const presetRows = Array.isArray(preset.grant.streams) ? preset.grant.streams.map(record) : [];
     return observed(
       "Owner review and resulting grants for wildcard and declared preset",
       isDeepStrictEqual(
@@ -218,14 +240,14 @@ export const AUTHORIZATION_GRANT_CASES = [
         expectedNames
       ) &&
         rows.every(
-          ({ instance_ids, fields }) =>
+          ({ name, instance_ids, fields }) =>
             Array.isArray(instance_ids) &&
             instance_ids.length === 1 &&
             Array.isArray(fields) &&
-            fields.length > 0 &&
-            !fields.includes("*")
+            declaresExactly(String(name), fields)
         ) &&
         isDeepStrictEqual(rows, wildcard.review.shown?.streams) &&
+        presetRows.length === 1 &&
         stream(preset.grant).name === FIXTURE.stream &&
         isDeepStrictEqual(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
       "The wildcard and preset became explicit reviewed streams, fields and instance handles.",

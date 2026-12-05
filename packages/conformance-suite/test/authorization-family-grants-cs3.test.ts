@@ -26,7 +26,10 @@ function rewriting(rewrite: Rewrite, base: AuthorizationFamily = standIn()): Aut
 }
 
 /** A target whose owner review observation passes through `change`. */
-function reviewing(change: (review: AuthorizationReview) => AuthorizationReview, base: AuthorizationFamily = standIn()) {
+function reviewing(
+  change: (review: AuthorizationReview) => AuthorizationReview,
+  base: AuthorizationFamily = standIn()
+): AuthorizationFamily {
   const { review } = base;
   assert.ok(review);
   return {
@@ -238,4 +241,53 @@ test("7.2-13: no earlier step that affected the owner's choice is Not verified, 
     earlierSteps: (review.earlierSteps ?? []).map((step) => ({ ...step, affectedChoice: false })),
   }));
   assert.equal(await outcome("7.2-13", family), "not-verified");
+});
+
+interface TokenGrant {
+  authorization_details?: { grant?: { streams?: { name: string; fields: string[] }[] } }[];
+}
+
+/** A target whose issued grant streams pass through `change`. */
+function regranting(
+  change: (streams: { name: string; fields: string[] }[]) => void,
+  base: AuthorizationFamily = standIn()
+): AuthorizationFamily {
+  return rewriting(async (request, response) => {
+    if (!(isToken(request) && response.status === 200)) {
+      return response;
+    }
+    const body = (await response.json()) as TokenGrant;
+    const streams = body.authorization_details?.[0]?.grant?.streams;
+    if (streams) {
+      change(streams);
+    }
+    return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+  }, base);
+}
+
+// P1-5 (AS-4): the preset and the wildcard expand to exactly what the declaration names.
+test("AS-4: a preset grant that carries more streams than the preset declares fails", async () => {
+  const family = regranting((streams) => {
+    const [first] = streams;
+    if (streams.length === 1 && first) {
+      streams.push({ ...first, name: "fixture_optional" });
+    }
+  });
+  assert.equal(await outcome("AS-4", family), "fail");
+});
+
+test("AS-4: a wildcard expansion with a field the declaration never named fails, shown identically in review", async () => {
+  const add = (rows: { fields: readonly string[] }[]) => {
+    const [first] = rows;
+    if (rows.length > 1 && first) {
+      (first as { fields: string[] }).fields = [...first.fields, "undeclared_extra_field"];
+    }
+  };
+  const base = reviewing((review) => {
+    if (review.shown) {
+      add(review.shown.streams as never);
+    }
+    return review;
+  });
+  assert.equal(await outcome("AS-4", regranting((streams) => add(streams), base)), "fail");
 });
