@@ -254,7 +254,12 @@ function caseRecord(
   omitted: ReadonlySet<string>
 ): RecordAssessment {
   const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
-  const outcome = worstOutcome(results.map((result) => result.outcome));
+  // A planned case with no assessed result is a suite fault: it cannot be read as an absent pass. An observed failure still wins.
+  const unassessed = cases.filter(({ caseId }) => !assessed.has(caseId));
+  const outcome =
+    unassessed.length > 0 && !results.some((result) => result.outcome === "fail")
+      ? "not-verified"
+      : worstOutcome(results.map((result) => result.outcome));
   const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
   const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
   if (outcome !== "not-verified") {
@@ -263,9 +268,13 @@ function caseRecord(
   const blockers = [...new Set(unresolved.flatMap(({ blockedBy }) => blockedBy ?? []))];
   return {
     ...base,
-    missingInputs: unresolved.map(({ missingInput }) => missingInput),
+    missingInputs: [
+      ...unresolved.map(({ missingInput }) => missingInput),
+      ...unassessed.map(({ caseId }) => `Assessed result for ${caseId}`),
+    ],
     ...(blockers.length > 0 && { blockedBy: blockers }),
-    cause: unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
+    cause:
+      unassessed.length > 0 || unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
   };
 }
 
