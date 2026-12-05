@@ -271,8 +271,8 @@ const JWT_SHAPE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/u;
 // An opaque credential has no recognizable shape, so the scheme word and the
 // parameter name carry the signal.
 const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
-const QUERY_OR_FRAGMENT = /[?#](?<query>[^\s#]*)/gu;
-const PARAMETER_SEPARATOR = /[&;]/u;
+// A `name=value` pair at the start of the text or after a separator: a bare form body, a query or a fragment.
+const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
@@ -289,6 +289,11 @@ const CREDENTIAL_PARAMETERS = new Set([...FORBIDDEN_KEYS, "assertion", "authoriz
 const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
 const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
+const TRAILING_PLURAL = /s$/u;
+
+/** A name and its plural say the same thing: `tokens` and `credentials` hold credentials as `token` and `credential` do. */
+const inSet = (names: ReadonlySet<string>, name: string) =>
+  names.has(name) || names.has(name.replace(TRAILING_PLURAL, ""));
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -320,8 +325,8 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
     return parentPath;
   }
   const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
-  return FORBIDDEN_KEYS.has(field) ||
-    (typeof value === "string" && (STRUCTURED_EVIDENCE_KEYS.has(field) || namesCredentialComponent(key)))
+  return inSet(FORBIDDEN_KEYS, field) ||
+    (typeof value === "string" && (inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key)))
     ? memberPath
     : null;
 }
@@ -369,7 +374,7 @@ function namesCredentialComponent(key: string): boolean {
   const components = (key.match(NAME_COMPONENT) ?? []).map((part) => part.toLowerCase());
   const last = components.findLast((part) => !DIGITS.test(part)) ?? "";
   const apiKey = components.some((part, index) => part === "api" && components[index + 1] === "key");
-  return (apiKey || components.some((part) => CREDENTIAL_NAME_COMPONENTS.has(part))) && !DESCRIPTOR_COMPONENTS.has(last);
+  return (apiKey || components.some((part) => inSet(CREDENTIAL_NAME_COMPONENTS, part))) && !DESCRIPTOR_COMPONENTS.has(last);
 }
 
 function safeDecode(text: string): string {
@@ -384,12 +389,9 @@ function carriesCredential(text: string): boolean {
   if (JWT_SHAPE.test(text) || BEARER_VALUE.test(text)) {
     return true;
   }
-  for (const match of text.matchAll(QUERY_OR_FRAGMENT)) {
-    for (const pair of (match.groups?.query ?? "").split(PARAMETER_SEPARATOR)) {
-      const name = pair.split("=", 1)[0] ?? "";
-      if (pair.includes("=") && CREDENTIAL_PARAMETERS.has(safeDecode(name).toLowerCase().replaceAll(NON_ALPHANUMERIC, ""))) {
-        return true;
-      }
+  for (const match of text.matchAll(FORM_PAIR)) {
+    if (inSet(CREDENTIAL_PARAMETERS, safeDecode(match.groups?.name ?? "").toLowerCase().replaceAll(NON_ALPHANUMERIC, ""))) {
+      return true;
     }
   }
   return false;

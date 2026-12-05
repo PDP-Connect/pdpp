@@ -12,7 +12,7 @@ import type {
   RetainedRevocation,
   WireGroup,
 } from "../src/harness/lifecycle-wire-trace.ts";
-import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
+import { evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 
 const ENDPOINT = "https://as.example/lifecycle";
 const EXPECTED = { endpoint: ENDPOINT, issuer: "https://as.example", proofWindowMs: 60_000 };
@@ -107,4 +107,16 @@ it("retry facet: a grant with two instruction records, or none, is not preserved
   assert.equal(stateOf(duplicate, "revocation-retry", RETRY), "violated");
   const missing = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100)]);
   assert.equal(stateOf(missing, "revocation-retry", RETRY), "violated");
+});
+
+it("credential scan: plural credential names and a bare form string are credential material", () => {
+  for (const member of [{ credentials: "opaque-value" }, { tokens: "opaque-value" }, { access_tokens: "x" }]) {
+    assert.notEqual(findCredentialMaterial({ note: member }), null, JSON.stringify(member));
+  }
+  for (const text of ["access_token=opaque-value", "grant_id=g1&refresh_token=opaque-value", "note: client_secret=abc"]) {
+    assert.notEqual(findCredentialMaterial({ note: text }), null, text);
+  }
+  for (const clean of [{ tokenCount: "2" }, { credentialId: "c1" }, { note: "grant_id=g1&report=received" }]) {
+    assert.equal(findCredentialMaterial(clean), null, JSON.stringify(clean));
+  }
 });
