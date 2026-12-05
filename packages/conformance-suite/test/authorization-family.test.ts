@@ -12,6 +12,9 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
 
+const DECLARATION_CONTROL = /declaration admission control/iu;
+const OWNER_PRIVATE_FIXTURE = /owner-private declaration fixture/u;
+const REQUIRES_NO_FIELD = /requires no field/u;
 const subject = { id: "In-process Authorization Server", version: "0.1", limits: [AUTHORIZATION_MEMORY_LIMIT] };
 const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
@@ -259,4 +262,232 @@ test("AS-30d is not failed by an unrelated over-ceiling acceptance; the ceiling 
   };
   assert.deepEqual(outcomeOf("AS-30d"), ["pass"]);
   assert.ok(outcomeOf("AS-30b").includes("fail"));
+});
+
+// Coverage of records a report used to show as Not verified: each is now judged by one case that
+// observes it, and a stand-in that breaks the duty fails that case alone.
+const caseNamed = (caseId: string) => {
+  const found = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+const TIME_DECLARATION = caseNamed("AS-27a/authorization-family-ineligible-consent-time-declaration-refused");
+const PUBLIC_ERROR = caseNamed("AS-27c/authorization-family-public-validation-error-only-for-public-invalidity");
+const TIME_TYPE = caseNamed("AS-27f/authorization-family-time-constraint-type-follows-field-format");
+const EMPTY_FLOOR = caseNamed("AS-51c/authorization-family-empty-required-floor-is-explicit");
+const FROZEN_FLOOR = caseNamed("AS-51d/authorization-family-frozen-floor-survives-declaration-revision");
+
+test("each newly observed record is judged by one case that cites it and leaves nothing unjudged", () => {
+  for (const [id, testCase] of [
+    ["AS-27a", TIME_DECLARATION],
+    ["AS-27c", PUBLIC_ERROR],
+    ["AS-27f", TIME_TYPE],
+    ["AS-51c", EMPTY_FLOOR],
+    ["AS-51d", FROZEN_FLOOR],
+  ] as const) {
+    const citing = AUTHORIZATION_CASES.filter((candidate) => cites(candidate, id));
+    assert.deepEqual(
+      citing.map(({ caseId }) => caseId),
+      [testCase.caseId],
+      id
+    );
+    assert.equal(testCase.unjudged?.[id], undefined, id);
+  }
+});
+
+test("AS-27d stays Not verified and its reason names the missing owner-private declaration fixture", () => {
+  const typed = caseNamed("AS-27b/authorization-family-typed-time-bounds");
+  assert.match(typed.unjudged?.["AS-27d"] ?? "", OWNER_PRIVATE_FIXTURE);
+  assert.equal(typed.unjudged?.["AS-27a"], undefined);
+});
+
+function withDeclarations(admit: (document: unknown) => Promise<"accepted" | "rejected">) {
+  const stand = createAuthorizationStandIn();
+  const { declarations } = stand;
+  assert.ok(declarations);
+  return { ...stand, declarations: { ...declarations, admit } };
+}
+
+test("AS-27a fails a target that admits a declaration with an ineligible time field or a nonboolean flag", async () => {
+  const everything = withDeclarations(async () => "accepted");
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization: everything } })).outcome, "fail");
+  // Refusing every declaration fails the valid control, so a blanket refusal is no pass either.
+  const nothing = withDeclarations(async () => "rejected");
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization: nothing } })).outcome, "fail");
+});
+
+test("AS-27a fails a target that retains a refused declaration, so the repair at the same revision is not admitted", async () => {
+  const stand = createAuthorizationStandIn();
+  const { declarations } = stand;
+  assert.ok(declarations);
+  const refusedButRetained = new Set<string>();
+  const authorization = {
+    ...stand,
+    declarations: {
+      ...declarations,
+      admit: async (document: unknown) => {
+        const revision = String((document as { declaration_version?: unknown }).declaration_version);
+        const result = await declarations.admit(document);
+        if (result === "rejected") {
+          refusedButRetained.add(revision);
+          return result;
+        }
+        return refusedButRetained.has(revision) ? "rejected" : result;
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27a is Not verified without a declaration admission control, naming it", async () => {
+  const { declarations: _omitted, ...authorization } = createAuthorizationStandIn();
+  const result = await runFamilyCase(TIME_DECLARATION, { families: { authorization } });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), DECLARATION_CONTROL);
+});
+
+test("AS-27c fails a target that answers the owner-dependent request with the public validation error", async () => {
+  const stand = createAuthorizationStandIn();
+  const state: { refuseAll: boolean } = { refuseAll: false };
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/par";
+      // Every pushed request after the owner state changes is reported as a public validation failure.
+      return exchange && response.status === 201 && state.refuseAll
+        ? Response.json({ error: "invalid_authorization_details" }, { status: 400 })
+        : response;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.refuseAll = value === "temporal-capability";
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27c fails a target that accepts a publicly invalid bound once the owner state differs", async () => {
+  const stand = createAuthorizationStandIn();
+  const state: { owner: boolean } = { owner: false };
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/par";
+      const response = await stand.request(request);
+      return state.owner && exchange && response.status === 400
+        ? Response.json({ request_uri: "urn:synthetic", expires_in: 60 }, { status: 201 })
+        : response;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.owner = value === "temporal-capability";
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27f fails a grant whose date field carries the date-time type", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      const constraint = grant?.streams?.find((row) => row.time_constraint)?.time_constraint as
+        | { type?: string }
+        | undefined;
+      if (!(constraint && constraint.type === "date")) {
+        return response;
+      }
+      constraint.type = "date-time";
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal((await runFamilyCase(TIME_TYPE, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
+  const stand = createAuthorizationStandIn();
+  const { declareEmptyRequiredFloor: _omitted, ...controls } = stand.controls;
+  const result = await runFamilyCase(EMPTY_FLOOR, { families: { authorization: { ...stand, controls } } });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), REQUIRES_NO_FIELD);
+});
+
+test("AS-51c fails when introspection leaves out the empty required_fields array", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    introspect: async (token: string) => {
+      const result = (await stand.introspect?.(token)) as { authorization_details?: { grant?: IssuedGrant }[] };
+      for (const detail of result.authorization_details ?? []) {
+        const { grant } = detail;
+        if (grant?.streams) {
+          grant.streams = grant.streams.map((row) => {
+            const { required_fields: floor, ...rest } = row as { required_fields?: unknown[] };
+            return (Array.isArray(floor) && floor.length === 0 ? rest : row) as typeof row;
+          });
+        }
+      }
+      return result;
+    },
+  };
+  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51c fails when the issued grant and review give a nonempty floor for a stream that requires none", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      for (const row of grant?.streams ?? []) {
+        (row as { required_fields?: string[] }).required_fields = ["id"];
+      }
+      return body ? new Response(JSON.stringify(body), { status: 200, headers: response.headers }) : response;
+    },
+  };
+  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51d fails when a refresh after a declaration revision recomputes the floor from the new revision", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const sent = await request.clone().text();
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const refreshed = body && sent.includes("grant_type=refresh_token");
+      const grant = body?.authorization_details?.[0]?.grant;
+      if (!(refreshed && grant)) {
+        return response;
+      }
+      for (const row of grant.streams ?? []) {
+        (row as { required_fields?: string[] }).required_fields = ["id", "next_revision_field"];
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal((await runFamilyCase(FROZEN_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51d is Not verified without a refresh token or a declaration revision control", async () => {
+  const stand = createAuthorizationStandIn();
+  const { publishNextDeclaration: _omitted, ...controls } = stand.controls;
+  const result = await runFamilyCase(FROZEN_FLOOR, { families: { authorization: { ...stand, controls } } });
+  assert.equal(result.outcome, "not-verified");
 });

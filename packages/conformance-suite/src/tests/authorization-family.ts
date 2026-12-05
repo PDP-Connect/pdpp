@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -9,7 +10,7 @@ import type { AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { judged } from "./case-judgements.ts";
-import { AUTHORIZATION_GRANT_CASES } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
@@ -20,6 +21,7 @@ import {
   observed,
   plain,
   publicRefusal,
+  record,
   reviewFrom,
   selection,
   shapeCase,
@@ -111,7 +113,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     );
   }),
   shapeCase(
-    ["AS-27a", "AS-27b", "AS-27c", "AS-27d", "AS-27e", "AS-27f"],
+    ["AS-27b", "AS-27d", "AS-27e"],
     "typed-time-bounds",
     [timed(DATE_RANGE), timed(INSTANT_RANGE, instant), timed(LEAP_SECOND_RANGE, instant)],
     [
@@ -124,6 +126,27 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since }, instant),
     ]
   ),
+  defineAuthorizationCase(["AS-27f"], "time-constraint-type-follows-field-format", async (family) => {
+    const dated = { ...plain, time_range: DATE_RANGE };
+    const timestamped = { ...instant, time_range: INSTANT_RANGE };
+    const { grant } = await issue(family, selection({ streams: [dated, timestamped] }));
+    const constraintOf = (name: string) =>
+      record(
+        record(Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined)
+          .time_constraint
+      );
+    return observed(
+      "Time-bounded grants over a date field and a date-time field",
+      isDeepStrictEqual(constraintOf(FIXTURE.stream), { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
+        isDeepStrictEqual(constraintOf(FIXTURE.dateTime), {
+          field: FIXTURE.instantField,
+          type: "date-time",
+          ...INSTANT_RANGE,
+        }),
+      "Each issued time_constraint names its declared field and takes its type from that field's format.",
+      "An issued time_constraint carried a type that differs from the declared format of its field."
+    );
+  }),
   defineAuthorizationCase(["AS-33"], "detail-metadata", async (family) => {
     const { authorization_details_types_supported: types } = await discovery(family);
     const client = await oauth(family);

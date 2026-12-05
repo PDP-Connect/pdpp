@@ -541,7 +541,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   defineAuthorizationCase(
-    ["AS-51a", "AS-51b", "AS-51c", "AS-51d"],
+    ["AS-51a", "AS-51b"],
     "required-fields-in-review-and-results",
     async (family) => {
       const introspect = input(family.introspect, "Authenticated RS grant observation");
@@ -575,46 +575,107 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(
-    ["AS-53a", "AS-53b", "AS-53c", "AS-30e"],
-    "omission-and-required-ineligibility",
-    async (family) => {
-      const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-      const client = await oauth(family);
-      const detail = selection({ streams: [required, optional] });
-      const control = await accepted(await client.submit([detail]));
-      await setEligibility("optional-ineligible");
-      const retained = await issue(family, detail);
-      const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
-      const refused = await cannot.finish();
-      const bad = [
-        {},
-        { fields: [] },
-        { fields: [FIXTURE.minimum, FIXTURE.minimum] },
-        { records: 1 },
-        { fields: [FIXTURE.outside] },
-        { time_range: { since: MINIMUM_RANGE.since } },
-      ];
-      const invalid = await Promise.all(
-        bad.map(async (minimum) =>
-          publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
-        )
-      );
-      return observed(
-        "Public minimum syntax and private optional/required eligibility",
-        control &&
-          retained.response?.status === 200 &&
-          Array.isArray(retained.grant.streams) &&
-          retained.grant.streams.length === 1 &&
-          stream(retained.grant).name === FIXTURE.stream &&
-          refused.query?.get("error") === "access_denied" &&
-          !refused.code &&
-          invalid.every(Boolean),
-        "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
-        "The AS confused selection validity, optional eligibility or the required-stream refusal."
-      );
-    }
-  ),
+  defineAuthorizationCase(["AS-51c"], "empty-required-floor-is-explicit", async (family) => {
+    const declare = input(
+      family.controls?.declareEmptyRequiredFloor,
+      "Source declaration control for a stream whose schema requires no field"
+    );
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const { stream: name, field } = await declare();
+    const issued = await issue(family, selection({ streams: [{ name, fields: [field] }] }));
+    const token = input(text(issued.body.access_token), "Access token for the empty-floor grant");
+    const rs = grantFrom(record(await introspect(token)));
+    const rowOf = (surface: { readonly streams: readonly object[] } | null | undefined) =>
+      surface?.streams.find((row) => record(row).name === name);
+    const explicitlyEmpty = (row: unknown) => {
+      const floor = record(row).required_fields;
+      return Array.isArray(floor) && floor.length === 0;
+    };
+    const grantRow = (grant: Detail) => (Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined);
+    const surfaces = [
+      rowOf(issued.review.shown),
+      rowOf(issued.review.artifact),
+      rowOf(await issued.review.retained()),
+      grantRow(issued.grant),
+      grantRow(rs),
+    ];
+    input(
+      surfaces.every((row) => row !== undefined),
+      "Review, grant and introspection rows for the empty-floor stream"
+    );
+    return observed(
+      "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
+      surfaces.every(explicitlyEmpty),
+      "Every surface carries required_fields as an explicit empty array.",
+      "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-51d"], "frozen-floor-survives-declaration-revision", async (family) => {
+    const publish = input(family.controls?.publishNextDeclaration, "Install the next synthetic declaration");
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
+    const issued = await issue(family, detail);
+    const token = input(text(issued.body.access_token), "Grant access token");
+    const refresh = input(text(issued.body.refresh_token), "Refresh token of a continuous grant");
+    const floorOf = (grant: Detail) => stream(grant).required_fields;
+    const before = floorOf(issued.grant);
+    const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
+    const next = await publish();
+    const introspected = floorOf(grantFrom(record(await introspect(token))));
+    const refreshed = await issued.client.refresh(refresh);
+    input(refreshed.status === 200, "Successful refresh token exchange");
+    const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
+    // The revision is in force: a grant issued after it freezes the new floor.
+    const later = floorOf((await issue(family, detail)).grant);
+    return observed(
+      "One grant's required fields before and after a declaration revision, by introspection and refresh",
+      isDeepStrictEqual(before, [FIXTURE.floor]) &&
+        isDeepStrictEqual(introspected, introspectedBefore) &&
+        isDeepStrictEqual(afterRefresh, before) &&
+        Array.isArray(later) &&
+        later.includes(next.addedField),
+      "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",
+      "A later declaration revision changed the required fields frozen into an existing grant."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const client = await oauth(family);
+    const detail = selection({ streams: [required, optional] });
+    const control = await accepted(await client.submit([detail]));
+    await setEligibility("optional-ineligible");
+    const retained = await issue(family, detail);
+    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+    const refused = await cannot.finish();
+    const bad = [
+      {},
+      { fields: [] },
+      { fields: [FIXTURE.minimum, FIXTURE.minimum] },
+      { records: 1 },
+      { fields: [FIXTURE.outside] },
+      { time_range: { since: MINIMUM_RANGE.since } },
+    ];
+    const invalid = await Promise.all(
+      bad.map(async (minimum) =>
+        publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
+      )
+    );
+    return observed(
+      "Public minimum syntax and private optional/required eligibility",
+      control &&
+        retained.response?.status === 200 &&
+        Array.isArray(retained.grant.streams) &&
+        retained.grant.streams.length === 1 &&
+        stream(retained.grant).name === FIXTURE.stream &&
+        refused.query?.get("error") === "access_denied" &&
+        !refused.code &&
+        invalid.every(Boolean),
+      "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
+      "The AS confused selection validity, optional eligibility or the required-stream refusal."
+    );
+  }),
 
   defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {

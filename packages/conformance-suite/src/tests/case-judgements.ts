@@ -18,28 +18,31 @@ const ALL = {} as const;
 /** The case id (or its assertion-free prefix) mapped to the records its verdict leaves unobserved. */
 export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "AS-2a/authorization-family-public-capabilities": {
-    "AS-2c": "the case sends no request that is feasible only under privately accepted capabilities",
-    "AS-2d": "the case never reaches authenticated review, where owner-dependent omission or access_denied is decided",
+    "AS-2c":
+      "needs a private-capability fixture: an owner-accepted capability that the public declaration lacks, with a valid request that only that capability makes feasible. The family's setEligibility control can only remove capability, so it cannot arrange one, and the case sends no such request",
+    "AS-2d":
+      "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
   },
   "AS-5a/authorization-family-one-selection-form": ALL,
   "AS-6a/authorization-family-extension-purpose": {
-    "AS-6c": "a MAY-reject choice under local policy has no observable obligation",
+    "AS-6c":
+      "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges",
   },
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
-  "AS-27a/authorization-family-typed-time-bounds": {
-    "AS-27a": "the case submits requests, not declarations naming an ineligible consent_time_field",
-    "AS-27c": "the case does not show that the public error is confined to public invalidity",
-    "AS-27d": "the case never varies a privately accepted declaration against an eligibility failure",
-    "AS-27f": "the case never inspects an issued time_constraint.type",
+  "AS-27b/authorization-family-typed-time-bounds": {
+    "AS-27d":
+      "needs an owner-private declaration fixture: a declaration accepted privately for the owner whose eligibility failure is paired with a public control, observed before review (no declaration-specific reason reaches the client) and in review (the failure stays there); the family has no control that arranges an owner-private declaration distinct from the public one",
   },
   "AS-7a/authorization-family-attributed-claims-and-requester-display": ALL,
   "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d": "the case does not compare display text from an earlier consent step",
+    "AS-34d":
+      "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
   },
   "AS-52a/authorization-family-owner-independent-entry-points": ALL,
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
   "AS-56a/authorization-family-independent-recipient-disclosure": {
-    "AS-56d": "the case reads review rows and never exercises the closed processing-permission rules",
+    "AS-56d":
+      "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
   },
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
   "AS-3a/authorization-family-complete-grant-and-protected-delivery": ALL,
@@ -49,24 +52,27 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-16a/authorization-family-retained-declaration-through-issuance": ALL,
   "AS-24a/authorization-family-independent-grant-identities": ALL,
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
-    "AS-28b": "the case never shows a relative label, so it cannot judge when one is allowed",
+    "AS-28b":
+      "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29c": "the case never inspects an ID Token sub or a representative's authentication",
-    "AS-29d": "the case never has the owner choose to disclose a global subject identifier",
+    "AS-29c":
+      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
+    "AS-29d":
+      "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },
   "AS-30a/authorization-family-field-and-time-minima": ALL,
   "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
-    "AS-46a": "the case narrows by owner choice and never shows a security revocation or its reason",
-    "AS-46b": "the case never reaches decommission",
-    "AS-46d": "the case does not request erasure for an ended grant",
+    "AS-46a":
+      "needs owner interface or adapter evidence of a synthetic security revocation, showing the ending, its reason and the disposition offer; the case narrows by owner choice and no control revokes for security",
+    "AS-46b":
+      "needs an owner-only decommission fixture whose inventory, stage of each disposition and warning for each delete no client has received can be compared; a client protocol exchange cannot show the owner's view, and no control starts a decommission",
+    "AS-46d":
+      "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
   },
-  "AS-51a/authorization-family-required-fields-in-review-and-results": {
-    "AS-51c": "the fixture's floor is never empty, so an empty array is not observed",
-    "AS-51d": "the case reads the set once and does not follow it across the grant's life",
-  },
+  "AS-51a/authorization-family-required-fields-in-review-and-results": ALL,
   "AS-53a/authorization-family-omission-and-required-ineligibility": ALL,
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ALL,
   "AS-22a/authorization-family-closed-declaration-enums-and-languages": {
