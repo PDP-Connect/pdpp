@@ -32,7 +32,7 @@ import type { ApplicabilityDecision, TopologyCondition } from "../requirements/a
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
-import { PreconditionFailed } from "./adapter.ts";
+import { PreconditionFailed, redactCredentials } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
@@ -250,7 +250,7 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
  */
 function unjudged(caseId: string, error: unknown): AssertionResult {
   if (error instanceof MissingFamilyInput) {
-    return { caseId, outcome: "not-verified", missingInput: error.message, cause: "target" };
+    return { caseId, outcome: "not-verified", missingInput: redactCredentials(error.message), cause: "target" };
   }
   if (error instanceof CoreContractUnavailable) {
     return {
@@ -261,11 +261,19 @@ function unjudged(caseId: string, error: unknown): AssertionResult {
       cause: "target",
     };
   }
+  if (error instanceof IncompleteExchange) {
+    return {
+      caseId,
+      outcome: "not-verified",
+      missingInput: redactCredentials(error.message),
+      cause: "target",
+    };
+  }
   if (error instanceof PreconditionFailed) {
     return {
       caseId,
       outcome: "not-verified",
-      missingInput: "The required precondition did not complete.",
+      missingInput: redactCredentials(error.message),
       cause: "target",
     };
   }
@@ -492,7 +500,11 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
   try {
     return await step();
   } catch (error) {
-    if (error instanceof PreconditionFailed) {
+    if (
+      error instanceof PreconditionFailed ||
+      error instanceof MissingFamilyInput ||
+      error instanceof CoreContractUnavailable
+    ) {
       throw error;
     }
     throw new PreconditionFailed(`${label} failed while arranging the case.`, { cause: error });
@@ -521,6 +533,13 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
+    if (
+      error instanceof PreconditionFailed ||
+      error instanceof MissingFamilyInput ||
+      error instanceof CoreContractUnavailable
+    ) {
+      throw error;
+    }
     throw new PreconditionFailed("Applicability could not be determined while arranging the case.", { cause: error });
   }
 }
@@ -578,17 +597,23 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
         blockedBy: error.blockedBy,
         cause: "target",
       };
+    } else if (error instanceof MissingFamilyInput) {
+      verdict = {
+        outcome: "not-verified",
+        detail: redactCredentials(error.message),
+        cause: "target",
+      };
     } else if (error instanceof IncompleteExchange) {
       verdict = {
         outcome: "not-verified",
-        detail: "Precondition not arranged: the required setup exchange did not complete.",
+        detail: `Precondition not arranged: ${redactCredentials(error.message)}`,
         evidence: [error.evidence],
         cause: "target",
       };
     } else if (error instanceof PreconditionFailed) {
       verdict = {
         outcome: "not-verified",
-        detail: "Precondition not arranged: the required setup exchange did not complete.",
+        detail: `Precondition not arranged: ${redactCredentials(error.message)}`,
         cause: "target",
       };
     } else {

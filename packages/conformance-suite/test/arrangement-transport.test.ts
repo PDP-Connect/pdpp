@@ -24,9 +24,6 @@ import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
-const SAFE_PRECONDITION = /Precondition not arranged: the required setup exchange did not complete/u;
-
-const ARRANGE_SKIP = SAFE_PRECONDITION;
 const ORACLE_UNJUDGED = /Harness error: the suite could not decode or complete this probe/u;
 const UNREACHABLE = "http://127.0.0.1:1";
 
@@ -218,7 +215,7 @@ describe("transport errors while arranging a case", () => {
   it("an arrangement hook that throws a bare transport error reports skip", async () => {
     const result = await runCase(caseCalling("ownerToken"), makeContext(throwingAdapter, []));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", ARRANGE_SKIP);
+    assert.equal(result.detail, "Precondition not arranged: ownerToken failed while arranging the case.");
   });
 
   it("an oracle hook that throws the same error is unjudged, not a failure", async () => {
@@ -253,7 +250,7 @@ describe("transport errors while arranging a case", () => {
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
       assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-      assert.match(result.detail ?? "", SAFE_PRECONDITION);
+      assert.equal(result.detail, "Precondition not arranged: staged.approve failed while arranging the case.");
     } finally {
       await adapter.teardown();
     }
@@ -300,7 +297,10 @@ describe("transport errors while arranging a case", () => {
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-    assert.match(result.detail ?? "", SAFE_PRECONDITION);
+    assert.equal(
+      result.detail,
+      "Precondition not arranged: genuine-revision approval (positive control) failed while arranging the case."
+    );
   });
 
   it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
@@ -308,7 +308,10 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", SAFE_PRECONDITION);
+    assert.equal(
+      result.detail,
+      "Precondition not arranged: ordinary selection (positive control) failed while arranging the case."
+    );
   });
 
   // The negative oracle calls are the judgement itself. A transport error there

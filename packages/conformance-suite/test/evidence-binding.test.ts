@@ -331,7 +331,7 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
   it("skips when the verifier cannot run", async () => {
     await skipped(
       { verify: () => Promise.reject(new Error("verifier crashed")) },
-      "Precondition not arranged: the required setup exchange did not complete."
+      "Precondition not arranged: verify the record offline with the pinned verifier failed while arranging the case."
     );
   });
 
