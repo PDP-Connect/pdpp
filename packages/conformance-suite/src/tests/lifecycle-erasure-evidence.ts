@@ -273,20 +273,30 @@ const terminalPayload = lifecycleCase(
       return fail("The terminal record was missing after the erasure completed and history was compacted.");
     }
     // The sentinel's absence only counts when the record read is this grant's complete terminal state.
-    // An empty object, or another grant's record, lacks the sentinel without showing the payload was dropped.
-    const completed = (await evidence.instruction(grant.grantId))?.completedAt !== undefined;
+    // An empty object, a bare grant id, or another grant's record lacks the sentinel without showing the
+    // payload was dropped. The record must name the grant, carry its end time, and carry the completed instruction.
+    const completedAt = (await evidence.instruction(grant.grantId))?.completedAt;
+    const record =
+      typeof terminal === "object" && !Array.isArray(terminal) ? (terminal as Record<string, unknown>) : {};
     const bound =
-      typeof terminal === "object" &&
-      !Array.isArray(terminal) &&
-      (terminal as { grantId?: unknown }).grantId === grant.grantId;
-    if (!(completed && bound)) {
+      record.grantId === grant.grantId &&
+      typeof record.endedAt === "number" &&
+      completedAt !== undefined &&
+      object(record.instruction).completedAt === completedAt;
+    // The record is JSON: a value with quotes or backslashes appears escaped, so search both forms.
+    const escaped = JSON.stringify(sentinel).slice(1, -1);
+    const serialized = JSON.stringify(terminal);
+    if (serialized.includes(sentinel) || serialized.includes(escaped)) {
+      return fail("The terminal record contained the deleted source value.");
+    }
+    if (!bound) {
       return unverified(
-        "The terminal record read was not this grant's complete terminal state (it must name the grant and follow a completed instruction), so the deleted source value's absence proves nothing."
+        "The terminal record read was not this grant's complete terminal state (it must name the grant, its end time and the completed instruction), so the deleted source value's absence proves nothing."
       );
     }
-    return JSON.stringify(terminal).includes(sentinel)
-      ? fail("The terminal record contained the deleted source value.")
-      : pass();
+    return escaped === sentinel
+      ? pass()
+      : unverified("The source value is not JSON-safe text, so its absence from the parsed record is not conclusive.");
   }
 );
 

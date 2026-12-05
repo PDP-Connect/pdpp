@@ -145,6 +145,62 @@ it("compaction restore is not verified when no live read works after the durable
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
+it("a terminal record that names only the grant does not stand for the complete terminal state", async () => {
+  const result = await outcome(
+    TERMINAL,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence);
+      return {
+        erasureEvidence: {
+          ...evidence,
+          async readTerminalRecord(grantId) {
+            return { grantId };
+          },
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a deleted value that the record carries JSON-escaped still fails the terminal record check", async () => {
+  const sentinel = 'pdpp "quoted" \\ source payload sentinel';
+  const result = await outcome(
+    TERMINAL,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence?.readTerminalRecord);
+      const { readTerminalRecord } = evidence;
+      return {
+        erasureEvidence: {
+          ...evidence,
+          readSourceSentinel: () => Promise.resolve(sentinel),
+          async readTerminalRecord(grantId) {
+            const record = (await readTerminalRecord(grantId)) as Record<string, unknown>;
+            return { ...record, payload: { value: sentinel } };
+          },
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an unescaped-unsafe source value that the record does not carry is not verified", async () => {
+  const result = await outcome(
+    TERMINAL,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence);
+      return {
+        erasureEvidence: { ...evidence, readSourceSentinel: () => Promise.resolve('pdpp "quoted" sentinel value') },
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
 it("the proof fixture still passes all three erasure evidence cases", async () => {
   for (const suffix of [NOTICES, COMPACTION, TERMINAL]) {
     // biome-ignore lint/performance/noAwaitInLoops: one fixture per case.
