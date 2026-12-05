@@ -1018,6 +1018,33 @@ it("ordinary noninteractive evidence detects a fixture hint substituted for owne
   assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
 });
 
+it("a credential in an unauthenticated noninteractive capture fails even when the authenticated control did not complete", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.includes("/noninteractive-captures-")
+  );
+  assert.ok(testCase);
+  const missingOwner = {
+    status: 302,
+    headers: {},
+    body: null,
+    callback: { error: "login_required" },
+    transactionStates: [],
+  };
+  const brokenControl = { ...missingOwner, callback: { error: "server_error" } };
+  const withCredential = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const run = async (withHint: typeof missingOwner | typeof withCredential) => {
+    adapter.authorizationPrivacyFixture = async () => ({
+      noninteractive: { eligible: missingOwner, ineligible: missingOwner, withHint, authenticatedControl: brokenControl },
+    });
+    return await runCase(testCase, makeContext(adapter, []));
+  };
+  const withheld = await run(missingOwner);
+  assert.equal(withheld.outcome, "not-verified", withheld.detail ?? "");
+  const leaked = await run(withCredential);
+  assert.equal(leaked.outcome, "fail", leaked.detail ?? "");
+});
+
 it("routes alternative budget-date wording to human review", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find((c) =>
     c.caseId.endsWith("/owner-review-shows-declared-budget-date-meaning")

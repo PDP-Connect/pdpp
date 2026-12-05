@@ -314,6 +314,13 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       const { authenticatedControl, eligible, ineligible, withHint } = captures;
+      // A credential handed to a request with no owner session contradicts the duty on its own; the
+      // authenticated control is needed only to show the ordinary flow can succeed.
+      if ([eligible, ineligible, withHint].some((capture) => typeof clientOutcome(capture).credential === "string")) {
+        return fail(
+          "A noninteractive request without an owner session returned an authorization credential instead of an owner-interaction error."
+        );
+      }
       const control = clientOutcome(authenticatedControl);
       if (
         authenticatedControl.status < 200 ||
