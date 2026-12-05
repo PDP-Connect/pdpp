@@ -447,7 +447,7 @@ test("AS-35: a token response with no expires_in and no introspection shows noth
 });
 
 test("AS-35: a refresh token passes; its absence is advisory only where metadata shows what the AS offers", async () => {
-  assert.equal(await outcomeOf(family, {}), "pass");
+  assert.equal(await outcomeOf(family, {}), "not-verified");
   const bare = grant({ refreshToken: undefined as unknown as string, tokenResponseBody: { access_token: "access-1" } });
   assert.equal(await outcomeOf(family, { first: bare, types: ["authorization_code"] }), "advisory");
   assert.equal(await outcomeOf(family, { first: bare, types: ["authorization_code", "refresh_token"] }), "advisory");
@@ -457,7 +457,7 @@ test("AS-35: a refresh token passes; its absence is advisory only where metadata
     await outcomeOf(family, {
       first: grant({ refreshToken: undefined as unknown as string, tokenResponseBody: { refresh_token: "refresh-9" } }),
     }),
-    "pass"
+    "not-verified"
   );
 });
 
@@ -809,6 +809,10 @@ test("AS-35: a refresh token that does not renew is advisory, a renewing one pas
     await outcomeOf(family, { successor: { status: 200, accessToken: "access-2", tokenResponseBody: {} } }),
     "pass"
   );
-  assert.equal(await outcomeOf(family, { successor: { status: 400 } }), "advisory");
-  assert.equal(await outcomeOf(family, { successor: { status: 200 } }), "advisory");
+  assert.equal(
+    await outcomeOf(family, { successor: { status: 400, tokenResponseBody: { error: "invalid_grant" } } }),
+    "advisory"
+  );
+  assert.equal(await outcomeOf(family, { successor: { status: 400 } }), "not-verified");
+  assert.equal(await outcomeOf(family, { successor: { status: 200 } }), "not-verified");
 });

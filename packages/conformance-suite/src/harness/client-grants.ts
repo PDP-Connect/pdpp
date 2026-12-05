@@ -486,11 +486,7 @@ export function createFixtureGrants(
       end(credential.family.state, now, intent, receipt);
       credential.family.current = undefined;
     } else {
-      if (credential.kind === "access" && credential.family && intent) {
-        // Core §10 revocation records a conveyed disposition before ending the refresh family.
-        end(credential.family.state, now, intent, receipt);
-        credential.family.current = undefined;
-      } else if (credential.kind === "access" && !credential.family) {
+      if (credential.kind === "access" && !credential.family) {
         end(credential.state, now, intent, receipt);
       }
       credential.revoked = true;
