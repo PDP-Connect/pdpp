@@ -420,3 +420,6 @@ The [adapter](examples/accessor.mjs) starts a loopback fixture and creates a sep
 To bind a real application, replace the example's action invocation with the application's own authorization and record-read entry points. Give each factory instance its own process or isolated application namespace, credential and sync cache, and fixture. Use `startClientFixture(undefined, {clientId, redirectUri})` to register the application's HTTP loopback callback. The peer supports one public client, one fixed export selection, code flow and S256. A client requiring another grant, HTTPS, a different consent mechanism or unsupported operation should report `PreconditionFailed` for that setup.
 
 The CLI calls a client-only module's default factory for each accessor case. Mixed-role adapters can expose `createClientTarget`. Programmatic callers can also pass it to `runSuite` to supply a fresh client target with the same ID and revision. Missing isolation leaves accessor cases incomplete.
+
+To assess `vana-com/uu-api` as a **PDPP client** from a fresh clone, follow the
+[UU API launcher and handoff guide](docs/targets/uu-api.md#run-from-a-fresh-clone).

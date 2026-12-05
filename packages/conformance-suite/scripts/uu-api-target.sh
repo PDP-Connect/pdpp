@@ -20,9 +20,9 @@ PIN=c421ab74354f40440320d55b89600fffb7873679
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" == inner ]]; then
-  : "${UU_API_REF:?}" "${UU_OUT:?}"
+  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}"
   # UU API's pin runs on Node 24.22.1 (the earlier assessment's runtime); set UU_NODE_BIN to use another.
-  export PATH="${UU_NODE_BIN:-$HOME/.local/share/mise/installs/node/24.22.1/bin}:$PATH"
+  if [[ -n "${UU_NODE_BIN:-}" ]]; then export PATH="$UU_NODE_BIN:$PATH"; fi
   export NEXT_TELEMETRY_DISABLED=1 NODE_ENV=development
   export PGDATABASE=postgres
   export DATABASE_URL_UNPOOLED=$DATABASE_URL
@@ -35,6 +35,7 @@ if [[ "${1:-}" == inner ]]; then
   trap cleanup EXIT
   mkdir -p "$UU_OUT"
   cd "$UU_API_REF"
+  [[ "$(git rev-parse HEAD)" == "$UU_TARGET_COMMIT" && -z "$(git status --porcelain)" ]] || exit 64
   node --input-type=module -e '
     import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
@@ -53,32 +54,51 @@ if [[ "${1:-}" == inner ]]; then
   # The suite's own run path: `--target` loads src/targets/uu-api-target.ts, which reads the environment below.
   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
   rc=0
-  UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$PIN UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
+  UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
     node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
-  [[ -s "$UU_OUT/uu-api.report.json" ]] || exit "${rc:-1}"
-  exit 0
+  [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
+  case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
 fi
 
 if [[ "${1:-}" != run ]]; then
-  printf 'Usage: %s run --out DIR   (UU_API_REF=<uu-api checkout at %s>)\n' "$0" "$PIN" >&2
+  printf 'Usage: %s run --uu-checkout DIR --out DIR [--allow-unpinned] (reference: %s)\n' "$0" "$PIN" >&2
   exit 64
 fi
 shift
 out=
+allow_unpinned=false
 while (( $# )); do
   case "$1" in
+    --uu-checkout) UU_API_REF=${2:?}; shift 2 ;;
+    --allow-unpinned) allow_unpinned=true; shift ;;
     --out) out=${2:?}; shift 2 ;;
     *) printf 'Unsupported option: %s\n' "$1" >&2; exit 64 ;;
   esac
 done
 : "${UU_API_REF:?Set UU_API_REF to a uu-api checkout}" "${out:?Pass --out DIR}"
 UU_API_REF=$(cd "$UU_API_REF" && pwd)
-if [[ "$(git -C "$UU_API_REF" rev-parse HEAD)" != "$PIN" || -n "$(git -C "$UU_API_REF" status --porcelain)" ]]; then
-  printf 'Expected a clean uu-api checkout at %s: %s\n' "$PIN" "$UU_API_REF" >&2
+target_commit=$(git -C "$UU_API_REF" rev-parse --verify HEAD)
+if [[ -n "$(git -C "$UU_API_REF" status --porcelain)" ]]; then
+  printf 'Expected a clean UU API checkout.\n' >&2
+  exit 64
+fi
+is_reference=false
+if [[ "$target_commit" == "$PIN" ]]; then
+  is_reference=true
+elif [[ "$allow_unpinned" != true ]]; then
+  printf 'Expected reference %s. Use --allow-unpinned to assess a different clean commit.\n' "$PIN" >&2
   exit 64
 fi
 mkdir -p "$out"
 export UU_API_REF UU_OUT=$(cd "$out" && pwd)
+export UU_TARGET_COMMIT=$target_commit
+if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
-test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner
+suite_commit=$(git rev-parse --verify HEAD)
+printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s"}\n' \
+  "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
+rc=0
+test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
+[[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
+case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac

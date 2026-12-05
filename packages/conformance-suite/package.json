@@ -16,6 +16,7 @@
     "pdpp-conformance": "./src/cli.ts"
   },
   "scripts": {
+    "assess:uu-api": "bash scripts/uu-api-target.sh run",
     "check": "ultracite check",
     "conformance:profile-publisher": "node --import tsx src/profile-publisher-cli.ts",
     "conformance:ri": "bash scripts/reference-target.sh run",
