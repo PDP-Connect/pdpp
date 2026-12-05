@@ -203,6 +203,15 @@ function retentionWording(template: DisclosureTemplate, retention: DisclosureRet
   return { expected, conflicting };
 }
 
+function hasUntestedWording(statements: readonly DisclosureStatement[], template: DisclosureTemplate): boolean {
+  const known = new Set([
+    ...Object.values(template.accepted).flat(),
+    ...Object.values(template.omissionSafe ?? {}).flat(),
+    ...(template.retention ?? []).flatMap(({ wording }) => wording),
+  ]);
+  return statements.some(({ language, text }) => language !== template.language || !known.has(text));
+}
+
 function judge(
   statements: readonly DisclosureStatement[],
   template: DisclosureTemplate,
@@ -246,6 +255,11 @@ function judge(
   }
   if (omitted.length > 0) {
     return fail(`${label}: the display omits ${omitted.join(", ")}.`);
+  }
+  // Wording outside the tested set, or in another language, may say anything: it goes to human review
+  // even when every scored facet has its accepted wording.
+  if (hasUntestedWording(statements, template)) {
+    unresolved.push("Wording needs human review: the display carries untested wording or another language.");
   }
   return unresolved.length > 0 ? unverified(`${label}: ${unresolved.join(" ")}`) : pass();
 }
