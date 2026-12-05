@@ -3,6 +3,7 @@
 
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { hasDecision } from "./declaration-admission.ts";
 import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
 
 const INVALID_DURATIONS = ["P1M", "P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7] as const;
@@ -28,6 +29,12 @@ const rejectsInvalidRetention: ConformanceCase = {
       const negative = await adapter.submitRetentionSelection(selection, duration);
       if (!negative) {
         return unverified("The AS response to a malformed retention selection was not observed.");
+      }
+      // A 5xx or redirect is not the target's validation decision; only an observed decision can fail.
+      if (!hasDecision({ accepted: negative.status >= 200 && negative.status < 300, status: negative.status })) {
+        return unverified(
+          `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`
+        );
       }
       if (negative.status !== 400 || negative.errorCode !== "invalid_authorization_details") {
         return fail(

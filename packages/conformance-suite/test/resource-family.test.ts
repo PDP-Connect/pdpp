@@ -125,6 +125,7 @@ test("an omitted family adapter yields a named unverified assertion", async () =
 // ---- Targets that differ from the stand-in's shape: what the cases may and may not demand of them.
 
 const RECORD_PATH = /\/records\/[^/]+$/u;
+const TITLE_MEMBER = /"title":\s*"[^"]*"/u;
 
 const byId = (id: string) => {
   const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -425,6 +426,39 @@ test("RS-1 fetches the blob of the seeded record, not the first row that carries
   });
   try {
     const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- 8.3-2b: non-disclosure is judged without demanding the optional selector, and on the protected property.
+
+test("8.3-2b is judged on a target that rejects a supplied instance_id selector", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      RECORD_PATH.test(url.pathname) && url.searchParams.has("instance_id")
+        ? Response.json({ error: { code: "invalid_request" } }, { status: 400 })
+        : undefined,
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("8.3-2b does not fail ordinary field text that mentions subject_id", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(TITLE_MEMBER, '"title":"how subject_id is described in prose"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   } finally {
     await front.close();

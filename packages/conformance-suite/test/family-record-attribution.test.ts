@@ -135,10 +135,13 @@ describe("a case that cites several records", () => {
       registeredFamilyCaseList()
         .filter(
           ({ requirements, verdict, unjudged }) =>
-            requirements.some((record) => record.id === id) && verdict === "every-record" && unjudged?.[id] === undefined
+            requirements.some((record) => record.id === id) &&
+            (requirements.length === 1 || verdict === "every-record") &&
+            unjudged?.[id] === undefined
         )
         .map(({ caseId }) => caseId);
-    assert.deepEqual(judgedBy("AS-30d"), ["AS-30a/authorization-family-field-and-time-minima"]);
+    // AS-30d has its own case, so the ceiling, floor and empty-approval checks cannot be filed under it.
+    assert.deepEqual(judgedBy("AS-30d"), ["AS-30d/authorization-family-unmet-minimum-is-access-denied"]);
     assert.deepEqual(judgedBy("AS-30e"), ["AS-53a/authorization-family-omission-and-required-ineligibility"]);
     // No case cites a refusal record it leaves unjudged: citing it means observing its half.
     const citing = (id: string) =>
