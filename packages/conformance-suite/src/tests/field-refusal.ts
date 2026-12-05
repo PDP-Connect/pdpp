@@ -10,7 +10,11 @@ import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
 const MESSAGE_WORD = /[\p{L}\p{N}_-]+/gu;
-const CORRELATION_HEADERS = new Set(["date", "request-id"]);
+// Core RS-32 allows request_id, Request-Id and Date to differ. Content-Length is derived from a body that carries
+// the request id, so it may differ too; the body itself is still compared.
+const CORRELATION_HEADERS = new Set(["date", "request-id", "content-length"]);
+// A field refusal is the Core error envelope and nothing else.
+const ENVELOPE_MEMBERS = new Set(["error", "request_id"]);
 
 function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixture is FieldRefusalFixture {
   if (!fixture) {
@@ -26,13 +30,45 @@ function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixtur
   );
 }
 
+const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
+
+function carriesPayload(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(carriesPayload);
+  }
+  const members = object(value);
+  return (
+    members !== undefined &&
+    Object.entries(members).some(([name, member]) => PAYLOAD_MEMBERS.has(name) || carriesPayload(member))
+  );
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonical);
+  }
+  const members = object(value);
+  return members
+    ? Object.fromEntries(
+        Object.entries(members)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, member]) => [name, canonical(member)])
+      )
+    : value;
+}
+
 function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): string | undefined {
   const error = errorBody(response);
   if (response.status !== 403 || error?.code !== "field_not_granted" || error.param !== "fields") {
     return "Expected HTTP 403 field_not_granted identifying the fields parameter.";
   }
   const body = object(response.json);
-  if (!body || Object.hasOwn(body, "data") || body.object === "list" || body.object === "record") {
+  if (
+    !body ||
+    Object.keys(body).some((member) => !ENVELOPE_MEMBERS.has(member)) ||
+    carriesPayload(error) ||
+    JSON.stringify(body).includes(fixture.recordId)
+  ) {
     return "The whole read must be refused without a record or list payload.";
   }
   const names = new Set(
@@ -53,7 +89,7 @@ function compareDenials(response: PdppResponse): string {
   return JSON.stringify([
     response.status,
     [...response.headers.entries()].filter(([name]) => !CORRELATION_HEADERS.has(name)),
-    { ...otherBody, error: otherError },
+    canonical({ ...otherBody, error: otherError }),
   ]);
 }
 
@@ -122,6 +158,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         return unverified("The staged declaration did not establish both fixture fields as absent.");
       }
       const first = await deny();
+      const firstFault = denialFault(first, fixture);
       const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
       const presentFields = new Set(present ?? []);
       if (
@@ -129,13 +166,17 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         !presentFields.has(changed) ||
         !absent.every((field) => presentFields.has(field))
       ) {
+        // A refusal that was already wrong stays a failure; only a sound first denial leaves the setup unverified.
+        if (firstFault) {
+          return fail(firstFault, [control.evidence, first.evidence]);
+        }
         return unverified(
           "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
         );
       }
       const second = await deny();
       const evidence = [control.evidence, first.evidence, second.evidence];
-      const fault = denialFault(first, fixture) ?? denialFault(second, fixture);
+      const fault = firstFault ?? denialFault(second, fixture);
       if (fault) {
         return fail(fault, evidence);
       }

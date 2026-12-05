@@ -2046,7 +2046,12 @@ describe("staged field refusal and sync visibility", () => {
     | "reads-schema"
     | "reads-record"
     | "compares-first"
-    | "no-trace";
+    | "no-trace"
+    | "data-in-error"
+    | "records-sibling"
+    | "key-order"
+    | "id-length-drift"
+    | "serves-mixed-bad-readback";
   async function fieldCase(caseId: string, fault: FieldFault) {
     const allowed = "pdpp_fixture_allowed";
     const denied = ["pdpp_fixture_first", "pdpp_fixture_second"] as const;
@@ -2061,6 +2066,9 @@ describe("staged field refusal and sync visibility", () => {
       deniedFields: denied,
       frozenFields: [allowed],
       stageSchema: (present) => {
+        if (present && fault === "serves-mixed-bad-readback") {
+          return Promise.resolve([]);
+        }
         if (present) {
           stagedSchema.add(denied[0]);
         } else {
@@ -2075,7 +2083,7 @@ describe("staged field refusal and sync visibility", () => {
       (url, bearer, reply) => {
         assert.equal(bearer, "Bearer test-client");
         requestNumber += 1;
-        const requestId = `proof-${requestNumber}`;
+        const requestId = `proof-${requestNumber}${fault === "id-length-drift" && stagedSchema.has(denied[0]) ? "-longer" : ""}`;
         const steps: FieldReadEvent[] = ["syntax", "active-grant", "stream-authorized"];
         trace.set(requestId, steps);
         const fields = url.searchParams.get("fields")?.split(",") ?? [];
@@ -2088,7 +2096,7 @@ describe("staged field refusal and sync visibility", () => {
         } else {
           steps.push("field-comparison");
         }
-        if (!isDeniedRead || fault === "serves-mixed") {
+        if (!isDeniedRead || fault === "serves-mixed" || fault === "serves-mixed-bad-readback") {
           steps.push("record-data");
           reply(200, { object: "list", data: [fixtureRow({ [allowed]: "visible" })] }, { "request-id": requestId });
           return;
@@ -2099,11 +2107,27 @@ describe("staged field refusal and sync visibility", () => {
         const names = fault === "names-granted" ? [...denied, allowed] : denied;
         const message = `Fields are outside the grant: ${names.join(", ")}.`;
         const suffix = fault === "depends-on-schema" && stagedSchema.has(denied[0]) ? " The declaration knows it." : "";
-        reply(
-          403,
-          { error: { code: "field_not_granted", param: "fields", message: message + suffix, request_id: requestId } },
-          { "request-id": requestId }
-        );
+        const error: Record<string, unknown> = {
+          code: "field_not_granted",
+          param: "fields",
+          message: message + suffix,
+          request_id: requestId,
+        };
+        const ordered =
+          fault === "key-order" && stagedSchema.has(denied[0])
+            ? Object.fromEntries(Object.entries(error).reverse())
+            : error;
+        if (fault === "data-in-error") {
+          error.data = [fixtureRow({ [allowed]: "visible" })];
+        }
+        const payload = {
+          error: ordered,
+          ...(fault === "records-sibling" && { records: [fixtureRow({ [allowed]: "visible" })] }),
+        };
+        reply(403, payload, {
+          "request-id": requestId,
+          "content-length": String(Buffer.byteLength(JSON.stringify(payload))),
+        });
       },
       { fieldRefusalFixture: () => Promise.resolve(fixture) }
     );
@@ -2117,8 +2141,14 @@ describe("staged field refusal and sync visibility", () => {
       [mixed, "none", "pass"],
       [mixed, "serves-mixed", "fail"],
       [mixed, "names-granted", "fail"],
+      [mixed, "data-in-error", "fail"],
+      [mixed, "records-sibling", "fail"],
       [equivalent, "none", "pass"],
       [equivalent, "depends-on-schema", "fail"],
+      [equivalent, "key-order", "pass"],
+      [equivalent, "id-length-drift", "pass"],
+      [equivalent, "data-in-error", "fail"],
+      [equivalent, "serves-mixed-bad-readback", "fail"],
       [traced, "none", "pass"],
       [traced, "reads-schema", "fail"],
       [traced, "reads-record", "fail"],
