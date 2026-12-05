@@ -15,6 +15,7 @@
 
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
@@ -56,6 +57,18 @@ function listIds(json: unknown): string[] {
         return typeof id === "string" ? [id] : [];
       })
     : [];
+}
+
+/** A 200 that decodes to no list envelope shows no page: a failed read, not a fixture that is too short. */
+const MALFORMED_PAGE =
+  "returned 200 but no decoded list envelope (a `data` array), so no page of the seeded stream was observed.";
+
+/** Why a read is no page of a list, or undefined when it is one. */
+function unreadablePage(response: PdppResponse, what: string): string | undefined {
+  if (response.status !== 200) {
+    return `${what} returned ${response.status}.`;
+  }
+  return Array.isArray(asList(response.json)?.data) ? undefined : `${what} ${MALFORMED_PAGE}`;
 }
 
 function isSyncList(body: ListBody | undefined): body is ListBody & Required<Pick<ListBody, "data" | "has_more">> {
@@ -977,6 +990,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (response.status !== 200) {
         return fail(`Reading '${stream.name}' returned ${response.status}.`, [response.evidence]);
       }
+      if (!Array.isArray(asList(response.json)?.data)) {
+        return fail(`Reading '${stream.name}' ${MALFORMED_PAGE}`, [response.evidence]);
+      }
       const records = asList(response.json)?.data ?? [];
       const [record] = records;
       if (!record?.data) {
@@ -1066,8 +1082,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
-      if (opening.status !== 200) {
-        return fail(`Opening a changes_since session returned ${opening.status}.`, [opening.evidence]);
+      const unreadable = unreadablePage(opening, "Opening a changes_since session");
+      if (unreadable) {
+        return fail(unreadable, [opening.evidence]);
       }
       const seed = asList(opening.json)?.data?.find((r) => typeof r.id === "string" && !r.deleted)?.id;
       if (seed === undefined) {
@@ -1271,6 +1288,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (first.status !== 200) {
         return fail(`Paging a granted stream with order=desc returned ${first.status}.`, [first.evidence]);
       }
+      if (!Array.isArray(asList(first.json)?.data)) {
+        return fail(`Paging a granted stream with order=desc ${MALFORMED_PAGE}`, [first.evidence]);
+      }
       const cursor = asList(first.json)?.next_cursor;
       if (typeof cursor !== "string" || cursor.length === 0) {
         return unverified(
@@ -1360,6 +1380,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (first.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${first.status}.`, [first.evidence]);
       }
+      if (!Array.isArray(asList(first.json)?.data)) {
+        return fail(`Reading a granted stream at limit 1 ${MALFORMED_PAGE}`, [first.evidence]);
+      }
       const pageCursor = asList(first.json)?.next_cursor;
       if (typeof pageCursor !== "string" || pageCursor.length === 0) {
         return unverified(
@@ -1403,6 +1426,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       if (list.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${list.status}.`, [list.evidence]);
+      }
+      if (!Array.isArray(asList(list.json)?.data)) {
+        return fail(`Reading a granted stream at limit 1 ${MALFORMED_PAGE}`, [list.evidence]);
       }
       const [record] = asList(list.json)?.data ?? [];
       if (!record?.id) {
@@ -1471,7 +1497,6 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!(stream && field && format)) {
         return unverified("No seeded stream declares a consent_time_field with a known temporal format.");
       }
-      const bound = format === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
       const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const control = await adapter.issueGrant(requested);
       if (!control) {
@@ -1480,14 +1505,27 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: control.accessToken });
       const visible = asList(before.json)?.data ?? [];
-      if (
-        before.status !== 200 ||
-        !visible.some((record) => {
-          const order = compareConsentTimes(record.data?.[field], bound, format);
-          return order !== undefined && order >= 0;
+      if (before.status !== 200) {
+        return unverified(`The unrestricted read returned ${before.status}.`);
+      }
+      // The exclusive bound is one a visible record sits on, so the unrestricted
+      // read shows a record before it and a record at or after it. A fixed
+      // bound earlier than every seeded record would leave the bounded read
+      // empty, and a server that always answered an empty page would pass.
+      const times = visible.flatMap((record) => {
+        const value = record.data?.[field];
+        return typeof value === "string" && compareConsentTimes(value, value, format) === 0 ? [value] : [];
+      });
+      const bound = times.find((candidate) =>
+        times.some((other) => {
+          const order = compareConsentTimes(other, candidate, format);
+          return order !== undefined && order < 0;
         })
-      ) {
-        return unverified("The unrestricted read showed no record at or after the exclusive time bound.");
+      );
+      if (bound === undefined) {
+        return unverified(
+          `The seeded ${stream.name} records show no two distinct ${field} values, so no exclusive time bound has a visible record before it and one at or after it.`
+        );
       }
 
       const timeConstraint = { field, to: bound };
@@ -1516,6 +1554,15 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         })
       ) {
         return fail(`A record was returned with no valid ${field} before the exclusive bound ${bound}.`, evidence);
+      }
+      if (records.length === 0) {
+        // A record before the bound is visible to the unrestricted read, so the window is not empty.
+        return asList(response.json)?.has_more === true
+          ? unverified("The bounded first page was empty but declared more pages; its window was not read to the end.")
+          : fail(
+              `The bounded read returned no record, though a record with ${field} before the exclusive bound ${bound} is visible to an unrestricted read.`,
+              evidence
+            );
       }
       return pass(evidence);
     },
@@ -1667,6 +1714,13 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (baseline.status !== 200 || sparse.status !== 200) {
         return fail(
           `Owner list reads returned ${baseline.status} (unrestricted) and ${sparse.status} (fields=${narrow}); both must be 200.`,
+          evidence
+        );
+      }
+      // A 200 that is no list is a failed control read, not a record that lacks the required field.
+      if (!(Array.isArray(asList(baseline.json)?.data) && Array.isArray(asList(sparse.json)?.data))) {
+        return fail(
+          `The owner list reads returned 200 but not both a decoded list envelope (unrestricted: ${Array.isArray(asList(baseline.json)?.data)}, fields=${narrow}: ${Array.isArray(asList(sparse.json)?.data)}), so the required-field control was not observed.`,
           evidence
         );
       }

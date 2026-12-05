@@ -84,6 +84,37 @@ function missing(condition: TopologyCondition, declaration: TopologyDeclaration 
   };
 }
 
+type ValidEvidence = NonNullable<ReturnType<typeof validTopologyEvidence>>;
+
+/** The co-located-deployment duty: the mirror of the separated branch, including the contradiction record. */
+function colocatedDuty(
+  target: ApplicabilityTarget,
+  declaration: TopologyDeclaration | undefined,
+  cite: CoreCondition,
+  separatedEvidence: ValidEvidence | undefined,
+  colocatedEvidence: ValidEvidence | undefined
+): ApplicabilityDecision {
+  const flagSeparated = target.capabilities.separatedDeployment;
+  if (separatedEvidence) {
+    // A manifest cannot remove a duty when the target's own flag and hook say the opposite: the duty runs
+    // and the disagreement is recorded.
+    return flagSeparated || target.separatedIntrospectionFixture !== undefined
+      ? { outcome: "not-applicable", condition: cite, evidence: separatedEvidence }
+      : {
+          outcome: "applies",
+          contradiction:
+            "A manifest declares the deployment separated, but the target neither claims nor exposes separation.",
+        };
+  }
+  if (colocatedEvidence && flagSeparated) {
+    return {
+      outcome: "applies",
+      contradiction: "A manifest declares the deployment co-located, but the target claims it is separated.",
+    };
+  }
+  return flagSeparated ? missing("co-located-deployment", declaration) : { outcome: "applies" };
+}
+
 /**
  * Decide whether a topology-conditioned duty applies.
  *
@@ -121,10 +152,7 @@ export function topologyDecision(
     }
     return separatedEvidence ? { outcome: "applies" } : missing(condition, declaration);
   }
-  if (separatedEvidence) {
-    return { outcome: "not-applicable", condition: cite, evidence: separatedEvidence };
-  }
-  return flagSeparated && !colocatedEvidence ? missing(condition, declaration) : { outcome: "applies" };
+  return colocatedDuty(target, declaration, cite, separatedEvidence, colocatedEvidence);
 }
 
 /** Validate untyped JSON from a target configuration before any case consults it. */

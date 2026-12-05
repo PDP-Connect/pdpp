@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1133,4 +1133,126 @@ test("Source exact rerun preserves the original and refuses changed local pins b
   assert.ok(stderr.pop()?.includes("distinct"));
   assert.equal(await readFile(original, "utf8"), originalBytes);
   assert.equal(fixture.requests.length, observed, "local replay checks must happen before probing a Source");
+});
+
+test("one page that lists the same owner record twice fails instead of reading as incomplete", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records" || url.searchParams.has("cursor")) {
+        return false;
+      }
+      json(response, page([booksRecord(), booksRecord()]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.status, "fail");
+  assert.equal(books?.code, "repeated-record-identity-in-page");
+});
+
+test("an owner read error that omits or mismatches the Core contract fails instead of reading as unavailable", async (t) => {
+  // Core API versioning: after selecting a contract the RS includes PDPP-Version on every response it
+  // generates for the operation, errors included. A 401 is the authentication outcome and is left alone.
+  const controls = [
+    { label: "404 without the version", status: 404, version: null, code: "missing-pdpp-version" },
+    { label: "403 with a mismatched version", status: 403, version: "0.1.0", code: "mismatched-pdpp-version" },
+    { label: "403 with the exact version", status: 403, version: "0.1", code: undefined },
+    { label: "401 without the version", status: 401, version: null, code: undefined },
+  ];
+  for (const { label, status, version, code } of controls) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequence loopback fixtures and their test output.
+    await t.test(label, async (context) => {
+      const fixture = await sourceFixture(context, {
+        recordVersion: () => version,
+        serve(_request, response, url) {
+          if (url.pathname !== "/core/streams/books/records") {
+            return false;
+          }
+          if (version !== null) {
+            response.setHeader("PDPP-Version", version);
+          }
+          response.writeHead(status).end();
+          return true;
+        },
+      });
+      const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+      const [books] = report.records.streams;
+      assert.equal(books?.status, code ? "fail" : "not-tested", JSON.stringify(books));
+      assert.equal(books?.code, code ?? "owner-read-unavailable");
+    });
+  }
+});
+
+test("an unconfirmed owner record does not hide a violation in a later record on the same page", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records") {
+        return false;
+      }
+      const unconfirmed = { ...booksRecord(), emitted_at: undefined };
+      const violating = { ...booksRecord({ id: "book-2", title: 19 }), id: "book-2" };
+      json(response, page([unconfirmed, violating]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.status, "fail");
+  assert.equal(books?.code, "record-data-schema-mismatch");
+  assert.equal(books?.record, 2);
+});
+
+test("an unconfirmed owner record does not hide a violation in the same record", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records") {
+        return false;
+      }
+      json(response, page([{ ...booksRecord({ id: "book-1", title: 19 }), emitted_at: undefined }]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.code, "record-data-schema-mismatch");
+});
+
+test("a failing Source report stays exit 1 and is printed when the report file cannot be written", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records" || url.searchParams.has("cursor")) {
+        return false;
+      }
+      json(response, page([booksRecord(), booksRecord()]));
+      return true;
+    },
+  });
+  const scratch = await mkdtemp(join(tmpdir(), "source-unwritable-"));
+  const locked = join(scratch, "locked");
+  await mkdir(locked);
+  t.after(async () => {
+    await chmod(locked, 0o700);
+    await rm(scratch, { recursive: true, force: true });
+  });
+  const target = join(scratch, "target.json");
+  await writeFile(target, JSON.stringify(fixture.manifest));
+  await chmod(locked, 0o500);
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const output = {
+    stdout: (message: string) => stdout.push(message),
+    stderr: (message: string) => stderr.push(message),
+  };
+  const code = await runSourceCli(
+    ["--target", target, "--allow-target-reads", "--json", join(locked, "report.json")],
+    OWNER_TOKEN,
+    output
+  );
+  assert.ok(stderr.join("").includes("Could not write the Source report"));
+  assert.equal(JSON.parse(stdout.join("")).status, "fail");
+  assert.equal(code, 1);
 });

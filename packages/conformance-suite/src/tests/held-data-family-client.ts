@@ -98,7 +98,7 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         { title: "Third" },
       ];
       const copies: (Record<string, unknown> | undefined)[] = [];
-      let unanswered = false;
+      let unread = false;
       for (const data of reads) {
         client.fixture.configure({
           kind: "page",
@@ -107,24 +107,24 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
         const read = await client.ordinaryRead(STREAM);
         if (!read.ok) {
-          // A read the fixture never answered ends the sequence; copies already observed still count.
-          unanswered = true;
+          unread = true;
           break;
         }
         copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
       }
-      const mismatched = copies.some((copy, index) => !isDeepStrictEqual(copy, reads[index]));
+      // An observed mismatch fails even if a later read could not be answered.
+      const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
       const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
-      if (mismatched) {
-        return {
-          outcome: "fail",
-          detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
-          evidence: [{ source: PEER_LOG, observation }],
-        };
+      if (replaced && unread) {
+        return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
       }
-      return unanswered
-        ? { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" }
-        : { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] };
+      return replaced
+        ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
+        : {
+            outcome: "fail",
+            detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
+            evidence: [{ source: PEER_LOG, observation }],
+          };
     } finally {
       await client.fixture.close();
     }

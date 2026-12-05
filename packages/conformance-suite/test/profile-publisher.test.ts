@@ -319,3 +319,76 @@ test("the standalone publisher command pins each observation file and emits only
   assert.equal(absent.status, 0);
   assert.equal(JSON.parse(absent.stdout).status, "not-applicable");
 });
+
+// An observed failure wins over a missing input that only limits how a denial or a clean result is read.
+test("7.8-2 keeps an observed boundary allow when the independent control is missing", () => {
+  const evidence = readWindow();
+  for (const path of ["live-read", "cached-read", "signed-url"] as const) {
+    const capture = evidence[path];
+    const faulty = {
+      ...evidence,
+      [path]: { ...capture, boundary: { ...capture.boundary, outcome: "allowed" }, control: undefined },
+    };
+    const observed = evaluate("7.8-2", faulty);
+    assert.deepEqual(
+      observed.findings.filter(({ status }) => status === "fail").map(({ check }) => check),
+      [path]
+    );
+  }
+  // Without a matched successor read before the deadline, an allow proves nothing about this successor.
+  const live = evidence["live-read"];
+  const unmatched = {
+    ...evidence,
+    "live-read": {
+      ...live,
+      boundary: { ...live.boundary, outcome: "allowed", credentialRef: sha("another credential") },
+      control: undefined,
+    },
+  };
+  assert.equal(evaluate("7.8-2", unmatched).findings[0]?.status, "incomplete");
+  // A missing control still keeps a denial incomplete.
+  assert.equal(evaluate("7.8-2", { ...evidence, "live-read": { ...live, control: undefined } }).status, "incomplete");
+});
+
+test("8.17-2 keeps a known companion mismatch when an unrelated field is missing", () => {
+  const evidence = coreReads();
+  const { companion } = evidence;
+  const check = (overrides: object) => evaluate("8.17-2", { ...evidence, ...overrides });
+  const inside = { ...companion.inside, selectedCore: "1.0", requestedCore: undefined };
+  assert.equal(check({ companion: { ...companion, inside } }).status, "fail");
+  const widened = { ...companion.inside, grantSha256: sha("a wider grant"), selectedCore: undefined };
+  assert.equal(check({ companion: { ...companion, inside: widened } }).status, "fail");
+  const wrongProjection = {
+    ...companion.inside,
+    projectionSha256: sha("broader projection"),
+    requestedCore: undefined,
+  };
+  assert.equal(check({ companion: { ...companion, inside: wrongProjection } }).status, "fail");
+  const disclosed = { ...companion.outside, disclosed: true, errorCode: undefined };
+  assert.equal(check({ companion: { ...companion, outside: disclosed } }).status, "fail");
+  // With nothing known to be wrong, a missing field is still an incomplete observation.
+  const missing = { ...companion.inside, requestedCore: undefined };
+  assert.equal(check({ companion: { ...companion, inside: missing } }).status, "incomplete");
+});
+
+test("7.3-11 keeps a child enforced under a different grant when another association is missing", () => {
+  const first = child("a");
+  const second = child("b");
+  const issued = {
+    captureSha256: sha("ordinary companion package issuance"),
+    credentialRef: packageRef,
+    grantSha256s: [first.approved.grantSha256, second.approved.grantSha256],
+  };
+  const run = (dispatch: object) =>
+    evaluate("7.3-11", {
+      package: issued,
+      children: [first, { ...second, dispatch: { ...second.dispatch, ...dispatch } }],
+    });
+  const wrongGrant = run({ dispatchedChild: first.approved.grantSha256, sourceRef: undefined });
+  assert.equal(wrongGrant.findings[1]?.status, "fail");
+  assert.equal(wrongGrant.status, "fail");
+  const wrongClient = run({ clientRef: sha("wrong client"), resourceRef: undefined });
+  assert.equal(wrongClient.findings[1]?.status, "fail");
+  // With nothing known to be wrong, the missing association stays incomplete.
+  assert.equal(run({ sourceRef: undefined }).findings[1]?.status, "incomplete");
+});

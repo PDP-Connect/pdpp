@@ -8,9 +8,10 @@
 
 import { parse } from "bcp-47";
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
+import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
 
 export type Verdict = "violation" | "ok" | "inapplicable" | "unreadable";
-export type Oracle = (declaration: Record<string, unknown>) => Verdict;
+export type Oracle = (declaration: Record<string, unknown>, text?: string) => Verdict;
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -368,11 +369,23 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       return Object.keys(stream.display.fields).every((key) => Object.hasOwn(properties, key)) ? "ok" : "violation";
     }),
   "5.5-1": (declaration) => eachLanguageMap(declaration, (map) => Object.keys(map).every(isWellFormedLanguageTag)),
-  "5.5-2": (declaration) =>
-    eachLanguageMap(declaration, (map) => {
+  "5.5-2": (declaration, text) => {
+    const parsed = eachLanguageMap(declaration, (map) => {
       const keys = Object.keys(map).map((key) => key.toLowerCase());
       return new Set(keys).size === keys.length;
-    }),
+    });
+    if (parsed === "violation" || parsed === "inapplicable") {
+      return parsed;
+    }
+    // A parsed map keeps the last of two identical keys: only the served text can show the repeat.
+    if (text === undefined) {
+      return "unreadable";
+    }
+    if (repeatedLanguageKeyPointers(text).length > 0) {
+      return "violation";
+    }
+    return parsed;
+  },
   "5.5-3": (declaration) =>
     eachLanguageMap(
       declaration,

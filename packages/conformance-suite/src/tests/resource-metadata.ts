@@ -5,6 +5,7 @@ import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, request, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -12,6 +13,23 @@ import { object, rows } from "./record-wire.ts";
 const VERSION_HEADER = "PDPP-Version";
 const CORE_VERSION = "0.1";
 const TRAILING_SLASH = /\/$/u;
+
+/**
+ * The HEAD leg of RS-11. Core 2486 puts the version header on error responses too, so an error status that
+ * carries it breaks no rule, but it is no observation of a HEAD that selected the contract for a read that
+ * succeeds (Core 2384 reports a HEAD failure through its status). Only a successful HEAD is credited.
+ */
+function headConfirmation(head: Awaited<ReturnType<typeof request>>, evidence: Evidence[]): CaseVerdict {
+  if (head.headers.get(VERSION_HEADER) !== CORE_VERSION || head.text !== "") {
+    return fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
+  }
+  return head.status >= 200 && head.status < 300
+    ? pass(evidence)
+    : unverified(
+        `The HEAD read of a granted stream answered ${head.status}, so no successful HEAD response was observed to confirm contract 0.1.`,
+        evidence
+      );
+}
 
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
   const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
@@ -22,23 +40,17 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
   const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
   const receivedAt = Date.now();
   const evidence = [listing.evidence, metadata.evidence, records.evidence];
-  const streamItem = rows(listing.json)?.find((row) => row.name === stream);
-  const streamMetadata = object(metadata.json);
-  const recordPage = object(records.json);
-  if (
-    [listing, metadata, records].some((read) => read.status !== 200) ||
-    !streamItem ||
-    !streamMetadata ||
-    !recordPage
-  ) {
-    return { samples: null, evidence };
-  }
+  const streamItem = listing.status === 200 ? rows(listing.json)?.find((row) => row.name === stream) : undefined;
+  const streamMetadata = metadata.status === 200 ? object(metadata.json) : undefined;
+  const recordPage = records.status === 200 ? object(records.json) : undefined;
+  // A surface that did not decode is a gap in coverage, not a reason to discard what the others showed.
   const samples = [
     { body: streamItem, receivedAt: listingAt },
     { body: streamMetadata, receivedAt: metadataAt },
     { body: recordPage, receivedAt },
-  ].filter(({ body }) => Object.hasOwn(body, "freshness"));
-  return { samples, evidence };
+  ].flatMap(({ body, receivedAt: at }) => (body && Object.hasOwn(body, "freshness") ? [{ body, receivedAt: at }] : []));
+  const complete = !!(streamItem && streamMetadata && recordPage);
+  return { samples, complete, evidence };
 }
 
 async function captureClientFreshnessWithMetadata(context: CaseContext) {
@@ -57,17 +69,16 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
       verdict: unverified("Could not issue the fixture grant to read client freshness."),
     };
   }
-  const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
-  if (!samples) {
-    return {
-      kind: "unavailable" as const,
-      verdict: unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence),
-    };
-  }
+  const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
   if (!samples.length) {
     return {
       kind: "unavailable" as const,
-      verdict: unverified("The stream listing, metadata and record page attached no freshness.", evidence),
+      verdict: unverified(
+        complete
+          ? "The stream listing, metadata and record page attached no freshness."
+          : "Requires successful reads of the sampled Core freshness surfaces.",
+        evidence
+      ),
     };
   }
   const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
@@ -86,6 +97,7 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   return {
     kind: "observed" as const,
     samplesWithEntries,
+    complete,
     evidence,
     metadata: () => {
       metadataRead ??= readMetadata();
@@ -108,7 +120,14 @@ function freshnessCase(
     assertion,
     async run(context) {
       const capture = await observeClientFreshness(context);
-      return capture.kind === "unavailable" ? capture.verdict : judge(capture);
+      if (capture.kind === "unavailable") {
+        return capture.verdict;
+      }
+      const verdict = await judge(capture);
+      // A pass needs every sampled surface; an observed defect on any of them stands without the rest.
+      return verdict.outcome === "pass" && !capture.complete
+        ? unverified("Requires successful reads of every sampled Core freshness surface.", capture.evidence)
+        : verdict;
     },
   };
 }
@@ -312,10 +331,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (rejected.status !== 400 || rejected.headers.get(VERSION_HEADER) !== CORE_VERSION) {
         return fail("The unknown-parameter error under selected contract 0.1 failed to confirm 0.1.", evidence);
       }
-      // HEAD is the bodyless form of the GET that answered 200 above; an error status confirms nothing.
-      return head.status === 200 && head.headers.get(VERSION_HEADER) === CORE_VERSION && head.text === ""
-        ? pass(evidence)
-        : fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
+      return headConfirmation(head, evidence);
     },
   },
   freshnessCase(
@@ -351,7 +367,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
         return unverified("Requires a declared client freshness granularity.", evidence);
       }
-      return (advertisedGranularity(metadata) ?? 0) >= 3600
+      // The minimum is Core's own: judged on the declared integer, whatever magnitude a window could hold.
+      const declared = metadata.pdpp_freshness_granularity_seconds;
+      return typeof declared === "number" && Number.isInteger(declared) && declared >= 3600
         ? pass(evidence)
         : fail("Client freshness granularity must be an integer of at least 3600 seconds.", evidence);
     }
@@ -382,19 +400,19 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!(grant && instances)) {
         return unverified("Requires instance handles from the issued grant for the sampled stream.");
       }
-      const { samples, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
-      if (!samples) {
+      const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      if (samples.some(({ body }) => !matchesFreshnessMembership(body.freshness, instances))) {
+        return fail(
+          "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
+          evidence
+        );
+      }
+      if (!complete) {
         return unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence);
       }
-      if (!samples.length) {
-        return unverified("The stream listing, metadata and record page attached no freshness.");
-      }
-      return samples.every(({ body }) => matchesFreshnessMembership(body.freshness, instances))
+      return samples.length
         ? pass(evidence)
-        : fail(
-            "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
-            evidence
-          );
+        : unverified("The stream listing, metadata and record page attached no freshness.", evidence);
     },
   },
 ];

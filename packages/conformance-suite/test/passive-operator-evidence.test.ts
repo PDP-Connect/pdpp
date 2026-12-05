@@ -562,6 +562,37 @@ it("does not judge or credit what the records cannot settle", () => {
   }
 });
 
+it("counts a read only when its terminal reply was decoded: success, or an explicit structured refusal for the wide read", () => {
+  const settled = (change: (draft: LiveUpstreamScopeEvidence) => void) => {
+    const evaluation = evaluateLiveUpstreamScope(live(change));
+    assert.deepEqual(evaluation.problems, []);
+    assert.deepEqual(only(evaluation, "violated"), []);
+    return evaluation;
+  };
+  const gaps: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
+    ["a bare redirect on the wide read", (d) => Object.assign(d.wideRead, { status: 302, markersReturned: [] }), "wideRead-reply"],
+    ["a bare redirect on the allowed read", (d) => Object.assign(d.allowedRead, { status: 302 }), "allowedRead-reply"],
+    ["an unstructured refusal on the wide read", (d) => Object.assign(d.wideRead, { status: 403, markersReturned: [] }), "wideRead-reply"],
+    ["a refusal of the allowed read", (d) => Object.assign(d.allowedRead, { status: 403 }), "allowedRead-reply"],
+    ["a successful wide reply that decoded to nothing", (d) => Object.assign(d.wideRead, { markersReturned: [] }), "wideRead-reply"],
+  ];
+  for (const [name, change, facet] of gaps) {
+    const evaluation = settled(change);
+    assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
+  }
+  const refused = settled((d) =>
+    Object.assign(d.wideRead, { status: 403, markersReturned: [], structuredRefusal: true })
+  );
+  assert.ok(only(refused, "verified").includes("wideRead-reply"));
+  assert.ok(!only(refused, "unobserved").includes("wideRead-reply"));
+  // An excluded marker behind an undecoded status stays visible by name, as with any failed control.
+  const leaking = evaluateLiveUpstreamScope(
+    live((d) => Object.assign(d.wideRead, { status: 302, markersReturned: ["m-excluded-secret-1"] }))
+  );
+  assert.ok(only(leaking, "unobserved").includes("wideRead-reply-scope"));
+  assert.ok(!only(leaking, "verified").includes("wideRead-reply-scope"));
+});
+
 it("never fails a read the log shows served from held data, even if it returns excluded data", () => {
   const materialized = live((d) => {
     withoutFirstRequest(d);
@@ -1771,4 +1802,49 @@ it("an artifact problem is never outweighed by a violated finding in the same ev
     findings: [{ facet: "endpoint", detail: "returned 405", state: "violated" }],
   });
   assert.equal(verdict.outcome, "not-verified");
+});
+
+it("fails a withheld deletion that the fresh control still serves and the next session never reports", async () => {
+  const deleted = withheldCapture(false);
+  const stillServed = edited(deleted, (draft) => {
+    Object.assign(draft.next[0] ?? {}, { rows: [] });
+    const victim = {
+      object: "record",
+      instanceId: draft.seed.instanceId,
+      stream: draft.seed.context.stream,
+      id: draft.seed.victimId,
+      dataSha256: draft.seed.victimDataSha256,
+      emittedAt: T0,
+    };
+    const [stable] = draft.current[0]?.rows ?? [];
+    draft.current = [
+      {
+        ...draft.current[0],
+        hasMore: true,
+        nextCursorSha256: sha("fresh"),
+        nextCheckpointSha256: undefined,
+        rows: [stable],
+      },
+      {
+        ...draft.current[0],
+        cursorSha256: sha("fresh"),
+        sentAt: T0 + 100,
+        receivedAt: T0 + 101,
+        hasMore: false,
+        rows: [victim],
+      },
+    ] as typeof draft.current;
+  });
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { deleted: stillServed } }), DELETED_CASE), "fail");
+});
+
+it("fails a withheld reinsertion that the fresh control never serves after it committed", async () => {
+  const reinserted = withheldCapture(true);
+  const lost = edited(reinserted, (draft) => {
+    Object.assign(draft.next[0] ?? {}, { rows: [] });
+    const [first] = draft.current;
+    draft.current = [{ ...first, hasMore: false, nextCursorSha256: undefined, rows: [first?.rows?.[0]] }] as never;
+    Object.assign(draft.current[0] ?? {}, { nextCheckpointSha256: sha("checkpoint issued at 90"), sentAt: T0 + 90 });
+  });
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: lost } }), REINSERTED_CASE), "fail");
 });

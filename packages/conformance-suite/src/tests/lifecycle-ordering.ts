@@ -9,6 +9,9 @@ import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
 
+// A refusal exposes no erasure instruction: the stale state may not promote or infer one.
+const ERASURE_FIELDS = /erasure|instruction_id|accepted_at|effective_at|stop_use_by/u;
+
 function tracksInstruction(actual: Readonly<Record<string, unknown>>, before: Readonly<Record<string, unknown>>) {
   const original = object(before.erasure);
   const observed = object(actual.erasure);
@@ -59,6 +62,20 @@ async function acceptsCurrentWrite(fixture: LifecycleFixture, query: LifecycleCl
   );
 }
 
+/** The pending write must be refused by the authority recheck itself; a server error or an empty reply is no decision. */
+function writeRefusal(wire: PdppResponse, actual: Readonly<Record<string, unknown>>) {
+  const refused = actual.error === "current_authentication_required";
+  if (wire.status < 400 && !refused) {
+    return fail("The pending write succeeded using authority ended before its decision.");
+  }
+  const structured = wire.status < 500 && typeof object(wire.json).error === "string";
+  return refused || structured ? undefined : unverified("The pending write returned no structured authority decision.");
+}
+
+/** An observed assessment that is not the ended, erasing state. A missing assessment is not observed. */
+const notEnded = (answer: Readonly<Record<string, unknown>>) =>
+  answer.read_state !== undefined && !(answer.read_state === "revoked" && answer.held_data === "erase");
+
 const inFlight = (operation: "query" | "write") =>
   lifecycleCase(
     operation === "query" ? "AS-40" : "AS-44",
@@ -87,9 +104,9 @@ const inFlight = (operation: "query" | "write") =>
           ? pass()
           : fail("A late-computed lifecycle query relied on a stale positive assessment.");
       }
-      const denied = wire.status >= 400 || actual.error === "current_authentication_required";
-      if (!denied) {
-        return fail("The pending write succeeded using authority ended before its decision.");
+      const refusal = writeRefusal(wire, actual);
+      if (refusal) {
+        return refusal;
       }
       await fixture.advanceTo(T0 + 5 * HOUR);
       return matches(entry(await query(grant), grant), "revoked", "permitted", endedAt)
@@ -136,7 +153,8 @@ const staleReplica = lifecycleCase(
     if (
       stale.status === 503 &&
       object(stale.json).error === "temporarily_unavailable" &&
-      stale.headers.get("retry-after")
+      stale.headers.get("retry-after") &&
+      !ERASURE_FIELDS.test(stale.text)
     ) {
       return pass();
     }
@@ -188,7 +206,7 @@ const faultBeforeAck = lifecycleCase(
   "terminal-currency-evidence-failure-prevents-acknowledgement",
   "The AS withholds acknowledgement when a controlled write of terminal-event currency evidence fails.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, query) => {
     if (!fixture.failNextTerminalEvidenceWrite) {
       return unverified("No bounded fault at the actual persistence point for terminal-event currency evidence.");
     }
@@ -207,9 +225,17 @@ const faultBeforeAck = lifecycleCase(
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     const retry = await fixture.ownerErase(failed.grantId, "now");
-    return retry.acknowledged
+    if (!retry.acknowledged) {
+      return fail("Owner erasure could not complete after the bounded write fault cleared.");
+    }
+    const applied = entry(await query(failed), failed);
+    if (applied.read_state === undefined) {
+      return unverified("No assessment of the retried erasure after its acknowledgement.");
+    }
+    return matches(applied, "revoked", "erase", time(applied.ended_at)) &&
+      (retry.instruction === undefined || object(applied.erasure).instruction_id === retry.instruction.id)
       ? pass()
-      : fail("Owner erasure could not complete after the bounded write fault cleared.");
+      : fail("The retried erasure was acknowledged but the grant does not show it in effect.");
   }
 );
 
@@ -229,6 +255,9 @@ const historyRetention = lifecycleCase(
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     const original = entry(await query(target), target);
+    if (notEnded(original)) {
+      return fail("The acknowledged owner erasure is not in effect: the grant is still readable.");
+    }
     const instructionId = object(original.erasure).instruction_id;
     const recovery = await fixture.recover(target.clientId, [target.grantId]);
     const token = object(recovery.body).access_token;
@@ -244,7 +273,11 @@ const historyRetention = lifecycleCase(
       retention_basis: "synthetic legal duty",
       retention_scope: "synthetic invoices",
     };
-    if (!matches(entry(await query(target, report, token), target), "revoked", "erase", T0)) {
+    const retained = entry(await query(target, report, token), target);
+    if (notEnded(retained)) {
+      return fail("A retained-duty report brought the erased grant back to a readable state.");
+    }
+    if (!matches(retained, "revoked", "erase", T0)) {
       return unverified("Could not establish a legally retained unresolved duty before compaction.");
     }
     await fixture.advanceTo(T0 + 60 * DAY);
@@ -272,6 +305,7 @@ const historyRetention = lifecycleCase(
     const owner = await fixture.ownerReview("erasure", [target.grantId]);
     const correctedRow = owner.grants.find(({ grantId }) => grantId === target.grantId);
     return updated.status === 200 &&
+      matches(entry(updated, target), "revoked", "erase", T0) &&
       tracksInstruction(entry(updated, target), original) &&
       correctedRow?.retainedUntil === "unknown" &&
       correctedRow.retainedHistory?.some((event) => event.retainedUntil === retainedUntil)

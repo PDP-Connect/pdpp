@@ -189,3 +189,26 @@ it("a fresh accessor fixture must serve the subject, release and exact role scop
   assert.equal(await outcome(base({ roles: ["client", "resource-server"] }), {}), "not-verified", "another role scope");
   assert.equal(await outcome(base({}), {}), "pass", "an ephemeral fixture address is not identity");
 });
+
+const pins = (id: string, config = "1") => ({
+  artifactSha256: ["a".repeat(64)],
+  configSha256: config.repeat(64),
+  party: { id },
+});
+const release = (config: string) => ({ artifactSha256: ["a".repeat(64)], configSha256: config.repeat(64) });
+const withFields = (fields: object) => () => Object.assign(example(), fields);
+
+it("an isolated client case runs only on a factory target that names the same subject, production and roles", async () => {
+  const base = { subject: pins("acme"), production: release("1") };
+  const run = async (factory: () => TargetAdapter) => {
+    const report = await runSuite(Object.assign(example(), base), [selection], { createClientTarget: factory });
+    return report.clauseCases[0]?.outcome;
+  };
+  assert.equal(await run(withFields(base)), "pass");
+  assert.equal(await run(withFields({ ...base, subject: pins("other") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, subject: pins("acme", "2") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, subject: undefined })), "not-verified");
+  assert.equal(await run(withFields({ ...base, production: release("2") })), "not-verified");
+  assert.equal(await run(withFields({ ...base, production: undefined })), "not-verified");
+  assert.equal(await run(withFields({ ...base, roles: ["client", "authorization-server"] })), "not-verified");
+});

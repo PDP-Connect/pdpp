@@ -1213,6 +1213,12 @@ const EXTENSION_DEPARTURES: Readonly<Record<string, unknown>> = {
     ...GRANT,
     extensions: { "https://fixture.invalid/profile/search": { processing_permissions: [TRAINING] } },
   },
+  "carries a permission in an array inside extensions": {
+    ...GRANT,
+    extensions: { "https://fixture.invalid/profile/search": [{ processing_permissions: [TRAINING] }] },
+  },
+  "adds a grant member outside the Core table": { ...GRANT, admin: true },
+  "adds a stream member outside the Core table": { ...GRANT, streams: [{ ...GRANT.streams[0], all_records: true }] },
   "narrows an approved processing permission": { ...TRAINING_GRANT, processing_permissions: [] },
   "restricts to one resource that was not approved": {
     ...GRANT,

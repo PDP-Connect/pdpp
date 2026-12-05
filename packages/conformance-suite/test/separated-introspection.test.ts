@@ -365,24 +365,211 @@ it("a refused read is not credited if the captured AS context omitted the intend
   assert.equal(mismatched.outcome, "not-verified", mismatched.detail ?? "");
 });
 
-it("AS-29 judges each independent capture before it asks for distinct grant IDs", async () => {
+it("AS-29 judges a changed binding even when two captures carry the same issued grant id", async () => {
   const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
-    caseId.includes("separated-grants-preserve-pairwise")
+    caseId.endsWith("/separated-grants-preserve-pairwise-and-cross-source-instance-scope")
   );
   assert.ok(testCase);
-  const base = fixture();
-  const sameGrant = { ...base, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
-  // The repeated consent returned the same grant ID: the distinction cannot be established.
-  const unresolved = await runCase(testCase, makeContext(adapterWith(sameGrant), []));
+  const baseline = fixture();
+  assert.ok(baseline.client && baseline.otherSource);
+  const sameId = { ...baseline, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
+  // Equal ids alone leave the distinction unresolved.
+  const unresolved = await runCase(testCase, makeContext(adapterWith(sameId), []));
   assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
-  // A different, independently approved capture is plainly broken: that observation stands.
-  const inactive = {
-    ...sameGrant,
-    otherClient: {
-      ...(sameGrant.otherClient as IntrospectedIssuance),
-      introspection: { status: 200, body: { active: false } },
+  // The other source's introspection names a different client than the approval: an observed changed binding.
+  const changed = {
+    ...sameId,
+    otherSource: {
+      ...baseline.otherSource,
+      introspection: {
+        status: 200,
+        body: { ...(baseline.otherSource.introspection.body as object), client_id: "tampered-client" },
+      },
     },
   };
-  const observed = await runCase(testCase, makeContext(adapterWith(inactive), []));
-  assert.equal(observed.outcome, "fail", observed.detail ?? "");
+  const result = await runCase(testCase, makeContext(adapterWith(changed), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a client record result carrying RS-only bindings fails even without an observed internal subject", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-client-records-omit-internal-subject")
+  );
+  assert.ok(testCase);
+  const baseline = fixture();
+  assert.ok(baseline.frozenRead);
+  const { internalSubject: _omitted, ...withoutSubject } = baseline.frozenRead;
+  const leaked = {
+    ...baseline,
+    frozenRead: {
+      ...withoutSubject,
+      control: read(CONTROL, { ...POSITIVE, pdpp_instance_bindings: [BINDING] }, ["title"]),
+    },
+  };
+  const result = await runCase(testCase, makeContext(adapterWith(leaked), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an owner context that carries client grant authority fails even when only one source was captured", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-owner-context-is-grantless-and-unique")
+  );
+  assert.ok(testCase);
+  const baseline = fixture();
+  assert.ok(baseline.owner);
+  const [first] = baseline.owner.bindings;
+  assert.ok(first);
+  const oneSource = {
+    ...baseline,
+    owner: {
+      ...baseline.owner,
+      bindings: [first],
+      introspection: {
+        status: 200,
+        body: {
+          active: true,
+          pdpp_token_kind: "owner",
+          subject_id: OWNER,
+          grant_id: "g1",
+          pdpp_instance_bindings: [first],
+        },
+      },
+    },
+  };
+  const result = await runCase(testCase, makeContext(adapterWith(oneSource), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+const DID_NOT_SUPPLY = /did not supply/u;
+const DIFFERENT_GRANT = /different grant or instance bindings/u;
+
+const caseBySlug = (slug: string) => {
+  const found = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+  assert.ok(found, slug);
+  return found;
+};
+
+const LEAKY = list({ id: "row", data: { ...PUBLIC_RECORD, note: "Outside the frozen floor" } });
+const LATER_GRANT = grant(CLIENT, "pairwise-a", SOURCE, { ...STREAM, required_fields: ["id", "note"] });
+
+function frozenWith(change: (frozen: FrozenReadEvidence) => FrozenReadEvidence): SeparatedIntrospectionFixture {
+  const baseline = fixture();
+  assert.ok(baseline.frozenRead);
+  return { ...baseline, frozenRead: change(baseline.frozenRead) };
+}
+
+const SPARSE = "separated-sparse-read-follows-frozen-introspected-floor";
+const NO_RECORDS = "separated-client-records-omit-internal-subject";
+
+it("a sparse control read that returned a forbidden field fails even when the later introspection shows another grant", async () => {
+  const result = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          control: read(CONTROL, LEAKY, ["title"]),
+          afterDeclarationChange: read(context(LATER_GRANT), POSITIVE, ["title"]),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a sparse control read that returned a forbidden field fails when the later read was never captured", async () => {
+  const { afterDeclarationChange: _later, ...rest } = frozenWith((frozen) => ({
+    ...frozen,
+    control: read(CONTROL, LEAKY, ["title"]),
+  })).frozenRead as FrozenReadEvidence;
+  const baseline = fixture();
+  const result = await runCase(caseBySlug(SPARSE), makeContext(adapterWith({ ...baseline, frozenRead: rest }), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("the sparse read case names a missing later capture and an observed changed grant differently", async () => {
+  const missing = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          afterDeclarationChange: {
+            ...read(CONTROL, POSITIVE, ["title"]),
+            introspection: { status: 503, body: {} },
+          },
+        }))
+      ),
+      []
+    )
+  );
+  const changed = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          afterDeclarationChange: read(context(LATER_GRANT), POSITIVE, ["title"]),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+  assert.equal(changed.outcome, "not-verified", changed.detail ?? "");
+  assert.match(missing.detail ?? "", DID_NOT_SUPPLY);
+  assert.match(changed.detail ?? "", DIFFERENT_GRANT);
+});
+
+it("an internal subject in a refused client read fails instead of being dropped as a missing control", async () => {
+  const result = await runCase(
+    caseBySlug(NO_RECORDS),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          control: read(CONTROL, { error: { code: "server_error" }, subject_id: OWNER }, ["title"], 500),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an undecodable or unsuccessful client read is not credited with omitting the internal subject", async () => {
+  for (const control of [
+    read(CONTROL, undefined, ["title"]),
+    read(CONTROL, "", ["title"], 500),
+    read(CONTROL, {}, ["title"]),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each capture is judged separately.
+    const result = await runCase(
+      caseBySlug(NO_RECORDS),
+      makeContext(adapterWith(frozenWith((frozen) => ({ ...frozen, control }))), [])
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  }
+  it("AS-29 judges each independent capture before it asks for distinct grant IDs", async () => {
+    const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+      caseId.includes("separated-grants-preserve-pairwise")
+    );
+    assert.ok(testCase);
+    const base = fixture();
+    const sameGrant = { ...base, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
+    // The repeated consent returned the same grant ID: the distinction cannot be established.
+    const unresolved = await runCase(testCase, makeContext(adapterWith(sameGrant), []));
+    assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
+    // A different, independently approved capture is plainly broken: that observation stands.
+    const inactive = {
+      ...sameGrant,
+      otherClient: {
+        ...(sameGrant.otherClient as IntrospectedIssuance),
+        introspection: { status: 200, body: { active: false } },
+      },
+    };
+    const observed = await runCase(testCase, makeContext(adapterWith(inactive), []));
+    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+  });
 });

@@ -1,0 +1,39 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { clientCredentials } from "../src/harness/client-credentials.ts";
+import { createFixtureGrants } from "../src/harness/client-grants.ts";
+import type { FixtureGrant } from "../src/harness/client-selection.ts";
+
+const NOW = Date.parse("2026-01-01T00:00:00Z");
+
+const grant = (expiresAt: string | undefined, accessMode: FixtureGrant["access_mode"] = "continuous"): FixtureGrant => ({
+  access_mode: accessMode,
+  client: { client_id: "fixture-client" },
+  ...(expiresAt && { expires_at: expiresAt }),
+  grant_id: "grant-1",
+  issued_at: new Date(NOW).toISOString(),
+  purpose_code: "https://pdpp.dev/purposes/test",
+  source: { id: "source", kind: "connector" },
+  source_declaration: { version: "1" },
+  streams: [],
+  subject: { id: "owner" },
+  version: "0.1.0",
+});
+
+const grants = () => createFixtureGrants(() => NOW, clientCredentials({ clientId: "fixture-client" }));
+
+// A token response with a past or zero deadline gives a client nothing to rely on.
+for (const expiresAt of ["2025-12-31T23:59:00Z", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500Z"]) {
+  it(`does not issue a token for a window that has closed or closes within the second (${expiresAt})`, () => {
+    const result = grants().issue(grant(expiresAt));
+    assert.equal(result, undefined, JSON.stringify(result));
+  });
+}
+
+it("issues a token with a positive expires_in for an open window", () => {
+  const result = grants().issue(grant("2026-01-02T00:00:00Z"));
+  assert.ok(result && (result.expires_in ?? 0) > 0);
+});

@@ -20,7 +20,7 @@ import type { RecordOperatorFixture } from "../harness/record-operator-fixture.t
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { matchesStored, openEmptyOperator, ownerReads, sample } from "./record-operator.ts";
+import { matchesStored, openEmptyOperator, ownerReads, sample, terminal } from "./record-operator.ts";
 
 type Write = Awaited<ReturnType<RecordOperatorFixture["write"]>>;
 type Stored = "absent" | "original" | "other" | "replaced";
@@ -62,14 +62,18 @@ async function control(context: CaseContext, semantics: "append_only" | "mutable
   return arranged ? rewriteProbe(context, arranged.fixture, semantics) : undefined;
 }
 
-/** A known behavior on the unrecognized stream is a failure whatever the controls showed. */
+/** An observed conflict or replacement is a failure whether or not the controls showed their behavior. */
 function knownBehavior(probe: Probe, evidence: readonly Evidence[]): CaseVerdict | undefined {
   if (probe.rewrite === "conflict") {
     return fail("A differing rewrite on the unrecognized stream reported the append-only conflict outcome.", evidence);
   }
-  return probe.stored === "replaced"
-    ? fail("A differing rewrite on the unrecognized stream replaced the stored record like mutable_state.", evidence)
-    : undefined;
+  if (probe.stored === "replaced") {
+    return fail(
+      "A differing rewrite on the unrecognized stream replaced the stored record like mutable_state.",
+      evidence
+    );
+  }
+  return undefined;
 }
 
 function judgeRefusal(probe: Probe, evidence: readonly Evidence[]): CaseVerdict {
@@ -83,6 +87,19 @@ function judgeRefusal(probe: Probe, evidence: readonly Evidence[]): CaseVerdict 
   }
   return unverified(
     `The unrecognized stream's outcomes (insert ${insert}, rewrite ${rewrite}, stored ${stored}) show neither known behavior nor an explicit refusal.`
+  );
+}
+
+function controlsShowBothBehaviors(appendOnly: Probe | undefined, mutable: Probe | undefined): appendOnly is Probe {
+  return Boolean(
+    appendOnly &&
+      mutable &&
+      appendOnly.insert === "accepted" &&
+      appendOnly.rewrite === "conflict" &&
+      appendOnly.stored === "original" &&
+      mutable.insert === "accepted" &&
+      mutable.rewrite === "accepted" &&
+      mutable.stored === "replaced"
   );
 }
 
@@ -109,8 +126,11 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
       }
       const appendOnly = await control(context, "append_only");
       const mutable = await control(context, "mutable_state");
-      // The unrecognized stream is probed whatever the controls showed: either known behavior on it is a failure.
-      // The controls decide only whether a refusal or any other outcome is credited.
+      // The stream must be owner-readable and empty before this fixture write can isolate its semantics.
+      const opening = terminal(await ownerReads(context, unrecognized).sync("beginning"));
+      if (opening?.records.length !== 0) {
+        return unverified("The unrecognized stream is not owner-readable and empty, so a probe on it proves nothing.");
+      }
       const probe = await rewriteProbe(context, unrecognized, "unrecognized-semantics");
       const evidence = [appendOnly?.evidence, mutable?.evidence, probe.evidence].filter(
         (entry): entry is Evidence => entry !== undefined
@@ -122,11 +142,7 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
       if (!(appendOnly && mutable)) {
         return unverified("Requires fresh empty append_only and mutable_state recordOperatorFixture controls.");
       }
-      const showsConflict =
-        appendOnly.insert === "accepted" && appendOnly.rewrite === "conflict" && appendOnly.stored === "original";
-      const showsReplacement =
-        mutable.insert === "accepted" && mutable.rewrite === "accepted" && mutable.stored === "replaced";
-      if (!(showsConflict && showsReplacement)) {
+      if (!controlsShowBothBehaviors(appendOnly, mutable)) {
         return unverified(
           "The known-semantics controls did not show the append-only conflict and the mutable replacement through the fixture path, so a probe on the unrecognized stream cannot tell them apart."
         );

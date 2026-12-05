@@ -889,7 +889,7 @@ wait_until_ready() {
   local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ]; do
     if grep -q '"ready":true' "$LOG_FILE" 2>/dev/null &&
-      curl -fsS -o /dev/null --max-time 3 \
+      curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
         "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "ready after ~${SECONDS}s on :$PORT"
       return 0
@@ -994,6 +994,48 @@ compose_target_version() {
   printf '%s' "$version"
 }
 
+# Start the server and record its PID and identity. The child exists before its
+# record does, so any failure between the two must end THAT child: with no
+# record, no later `stop` or `status` could ever find it. The child is our own
+# just-spawned background job (a zombie holds its PID until reaped), so killing
+# it by number is not a reused-PID risk. $1.. = the command to run in $RUN_DIR.
+launch_server() {
+  (
+    cd "$RUN_DIR"
+    spawn_detached "$LOG_FILE" "$@"
+    local pid=$! identity=""
+    if identity="$(process_identity "$pid" 2>/dev/null)" && [ -n "$identity" ] &&
+      printf '%s\n' "$pid" | write_private "$PID_FILE" &&
+      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"; then
+      exit 0
+    fi
+    kill -KILL "$pid" 2>/dev/null || true
+    rm -f -- "$PID_FILE" "$PID_IDENTITY"
+    exit 1
+  )
+}
+
+# End the server this run recorded, after it failed to become ready. It ends the
+# process only when the recorded identity confirms it is still the process this
+# run started. When the identity is missing or does not match, the PID may now
+# belong to something else, so nothing is signalled and the records stay for
+# `stop` and the operator to inspect.
+teardown_recorded_server() {
+  local pid
+  [ -f "$PID_FILE" ] && [ ! -L "$PID_FILE" ] || return 0
+  pid="$(cat -- "$PID_FILE")"
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then
+    if [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] &&
+      stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")"; then
+      rm -f -- "$PID_FILE" "$PID_IDENTITY"
+      return 0
+    fi
+    log "could not confirm that PID $pid is still the server this run started; leaving it and its records ($PID_FILE) untouched."
+    return 1
+  fi
+  rm -f -- "$PID_FILE" "$PID_IDENTITY"
+}
+
 cmd_up() {
   require_checkout
   lock_state_dir
@@ -1015,17 +1057,13 @@ cmd_up() {
 
   log "starting server (state $STATE_DIR)"
   prepare_server_log || die "could not create the server log."
-  (
-    cd "$RUN_DIR"
-    spawn_detached "$LOG_FILE" node --import tsx "$BOOT_FILE_NAME"
-    local pid=$! identity
-    printf '%s\n' "$pid" | write_private "$PID_FILE" || exit 1
-    identity="$(process_identity "$pid")" && [ -n "$identity" ] &&
-      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"
-  ) || die "could not record the server identity."
+  launch_server node --import tsx "$BOOT_FILE_NAME" || die "could not record the server identity."
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
-  wait_until_ready || die "server did not become ready."
+  if ! wait_until_ready; then
+    teardown_recorded_server || true
+    die "server did not become ready."
+  fi
 
   # The per-boot owner token goes to a file in the disposable state directory,
   # never to the committed target config.
@@ -1047,6 +1085,21 @@ cmd_up() {
   log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
 }
 
+# The `compose` verb as an operator runs it. Unlike `up`, which calls cmd_compose
+# under its own lock, this entry point must take the same guards: it replaces
+# the worktree a running server executes from, and writes a tree and identity
+# into the state directory.
+cmd_compose_verb() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+  if recorded_process_alive; then
+    die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR; refusing to replace its tree. Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
+  fi
+  cmd_compose
+}
+
 cmd_env() {
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   cat "$ENV_FILE"
@@ -1063,9 +1116,15 @@ cmd_seed() {
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   # shellcheck disable=SC1090
   . "$ENV_FILE"
+  # The owner token in target.env belongs to the server `up` started, wherever
+  # that was. A custom state dir lets this process's PDPP_VANA_PORT drift from
+  # the recorded run, and the token must follow the recorded URL, never a port
+  # that merely matches today's default.
+  [ -n "${PDPP_VANA_BASE_URL:-}" ] || die "target.env records no PDPP_VANA_BASE_URL; run \`$0 up\` again."
+  BASE_URL="$PDPP_VANA_BASE_URL"
 
   local owner_token
-  owner_token=$(curl -fsS -X POST "$BASE_URL/pdpp/v1/owner/token" \
+  owner_token=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/owner/token" \
     -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" |
     python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])') ||
     die "could not mint an owner token"
@@ -1077,7 +1136,7 @@ import hashlib, base64
 v = "pdpp-conformance-verifier-0000000000000000000000000000"
 print(base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode())')
 
-  session_id=$(curl -fsS -X POST "$BASE_URL/pdpp/v1/authorize" \
+  session_id=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/authorize" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$(python3 - "$CLIENT_ID" "$REDIRECT_URI" "$challenge" "$SOURCE_ID" "$GRANTED_STREAM" <<'PY'
 import json, sys
@@ -1101,7 +1160,7 @@ PY
     )" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session_id"])') ||
     die "authorize failed"
 
-  instance=$(curl -fsS "$BASE_URL/pdpp/v1/authorize/$session_id/review" \
+  instance=$(curl -fsS --connect-timeout 5 --max-time 30 "$BASE_URL/pdpp/v1/authorize/$session_id/review" \
     -H "authorization: Bearer $owner_token" |
     python3 -c '
 import json, sys
@@ -1158,7 +1217,7 @@ print(json.dumps([{
 }]))
 PY
   )
-  accepted=$(curl -fsS -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $BLOB_STREAM failed"
@@ -1177,7 +1236,7 @@ PY
 upload_blob() {
   local owner_token="$1" content="$2"
   printf '%s' "$content" |
-    curl -fsS -X POST "$BASE_URL/v1/blobs/ingest" \
+    curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/blobs/ingest" \
       -H "authorization: Bearer $owner_token" \
       -H "content-type: $BLOB_MIME" \
       --data-binary @- |
@@ -1215,7 +1274,7 @@ for i in range(1, count + 1):
 print(json.dumps(records))
 PY
   )
-  accepted=$(curl -fsS -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $stream failed"
@@ -1231,7 +1290,7 @@ cmd_status() {
   local pid
   pid=$(cat "$PID_FILE")
   if recorded_process_alive; then
-    if curl -fsS -o /dev/null --max-time 3 \
+    if curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
       "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "PID $pid alive and answering on :$PORT"
       return 0
@@ -1354,17 +1413,7 @@ case "${1:-}" in
   # `up` would mean an npm install and a server boot per assertion, which is
   # slow enough that the guard would not be run.
   compose)
-    # Same lock, claim and live-server check as `up`: compose replaces the tree
-    # under the state directory, so it must not run unlocked, into a directory
-    # this script does not own, or beneath a server that is still using it.
-    require_checkout
-    lock_state_dir
-    claim_state_dir
-    refuse_state_symlinks
-    if recorded_process_alive; then
-      die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR; run \`$0 stop\` before composing a new tree."
-    fi
-    cmd_compose
+    cmd_compose_verb
     printf '%s\n' "$RUN_HEAD"
     ;;
   *)

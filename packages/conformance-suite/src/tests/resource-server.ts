@@ -1436,9 +1436,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: realOwner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
-      if (control.status === 401 || control.status === 403) {
+      // The control counts only as a decoded page that serves the seeded records: a 5xx, a redirect or an
+      // empty or undecodable 200 shows no owner read that works, so the refusal above shows nothing.
+      if (!hasSeededRecordPage(control, stream.name)) {
         return unverified(
-          `The genuine owner token was also refused (${control.status}), so this run cannot distinguish syntax-based token handling from a target that rejects all owner reads.`
+          `The genuine owner token did not read a page of the seeded stream (${control.status}), so this run cannot distinguish syntax-based token handling from a target that rejects all owner reads.`
         );
       }
       return pass([response.evidence, control.evidence]);
@@ -1486,9 +1488,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: ordinary.accessToken });
-      if (control.status !== 200) {
+      if (!hasSeededRecordPage(control, stream.name)) {
         return unverified(
-          `The positive control read with an ordinary client token returned ${control.status}, so a refusal of an unrecognized-kind token could not be attributed to its kind.`
+          `The positive control read with an ordinary client token returned ${control.status} without a page of the seeded stream, so a refusal of an unrecognized-kind token could not be attributed to its kind.`
         );
       }
 
@@ -1707,9 +1709,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       // Positive control: the same read without `view` must succeed, so a
       // blanket refusal of client-token reads cannot masquerade as enforcement.
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
-      if (control.status !== 200) {
+      if (!hasSeededRecordPage(control, stream.name)) {
         return unverified(
-          `The control read without \`view\` was also refused (${control.status}), so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
+          `The control read without \`view\` returned ${control.status} without a page of the seeded stream, so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
         );
       }
       return pass([response.evidence, control.evidence]);
@@ -1825,9 +1827,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
 
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
-      if (control.status !== 200) {
+      if (!hasSeededRecordPage(control, stream.name)) {
         return unverified(
-          `The control read without expand_limit[...] was also refused (${control.status}), so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
+          `The control read without expand_limit[...] returned ${control.status} without a page of the seeded stream, so this run cannot distinguish rejection of the parameter from a target that refuses every client-token read.`
         );
       }
       return pass([response.evidence, control.evidence]);
@@ -2260,9 +2262,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: supported.accessToken });
-      if (control.status !== 200) {
+      if (!hasSeededRecordPage(control, stream.name)) {
         return unverified(
-          `The positive control read returned ${control.status}: this target does not serve a grant minted at schema version '${supportedVersion}' at all, so a refusal of an unsupported version proves nothing about version checking.`
+          `The positive control read returned ${control.status} without a page of the seeded stream: this target does not serve a grant minted at schema version '${supportedVersion}' at all, so a refusal of an unsupported version proves nothing about version checking.`
         );
       }
 

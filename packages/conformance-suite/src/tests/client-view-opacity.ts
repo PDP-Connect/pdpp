@@ -67,6 +67,8 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       if (!client.fixture.issuedAuthorizations) {
         return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
+      let unresolved: string | undefined;
+      let plainSent = false;
       for (const [index, view] of VIEW_IDENTIFIERS.entries()) {
         const before = client.fixture.requestLog().length;
         const issued = client.fixture.issuedAuthorizations().length;
@@ -82,30 +84,30 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           );
         }
         if (sent.length === 0) {
-          if (index === 0) {
-            return unverified(
-              `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view or refused this identifier is not a decision about how it treats the identifier.`
-            );
+          if (!plainSent) {
+            // Keep going until an ordinary view proves the app can select by view; a later rewrite still decides this case.
+            unresolved ??= `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.`;
+            continue;
           }
-          // The plain identifier already crossed the request path, so the application can select by view:
-          // sending no view, or refusing, for this identifier is a different treatment of it.
           return fail(
-            `The application selected the plain view ${JSON.stringify(VIEW_IDENTIFIERS[0])} but sent no view in an authorization request for ${JSON.stringify(view)}. Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers, not drop or refuse one because it looks like a URI.`
+            `The application sent view ${JSON.stringify(VIEW_IDENTIFIERS[0])} but dropped or refused the selected view ${JSON.stringify(view)}. Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers, so a client sends a URI-like identifier as it sends any other.`
           );
         }
+        plainSent ||= index === 0;
         const redeemed = redeemedViews(client, issued);
-        if (!(authorized.ok && redeemed.length > 0)) {
-          return unverified(
-            `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`
-          );
-        }
+        // What the fixture redeemed is observed independently of what the application reports, so a wrong view
+        // decides the case whether or not the application says its authorization completed.
         if (redeemed.some((observed) => observed !== view)) {
           return fail(
             `The fixture redeemed view ${redeemed.map((value) => JSON.stringify(value)).join(", ")} for a selection of ${JSON.stringify(view)}.`
           );
         }
+        if (!(authorized.ok && redeemed.length > 0)) {
+          // Only a pass needs the completion; an observed rewrite of a later identifier still decides the case.
+          unresolved ??= `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`;
+        }
       }
-      return pass();
+      return unresolved === undefined ? pass() : unverified(unresolved);
     },
   },
 ];

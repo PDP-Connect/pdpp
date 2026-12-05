@@ -42,10 +42,13 @@ interface Options {
   readonly documentSha256?: string;
   readonly fixture?: Partial<ProvenancePolicyFixture> | "absent";
   readonly knownRouting?: string | null;
-  /** Makes the unrecognized sibling's reads answer with this status and error code, whatever the routing record says. */
-  readonly unknownRefusal?: { readonly status: number; readonly code: string };
+  readonly knownStatus?: number;
   readonly pins?: TargetAdapter["independentPins"];
+  /** What the RS answers when it refuses the unrecognized kind. Defaults to a structured 403. */
+  readonly refusal?: { readonly status: number; readonly body: unknown };
   readonly unknownData?: unknown;
+  /** Makes the unrecognized sibling answer with this status and structured error. */
+  readonly unknownRefusal?: { readonly status: number; readonly code: string };
   readonly unknownStatus?: number;
 }
 
@@ -65,7 +68,7 @@ async function run(treatment: Treatment, options: Options = {}) {
     if (
       !(known || unknown) ||
       url.pathname !== `/v1/streams/${STREAM}/records/${RECORD}` ||
-      ![INSTANCE, "inst-2"].includes(url.searchParams.get("instance_id") ?? "")
+      url.searchParams.get("instance_id") !== INSTANCE
     ) {
       return reply(404, { error: { code: "not_found" } });
     }
@@ -80,8 +83,12 @@ async function run(treatment: Treatment, options: Options = {}) {
     if (unknown && options.unknownStatus !== undefined) {
       return reply(options.unknownStatus, { error: { code: "unavailable" } });
     }
+    if (known && options.knownStatus !== undefined) {
+      return reply(options.knownStatus, { error: { code: "invalid_token" } });
+    }
     if (label === "refused") {
-      return reply(403, { error: { code: "insufficient_scope" } });
+      const { status, body } = options.refusal ?? { status: 403, body: { error: { code: "insufficient_scope" } } };
+      return reply(status, body);
     }
     const data = unknown && options.unknownData !== undefined ? options.unknownData : DATA;
     return reply(200, { object: "record", stream: STREAM, id: RECORD, instance_id: INSTANCE, data });
@@ -181,12 +188,13 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
     await skipped("as-known", { fixture: sameToken }, "share one token");
   });
 
-  it("skips without a positive control: the known sibling must take the named path", async () => {
-    await skipped("as-unknown", { knownRouting: "unknown-class" }, "no positive control");
-    await skipped("as-unknown", { knownRouting: null }, "no positive control");
-    await skipped("refuse", { knownRouting: "unknown-class" }, "no positive control");
+  it("does not credit a clean unrecognized read without a positive control: the known sibling must take the named path", async () => {
+    for (const treatment of ["as-unknown", "refuse"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      await skipped(treatment, { knownRouting: "unknown-class" }, "no positive control");
+      await skipped(treatment, { knownRouting: null }, "no positive control");
+    }
   });
-
   it("skips an unrecognized sibling with no classified routing record", async () => {
     const unclassified = {
       observeRouting: (token: string) => Promise.resolve(token === KNOWN.accessToken ? "known:resource-binding" : null),
@@ -214,30 +222,54 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   });
 });
 
-describe("6.7-3 reports what it observed when a control or arrangement is wrong", () => {
-  it("fails an unrecognized kind routed as known even when the known sibling missed the named path", async () => {
-    for (const knownRouting of ["unknown-class", null]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each run needs a fresh loopback RS.
-      const result = await run("as-known", { knownRouting });
-      assert.equal(result.outcome, "fail", `${knownRouting}: ${result.detail ?? ""}`);
+describe("6.7-3 an observed violation is not hidden by a broken control", () => {
+  it("fails an unrecognized kind routed as known although the known sibling did not take the named path", async () => {
+    for (const options of [
+      { knownRouting: "unknown-class" },
+      { knownRouting: null },
+      { knownStatus: 401 },
+      { knownRouting: "mystery" },
+    ] satisfies Options[]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each option needs a fresh loopback RS.
+      const result = await run("as-known", options);
+      assert.equal(result.outcome, "fail", `${JSON.stringify(options)}: ${result.detail ?? ""}`);
       detailHas(result.detail, "routed as a known provenance class");
     }
   });
+});
 
-  it("skips siblings that read different instances, so the pair does not isolate the kind", async () => {
-    const otherInstance = { siblings: { known: KNOWN, unknown: { ...UNKNOWN, instanceId: "inst-2" } } };
-    const result = await run("refuse", { fixture: otherInstance });
+describe("6.7-3 the sibling grants must differ only in source.kind", () => {
+  const skipped = async (treatment: Treatment, options: Options, expected: string) => {
+    const result = await run(treatment, options);
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    detailHas(result.detail, "differ only in source.kind");
+    detailHas(result.detail, expected);
+  };
+
+  it("skips siblings that name different instances: the refusal may be a missing instance", async () => {
+    const otherInstance = {
+      siblings: { known: KNOWN, unknown: { ...UNKNOWN, instanceId: "inst-elsewhere" } },
+      // The RS answers 404 for an instance it does not hold; a naive recorder still labels the read refused.
+      observeRouting: (token: string) =>
+        Promise.resolve(token === KNOWN.accessToken ? "known:resource-binding" : "refused"),
+    };
+    await skipped("refuse", { fixture: otherInstance }, "different instances");
   });
 
-  it("does not credit a 401, which refuses the credential rather than the provenance class", async () => {
-    const result = await run("refuse", { unknownRefusal: { status: 401, code: "invalid_token" } });
-    assert.equal(result.outcome, "not-verified", result.detail ?? "");
-  });
-
-  it("still credits a 403 refusal of the unrecognized kind", async () => {
-    const result = await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } });
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+  it("credits a refusal only when a live token is refused by authorization, with a structured error", async () => {
+    for (const refusal of [
+      { status: 401, body: { error: { code: "invalid_token" } } },
+      { status: 404, body: { error: { code: "not_found" } } },
+      { status: 403, body: {} },
+      { status: 403, body: { error: {} } },
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each refusal needs a fresh loopback RS.
+      await skipped("refuse", { refusal }, "did not establish an authorization refusal");
+    }
+    const invalidToken = await run("refuse", { unknownRefusal: { status: 401, code: "invalid_token" } });
+    assert.equal(invalidToken.outcome, "not-verified", invalidToken.detail ?? "");
+    assert.equal(
+      (await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } })).outcome,
+      "pass"
+    );
   });
 });

@@ -7,7 +7,8 @@ import { deploymentCase, object } from "./lifecycle-case.ts";
 
 const unknown = "https://conformance.invalid/processing/unregistered";
 
-const MALFORMED_SETS: readonly unknown[] = [
+/** Malformed shapes plus unknown values; none may be ignored, narrowed or replaced by an ordinary grant. */
+const MALFORMED_PERMISSIONS: readonly unknown[] = [
   unknown,
   null,
   [17],
@@ -16,12 +17,14 @@ const MALFORMED_SETS: readonly unknown[] = [
   [""],
   [{}],
   { permission: unknown },
+  { uri: unknown },
   [unknown, unknown],
   [unknown, null],
+  [null, unknown],
   [unknown, "https://pdpp.dev/processing/ai_training"],
 ];
 
-/** Members that carry a credential or a grant. A refusal has none of them, at any depth. */
+/** Credentials are named recursively; a generic `code` is a credential only at the response root. */
 const CREDENTIAL_MEMBERS = new Set([
   "access_token",
   "refresh_token",
@@ -30,9 +33,8 @@ const CREDENTIAL_MEMBERS = new Set([
   "authorization_details",
   "grant_id",
   "grant",
+  "token",
 ]);
-
-/** The authorization-code member is a credential only on the response itself: a nested `code` names an error. */
 const carriesCredential = (value: unknown, topLevel = true): boolean => {
   if (Array.isArray(value)) {
     return value.some((entry) => carriesCredential(entry, false));
@@ -45,7 +47,15 @@ const carriesCredential = (value: unknown, topLevel = true): boolean => {
       CREDENTIAL_MEMBERS.has(name) || (topLevel && name === "code") || carriesCredential(member, false)
   );
 };
+const issuesCredential = (reply: { readonly body: unknown }) => carriesCredential(reply.body);
 
+function classify(reply: { readonly status: number; readonly body: unknown }): "refused" | "wrong" | "undecided" {
+  const { error } = object(reply.body);
+  if (reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
+    return "undecided";
+  }
+  return error === "invalid_authorization_details" ? "refused" : "wrong";
+}
 export const PROCESSING_REFUSAL = deploymentCase(
   "AS-14",
   "malformed-permissions-no-fallback",
@@ -56,28 +66,29 @@ export const PROCESSING_REFUSAL = deploymentCase(
       return unverified("No isolated ordinary authorization and observed OAuth/RAR result.");
     }
     const positive = await fixture.authorizeDetails([fixture.ordinaryDetail]);
-    const controlWorked =
+    const controlWorks =
       positive.status === 200 &&
       typeof object(positive.body).access_token === "string" &&
-      !!object(positive.body).access_token;
-    // The malformed sets are probed even when the control did not work: a credential or grant returned for one of
-    // them is a failure whatever the control shows. Only a refusal needs the control to mean anything.
-    const replies: { readonly status: number; readonly body: unknown }[] = [];
-    for (const value of MALFORMED_SETS) {
+      Boolean(object(positive.body).access_token);
+    const decisions = new Set<ReturnType<typeof classify>>();
+    for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
-      replies.push(await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]));
+      const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
+      if (issuesCredential(reply)) {
+        return fail("A malformed permission request was answered with a credential or grant.");
+      }
+      decisions.add(classify(reply));
     }
-    if (replies.some((reply) => carriesCredential(reply.body))) {
-      return fail("A malformed permission request received a credential or grant.");
+    if (decisions.has("wrong")) {
+      return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
     }
-    if (!controlWorked) {
+    if (!controlWorks) {
       return unverified("The ordinary control did not return an access token.");
     }
-    return replies.every(
-      (reply) =>
-        reply.status >= 400 && reply.status < 500 && object(reply.body).error === "invalid_authorization_details"
-    )
-      ? pass()
-      : fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
+    return decisions.has("undecided")
+      ? unverified(
+          "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
+        )
+      : pass();
   }
 );

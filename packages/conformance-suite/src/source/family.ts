@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import { isDeepStrictEqual } from "node:util";
 import type { Verdict } from "./family-oracles.ts";
 import { isObject, SOURCE_ARTIFACT_ORACLES } from "./family-oracles.ts";
 import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
@@ -78,19 +78,25 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       requirements: [requirement],
       // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
       async run({ declaration, declarationText }) {
-        let verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
+        const readable = declarationText !== undefined && textIsTheDeclaration(declarationText, declaration);
+        // A repeated key is visible only in the published text, and only if that text parses to this declaration.
+        const verdict: Verdict = isObject(declaration)
+          ? oracle(declaration, readable ? declarationText : undefined)
+          : "unreadable";
         const inText = TEXT_CHECKS[definition.id];
-        if (inText !== undefined && verdict !== "violation") {
-          const readable = declarationText !== undefined && textIsTheDeclaration(declarationText, declaration);
-          // A violation seen in the text wins over a member the parsed oracle could not read.
-          if (readable && inText(declarationText)) {
-            verdict = "violation";
-          } else if (verdict === "ok" && !readable) {
-            return {
-              outcome: "not-verified",
-              missingInput: `The declaration text as published, to check ${definition.id} (a parsed declaration cannot show a key repeated exactly)`,
-            };
-          }
+        if (inText !== undefined && verdict !== "violation" && readable && inText(declarationText)) {
+          // Keep the observed textual violation even if another parsed member is unreadable.
+          return {
+            outcome: "fail",
+            detail: `Declaration violates ${definition.id}.`,
+            evidence: evidenceFor(definition.id, "violation"),
+          };
+        }
+        if (inText !== undefined && verdict === "ok" && !readable) {
+          return {
+            outcome: "not-verified",
+            missingInput: `The declaration text as published, to check ${definition.id} (a parsed declaration cannot show a key repeated exactly)`,
+          };
         }
         const evidence = evidenceFor(definition.id, verdict);
         switch (verdict) {

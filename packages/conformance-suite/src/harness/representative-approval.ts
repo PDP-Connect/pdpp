@@ -40,6 +40,17 @@ export interface RepresentativeApproval {
     readonly capacityLabel: string;
     /** The label the surface uses for the data subject. */
     readonly subjectLabel: string;
+    /**
+     * The relationship the approval surface itself carried as structured data (not parsed out of `text`),
+     * with the identifiers the surface bound it to. English wording alone is only a hint; omit this when
+     * the surface carries no structured relationship.
+     */
+    readonly relationship?: {
+      readonly capacity: string;
+      readonly grantorId: string;
+      readonly revision: string;
+      readonly subjectId: string;
+    };
     /** The complete rendered text of the approval statement. */
     readonly text: string;
   };

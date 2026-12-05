@@ -265,8 +265,12 @@ export function createFixtureGrants(
     };
   }
 
+  /** Returns undefined when the grant's window has closed or leaves under a second: no positive `expires_in` exists. */
   function issue(grant: FixtureGrant) {
     const now = clock();
+    if (expiryOf(grant.expires_at) - now < 1000) {
+      return;
+    }
     const state = {
       grant,
       readUntil: grant.access_mode === "single_use" ? now + accessSeconds * 1000 : Number.POSITIVE_INFINITY,

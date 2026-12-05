@@ -149,7 +149,10 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
     );
   }
   if (!sync) {
-    return pass(evidence);
+    return unverified(
+      "Requires an independent write and stored-value readback on the disposable sparse fixture: the resumed sparse row was never observed.",
+      evidence
+    );
   }
   const frozen = await resolvedFieldAllowlist(adapter, grant, stream);
   if (!hasIndependentSparseWitness(fixture, frozen, sync.hiddenField)) {

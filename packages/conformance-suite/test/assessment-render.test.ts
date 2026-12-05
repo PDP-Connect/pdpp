@@ -21,6 +21,11 @@ const present = <T>(value: T | undefined): T => {
 };
 const BAD_ESCAPED = /bad\\\|\\`&lt;script&gt;/u;
 const SUBJECT = /subject/u;
+const FAILED_VERDICT = /failed/u;
+const ALL_PASSED_VERDICT = /every required assertion passed/u;
+const EXIT_ZERO_DISAGREES = /exit code 0 disagrees/u;
+const INCOMPLETE_VERDICT = /incomplete/u;
+const DISAGREES = /disagrees/u;
 const hostile = "bad|`<script>\u001b";
 const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
   caseId: `${id}/case`,
@@ -143,4 +148,51 @@ test("legacy review table escapes untrusted values without code spans", () => {
   assert.ok(row);
   assert.ok(row.includes("bad\\|\\`&lt;script&gt;"));
   assert.equal((row.match(/(?<!\\)\|/gu) ?? []).length, 8);
+});
+
+test("the headline verdict follows the required outcomes, and names an exit code that disagrees", () => {
+  const failing = { ...report, exitCode: 0 as const };
+  const failView = assessmentView(failing);
+  assert.match(failView.verdict, FAILED_VERDICT);
+  assert.doesNotMatch(failView.verdict, ALL_PASSED_VERDICT);
+  assert.equal(failView.exitCodeDisagrees, true);
+  assert.match(renderAssessmentText(failing), EXIT_ZERO_DISAGREES);
+
+  // A failure beats incomplete evidence, so exit code 2 with a failed required record is still a failure.
+  const hidden = { ...report, exitCode: 2 as const };
+  assert.match(assessmentView(hidden).verdict, FAILED_VERDICT);
+  assert.equal(assessmentView(hidden).exitCodeDisagrees, true);
+
+  // A report whose exit code agrees is not flagged.
+  assert.equal(assessmentView(report).exitCodeDisagrees, false);
+  const incomplete = buildAssessmentReport({
+    subject: { id: "subject", version: "1", limits: [] },
+    plan: [present(plan[3])],
+    results: [],
+  });
+  assert.equal(assessmentView(incomplete).exitCodeDisagrees, false);
+  assert.match(assessmentView({ ...incomplete, exitCode: 0 }).verdict, INCOMPLETE_VERDICT);
+  const passing = buildAssessmentReport({
+    subject: { id: "subject", version: "1", limits: [] },
+    plan: [present(plan[0])],
+    results: [present(results[0])],
+  });
+  assert.equal(assessmentView(passing).exitCodeDisagrees, false);
+  assert.match(assessmentView({ ...passing, exitCode: 1 }).verdict, ALL_PASSED_VERDICT);
+  assert.equal(assessmentView({ ...passing, exitCode: 1 }).exitCodeDisagrees, true);
+});
+
+test("CLI exits by the records when the stored exit code says the report passed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "assessment-render-"));
+  try {
+    const file = join(dir, "tampered.json");
+    writeFileSync(file, JSON.stringify({ ...report, exitCode: 0 }));
+    const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, DISAGREES);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

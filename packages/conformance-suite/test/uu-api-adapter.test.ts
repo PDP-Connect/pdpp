@@ -210,3 +210,41 @@ test("the CLI target module names the environment it needs instead of guessing",
     }
   }
 });
+
+test("a 2xx answer counts as a read only when its body decodes to a record list", async () => {
+  for (const body of [{}, { records: "none" }, { message: "ok" }, null]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each body is served by its own short-lived stand-in.
+    const { family, uu } = await open(() => ({ status: 200, body }));
+    const client = await family.openClient();
+    try {
+      const result = await client.readPage("fixture_stream");
+      assert.equal(result.ok, false, JSON.stringify(body));
+      assert.equal(result.status, 200);
+    } finally {
+      await client.fixture.close();
+      await uu.close();
+    }
+  }
+  // A 2xx whose body is not JSON at all is no witness either.
+  const plain = createServer((_request, response) => {
+    response.writeHead(204);
+    response.end();
+  });
+  await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+  const address = plain.address();
+  assert.ok(address && typeof address !== "string");
+  const adapter = createUuApiAdapter({
+    appKey: "uu_test_sk_abc",
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    commit: "c421ab74354f40440320d55b89600fffb7873679",
+    encryptionKey: KEY,
+    seedGrant: () => Promise.resolve({ connectionId: "conn_1" }),
+  });
+  const client = await adapter.families?.heldData?.openClient();
+  try {
+    assert.equal((await client?.readPage("fixture_stream"))?.ok, false);
+  } finally {
+    await client?.fixture.close();
+    await new Promise<void>((resolve) => plain.close(() => resolve()));
+  }
+});

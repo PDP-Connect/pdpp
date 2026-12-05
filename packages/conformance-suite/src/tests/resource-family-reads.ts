@@ -13,14 +13,17 @@ import {
   fetchUrlOf,
   grantOf,
   idsOf,
-  input,
   instanceQuery,
   Observation,
   object,
 } from "./resource-family-kit.ts";
 
-const sameSet = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((value) => b.includes(value));
+/** Equal as multisets: a value listed twice is not the same as two different values. */
+const sameSet = (a: readonly string[], b: readonly string[]) => {
+  const sorted = (values: readonly string[]) => [...values].sort((x, y) => x.localeCompare(y));
+  const [left, right] = [sorted(a), sorted(b)];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 const NAMES = /^.*:\s*/u;
@@ -72,9 +75,9 @@ const invalidExcluded = defineCase(
       }
       const valid = await read(entry.valid);
       seen.expect(
-        valid.status === 200,
+        valid.status === 200 && object(object(valid.json).data).id === entry.valid,
         "A valid record under the same constraint was readable.",
-        `A valid record returned ${valid.status}.`
+        `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`
       );
       if (entry.synced) {
         const sync = await seen.get(family, `/streams/${entry.stream}/records`, {
@@ -151,19 +154,12 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
 /** A sync session over the same grant: every row and the tombstone of a record removed mid-session carry the grant's handle. */
 async function observeSyncHandles(family: ResourcesFamily, seen: Observation, token: string) {
   const { instances, records, streams: names } = family.fixture.cast;
-  const write = input(family.controls?.write, "A control that changes the store's records");
+  const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
   const listed = [instances.first, instances.second];
   const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
-    );
-    return;
-  }
+  // The first page's handles are judged whether or not it can be resumed, and whether or not a write can follow.
   seen.expect(
     first.status === 200 &&
       dataOf(first).length > 0 &&
@@ -173,13 +169,26 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
       .map((row) => JSON.stringify(row.instance_id))
       .join(", ")}, not one of the grant's handles.`
   );
+  if (typeof resume !== "string") {
+    seen.expect(
+      false,
+      "",
+      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
+    );
+    return;
+  }
+  if (!write) {
+    // The tombstone is the only observation that needs a write: what was seen above still decides.
+    seen.unobservable("A control that changes the store's records");
+    return;
+  }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
   const second = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
   const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
   seen.expect(
-    gone?.instance_id === instances.first,
+    second.status === 200 && gone?.instance_id === instances.first,
     "A tombstone carried the handle of the instance the record was removed from.",
-    `The tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`
+    `The resumed sync returned ${second.status}; the tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`
   );
 }
 
@@ -199,9 +208,18 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     return seen.outcome();
   }
   seen.expect(
-    new URL(fetchUrl).searchParams.has("instance_id"),
-    "The injected fetch_url carries instance_id.",
-    "The injected fetch_url omitted instance_id."
+    read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
+    "The injected fetch_url carries the instance_id of the record's instance.",
+    `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`
+  );
+  // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
+  const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+  const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
+  const control = await seen.raw(family, fetchUrl, { token });
+  seen.expect(
+    control.status === 200 && (known === undefined || Buffer.from(control.body).equals(Buffer.from(known))),
+    "The fetch_url with its instance_id fetched the blob.",
+    `The fetch_url with its instance_id returned ${control.status}${control.status === 200 ? " with bytes that differ from the stored blob" : ""}, so a refusal of the bare URL cannot be attributed to the missing instance_id.`
   );
   const bare = new URL(fetchUrl);
   bare.searchParams.delete("instance_id");
@@ -312,6 +330,15 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     token,
     query: { fields: "title,zzzzzz" },
   });
+  const refused = (response: PdppResponse) =>
+    response.status === 403 &&
+    errorOf(response).code === "field_not_granted" &&
+    object(response.json).data === undefined;
+  seen.expect(
+    refused(existing) && refused(invented),
+    "Both requests were refused as field_not_granted with no records.",
+    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`
+  );
   seen.expect(
     shape(existing, "body") === shape(invented, "zzzzzz"),
     "A schema-known and an invented ungranted name were refused identically.",
@@ -336,18 +363,18 @@ const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS
   });
   const keyDesc = orders.key.join(" ");
   seen.expect(
-    order(withoutField) === keyDesc,
+    withoutField.status === 200 && order(withoutField) === keyDesc,
     "Without the cursor field the list followed descending instance and key.",
-    `Without the cursor field the order was ${order(withoutField)}, not ${keyDesc}.`
+    `Without the cursor field the read returned ${withoutField.status} in order ${order(withoutField)}, not ${keyDesc}.`
   );
   const ascending = await seen.get(family, `/streams/${names.primary}/records`, {
     token: keyed.token,
     query: { limit: "100", order: "asc" },
   });
   seen.expect(
-    order(ascending) === keyDesc.split(" ").reverse().join(" "),
+    ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
     "order=asc reversed the key order.",
-    `order=asc returned ${order(ascending)}.`
+    `order=asc returned ${ascending.status} ${order(ascending)}.`
   );
   const withField = await seen.get(family, `/streams/${names.primary}/records`, {
     token: dated.token,
@@ -355,9 +382,9 @@ const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS
   });
   const dateDesc = orders.time.join(" ");
   seen.expect(
-    order(withField) === dateDesc,
+    withField.status === 200 && order(withField) === dateDesc,
     "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-    `With the cursor field granted the order was ${order(withField)}, not ${dateDesc}.`
+    `With the cursor field granted the read returned ${withField.status} in order ${order(withField)}, not ${dateDesc}.`
   );
   return seen.outcome();
 });

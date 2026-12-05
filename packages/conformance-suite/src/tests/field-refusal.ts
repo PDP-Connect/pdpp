@@ -10,11 +10,10 @@ import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
 const MESSAGE_WORD = /[\p{L}\p{N}_-]+/gu;
-// Core RS-32 allows request_id, Request-Id and Date to differ. Content-Length is derived from a body that carries
-// the request id, so it may differ too; the body itself is still compared.
-const CORRELATION_HEADERS = new Set(["date", "request-id", "content-length"]);
-// A field refusal is the Core error envelope and nothing else.
-const ENVELOPE_MEMBERS = new Set(["error", "request_id"]);
+// Correlation headers and content length can vary between equivalent requests; compare every other header.
+const CORRELATION_HEADERS = new Set(["date", "request-id", "content-length", "x-request-id", "traceparent", "cf-ray"]);
+const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
+const PREREQUISITES = ["syntax", "active-grant", "stream-authorized"] as const;
 
 function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixture is FieldRefusalFixture {
   if (!fixture) {
@@ -30,8 +29,6 @@ function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixtur
   );
 }
 
-const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
-
 function carriesPayload(value: unknown): boolean {
   if (Array.isArray(value)) {
     return value.some(carriesPayload);
@@ -43,18 +40,31 @@ function carriesPayload(value: unknown): boolean {
   );
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(canonical);
-  }
-  const members = object(value);
-  return members
-    ? Object.fromEntries(
-        Object.entries(members)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([name, member]) => [name, canonical(member)])
-      )
-    : value;
+/** The ungranted fixture data a refusal must not carry outside its error message. */
+function deniedDataOutsideMessage(
+  body: Readonly<Record<string, unknown>>,
+  fixture: FieldRefusalFixture
+): string | undefined {
+  const { error, ...rest } = body;
+  const { message: _message, ...otherError } = object(error) ?? {};
+  const denied = new Set<string>(fixture.deniedFields);
+  const search = (value: unknown): string | undefined => {
+    if (typeof value === "string") {
+      return [...denied, fixture.recordId].find((needle) => value.includes(needle));
+    }
+    if (Array.isArray(value)) {
+      return value.map(search).find((hit) => hit !== undefined);
+    }
+    for (const [name, member] of Object.entries(object(value) ?? {})) {
+      const found = denied.has(name) ? name : search(member);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return undefined;
+  };
+  const found = search({ ...rest, error: otherError });
+  return found === undefined ? undefined : `"${found}"`;
 }
 
 function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): string | undefined {
@@ -63,13 +73,12 @@ function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): stri
     return "Expected HTTP 403 field_not_granted identifying the fields parameter.";
   }
   const body = object(response.json);
-  if (
-    !body ||
-    Object.keys(body).some((member) => !ENVELOPE_MEMBERS.has(member)) ||
-    carriesPayload(error) ||
-    JSON.stringify(body).includes(fixture.recordId)
-  ) {
+  if (!body || carriesPayload(body) || JSON.stringify(body).includes(fixture.recordId)) {
     return "The whole read must be refused without a record or list payload.";
+  }
+  const leaked = deniedDataOutsideMessage(body, fixture);
+  if (leaked) {
+    return `The refusal carried ${leaked} outside error.message, so the whole read was not refused without data.`;
   }
   const names = new Set(
     (typeof error.message === "string" ? (error.message.match(MESSAGE_WORD) ?? []) : []).filter((name) =>
@@ -82,13 +91,30 @@ function denialFault(response: PdppResponse, fixture: FieldRefusalFixture): stri
   return undefined;
 }
 
+/** The value with every object's members in key order, so two bodies compare by content, not by emission order. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonical);
+  }
+  const members = object(value);
+  return members
+    ? Object.fromEntries(
+        Object.entries(members)
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([name, member]) => [name, canonical(member)])
+      )
+    : value;
+}
+
 function compareDenials(response: PdppResponse): string {
   const body = object(response.json) ?? {};
   const { request_id: _responseId, error, ...otherBody } = body;
   const { request_id: _errorId, ...otherError } = object(error) ?? {};
   return JSON.stringify([
     response.status,
-    [...response.headers.entries()].filter(([name]) => !CORRELATION_HEADERS.has(name)),
+    [...response.headers.entries()]
+      .filter(([name]) => !CORRELATION_HEADERS.has(name))
+      .sort(([left], [right]) => left.localeCompare(right)),
     canonical({ ...otherBody, error: otherError }),
   ]);
 }
@@ -154,11 +180,18 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       const { fixture, control, deny } = prepared;
       const [changed] = fixture.deniedFields;
       const absent = await arrange("publish schema without the denied fixture field", () => fixture.stageSchema(false));
-      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
-        return unverified("The staged declaration did not establish both fixture fields as absent.");
-      }
       const first = await deny();
+      // A bad refusal already observed fails before missing staging evidence can limit the verdict.
       const firstFault = denialFault(first, fixture);
+      if (firstFault) {
+        return fail(firstFault, [control.evidence, first.evidence]);
+      }
+      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
+        return unverified("The staged declaration did not establish both fixture fields as absent.", [
+          control.evidence,
+          first.evidence,
+        ]);
+      }
       const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
       const presentFields = new Set(present ?? []);
       if (
@@ -166,17 +199,19 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         !presentFields.has(changed) ||
         !absent.every((field) => presentFields.has(field))
       ) {
-        // A refusal that was already wrong stays a failure; only a sound first denial leaves the setup unverified.
-        if (firstFault) {
-          return fail(firstFault, [control.evidence, first.evidence]);
-        }
-        return unverified(
-          "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
-        );
+        const unconfirmed = await deny();
+        const unconfirmedFault = denialFault(unconfirmed, fixture);
+        const seen = [control.evidence, first.evidence, unconfirmed.evidence];
+        return unconfirmedFault
+          ? fail(unconfirmedFault, seen)
+          : unverified(
+              "The staged declaration readback did not confirm an isolated addition of the chosen fixture field.",
+              seen
+            );
       }
       const second = await deny();
       const evidence = [control.evidence, first.evidence, second.evidence];
-      const fault = firstFault ?? denialFault(second, fixture);
+      const fault = denialFault(second, fixture);
       if (fault) {
         return fail(fault, evidence);
       }
@@ -197,34 +232,47 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         return prepared.verdict;
       }
       const { fixture, control, deny } = prepared;
-      const { readTrace } = fixture;
-      if (!readTrace) {
-        return unverified(
-          "Requires independently instrumented schema and record-data boundaries on the fixture deployment."
-        );
-      }
       const response = await deny();
       const evidence = [control.evidence, response.evidence];
       const fault = denialFault(response, fixture);
       if (fault) {
         return fail(fault, evidence);
       }
+      const { readTrace } = fixture;
+      if (!readTrace) {
+        return unverified(
+          "Requires independently instrumented schema and record-data boundaries on the fixture deployment.",
+          evidence
+        );
+      }
       const controlId = control.headers.get("request-id");
       const denialId = response.headers.get("request-id");
       if (!(controlId && denialId) || controlId === denialId) {
-        return unverified("The two requests did not produce distinct trace correlations.");
+        return unverified("The two requests did not produce distinct trace correlations.", evidence);
       }
       const positiveTrace = await arrange("read the granted-only lookup trace", () => readTrace(controlId));
       const denialTrace = await arrange("read the correlated denial trace", () => readTrace(denialId));
-      if (!(positiveTrace?.includes("record-data") && denialTrace)) {
-        return unverified("Independent traces did not establish the control record lookup and a correlated refusal.");
-      }
-      if (denialTrace.some((step) => step === "source-schema" || step === "record-data")) {
+      // A trace that shows a forbidden lookup is evidence on its own; only a clean trace needs the control that
+      // shows the instrument can see a lookup at all.
+      if (denialTrace?.some((step) => step === "source-schema" || step === "record-data")) {
         return fail(`The field denial performed a forbidden lookup: ${denialTrace.join(", ")}.`, evidence);
       }
+      // A field comparison observed before an observed prerequisite is likewise a witnessed inversion.
+      const firstCompare = denialTrace?.indexOf("field-comparison") ?? -1;
+      if (denialTrace && firstCompare >= 0 && PREREQUISITES.some((step) => denialTrace.indexOf(step) > firstCompare)) {
+        return fail(
+          `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,
+          evidence
+        );
+      }
+      if (!(positiveTrace?.includes("record-data") && denialTrace)) {
+        return unverified(
+          "Independent traces did not establish the control record lookup and a correlated refusal.",
+          evidence
+        );
+      }
       const compare = denialTrace.indexOf("field-comparison");
-      const prerequisites = ["syntax", "active-grant", "stream-authorized"] as const;
-      return prerequisites.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
+      return PREREQUISITES.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
         ? pass(evidence)
         : fail(
             `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,

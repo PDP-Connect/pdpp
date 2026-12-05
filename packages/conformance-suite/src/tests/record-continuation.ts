@@ -230,6 +230,12 @@ function undecidedUnlessRevealed(
   };
 }
 
+/** A token a reply carries, whatever else is wrong with the reply: a visible token is judged on its own. */
+function issuedToken(response: PdppResponse, member: "next_changes_since" | "next_cursor"): string | undefined {
+  const token = object(response.json)?.[member];
+  return typeof token === "string" && token.length > 0 ? token : undefined;
+}
+
 async function checkSyncTokens(context: CaseContext) {
   const arranged = await seedWitnesses(context);
   if (!arranged) {
@@ -241,14 +247,15 @@ async function checkSyncTokens(context: CaseContext) {
   const evidence: Evidence[] = [full.evidence];
   const issued: (readonly [string, string | undefined])[] = [];
   const undecided = undecidedUnlessRevealed(issued, witnessMarkers([...WITNESSES, LATE_WITNESS]), evidence);
-  issued.push(["The token after the initial session", initial?.checkpoint]);
+  // A token the reply discloses is searched whether or not the reply is a well-formed terminal page.
+  issued.push(["The token after the initial session", issuedToken(full, "next_changes_since")]);
   if (initial?.records.length !== WITNESSES.length) {
     return undecided("The owner sync did not return the three seeded witnesses in one terminal session.");
   }
   const quiet = await ownerList(context, fixture, { changes_since: initial.checkpoint, limit: "100" });
   const empty = terminal(quiet);
   evidence.push(quiet.evidence);
-  issued.push(["The token after a session that returned nothing", empty?.checkpoint]);
+  issued.push(["The token after a session that returned nothing", issuedToken(quiet, "next_changes_since")]);
   if (empty?.records.length !== 0) {
     return undecided("The unchanged control session did not return an empty terminal page.");
   }
@@ -261,7 +268,7 @@ async function checkSyncTokens(context: CaseContext) {
   const changed = await ownerList(context, fixture, { changes_since: empty.checkpoint, limit: "100" });
   const delta = terminal(changed);
   evidence.push(changed.evidence);
-  issued.push(["The token after a session that returned a change", delta?.checkpoint]);
+  issued.push(["The token after a session that returned a change", issuedToken(changed, "next_changes_since")]);
   if (delta?.records.length !== 1) {
     return undecided("The change session did not return exactly the late witness.");
   }
@@ -285,17 +292,24 @@ async function checkPageCursors(context: CaseContext) {
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: the second page needs the first page's cursor.
     const first = await ownerList(context, fixture, query);
-    const cursor = object(first.json)?.next_cursor;
+    const cursor = issuedToken(first, "next_cursor");
     evidence.push(first.evidence);
-    tokens.push([`${label} (first page)`, typeof cursor === "string" ? cursor : undefined]);
-    if (first.status !== 200 || object(first.json)?.has_more !== true || typeof cursor !== "string") {
+    tokens.push([`${label} (first page)`, cursor]);
+    // The cursor is judged only on a decoded page that served the record it follows: an empty or
+    // undecodable page establishes no position for the cursor to reveal.
+    if (
+      first.status !== 200 ||
+      object(first.json)?.has_more !== true ||
+      cursor === undefined ||
+      !rows(first.json)?.length
+    ) {
       return undecided(`${label} did not continue after one of three records.`);
     }
     const second = await ownerList(context, fixture, { ...query, cursor });
-    const later = object(second.json)?.next_cursor;
+    const later = issuedToken(second, "next_cursor");
     evidence.push(second.evidence);
-    tokens.push([`${label} (second page)`, typeof later === "string" ? later : undefined]);
-    if (second.status !== 200 || typeof later !== "string") {
+    tokens.push([`${label} (second page)`, later]);
+    if (second.status !== 200 || later === undefined || !rows(second.json)?.length) {
       return undecided(`${label} did not continue after two of three records.`);
     }
   }
@@ -327,7 +341,8 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   const opening = await read("beginning");
   const baseline = terminal(opening);
   const evidence: Evidence[] = [opening.evidence];
-  if (!(baseline && isDeepStrictEqual(sameRows(opening, record.id, record.instanceId)[0]?.data, expected))) {
+  const seeded = sameRows(opening, record.id, record.instanceId);
+  if (!(baseline && seeded.length === 1 && isDeepStrictEqual(seeded[0]?.data, expected))) {
     return unverified("The initial sparse sync did not return the seeded projection and a terminal checkpoint.");
   }
   const first = await read(baseline.checkpoint);
@@ -494,9 +509,19 @@ async function followToTerminal(
       return "A continuation after a mid-session deletion was refused or malformed.";
     }
     collected.push(...data);
-    cursor = envelope?.has_more === true && typeof envelope.next_cursor === "string" ? envelope.next_cursor : undefined;
-    if (envelope?.has_more === false && typeof envelope.next_changes_since !== "string") {
-      return "The terminal page did not carry next_changes_since.";
+    if (envelope?.has_more === true) {
+      // A page that says more follow must say where: a missing cursor is not the end of the session.
+      if (typeof envelope.next_cursor !== "string" || envelope.next_cursor === "") {
+        return "A continuation page said more records follow and carried no next_cursor.";
+      }
+      cursor = envelope.next_cursor;
+    } else if (envelope?.has_more === false) {
+      if (typeof envelope.next_changes_since !== "string") {
+        return "The terminal page did not carry next_changes_since.";
+      }
+      cursor = undefined;
+    } else {
+      return "A continuation page carried no boolean has_more.";
     }
   }
   return cursor === undefined ? collected : "The session did not terminate within the number of seeded records.";
@@ -542,9 +567,7 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   }
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
-  if (gone.status !== 404) {
-    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
-  }
+  // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
   const pages = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
   if (typeof pages === "string") {
     return fail(pages, evidence);
@@ -554,6 +577,9 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
     return fail("A record deleted after page one was served on a later page of the same session.", evidence);
   }
   const ids = [served, ...later.map((row) => String(row.id))];
+  if (gone.status !== 404) {
+    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
+  }
   const byName = (left: string, right: string) => left.localeCompare(right);
   return isDeepStrictEqual(ids.toSorted(byName), [served, survivor].toSorted(byName)) &&
     later.every((row) => row.deleted !== true)
@@ -627,8 +653,8 @@ async function checkLocalRequiredFields(context: CaseContext) {
       query: { fields: requested },
     });
     evidence.push(list.evidence);
-    const [row] = sameRows(list, record.id, record.instanceId);
-    if (list.status !== 200 || !isDeepStrictEqual(row?.data, expected)) {
+    const matching = sameRows(list, record.id, record.instanceId);
+    if (list.status !== 200 || matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expected)) {
       return fail(
         "A sparse read did not return exactly the requested field and the required_fields set the local grant context holds.",
         evidence

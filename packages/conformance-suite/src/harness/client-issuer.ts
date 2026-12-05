@@ -93,6 +93,9 @@ export async function startIssuerFixture(
     };
     mintSeedRefresh = true;
     const result = authorization.grants.issue(grant);
+    if (!result) {
+      throw new Error("The seeded grant's window has already closed.");
+    }
     bootstrap = false;
     if (options.erasureReportTrial) {
       authorization.grants.endGrant(grant.grant_id, "delete");
@@ -115,6 +118,7 @@ export async function startIssuerFixture(
       headers: requestHeaders(request),
       method,
       path: url.pathname,
+      rawBody: body,
       query: Object.fromEntries(url.searchParams.entries()),
       queryString: url.search,
     };

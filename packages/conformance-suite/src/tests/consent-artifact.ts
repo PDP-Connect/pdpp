@@ -271,8 +271,25 @@ function findKey(structure: unknown, key: string): { readonly value: unknown } |
 function statesFact(artifact: unknown, names: readonly string[]): boolean {
   return names.some((name) => {
     const found = findKey(artifact, name);
-    return found !== null && found.value !== null && found.value !== undefined;
+    return found !== null && isSubstantive(found.value);
   });
+}
+
+/** A stated fact is not null, blank, an empty list or an empty object: those state nothing. */
+function isSubstantive(value: unknown): boolean {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === "string") {
+    return value.trim().length > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === "object") {
+    return Object.keys(value).length > 0;
+  }
+  return true;
 }
 
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T/u;
@@ -340,6 +357,7 @@ function resolvedFacts(
   seeded: { readonly name: string; readonly fields: readonly string[]; readonly consentTimeField?: string },
   retention: { maxDuration: string; onExpiry: string },
   since: string,
+  until: string,
   grant: unknown
 ): ResolvedFact[] {
   const root = (typeof grant === "object" && grant !== null ? grant : null) as Record<string, unknown> | null;
@@ -364,7 +382,7 @@ function resolvedFacts(
     facts.push({ label: "resources", values: resources });
   }
   if (seeded.consentTimeField !== undefined) {
-    facts.push({ label: "temporal field and since", values: [seeded.consentTimeField, since] });
+    facts.push({ label: "temporal field, since and until", values: [seeded.consentTimeField, since, until] });
   }
   // Grant expiry. Core Section 7: `expires_at` "Absent means no expiry", so an
   // artifact for a grant that has none states that fact fully by carrying no
@@ -536,6 +554,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       }
       const retention = { maxDuration: "P30D", onExpiry: "delete" } as const;
       const since = "2026-01-01T00:00:00Z";
+      const until = "2026-09-01T00:00:00Z";
       const request = {
         streams: [{ name: seeded.name, fields: [...seeded.fields] }],
         // Retention is REQUESTED, never invented by the AS, so the request has
@@ -543,7 +562,9 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         // the case reports "the artifact omits retention" against a server that
         // was never asked for any -- a loud false finding.
         retention,
-        ...(seeded.consentTimeField ? { timeConstraint: { field: seeded.consentTimeField, from: since } } : {}),
+        ...(seeded.consentTimeField
+          ? { timeConstraint: { field: seeded.consentTimeField, from: since, to: until } }
+          : {}),
       };
       const staged = await stagedArtifact(adapter, request);
       if ("reason" in staged) {
@@ -559,7 +580,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // approval yields no grant body the AS-chosen facts fall back to the
       // member-name check inside resolvedFacts.
       const resolvedGrant = (await arrange("staged.approve", () => staged.staged.approve()))?.rawGrant;
-      const facts = resolvedFacts(seeded, retention, since, resolvedGrant);
+      const facts = resolvedFacts(seeded, retention, since, until, resolvedGrant);
 
       // Section 7.2 names these facts individually, so they are checked
       // individually: an artifact carrying the streams but not the retention is
@@ -582,6 +603,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+
       return pass(evidence);
     },
   },
@@ -672,6 +694,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // name. The commitments are distinctive sentences, so a match is the
       // client's text and not a coincidence.
       const leaked = COMMITMENTS.filter((c) => containsText(issued.rawGrant, c));
+      // A `client_claims` member anywhere in the grant is the leak too, even
+      // when its text is truncated or paraphrased so no exact sentence matches.
+      if (leaked.length === 0 && findKey(issued.rawGrant, "client_claims") !== null) {
+        return fail(
+          "The resolved grant carries a `client_claims` member. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement, whatever their text.",
+          evidence
+        );
+      }
       if (leaked.length > 0) {
         return fail(
           `The resolved grant carries the client's claims: ${leaked.map((c) => JSON.stringify(c)).join(", ")}. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement. They are unverifiable, self-asserted statements; inside the grant they become something a resource server may enforce or a downstream component may read as authorization, which is exactly the confusion the trust boundary exists to prevent.`,

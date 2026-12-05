@@ -30,15 +30,19 @@ import { fail, pass, unverified } from "../harness/runner.ts";
  * case fails.
  *
  * The AS must reflect revocation immediately in introspection, while reads
- * may continue until the RS cache expires, at most 60 seconds. The two seconds
- * of slack cover the transport time of the last poll.
+ * may continue until the RS cache expires, at most 60 seconds (Core: "No later
+ * than 60 seconds after revocation, a request that uses the revoked grant
+ * fails"). The clock starts when the revoke call returns, the earliest moment
+ * the revocation is known to have happened, so a slow revoke call is never
+ * counted against the server. There is no slack: the last read is sent at the
+ * deadline, and a 200 answer to a request sent then is a violation.
  *
  * Targets that revoke immediately return on the first poll, so the ceiling
  * costs nothing on them. The object is mutable only so the proof test can
  * shorten the wait for the deliberately violating server.
  */
 export const REVOCATION_TIMING = {
-  ceilingMs: 60_000 + 2000,
+  ceilingMs: 60_000,
   pollIntervalMs: 250,
   slowPollAfterMs: 5000,
   slowPollIntervalMs: 1000,
@@ -49,38 +53,74 @@ const sleep = (ms: number) =>
     setTimeout(resolve, ms);
   });
 
+/** Statuses that say the server could not answer yet, not that it refused the token. */
+const TRANSIENT_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+/** True for a status that is no decision about the token: a timeout, a throttle or a server fault. */
+export const isTransientStatus = (status: number): boolean => TRANSIENT_STATUSES.has(status);
+
+/** A records read decoded as a list; a stream that seeds records must show at least one. */
+export function servedList(response: PdppResponse, seededRecords: number): boolean {
+  const body = response.json;
+  if (response.status !== 200 || typeof body !== "object" || body === null) {
+    return false;
+  }
+  const { object, data } = body as { object?: unknown; data?: unknown };
+  return (
+    object === "list" &&
+    Array.isArray(data) &&
+    (seededRecords === 0 || data.length > 0) &&
+    data.every((row) => typeof row === "object" && row !== null)
+  );
+}
+
 /**
- * Polls a records read with `token` until the resource server stops serving it
- * (`refused`: the first non-200 answer, for the caller to classify) or the
- * shared propagation ceiling passes (`stillServed`). Every case that waits for
- * the RS to reflect an AS-side revocation uses this one clock, so none of them
- * demands more immediacy than Section 8's 60-second introspection-cache ceiling
- * allows.
+ * Polls a records read with `token` until the resource server refuses it
+ * (`refused`: the first answer that is neither 200 nor transient, for the caller
+ * to classify), still serves it in a read sent at the propagation deadline
+ * (`stillServed`), or answers only with transient statuses at the deadline
+ * (`undecided`). A 429 or 5xx during propagation is not the refusal, so polling
+ * goes on. Every case that waits for the RS to reflect an AS-side revocation
+ * uses this one clock, so none of them demands more immediacy than Section 8's
+ * 60-second introspection-cache ceiling allows.
  */
 export async function pollResourceServerRefusal(
   baseUrl: string,
   recordsPath: string,
-  token: string,
-  seed: PdppResponse
-): Promise<{ readonly refused: PdppResponse } | { readonly stillServed: PdppResponse }> {
+  token: string
+): Promise<
+  { readonly refused: PdppResponse } | { readonly stillServed: PdppResponse } | { readonly undecided: PdppResponse }
+> {
   const startedAt = Date.now();
-  let last = seed;
-  while (Date.now() - startedAt < REVOCATION_TIMING.ceilingMs) {
+  const deadline = startedAt + REVOCATION_TIMING.ceilingMs;
+  let decision:
+    | { readonly refused: PdppResponse }
+    | { readonly stillServed: PdppResponse }
+    | { readonly undecided: PdppResponse }
+    | undefined;
+  while (!decision) {
+    const sentAt = Date.now();
     // Polling is the point: the case measures how long revocation takes to
     // become visible, which requires sequential reads of a changing state.
     // biome-ignore lint/performance/noAwaitInLoops: sequential polling measures revocation visibility latency.
     const after = await requestCore(baseUrl, recordsPath, { token });
-    last = after;
-    if (after.status !== 200) {
-      return { refused: after };
+    if (after.status !== 200 && !isTransientStatus(after.status)) {
+      decision = { refused: after };
+    } else if (sentAt >= deadline) {
+      // This read was sent at the deadline: a 200 here is proof, a transient answer decides nothing.
+      decision = after.status === 200 ? { stillServed: after } : { undecided: after };
+    } else {
+      await sleep(
+        Math.min(
+          sentAt - startedAt < REVOCATION_TIMING.slowPollAfterMs
+            ? REVOCATION_TIMING.pollIntervalMs
+            : REVOCATION_TIMING.slowPollIntervalMs,
+          Math.max(0, deadline - Date.now())
+        )
+      );
     }
-    await sleep(
-      Date.now() - startedAt < REVOCATION_TIMING.slowPollAfterMs
-        ? REVOCATION_TIMING.pollIntervalMs
-        : REVOCATION_TIMING.slowPollIntervalMs
-    );
   }
-  return { stillServed: last };
+  return decision;
 }
 
 const BEARER_INVALID_TOKEN = /(?:^|,\s*)Bearer\s+[^\r\n]*?\berror=(?:"invalid_token"|invalid_token)(?=\s|,|$)/iu;
@@ -122,15 +162,23 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       const before = await requestCore(adapter.baseUrl, recordsPath, {
         token: grant.accessToken,
       });
-      if (before.status !== 200) {
+      if (!servedList(before, stream.recordCount)) {
         return unverified(
-          `The grant did not permit a read before revocation (${before.status}), so revocation cannot be isolated.`
+          `The grant did not return a decoded record list before revocation (${before.status}), so revocation cannot be isolated.`
         );
       }
 
       await adapter.revokeGrant(grant.grantId);
 
-      const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, grant.accessToken, before);
+      const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, grant.accessToken);
+      if ("undecided" in polled) {
+        return {
+          ...unverified(
+            `Every read until the ${REVOCATION_TIMING.ceilingMs}ms propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so no refusal was observed.`
+          ),
+          evidence: [before.evidence, polled.undecided.evidence],
+        };
+      }
       if ("refused" in polled) {
         const after = polled.refused;
         const violation = inactiveTokenViolation(after, "grant_revoked");
@@ -145,9 +193,11 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         }
         const active = await requestCore(adapter.baseUrl, recordsPath, { token: independent.accessToken });
         const evidence = [before.evidence, after.evidence, active.evidence];
-        if (active.status !== 200) {
+        if (!servedList(active, stream.recordCount)) {
           return {
-            ...unverified("The independent active grant did not read after revocation, so the denial is ambiguous."),
+            ...unverified(
+              "The independent active grant returned no decoded record list after revocation, so the denial is ambiguous."
+            ),
             evidence,
           };
         }
@@ -182,8 +232,8 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: active.accessToken });
-      if (control.status !== 200) {
-        return unverified("The active control could not read the same stream.");
+      if (!servedList(control, stream.recordCount)) {
+        return unverified("The active control returned no decoded record list for the same stream.");
       }
       const token = await adapter.expiredGrantToken(stream.name);
       if (!token || token === active.accessToken) {
@@ -229,7 +279,15 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         return { ...unverified("The issuance decision did not concern the same consumed grant."), evidence };
       }
       if (attempt.kind === "refused") {
-        return pass(evidence);
+        const { status } = attempt.evidence.response;
+        return status >= 400 && status < 500 && !isTransientStatus(status)
+          ? pass(evidence)
+          : {
+              ...unverified(
+                `The refusal evidence carried status ${status}, not a client-error decision about the consumed grant.`
+              ),
+              evidence,
+            };
       }
       if (attempt.accessToken === first.accessToken) {
         return {

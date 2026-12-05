@@ -9,6 +9,8 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
+/** Every legacy tally the importer writes, zero or not; a count is never left out. */
+const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
 const COMMIT = /^[0-9a-f]{40}$/u;
 /** The neutral label an import gives a case this suite does not register. */
@@ -58,6 +60,7 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
   const migrated = rows(document.rows);
   const legacy = object(document.legacyTallies);
   const tally = (key: string) => migrated.filter((row) => row.legacyOutcome === key).length;
+  const tallied = new Set<string>([...TALLY_KEYS, ...migrated.map((row) => String(row.legacyOutcome))]);
   const invalid = [
     ...(migrated.length === 0 ? ["no-rows"] : []),
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
@@ -68,8 +71,8 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     )
       ? ["outcome-polarity"]
       : []),
-    // Every outcome a row carries has a tally, and every tally equals its rows.
-    ...[...new Set([...Object.keys(legacy), ...migrated.map((row) => String(row.legacyOutcome))])]
+    // Every tally the importer writes must match the rows, including zero counts.
+    ...[...new Set([...tallied, ...Object.keys(legacy)])]
       .filter((key) => legacy[key] !== tally(key))
       .map((key) => `tally-${key}`),
     ...(exitCodeIsMigrated(document.exitCode, migrated) ? [] : ["exit-code"]),
@@ -102,6 +105,8 @@ export function inspectReportClassification(bytes: Uint8Array) {
   }
   if (
     document.disclosure !== "shareable" ||
+    typeof suite.revision !== "string" ||
+    suite.dirty !== false ||
     object(document.spec).sha256 !== SPEC_SOURCE.sha256 ||
     object(document.suite).sha256 !== SUITE_SHA256 ||
     !Array.isArray(roles) ||

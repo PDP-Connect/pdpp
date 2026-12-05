@@ -129,6 +129,11 @@ function shareableCase(result: CaseResult): CaseResult {
     ...(result.requirementId === undefined ? { clauseId: result.clauseId } : { requirementId: result.requirementId }),
     assertion: result.assertion,
     outcome: result.outcome,
+    // Suite-authored basis only: the Core condition, who must act, and the case that blocks. `detail` and
+    // the applicability evidence can carry text observed from the target, so they stay private.
+    ...(result.applicability?.condition ? { applicability: { condition: result.applicability.condition } } : {}),
+    ...(result.cause ? { cause: result.cause } : {}),
+    ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
     ...(statuses.length > 0 ? { httpStatuses: statuses } : {}),
     ...(kind === "adapter-observed" || kind === "protocol-visible" ? { observation: { kind } } : {}),
     ...(condition === undefined

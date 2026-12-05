@@ -1124,13 +1124,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
     // A 5xx that names a declaration defect is still the AS's decision about the
     // document; one with no structured code is a broken run, not a refusal.
     if (response.status >= 500 && errorCode === undefined) {
-      throw new PreconditionFailed(`declaration registration answered ${response.status}: ${text.slice(0, 200)}`);
+      throw new PreconditionFailed(`declaration registration answered HTTP ${response.status} without a decision`);
     }
     // Read back what the AS holds after the call, refused or not: a refused
     // equivocation must leave the earlier content in place (clause 5.8-4).
     const retained = await this.retainedDeclaration(connectorKey);
+    // A 2xx is an acceptance only when the AS said so in a decoded body or its own readback holds the declared streams.
+    const decoded = parseJson(text) !== null;
+    const held = new Set((retained ?? []).map(({ name }) => name));
+    const readBack = declaration.streams.length > 0 && declaration.streams.every(({ name }) => held.has(name));
+    const accepted = response.ok && (decoded || readBack);
     return {
-      accepted: response.ok,
+      accepted,
       status: response.status,
       body: text,
       ...(errorCode === undefined ? {} : { errorCode }),

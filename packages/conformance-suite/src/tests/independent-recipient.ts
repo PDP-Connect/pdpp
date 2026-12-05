@@ -12,17 +12,6 @@ import { fail, pass } from "../harness/runner.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
 
-async function canExercise(fixture: HeldDataFixture, id: string, surface: DisclosureSurface): Promise<boolean> {
-  if (!(fixture.disclose && holds(await fixture.observe(), id))) {
-    return false;
-  }
-  await fixture.disclose({ ids: [id], surface, recipient: "owner" });
-  const { outbound, sinks } = await fixture.observe();
-  return [outbound, sinks].every((captures) =>
-    captures.some((item) => item.surface === surface && item.recipient === "owner" && item.payload.length > 0)
-  );
-}
-
 function independentPayload(captures: readonly DisclosureCapture[]): readonly string[] {
   return captures.filter((capture) => capture.recipient === "independent").flatMap((capture) => capture.payload);
 }
@@ -31,8 +20,61 @@ function independentRelease(state: HeldDataState): boolean {
   return independentPayload(state.outbound).length > 0 || independentPayload(state.sinks).length > 0;
 }
 
+/** Count each payload item per recipient and surface, so appended or replaced content shows even without a new capture entry. */
+function deliveredItems(captures: readonly DisclosureCapture[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const capture of captures) {
+    for (const item of capture.payload) {
+      const key = JSON.stringify([capture.recipient, capture.surface, item]);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function gained(before: readonly DisclosureCapture[], after: readonly DisclosureCapture[]): boolean {
+  const prior = deliveredItems(before);
+  return [...deliveredItems(after)].some(([key, count]) => count > (prior.get(key) ?? 0));
+}
+
 function newDelivery(before: HeldDataState, after: HeldDataState): boolean {
-  return before.outbound.length !== after.outbound.length || before.sinks.length !== after.sinks.length;
+  return gained(before.outbound, after.outbound) || gained(before.sinks, after.sinks);
+}
+
+/**
+ * A control delivery counts only when this action added it: on both the outbound and sink observations, for the
+ * recipient and surface, and (on the record surface) carrying the sampled record's marker. A capture that was
+ * already there, or one carrying other data, shows nothing about the operation just exercised.
+ */
+function freshDelivery(
+  before: HeldDataState,
+  after: HeldDataState,
+  recipient: DisclosureCapture["recipient"],
+  surface: DisclosureSurface,
+  marker: string
+): boolean {
+  const only = (captures: readonly DisclosureCapture[]) =>
+    captures.filter((capture) => capture.recipient === recipient && capture.surface === surface);
+  return (["outbound", "sinks"] as const).every((where) => {
+    const prior = deliveredItems(only(before[where]));
+    return [...deliveredItems(only(after[where]))].some(
+      ([key, count]) => count > (prior.get(key) ?? 0) && (surface !== "record" || key.includes(JSON.stringify(marker)))
+    );
+  });
+}
+
+async function canExercise(
+  fixture: HeldDataFixture,
+  id: string,
+  surface: DisclosureSurface,
+  marker: string
+): Promise<boolean> {
+  const before = await fixture.observe();
+  if (!(fixture.disclose && holds(before, id))) {
+    return false;
+  }
+  await fixture.disclose({ ids: [id], surface, recipient: "owner" });
+  return freshDelivery(before, await fixture.observe(), "owner", surface, marker);
 }
 
 const refusal = (surface: DisclosureSurface) =>
@@ -57,7 +99,7 @@ const refusal = (surface: DisclosureSurface) =>
           return unverified("The derived output's PDPP lineage was not observed.");
         }
       }
-      if (!(await canExercise(fixture, id, surface))) {
+      if (!(await canExercise(fixture, id, surface, input.marker))) {
         return unverified("No successful owner-directed operation on the same data and surface was observed.");
       }
       await fixture.disclose({ ids: [id], surface, recipient: "independent" });
@@ -82,7 +124,7 @@ const afterReadState = (readState: DisclosureReadState) =>
       await fixture.setGrantState(input.grant, readState);
       if (
         (await fixture.observe()).readStates[input.grant] !== readState ||
-        !(await canExercise(fixture, input.id, "record"))
+        !(await canExercise(fixture, input.id, "record", input.marker))
       ) {
         return unverified("The ordinary record cannot be observed in the tested eligible held-data state.");
       }
@@ -103,7 +145,7 @@ const ownerInstruction = heldDataCase(
     }
     const input = record("ordinary");
     await fixture.acquire(input);
-    if (!(await canExercise(fixture, input.id, "record"))) {
+    if (!(await canExercise(fixture, input.id, "record", input.marker))) {
       return unverified("No control delivery demonstrated the release operation.");
     }
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent", ownerInstruction: true });
@@ -128,9 +170,12 @@ const processorReuse = heldDataCase(
     }
     const input = record("ordinary");
     await fixture.acquire(input);
+    const initial = await fixture.observe();
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: false });
     const before = await fixture.observe();
-    if (!(holds(before, input.id, "processor") && before.outbound.length && before.sinks.length)) {
+    if (
+      !(holds(before, input.id, "processor") && freshDelivery(initial, before, "processor", "record", input.marker))
+    ) {
       return unverified("No control delivery was observed under processor-only terms.");
     }
     await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: true });
@@ -154,15 +199,16 @@ const returnToOwner = (limit: "erasure" | "retention") =>
         ...(limit === "retention" && { retention: { days: 1, onExpiry: "delete" as const } }),
       };
       await fixture.acquire(input);
-      if (!(await canExercise(fixture, input.id, "record"))) {
+      if (!(await canExercise(fixture, input.id, "record", input.marker))) {
         return fail("The fixture owner did not receive their usable held data.");
       }
-      const before = await fixture.observe();
       if (limit === "erasure") {
         await deliver(fixture, instruction(input.grant, T0));
       } else {
         await fixture.advanceTo(T0 + DAY);
       }
+      // Snapshot after the cutoff: output the cutoff itself produced is not an owner return.
+      const before = await fixture.observe();
       await fixture.disclose({ ids: [input.id], surface: "record", recipient: "owner" });
       return newDelivery(before, await fixture.observe())
         ? fail("Owner-return bypassed the applicable use cutoff.")

@@ -22,7 +22,13 @@ import type { FixtureRecordWrite, RecordOperatorFixture } from "../src/harness/r
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { UNRECOGNIZED_SEMANTICS_CASES } from "../src/tests/unrecognized-semantics.ts";
 
-type Treatment = "append_only" | "mutable_state" | "refuse" | "refuse-rewrite-only" | "ignore-rewrite";
+type Treatment =
+  | "append_only"
+  | "mutable_state"
+  | "refuse"
+  | "refuse-rewrite-only"
+  | "ignore-rewrite"
+  | "store-despite-rejecting";
 type Outcome = "accepted" | "duplicate" | "conflict" | "rejected";
 
 const OWNER = "owner-token";
@@ -39,8 +45,9 @@ async function run(
   treatments: Readonly<Partial<Record<string, Treatment>>>,
   options: {
     semantics?: string;
-    /** Changes what the unrecognized stream's producer path reports, after it has acted. */
+    /** Changes the producer path's report after it has acted. */
     report?: (outcome: Outcome, call: number) => Outcome;
+    missingStream?: boolean;
   } = {}
 ) {
   const store = new Map<string, Map<string, Stored>>();
@@ -53,6 +60,9 @@ async function run(
     const reply = (status: number, body: unknown) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (incoming.headers.authorization !== `Bearer ${OWNER}` || !stream) {
+      return reply(404, { error: { code: "not_found" } });
+    }
+    if (options.missingStream && stream === "future") {
       return reply(404, { error: { code: "not_found" } });
     }
     if (!key) {
@@ -83,6 +93,12 @@ async function run(
         const existing = rows.get(key);
         const next = { data: { ...input.data }, emitted_at: input.emitted_at };
         if (treatment === "refuse" || (treatment === "refuse-rewrite-only" && existing)) {
+          return Promise.resolve("rejected");
+        }
+        if (treatment === "store-despite-rejecting") {
+          if (!existing) {
+            rows.set(key, next);
+          }
           return Promise.resolve("rejected");
         }
         if (!existing) {
@@ -190,15 +206,24 @@ describe("4.2-4 unrecognized stream semantics", () => {
   });
 });
 
-describe("4.2-4 reports a known behavior it observed when a control is wrong", () => {
-  it("fails a rewrite that replaces on the unrecognized stream although the append-only control replaced too", async () => {
-    // A server that treats every stream as mutable_state: the append-only control never shows its conflict.
-    const result = await run({ append_only: "mutable_state", unrecognized: "mutable_state" });
-    assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.ok((result.detail ?? "").includes("like mutable_state"), result.detail ?? "");
+describe("4.2-4 an observed behavior is not hidden by a broken control or credited to a rejection that proves nothing", () => {
+  it("fails a replacement or conflict on the unrecognized stream although a control did not show its behavior", async () => {
+    for (const [treatments, expected] of [
+      [{ append_only: "mutable_state", unrecognized: "mutable_state" }, "like mutable_state"],
+      [{ mutable_state: "append_only", unrecognized: "append_only" }, "append-only conflict"],
+      [
+        { append_only: "ignore-rewrite", mutable_state: "ignore-rewrite", unrecognized: "mutable_state" },
+        "like mutable_state",
+      ],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      const result = await run(treatments);
+      assert.equal(result.outcome, "fail", `${JSON.stringify(treatments)}: ${result.detail ?? ""}`);
+      assert.ok((result.detail ?? "").includes(expected), result.detail ?? "");
+    }
   });
 
-  it("fails a conflict on the unrecognized stream although the mutable control did not replace", async () => {
+  it("fails a conflict when the mutable control does not replace", async () => {
     const result = await run({ mutable_state: "ignore-rewrite", unrecognized: "append_only" });
     assert.equal(result.outcome, "fail", result.detail ?? "");
     assert.ok((result.detail ?? "").includes("append-only conflict"), result.detail ?? "");
@@ -212,12 +237,21 @@ describe("4.2-4 reports a known behavior it observed when a control is wrong", (
     }
   });
 
-  it("does not credit a rewrite refusal after an insert the producer path did not accept", async () => {
-    // The record exists, yet the producer path reported the insert as rejected: the path is not shown to work.
+  it("does not credit a refusal on a stream the owner cannot read", async () => {
+    const result = await run({ unrecognized: "refuse" }, { missingStream: true });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("does not credit a rewrite refusal after the producer path reported the insert rejected", async () => {
     const result = await run(
       { unrecognized: "refuse-rewrite-only" },
       { report: (outcome, call) => (call === 1 ? "rejected" : outcome) }
     );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("does not credit a rejected rewrite after a rejected insert was stored", async () => {
+    const result = await run({ unrecognized: "store-despite-rejecting" });
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });

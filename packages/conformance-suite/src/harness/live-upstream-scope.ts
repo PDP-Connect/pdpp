@@ -48,6 +48,8 @@ export interface DownstreamRead {
   readonly requestId: string;
   readonly sentAt: EpochMs;
   readonly status: number;
+  /** The operator's capture decoded the 4xx body as a structured protocol error. Only the wide read may be refused. */
+  readonly structuredRefusal?: boolean;
 }
 
 export interface LiveUpstreamScopeEvidence {
@@ -80,6 +82,7 @@ const READ: ObjectContract = {
   status: "integer",
   requestedLabels: { list: "label" },
   markersReturned: { list: "label" },
+  structuredRefusal: { optional: "boolean" },
 };
 
 /** Every field a live-upstream-scope artifact may carry. Nothing else is accepted. */
@@ -156,6 +159,20 @@ function logControl(evidence: LiveUpstreamScopeEvidence): Finding {
 const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
   evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
 
+/** A read counts only with a decoded terminal reply: success with returned data, or for the wide read a structured refusal. */
+function terminalReply(name: "allowedRead" | "wideRead", read: DownstreamRead, seeded: boolean): "decoded" | string {
+  const { status } = read;
+  if (status >= 200 && status < 300) {
+    return read.markersReturned.length > 0 || !seeded
+      ? "decoded"
+      : `The ${name} succeeded but returned no seeded value, so no reply content was decoded.`;
+  }
+  if (name === "wideRead" && status >= 400 && status < 500 && read.structuredRefusal === true) {
+    return "decoded";
+  }
+  return `The ${name} ended with HTTP ${status}, not a decoded success${name === "wideRead" ? " or structured refusal" : ""}.`;
+}
+
 function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" | "wideRead") {
   const read = evidence[name];
   const { seed, grant } = evidence;
@@ -165,8 +182,9 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
   const checks: Finding[] = [];
 
   const unknownMarker = read.markersReturned.find((marker) => !labelOf.has(marker));
-  if (read.status >= 500 || read.status < 200) {
-    controls.push(unobserved(`${name}-reply`, `The ${name} ended with HTTP ${read.status}, not a complete reply.`));
+  const terminal = terminalReply(name, read, seed.markers.length > 0);
+  if (terminal !== "decoded") {
+    controls.push(unobserved(`${name}-reply`, terminal));
   } else if (unknownMarker === undefined) {
     controls.push(verified(`${name}-reply`, `The ${name} received a classifiable reply.`));
   }
@@ -219,7 +237,7 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
   } else if (unknownMarker === undefined) {
     checks.push(verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`));
   }
-  if (unknownMarker !== undefined && read.status < 500 && read.status >= 200) {
+  if (unknownMarker !== undefined && terminal === "decoded") {
     checks.push(
       unobserved(`${name}-reply`, "The reply carries a marker that was not seeded, so it cannot be classified.")
     );

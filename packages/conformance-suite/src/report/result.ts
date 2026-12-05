@@ -253,13 +253,14 @@ function caseRecord(
   assessed: ReadonlyMap<string, AssessedAssertion>,
   omitted: ReadonlySet<string>
 ): RecordAssessment {
+  // A planned case with no assessed result is a suite fault, whatever it would have said.
+  const missing = cases.filter(({ caseId }) => !assessed.has(caseId));
   const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
-  // A planned case with no assessed result is a suite fault: it cannot be read as an absent pass. An observed failure still wins.
-  const unassessed = cases.filter(({ caseId }) => !assessed.has(caseId));
-  const outcome =
-    unassessed.length > 0 && !results.some((result) => result.outcome === "fail")
-      ? "not-verified"
-      : worstOutcome(results.map((result) => result.outcome));
+  // Missing cases are a suite fault, but an observed failure still wins.
+  const outcome = worstOutcome([
+    ...results.map((result) => result.outcome),
+    ...missing.map(() => "not-verified" as const),
+  ]);
   const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
   const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
   if (outcome !== "not-verified") {
@@ -270,11 +271,10 @@ function caseRecord(
     ...base,
     missingInputs: [
       ...unresolved.map(({ missingInput }) => missingInput),
-      ...unassessed.map(({ caseId }) => `Assessed result for ${caseId}`),
+      ...missing.map(({ caseId }) => `Assessed result for ${caseId}`),
     ],
     ...(blockers.length > 0 && { blockedBy: blockers }),
-    cause:
-      unassessed.length > 0 || unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
+    cause: missing.length > 0 || unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",
   };
 }
 
@@ -958,6 +958,11 @@ export function buildReport(input: {
         wholeRun: !input.run.selectedCaseId,
         registeredIds,
         resultIds: [...casesById.keys()],
+        attributedMissingCaseIds: [...attributed],
+        inScope: (caseId) => {
+          const role = caseRole(caseId);
+          return role === undefined || scopedRoles.has(role);
+        },
         applicableMusts,
         incompleteMustClauses,
         failedMustClauses,
@@ -978,6 +983,10 @@ export function buildReport(input: {
  */
 export function allApplicableMustsTestedAndPassed(parts: {
   readonly wholeRun: boolean;
+  /** Registered cases that a numbered requirement claims. That requirement's outcome carries their absence. */
+  readonly attributedMissingCaseIds?: readonly string[];
+  /** Whether a registered case belongs to a role this run claims. Defaults to every case. */
+  readonly inScope?: (caseId: string) => boolean;
   readonly registeredIds: ReadonlySet<string> | undefined;
   readonly resultIds: readonly string[];
   readonly applicableMusts: readonly { readonly outcome: string }[];
@@ -987,10 +996,15 @@ export function allApplicableMustsTestedAndPassed(parts: {
   readonly unattributedMissingCaseIds: readonly string[];
 }): boolean {
   const { registeredIds } = parts;
+  const resulted = new Set(parts.resultIds);
+  const dispositioned = new Set(parts.attributedMissingCaseIds ?? []);
+  const inScope = parts.inScope ?? (() => true);
   return (
     parts.wholeRun &&
     registeredIds !== undefined &&
     parts.resultIds.every((caseId) => registeredIds.has(caseId)) &&
+    // Coverage is checked here, not left to the caller's classification of what is missing.
+    [...registeredIds].every((caseId) => resulted.has(caseId) || !inScope(caseId) || dispositioned.has(caseId)) &&
     parts.applicableMusts.length > 0 &&
     parts.applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
     parts.incompleteMustClauses.length === 0 &&

@@ -197,11 +197,13 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
           url.searchParams.set("cursor", cursor);
         }
         const response = await fetch(url, { headers: { Authorization: `Bearer ${environment.appKey}` } });
-        if (response.ok) {
-          await response.body?.cancel();
-          return { ok: true, status: response.status };
-        }
         const body: unknown = await response.json().catch(() => undefined);
+        if (response.ok) {
+          // A 2xx status alone is not a read: the body must decode to the record list the route returns.
+          const decoded =
+            typeof body === "object" && body !== null && Array.isArray((body as { records?: unknown }).records);
+          return { ok: decoded, status: response.status };
+        }
         return { errorCode: errorCodeOf(body), ok: false, status: response.status };
       };
       return {

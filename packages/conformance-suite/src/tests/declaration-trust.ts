@@ -80,7 +80,12 @@ async function acceptedControl(
   if (!outcome) {
     return { reason: NO_HOOK };
   }
-  if (!outcome.accepted) {
+  if (!(outcome.accepted && hasDecision(outcome))) {
+    if (outcome.accepted) {
+      return {
+        reason: `The positive control reported acceptance with status ${outcome.status ?? "none"}, which is not a 2xx admission decision, so no acceptance was observed and the negatives below cannot distinguish correct validation from blanket refusal.`,
+      };
+    }
     return {
       reason: `The positive control was refused (${outcome.errorCode ?? outcome.status ?? "no code"}), so this target refuses even a well-formed declaration under its own accepted authority and the negatives below cannot distinguish correct validation from blanket refusal.`,
     };

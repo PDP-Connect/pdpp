@@ -13,6 +13,7 @@ import { assertCaseScope, buildReport, validateTargetRoles } from "./report/resu
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { digest } from "./report/shareable.ts";
+import { byCode } from "./report/subject.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
@@ -166,20 +167,18 @@ export function coveredRequirementIds(cases: readonly ConformanceCase[] = ALL_CA
   return [...new Set(cases.flatMap((c) => c.requirementId ?? []))].sort((a, b) => a.localeCompare(b));
 }
 
-/** The pins a report names, with the artifact order that is not identity removed. */
+/** Pins are equal regardless of artifact digest order. */
 function pinKey(pins: { readonly artifactSha256: readonly string[] } | undefined): string {
-  return JSON.stringify(
-    pins && { ...pins, artifactSha256: [...pins.artifactSha256].sort((a, b) => a.localeCompare(b)) }
-  );
+  return JSON.stringify(pins && { ...pins, artifactSha256: [...pins.artifactSha256].sort(byCode) });
 }
 
-/** Whether a fresh client target is the very subject, release and role scope the report names. */
+/** Whether a fresh target names the report's subject, release and validated role scope. */
 function servesReportedTarget(target: TargetAdapter, scope: ConformanceReport["target"]): boolean {
-  const roles = validateTargetRoles(target.roles);
-  const named = validateTargetRoles(scope.roles);
+  const roles = validateTargetRoles(target.roles).toSorted(byCode);
+  const named = validateTargetRoles(scope.roles).toSorted(byCode);
   return (
     roles.length === named.length &&
-    roles.every((role) => named.includes(role)) &&
+    roles.every((role, index) => role === named[index]) &&
     pinKey(target.subject) === pinKey(scope.subject) &&
     pinKey(target.production) === pinKey(scope.production)
   );

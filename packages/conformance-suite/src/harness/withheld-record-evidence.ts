@@ -267,6 +267,47 @@ function proveWithholding(setup: WithheldRecordCapture, variant: "deleted" | "re
   return { original, stable, victim, reinsertion };
 }
 
+/** Whether the fresh control shows the state the committed mutations leave the victim in. */
+function finalStateShown(
+  variant: "deleted" | "reinserted",
+  rows: number,
+  victim: CapturedRow | undefined,
+  before: NonNullable<ReturnType<typeof proveWithholding>>
+): boolean {
+  if (variant === "deleted") {
+    return rows === 1 && victim === undefined;
+  }
+  return (
+    rows === 2 &&
+    live(victim) &&
+    victim.dataSha256 === before.victim.dataSha256 &&
+    victim.emittedAt === before.reinsertion?.emittedAt &&
+    victim.emittedAt !== before.victim.emittedAt
+  );
+}
+
+/**
+ * An observed mishandling is a violation, not a gap in the capture: the owner log shows the mutation
+ * committed, yet the fresh control, with the unrelated record intact, shows the opposite state.
+ */
+function contradictedMutation(
+  variant: "deleted" | "reinserted",
+  rows: number,
+  victim: CapturedRow | undefined,
+  stableIntact: boolean
+): string | undefined {
+  if (!stableIntact) {
+    return undefined;
+  }
+  if (variant === "deleted" && rows === 2 && live(victim)) {
+    return "The fresh control still served the record after its deletion committed.";
+  }
+  if (variant === "reinserted" && rows === 1 && victim === undefined) {
+    return "The fresh control did not serve the record after its reinsertion committed.";
+  }
+  return undefined;
+}
+
 export function evaluateWithheldRecord(
   setup: WithheldRecordCapture,
   variant: "deleted" | "reinserted",
@@ -317,15 +358,16 @@ export function evaluateWithheldRecord(
 
   const currentVictim = current.rows.find((row) => identifies(row, seed, seed.victimId));
   const stable = current.rows.find((row) => identifies(row, seed, seed.stableId));
-  const unchangedProjection =
-    live(currentVictim) &&
-    currentVictim.dataSha256 === before.victim.dataSha256 &&
-    currentVictim.emittedAt === before.reinsertion?.emittedAt &&
-    currentVictim.emittedAt !== before.victim.emittedAt;
-  const currentConfirmed =
-    variant === "deleted"
-      ? current.rows.length === 1 && currentVictim === undefined
-      : current.rows.length === 2 && unchangedProjection;
+  const currentConfirmed = finalStateShown(variant, current.rows.length, currentVictim, before);
+  const contradicted = contradictedMutation(
+    variant,
+    current.rows.length,
+    currentVictim,
+    isDeepStrictEqual(stable, before.stable)
+  );
+  if (contradicted) {
+    return { problems, findings: [violated(FACET, contradicted)] };
+  }
   if (!(isDeepStrictEqual(stable, before.stable) && currentConfirmed)) {
     return inconclusive("The fresh control did not show stable unrelated data and the expected final state.");
   }

@@ -6,6 +6,7 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
 import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
 
@@ -137,7 +138,6 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Tombstones in a changes_since session");
   const write = input(family.controls?.write, "A control that changes the store's records");
-  const owner = input(family.ownerToken, "Owner token for the store");
   const { token } = await grantOf(family, [primaryGrant(family)]);
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -163,22 +163,27 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
     "Exactly the deleted record produced a tombstone.",
     `The session carried ${gone.length} tombstones.`
   );
-  const shape = clientTombstoneShape(gone[0] ?? {});
-  seen.expect(
-    shape === CLIENT_TOMBSTONE,
-    "The client tombstone carried only object, id, instance_id, stream and deleted.",
-    `The client tombstone carried ${shape}.`
-  );
-  const ownerSession = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: owner,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  const ownerResume = next(ownerSession);
-  seen.expect(
-    typeof ownerResume === "string",
-    "The owner session returned a token.",
-    "The owner session carried no next_changes_since."
-  );
+  // Every tombstone is judged: a second one that carries an owner-only member must not hide behind a clean first.
+  for (const row of gone) {
+    const shape = clientTombstoneShape(row);
+    seen.expect(
+      shape === CLIENT_TOMBSTONE,
+      "The client tombstone carried only object, id, instance_id, stream and deleted.",
+      `The client tombstone carried ${shape}.`
+    );
+  }
+  // The owner's own session is a courtesy check: a store without an owner token is judged on the client's tombstones alone.
+  if (family.ownerToken) {
+    const ownerSession = await seen.get(family, `/streams/${names.primary}/records`, {
+      token: family.ownerToken,
+      query: { changes_since: "beginning", limit: "100" },
+    });
+    seen.expect(
+      typeof next(ownerSession) === "string",
+      "The owner session returned a token.",
+      "The owner session carried no next_changes_since."
+    );
+  }
   return seen.outcome();
 });
 
@@ -188,18 +193,20 @@ const ownerTombstones: FamilyCase<"resources"> = {
     const owned = new Observation("Owner tombstones");
     const clients = new Observation("Client tombstones after an owner removal");
     const write = input(family.controls?.write, "A control that changes the store's records");
-    const owner = input(family.ownerToken, "Owner token for the store");
+    // The client's tombstone is observed through its own grant and the write control, so a store that
+    // names no owner token leaves only the owner's tombstone (RS-20d) unobserved.
+    const owner = family.ownerToken;
     const { token } = await grantOf(family, [primaryGrant(family)]);
     const path = `/streams/${names.primary}/records`;
     const sync = (observation: Observation, bearer: string, since: string) =>
       observation.get(family, path, { token: bearer, query: { changes_since: since, limit: "100" } });
     // Both readers see the record before the owner removes it, so each tombstone is the removal of a record they saw.
-    const ownerFirst = await sync(owned, owner, "beginning");
+    const ownerFirst = owner ? await sync(owned, owner, "beginning") : undefined;
     const clientFirst = await sync(clients, token, "beginning");
-    const ownerResume = next(ownerFirst);
+    const ownerResume = next(ownerFirst ?? {});
     const clientResume = next(clientFirst);
     await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-    if (typeof ownerResume === "string") {
+    if (owner && typeof ownerResume === "string") {
       const second = await sync(owned, owner, ownerResume);
       const gone = dataOf(second).find((row) => row.deleted === true);
       owned.expect(
@@ -212,7 +219,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
         "A deletion carried deleted_at and emitted_at.",
         "A deletion did not carry deleted_at and emitted_at."
       );
-    } else {
+    } else if (ownerFirst) {
       owned.expect(
         false,
         "",
@@ -221,14 +228,20 @@ const ownerTombstones: FamilyCase<"resources"> = {
     }
     if (typeof clientResume === "string") {
       const second = await sync(clients, token, clientResume);
-      const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
+      const served = dataOf(second).filter((row) => row.deleted === true && row.id === records.deletable);
       clients.expect(
-        gone !== undefined && clientTombstoneShape(gone) === CLIENT_TOMBSTONE,
-        "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
-        gone
-          ? `The client tombstone carried ${clientTombstoneShape(gone)}, not the client shape (${CLIENT_TOMBSTONE}).`
-          : `The client session served no tombstone for ${records.deletable} after the owner removed it.`
+        served.length > 0,
+        "The client session served a tombstone of the removed record.",
+        `The client session served no tombstone for ${records.deletable} after the owner removed it.`
       );
+      // Every tombstone of the removed record is judged, not the first one served.
+      for (const row of served) {
+        clients.expect(
+          clientTombstoneShape(row) === CLIENT_TOMBSTONE,
+          "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
+          `The client tombstone carried ${clientTombstoneShape(row)}, not the client shape (${CLIENT_TOMBSTONE}).`
+        );
+      }
     } else {
       clients.expect(
         false,
@@ -236,7 +249,10 @@ const ownerTombstones: FamilyCase<"resources"> = {
         `The client's first sync page (changes_since=beginning) returned ${answered(clientFirst)} and carried no next_changes_since to resume from.`
       );
     }
-    return { byRecord: { "RS-20d": owned.outcome(), "RS-20c": clients.outcome() } };
+    const ownerOutcome: AssertionOutcome = owner
+      ? owned.outcome()
+      : { outcome: "not-verified", missingInput: "Owner token for the store" };
+    return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),
   verdict: "per-record",
 };
@@ -262,8 +278,10 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   if (typeof cursor === "string") {
     // The control: the same context continues, so a refusal below is a decision about the changed dimension.
     const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
+    // A continuation is a decoded list that goes on from the first page, not an empty page or a repeat of it.
+    const firstIds = new Set(idsOf(firstPage));
     seen.expect(
-      same.status === 200 && dataOf(same).length > 0,
+      same.status === 200 && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id)),
       "The same page cursor in the same context continued the list.",
       `The same page cursor in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
     );
@@ -288,8 +306,9 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   const resume = next(session);
   if (typeof resume === "string") {
     const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
+    // A continued session is a decoded list that ends in a checkpoint of its own; a bare 200 shows neither.
     seen.expect(
-      same.status === 200,
+      same.status === 200 && Array.isArray(object(same.json).data) && typeof next(same) === "string",
       "The same changes_since token in the same context continued the session.",
       `The same changes_since token in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
     );
@@ -297,6 +316,11 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
     await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
     const other = await grantOf(family, [selection]);
     await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
+  } else {
+    // No sync token to reuse: what was seen on the page cursors stands, and otherwise the sync binding is unobserved.
+    return seen.unobservable(
+      `A first changes_since page that carries next_changes_since (the first sync page returned ${answered(session)})`
+    );
   }
   return seen.outcome();
 });
@@ -309,9 +333,15 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     token,
     query: { changes_since: "beginning", limit: "100" },
   });
-  const order = idsOf(session).join(" ");
-  const expected = idsOf(session).slice().sort().reverse().join(" ");
-  seen.expect(order === expected, "The session followed key order, descending.", `The session order was ${order}.`);
+  // The order is judged on a decoded list that holds records; an empty or undecodable answer orders nothing.
+  const listed = idsOf(session);
+  const order = listed.join(" ");
+  const expected = listed.slice().sort().reverse().join(" ");
+  seen.expect(
+    session.status === 200 && listed.length > 0 && order === expected,
+    "The session followed key order, descending.",
+    `The session order was ${order || `empty (${answered(session)})`}.`
+  );
   const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
     query: { changes_since: "beginning", "expand[]": "folder" },
@@ -321,18 +351,24 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     "expand[] on changes_since was refused.",
     `expand[] on changes_since returned ${expanded.status}.`
   );
-  const resume = String(next(session));
+  const resume = next(session);
   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
   // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
   const stamps = [...dataOf(session), ...dataOf(plain)]
     .map((row) => object(row.data).created_at)
     .filter((at): at is string => typeof at === "string" && FULL_INSTANT.test(at) && !Number.isNaN(Date.parse(at)))
     .flatMap((at) => timeMarkers("created_at", at));
-  const cursor = String(object(plain.json).next_cursor);
+  const cursor = object(plain.json).next_cursor;
+  const absent: string[] = [];
   for (const [name, value] of [
     ["next_changes_since", resume],
     ["next_cursor", cursor],
   ] as const) {
+    // A token that was not issued is not an opaque one: it is judged on nothing, and the case says so.
+    if (typeof value !== "string") {
+      absent.push(name);
+      continue;
+    }
     const decoded = tokenDisclosure(value, stamps);
     const leaks = [
       ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
@@ -344,6 +380,11 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
       leaks.length === 0,
       `${name} carried no readable position or value.`,
       `${name} revealed ${leaks.join(", ")}.`
+    );
+  }
+  if (absent.length > 0) {
+    return seen.unobservable(
+      `A ${absent.join(" and a ")} issued to the client (the sessions answered ${answered(session)} and ${answered(plain)})`
     );
   }
   return seen.outcome();

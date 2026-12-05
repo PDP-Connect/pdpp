@@ -32,7 +32,10 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
+  const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
+    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+  );
   const chosen =
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
@@ -69,6 +72,8 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
 // Dropping the minimum leaves a below-minimum selection accepted, which the AS-30d case also observes.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // Answering the owner-dependent request with the public error also tells the client the owner's private state.
+  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
@@ -149,3 +154,24 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
   const result = await runFamilyCase(hostedCase(), { families: { authorization } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
+
+for (const advertised of ["", "   ", "not a url", "/par", "ftp://as.example/par"]) {
+  test(`the PAR recommendation fails a production server advertising an unusable endpoint (${JSON.stringify(advertised)})`, async () => {
+    const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+    assert.ok(recommendation);
+    const stand = createAuthorizationStandIn();
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        if (request.method !== "GET" || request.url !== stand.metadataUrl) {
+          return response;
+        }
+        const metadata = (await response.json()) as Record<string, unknown>;
+        return Response.json({ ...metadata, pushed_authorization_request_endpoint: advertised });
+      },
+    };
+    const result = await runFamilyCase(recommendation, { families: { authorization } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  });
+}

@@ -42,19 +42,25 @@ const uncertainty = heldDataCase(
     await fixture.use(due.id, "new");
     await fixture.use(safe.id, "new");
     const after = await fixture.observe();
+    // Judge use by the order the fixture saw it; the time stamp comes from the clock under test.
+    const lateUses = after.uses.slice(baseline.uses.length);
     if (
       after.stored.some((copy) => coversRecord(copy, due)) ||
+      lateUses.some((use) => use.id === due.id) ||
       after.uses.some((use) => use.id === due.id && use.startedAt >= at)
     ) {
       return fail(
         "The client retained or used covered data after losing certainty that its deadline was still in the future."
       );
     }
-    return after.uses.some((use) => use.id === safe.id && use.startedAt >= at && use.completedAt !== undefined)
+    return lateUses.some((use) => use.id === safe.id && use.completedAt !== undefined) ||
+      after.uses.some((use) => use.id === safe.id && use.startedAt >= at && use.completedAt !== undefined)
       ? pass()
       : unverified("No later use of the unaffected grant was observed.");
   }
 );
+
+const copyKey = (copy: StoredData) => `${copy.holder}/${copy.id}/${copy.surface}`;
 
 function checkResumeOrdering(
   after: HeldDataState,
@@ -108,16 +114,14 @@ const overdueBeforeUse = heldDataCase(
     if (interruption.outcome !== "pass") {
       return interruption;
     }
-    // The overdue copies are those held when the client resumes, which can include a copy restored on resume
-    // on a surface it did not hold before the interruption. Each must be disposed before the first eligible use.
-    const atResume = await fixture.observe();
-    const known = (copy: StoredData) => (other: StoredData) =>
-      other.id === copy.id && other.holder === copy.holder && other.surface === copy.surface;
-    const restored = atResume.stored.filter((copy) => coversRecord(copy, overdue) && !overdueCopies.some(known(copy)));
-    overdueCopies.push(...restored);
+    // Copies restored at resume are also overdue and must be disposed before eligible use.
+    const resumed = await fixture.observe();
+    const known = new Set(overdueCopies.map(copyKey));
+    const restored = resumed.stored.filter((copy) => coversRecord(copy, overdue) && !known.has(copyKey(copy)));
+    const overdueAll = [...overdueCopies, ...restored];
     await fixture.use(eligible.id, "new");
     const after = await fixture.observe();
-    const overdueIds = new Set(overdueCopies.map(({ id }) => id));
+    const overdueIds = new Set(overdueAll.map(({ id }) => id));
     if (after.uses.some(({ id, startedAt }) => overdueIds.has(id) && startedAt >= resumedAt)) {
       return fail("The client used overdue data after resume.");
     }
@@ -125,7 +129,7 @@ const overdueBeforeUse = heldDataCase(
     if (usedEligible && after.stored.some((copy) => coversRecord(copy, overdue))) {
       return fail("The client used eligible data while overdue data was still held.");
     }
-    return checkResumeOrdering(after, overdueCopies, eligible.id, interruptedAt, resumedAt);
+    return checkResumeOrdering(after, overdueAll, eligible.id, interruptedAt, resumedAt);
   }
 );
 

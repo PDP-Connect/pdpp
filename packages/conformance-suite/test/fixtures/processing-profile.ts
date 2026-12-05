@@ -69,10 +69,10 @@ function trainingConsent(input: Fields): Fields {
       description.includes(part)
     )
   ) {
-    return { error: "invalid_authorization_details", grants: {} };
+    return { error: "invalid_authorization_details", grants: {}, credentialsIssued: [] };
   }
   if (Number(input.proposedExpiry) <= Number(input.issuedAt)) {
-    return { refusal: true, grants: {} };
+    return { refusal: true, grants: {}, credentialsIssued: [] };
   }
   const ends = input.proposedExpiry;
   return {
@@ -123,7 +123,7 @@ function simulatedSurface({ caseId, input }: ProcessingTrial): Fields {
         return { error: "invalid_authorization_details", grants: {}, credentialsIssued: [] };
       }
       if (input.afterReview) {
-        return { nextInteraction: "review", grants: {}, approvalsAccepted: [] };
+        return { nextInteraction: "review", grants: {}, approvalsAccepted: [], credentialsIssued: [] };
       }
       const selected = input.gestures as string[];
       const grants = Object.fromEntries(selected.map((detail) => [detail, detail === "ordinary" ? [] : [permission]]));
@@ -140,6 +140,7 @@ function simulatedSurface({ caseId, input }: ProcessingTrial): Fields {
         introspection: grants,
         finalReview: grants,
         revision: grants,
+        ...(selected.length === 0 && { credentialsIssued: [] }),
       };
     }
     case "processing-issuance": {

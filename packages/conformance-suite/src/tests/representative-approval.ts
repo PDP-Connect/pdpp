@@ -132,6 +132,16 @@ export function evaluateBoundGrantors(trace: Trace, listed: readonly GrantorBind
       );
 }
 
+const NEGATION = /\b(?:not|no|never|neither|nor|without|cannot)\b|n't/u;
+
+/** The phrase counts as a hint only when no negation sits just before it ("not on behalf of", "never ... on behalf of"). */
+function statesBehalfHint(text: string, subjectLabel: string): boolean {
+  const flat = text.toLowerCase().replace(/\s+/gu, " ");
+  const phrase = `on behalf of ${subjectLabel.toLowerCase()}`;
+  const at = flat.indexOf(phrase);
+  return at >= 0 && !NEGATION.test(flat.slice(Math.max(0, at - 40), at));
+}
+
 export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   const surfaces = trace.approvals.map(({ surface }) => surface);
   // A captured surface with no statement is an observed failure, whatever else could not be captured.
@@ -141,21 +151,27 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   if (surfaces.some((surface) => surface === undefined)) {
     return unverified("The approval surface could not be captured for every grantor.");
   }
-  const states = surfaces.map((surface) => {
+  // Wording is a hint. A pass needs the surface's own structured relationship, bound to this grantor,
+  // capacity, subject and revision, together with wording that names both labels and does not negate it.
+  const states = trace.approvals.map(({ surface, grantorId, capacity, revision }) => {
     const text = (surface?.text ?? "").toLowerCase();
-    // Both labels appearing together does not say the grantor acts for the subject: require the stated relationship,
-    // in a sentence that does not deny or condition it.
+    // Wording and the independently recorded relationship must both bind this approver to the subject.
     return Boolean(
       surface?.capacityLabel.trim() &&
         surface.subjectLabel.trim() &&
         text.includes(surface.capacityLabel.toLowerCase()) &&
-        statesRelationship(text, surface.subjectLabel)
+        statesRelationship(text, surface.subjectLabel) &&
+        statesBehalfHint(surface.text, surface.subjectLabel) &&
+        surface.relationship?.grantorId === grantorId &&
+        surface.relationship.capacity === capacity &&
+        surface.relationship.revision === revision &&
+        surface.relationship.subjectId === trace.seededSubjectId
     );
   });
   return states.every(Boolean)
     ? pass()
     : unverified(
-        "Human review must determine whether alternative wording tells each grantor they approve on the subject's behalf and in which capacity."
+        "Human review must determine whether alternative wording tells each grantor they approve on the subject's behalf and in which capacity; wording alone, or a relationship not bound to this approval, does not show it."
       );
 }
 
@@ -178,7 +194,8 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
     "An authenticated grantor without authority saw subject-specific information, had an approval accepted, or led to a grant."
   );
   // Without verified authority an accepted approval or an issued grant is a failure even if the control is incomplete.
-  if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued)) {
+  // A marker shown to a grantor the AS did not authorize is likewise observed, whatever else the trace omits.
+  if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued || trace.shownCanaries.length > 0)) {
     return refusedFailure;
   }
   // Subject information that reached a grantor whose authority was not verified is an observed failure too.

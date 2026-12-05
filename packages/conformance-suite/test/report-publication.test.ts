@@ -67,7 +67,7 @@ const SUBJECT: SubjectPins = {
   artifactSha256: [hex("image-a")],
   configSha256: hex("config"),
 };
-const PRODUCTION = { artifactSha256: [hex("image-a")], configSha256: hex("config") };
+const PRODUCTION = { party: SUBJECT.party, artifactSha256: [hex("image-a")], configSha256: hex("config") };
 
 describe("the run's subject pins reach the report path", () => {
   const directory = mkdtempSync(join(tmpdir(), "publication-"));
@@ -126,7 +126,7 @@ describe("the run's subject pins reach the report path", () => {
       build({ ...pinned, production: PRODUCTION }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope,
       "matches-supplied-production"
     );
-    const drifted = { artifactSha256: [hex("image-b")], configSha256: hex("config") };
+    const drifted = { party: SUBJECT.party, artifactSha256: [hex("image-b")], configSha256: hex("config") };
     assert.equal(
       build({ ...pinned, production: drifted }, [packet(SUBJECT)]).reviewEvidence[0]?.deploymentScope,
       "test-deployment"

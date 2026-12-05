@@ -68,6 +68,7 @@ function renderHeader(report: ReportView): string {
       : `Target: ${markdownText(report.target.id)} v${markdownText(report.target.version)} at ${markdownText(report.target.baseUrl)} (roles: ${roles})`,
     ...(identity
       ? [
+          "Deployment and fixture pins are declared by the operator and not observed from the target.",
           `Operator-supplied deployment SHA-256: ${identity.deploymentSha256}`,
           `Operator-supplied adapter and fixture SHA-256: ${identity.adapterFixtureSha256}`,
         ]

@@ -10,6 +10,8 @@ import { test } from "node:test";
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
 const ALREADY = /already running/u;
+const LIVE_SERVER = /live server|stop/u;
+const NOT_OWNED = /does not own|not empty/u;
 const TRAILING_SEMICOLON = /;$/u;
 const PORT_8421 = /^const PORT = 8421;$/mu;
 const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
@@ -301,6 +303,132 @@ test("a whitespace-only recorded identity is not a live owned process", async ()
       });
       assert.notEqual(r.status, 0);
     });
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+function composeVerb(env: Record<string, string>) {
+  return spawnSync("bash", [SCRIPT, "compose"], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, PDPP_VANA_PORT: "1", ...env },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+}
+
+test("the compose verb refuses while the recorded server is alive and leaves its tree in place", async () => {
+  const state = ownedScratch("vsh-compose-live-");
+  const { ps, base } = composableFixture();
+  try {
+    await withSleeper((pid) => {
+      const first = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+      assert.equal(first.status, 0, first.stderr);
+      const marker = path.join(state, "tree", "still-here");
+      writeFileSync(marker, "x");
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), `${identityOf(pid)}\n`);
+      const r = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+      assert.notEqual(r.status, 0, "compose must not replace a tree under a live server");
+      assert.match(r.stderr, LIVE_SERVER);
+      assert.ok(statSync(marker).isFile(), "the running server's tree was removed");
+    });
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the compose verb refuses a non-empty state directory it does not own", () => {
+  const state = scratch("vsh-compose-unowned-");
+  const { ps, base } = composableFixture();
+  try {
+    writeFileSync(path.join(state, "keep.txt"), "caller file");
+    const r = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+    assert.notEqual(r.status, 0, "compose wrote into a directory it does not own");
+    assert.match(r.stderr, NOT_OWNED);
+    assert.equal(statSync(path.join(state, "keep.txt")).isFile(), true);
+    assert.throws(() => statSync(path.join(state, "tree")), "a tree was written into an unowned directory");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitDead(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i += 1) {
+    if (!alive(pid)) {
+      return true;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: polling for one process to exit
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+/** A dummy child that reports its own PID, then idles. */
+const DUMMY = (pidFile: string) => `bash -c 'echo $$ > "${pidFile}"; exec sleep 60'`;
+const STATUS_ONE = /status=1/u;
+const RECORDS_GONE = /records-gone/u;
+
+async function expectChildEnded(childPidFile: string, why: string) {
+  const pid = Number(readFileSync(childPidFile, "utf8").trim());
+  const dead = await waitDead(pid);
+  if (!dead) {
+    process.kill(pid, "SIGKILL");
+  }
+  assert.ok(dead, `child ${pid} ${why}`);
+}
+
+async function launchFailure(blocked: "PID_FILE" | "PID_IDENTITY") {
+  const state = ownedScratch("vsh-launch-fail-");
+  const childPid = path.join(state, "child.pid");
+  try {
+    mkdirSync(path.join(state, "tree"), { recursive: true });
+    const r = sourced(
+      `RUN_DIR="${state}/tree"
+ln -s /nonexistent "$${blocked}"
+launch_server ${DUMMY(childPid)} || echo "status=$?"`,
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+    );
+    assert.match(r.stdout, STATUS_ONE, r.stderr);
+    await expectChildEnded(childPid, "left running with no record");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+}
+
+test("a failed PID record after the server spawned ends that exact child", async () => {
+  await launchFailure("PID_FILE");
+});
+
+test("a failed identity record after the server spawned ends that exact child", async () => {
+  await launchFailure("PID_IDENTITY");
+});
+
+test("a recorded server that never becomes ready is ended and its record removed", async () => {
+  const state = ownedScratch("vsh-launch-ready-");
+  const childPid = path.join(state, "child.pid");
+  try {
+    mkdirSync(path.join(state, "tree"), { recursive: true });
+    const r = sourced(
+      `RUN_DIR="${state}/tree"
+launch_server ${DUMMY(childPid)} || exit 11
+teardown_recorded_server
+test ! -e "$PID_FILE" && test ! -e "$PID_IDENTITY" && echo records-gone`,
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+    );
+    assert.match(r.stdout, RECORDS_GONE, r.stderr);
+    await expectChildEnded(childPid, "left running after a readiness failure");
   } finally {
     rmSync(state, { force: true, recursive: true });
   }

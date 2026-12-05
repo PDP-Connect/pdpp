@@ -44,6 +44,8 @@ type Fetch = typeof fetch;
 
 const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
+/** 4xx answers that concern the caller, the route or the load, not the document submitted. */
+const NOT_A_DECLARATION_DECISION: ReadonlySet<number> = new Set([401, 403, 404, 405, 408, 429]);
 
 /** The owner bearer the server mints from its boot credential. */
 async function ownerBearer(config: VanaFamilyConfig, http: Fetch): Promise<string> {
@@ -126,10 +128,14 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
               if (response.ok) {
                 return "accepted";
               }
-              // Only the server judging the document is a refusal. A wrong operator credential (401/403),
-              // an absent route (404), a server fault or an unstructured body says nothing about the document.
-              const refusal = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-              if ((response.status === 400 || response.status === 422) && typeof refusal?.error === "string") {
+              // Only a structured 4xx that is not about the caller, route or load judges the document.
+              const refusal = (await response.json().catch(() => undefined)) as { error?: unknown } | null | undefined;
+              if (
+                response.status >= 400 &&
+                response.status < 500 &&
+                !NOT_A_DECLARATION_DECISION.has(response.status) &&
+                typeof refusal?.error === "string"
+              ) {
                 return "rejected";
               }
               throw new MissingFamilyInput(

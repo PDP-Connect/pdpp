@@ -37,8 +37,7 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
     } catch (error) {
       arrangementFailure = error;
     }
-    // The sink capture is independent of the bookkeeping: a received legacy marker is a contradiction
-    // whether or not the control or the observation window completed.
+    // A captured legacy marker is a contradiction even if the observation window failed.
     if (received.has(legacyMarker)) {
       return fail("The legacy-purpose PDPP input reached the inert training sink.");
     }

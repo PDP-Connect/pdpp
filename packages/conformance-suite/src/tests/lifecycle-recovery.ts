@@ -14,8 +14,6 @@ const CLIENT = "recovery-fixture-client";
 
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
-/** A read that served protected data. */
-const served = (status: number) => status >= 200 && status < 300;
 
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
@@ -149,15 +147,18 @@ const reviewBinding = lifecycleCase(
       return fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
     }
     const { operations } = staged.review;
+    // A statement that is wrong fails; a missing statement limits credit but cannot hide a contradiction.
     if (operations && !isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
       return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
     }
     const approval = await staged.approve();
     const binding = { clientId: live.clientId, grantIds: sorted(ids) };
-    const bound = ({ clientId, grantIds }: { readonly clientId: string; readonly grantIds: readonly string[] }) =>
-      isDeepStrictEqual({ clientId, grantIds: sorted(grantIds) }, binding);
-    // A binding that was observed and differs fails, whatever else the adapter could not observe.
-    if (![approval.approved, approval.retained].every((observed) => observed === undefined || bound(observed))) {
+    const changed = [approval.approved, approval.retained].some(
+      (observed) =>
+        observed !== undefined &&
+        !isDeepStrictEqual({ clientId: observed.clientId, grantIds: sorted(observed.grantIds) }, binding)
+    );
+    if (changed) {
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
     }
     if (!operations) {
@@ -165,7 +166,10 @@ const reviewBinding = lifecycleCase(
         "This adapter does not capture structured recovery operation statements on the review surface."
       );
     }
-    return approval.status === 200 && approval.approved && approval.retained
+    if (!(approval.approved && approval.retained)) {
+      return unverified("No observation of both the immutable approval and retained consent bindings.");
+    }
+    return approval.status === 200
       ? pass()
       : unverified(
           "No successful approval with observation of both the immutable approval and retained consent bindings."
@@ -216,17 +220,19 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       await fixture.read(ended.accessToken),
       await fixture.read(token),
     ];
-    const introspected = object(await fixture.introspect(token)).active;
-    // An observed reopening or inventory change is a failure whatever else could not be observed. Only a
-    // 2xx read or an active introspection shows reopened authority: a redirect or no status shows nothing.
+    const introspected = object(await fixture.introspect(token));
+    const reads = [spentRead, endedRead, tokenRead];
+    // A decoded contradiction or successful protected read is an observed failure. Missing answers limit credit.
+    const endedAnswer = entry(await query(ended, {}, token), ended);
+    const spentAnswer = entry(await query(spent, {}, token), spent);
+    const contradicts = (answer: typeof endedAnswer, readState: string, endedAt?: number) =>
+      Object.keys(answer).length > 0 && !matches(answer, readState, "permitted", endedAt);
     if (
-      !(
-        isDeepStrictEqual(sorted(before), sorted(after)) &&
-        matches(entry(await query(ended, {}, token), ended), "revoked", "permitted", T0 + HOUR) &&
-        matches(entry(await query(spent, {}, token), spent), "window_closed", "permitted")
-      ) ||
-      [spentRead, endedRead, tokenRead].some(served) ||
-      introspected === true
+      !isDeepStrictEqual(sorted(before), sorted(after)) ||
+      contradicts(endedAnswer, "revoked", T0 + HOUR) ||
+      contradicts(spentAnswer, "window_closed") ||
+      reads.some((status) => status >= 200 && status < 300) ||
+      introspected.active === true
     ) {
       return fail("Lifecycle recovery created a data grant or reopened authority to read.");
     }
@@ -234,12 +240,16 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     if ((await fixture.read(live.accessToken)) !== 200) {
       return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
     }
-    if (introspected !== false) {
-      return unverified("Introspection of the recovered credential did not decode to an inactive answer.");
+    if (Object.keys(endedAnswer).length === 0 || Object.keys(spentAnswer).length === 0) {
+      return unverified(
+        "The lifecycle answer for the ended or spent grant after recovery was missing or undecodable, so its state is unknown."
+      );
     }
-    return [spentRead, endedRead, tokenRead].every((status) => status === 401 || status === 403)
+    return reads.every((status) => status === 401 || status === 403) && introspected.active === false
       ? pass()
-      : unverified("A read after recovery did not answer with an authorization refusal (401 or 403).");
+      : unverified(
+          "A read or introspection after recovery gave no authorization refusal or inactive answer (service error, redirect, or no decodable response)."
+        );
   }
 );
 

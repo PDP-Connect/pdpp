@@ -4,6 +4,7 @@
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
+import type { Detail } from "../harness/client-selection.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import {
@@ -17,8 +18,11 @@ import {
   selection,
   text,
 } from "./authorization-family-support.ts";
-import { DATE_RANGE, RETENTION } from "./selection-request-shape.ts";
+import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
+const instantDetail = selection({
+  streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
+});
 const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
 const matchDetail = selection({
   streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
@@ -44,17 +48,45 @@ async function capture(response: Response, normalize?: "par" | "interaction") {
   return { headers, body, size, status: response.status };
 }
 
-async function comparison(family: AuthorizationFamily, eligibility: OwnerEligibility, entry: "direct" | "pushed") {
+/** What a comparison reports when the client's own exchange ended before any owner review began. */
+const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
+  stagedMs,
+  completedMs: 0,
+  pre: {
+    prior: ended,
+    receipt: undefined as typeof ended | undefined,
+    consumed: undefined as typeof ended | undefined,
+  },
+  terminal: undefined,
+  denied: false,
+  ownerExplanation: undefined,
+});
+
+async function comparison(
+  family: AuthorizationFamily,
+  eligibility: OwnerEligibility,
+  entry: "direct" | "pushed",
+  detail: Detail = matchDetail,
+  /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
+  stopBeforeReview = false
+) {
   const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
   const client = await oauth(family);
   await setEligibility(eligibility);
   const before = performance.now();
-  const receipt = entry === "pushed" ? await client.push([matchDetail]) : undefined;
+  const receipt = entry === "pushed" ? await client.push([detail]) : undefined;
+  if (stopBeforeReview && receipt && receipt.status !== 201) {
+    return unreviewed(performance.now() - before, await capture(receipt, "par"));
+  }
   const handle = receipt && input(text(record(await receipt.clone().json()).request_uri), "PAR correlation URI");
-  const pending = handle ? await client.follow(handle) : await client.direct([matchDetail]);
+  const pending = handle ? await client.follow(handle) : await client.direct([detail]);
   const stagedMs = performance.now() - before;
   const prior = await capture(pending.clone(), "interaction");
   const consumed = handle ? await capture(await client.follow(handle)) : undefined;
+  if (stopBeforeReview && callback(pending, family.client)) {
+    // The client was answered with an authorization response before the owner was ever asked.
+    return unreviewed(stagedMs, prior);
+  }
   const reviewed = await reviewFrom(family, pending);
   const start = performance.now();
   const finished = await reviewed.finish(eligibility === "eligible" ? "decline" : "approve", reviewed.revision);
@@ -208,18 +240,27 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
     const client = await oauth(family);
-    const ordinaryText = "Fiction & <history>";
-    const detail = selection({ purpose_description: ordinaryText, client_claims: { commitments: [ordinaryText] } });
+    // One text per sink, so the escaped form of each must appear on its own; copies of one text could all come from a single sink.
+    const sinks = {
+      name: "Reader & <Club>",
+      purpose: "Fiction & <history>",
+      claim: "A promise & <note>",
+    } as const;
+    const detail = selection({
+      purpose_description: sinks.purpose,
+      client_claims: { commitments: [sinks.claim] },
+    });
     const review = await reviewFrom(
       family,
       await client.direct([detail], {
-        client_display: JSON.stringify({ name: ordinaryText }),
+        client_display: JSON.stringify({ name: sinks.name }),
       })
     );
     const html = input(review.renderedHtml, "Captured HTML consent output");
+    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     return observed(
       "HTML text sinks for requester name, purpose and client claim",
-      !html.includes(ordinaryText) && html.split("Fiction &amp; &lt;history&gt;").length >= 4,
+      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
       "The inert text reached all exercised review sinks as escaped text.",
       "An exercised sink interpreted untrusted text as markup or lost the text."
     );
@@ -264,7 +305,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         [missing, absent, hinted].every(({ interaction }) => interaction) &&
         isDeepStrictEqual(missing.response, absent.response) &&
         isDeepStrictEqual(missing.response, hinted.response) &&
+        // A 5xx decided nothing about the callback; only a client error shows it was refused.
         callbackRejected.status >= 400 &&
+        callbackRejected.status < 500 &&
         !callbackRejected.headers.has("location"),
       "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
       "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."
@@ -282,6 +325,33 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(decline.terminal, ineligible.terminal),
       `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
       "The client observed a difference between ineligibility and ordinary owner refusal."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
+    // A public-valid time range on a stream whose consent-time field only the owner's declaration lacks.
+    const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    let matches = true;
+    for (const entry of entries) {
+      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+      const control = await comparison(family, "eligible", entry, instantDetail, true);
+      const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
+      matches &&=
+        control.denied &&
+        owner.denied &&
+        (entry === "direct" || owner.pre.receipt?.status === 201) &&
+        // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
+        isDeepStrictEqual(control.pre, owner.pre) &&
+        isDeepStrictEqual(control.terminal, owner.terminal) &&
+        // In review the failure stays visible to the owner, and only there.
+        !!owner.ownerExplanation &&
+        !JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation);
+    }
+    return observed(
+      "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
+      matches,
+      "The client observed the same PAR, interaction and callback as for an eligible owner, and the owner's review stated the failure.",
+      "The client saw a reason that differs from an eligible owner's, or the owner's review did not state the failure."
     );
   }),
 

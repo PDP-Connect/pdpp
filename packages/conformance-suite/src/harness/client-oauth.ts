@@ -325,6 +325,10 @@ export function createFixtureAuthorization(
     }
     const grant = { ...approval.grant, issued_at: new Date(now).toISOString() };
     const result = grants.issue(grant);
+    if (!result) {
+      oauthJson(response, 400, { error: "invalid_grant" });
+      return;
+    }
     issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
     oauthJson(response, 200, result);
   }

@@ -57,12 +57,15 @@ export interface ClientFixtureAuthorizationMetadata {
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
 export interface ClientRequest {
+  /** Form fields with the last value of each repeated key. Judge repeated keys from `rawBody`. */
   readonly body?: unknown;
   readonly headers: Readonly<Record<string, string>>;
   readonly method: string;
   readonly path: string;
   /** URI issued in the response to this captured PAR submission. */
   readonly pushedRequestUri?: string;
+  /** Request body as received, retaining repeated form keys in order. */
+  readonly rawBody?: string;
   readonly query: Readonly<Record<string, string>>;
   /** Query as received, retaining repeated parameters. */
   readonly queryString?: string;
@@ -322,6 +325,10 @@ class SyntheticRsClient {
     const contentType = response.headers.get("content-type") ?? "";
     const parsed = contentType.includes("application/json") ? await response.json() : await response.text();
     if (response.ok) {
+      // A 2xx answer that is not a JSON object carries no list or record: it is not a success to report.
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { error: { code: "protocol_error" }, ok: false, status: response.status };
+      }
       return { body: parsed as Body, ok: true, status: response.status };
     }
     const envelope = parsed && typeof parsed === "object" && "error" in parsed ? parsed.error : parsed;
@@ -352,6 +359,21 @@ function isUnknownIdentifier(value: unknown): boolean {
 
 function shouldRetryUnknownError(response: RsResponse): boolean {
   return !response.ok && response.status >= 400 && typeof response.error.code === "string";
+}
+
+/** The list envelope of Section 8: `object: "list"`, a `data` array, a boolean `has_more`, and `next_changes_since` on a terminal incremental page. */
+function isListEnvelope(body: unknown, incremental: boolean): boolean {
+  if (!body || typeof body !== "object") {
+    return false;
+  }
+  const page = body as Record<string, unknown>;
+  const { has_more: hasMore } = page;
+  return (
+    page.object === "list" &&
+    Array.isArray(page.data) &&
+    typeof hasMore === "boolean" &&
+    (hasMore || !incremental || responseBodyField(body, "next_changes_since") !== undefined)
+  );
 }
 
 function responseBodyField(body: unknown, field: string): string | undefined {
@@ -862,7 +884,9 @@ export async function createPdppClientUnderTest(
         readonly data: readonly SyncRecord[];
         readonly has_more: boolean;
       };
-      if (rejectsResponseExtension(body)) {
+      // A page that lacks the Section 8 list envelope is not a completed sync: a stand-in that accepted it
+      // would let a case pass against a server that omits the members Core requires.
+      if (!isListEnvelope(response.body, query.changes_since !== undefined) || rejectsResponseExtension(body)) {
         return { errorCode: "protocol_error", ok: false, status: response.status };
       }
       applySyncRecords(records, body.data);
