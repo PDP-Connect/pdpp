@@ -1645,11 +1645,12 @@ describe("AS-15 claim binding in the reference consent review response", () => {
     version: "reference.approval-review.v1",
     client: { registration_mode: "dynamic", client_id: clientId },
     client_claims: { commitments },
+    resolved_streams: [],
     subject: { id: "fixture-owner" },
   };
   const response = {
     approval_review: review,
-    approval_review_revision: "reference.approval-review.v1:sha256:1rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
+    approval_review_revision: "reference.approval-review.v1:sha256:Z1Ic6xEwdEsuXcvSd96pc7gNkeqUy-yE6nYhm22gbCc",
     batch: false,
     request_uri: requestUri,
   };
@@ -1665,7 +1666,7 @@ describe("AS-15 claim binding in the reference consent review response", () => {
       body: {
         ...response,
         approval_review: { ...review, client_claims: null },
-        approval_review_revision: "reference.approval-review.v1:sha256:RN4WwQ4hM5CEOUUcknD1_pOaNaBdLhOVvjYAbt0mjf0",
+        approval_review_revision: "reference.approval-review.v1:sha256:KBCRK6NQS7Wu8v1qA53EzK1iUw2XTcXEdOQD_4TaX3U",
       },
       detail: "no client claims",
     },
@@ -1674,7 +1675,7 @@ describe("AS-15 claim binding in the reference consent review response", () => {
       body: {
         ...response,
         approval_review: reviewWithoutClaims,
-        approval_review_revision: "reference.approval-review.v1:sha256:f1dQ9kMJtdxXGwl_rkYFOtt8U2a78F-1Kclj8Bx1rZQ",
+        approval_review_revision: "reference.approval-review.v1:sha256:oWewpmjvrho9rR8kJisIOeP8aGdVnMm9ilXYp7Zi9Bs",
       },
       detail: "no client claims",
     },
@@ -1696,7 +1697,7 @@ describe("AS-15 claim binding in the reference consent review response", () => {
       body: {
         ...response,
         approval_review: { ...review, client_claims: { commitments: [...commitments, "An unsubmitted commitment."] } },
-        approval_review_revision: "reference.approval-review.v1:sha256:2IWkX7r0Tv4LBwPv0oXCmZeNBFCzs3AqZ6tJD-Wa-Tk",
+        approval_review_revision: "reference.approval-review.v1:sha256:Y3cu-4R2sTXAPqi57JC_JhHeHyh9EOih_kzk21_1lBk",
       },
       detail: "exact submitted client commitments",
     },
@@ -1705,7 +1706,7 @@ describe("AS-15 claim binding in the reference consent review response", () => {
       body: {
         ...response,
         approval_review: { ...review, client: { ...review.client, client_id: "unrelated-client" } },
-        approval_review_revision: "reference.approval-review.v1:sha256:beviASgtkbtEQ35OWv3HFqsl-yifchbIbKpS1XuoXgI",
+        approval_review_revision: "reference.approval-review.v1:sha256:Hz6YvsZYFHSAscEUHc4d61x-IQxqA5YlgZjoj0Bty9Y",
       },
       detail: "different client",
     },
