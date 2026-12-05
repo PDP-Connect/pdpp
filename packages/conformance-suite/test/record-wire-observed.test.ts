@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
+import type { ScriptedReply } from "./fixtures/scripted-target.ts";
 import { jsonReply, runAgainstScript } from "./fixtures/scripted-target.ts";
 
 const scenario = (caseId: string) => {
@@ -53,3 +54,90 @@ for (const [label, ownerRow] of [
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
 }
+
+const BLOB = "RS-23/blob-fetch-url-selects-and-requires-instance";
+const BYTES = Buffer.from("the stored blob bytes");
+const INVALID_REQUEST = { error: { type: "invalid_request_error", code: "invalid_request", message: "instance_id" } };
+
+interface BlobScript {
+  /** The fetch_url the record serves. */
+  readonly fetchUrl: string;
+  /** The reply to a blob read that names the instance. */
+  readonly named: (path: string) => ScriptedReply;
+  /** The reply to a blob read that omits it. */
+  readonly omitted?: { status: number; body: string };
+}
+
+const blobRun = (script: BlobScript) =>
+  runAgainstScript(
+    scenario(BLOB),
+    (request) => {
+      if (request.path === "/v1/streams/s/records") {
+        return jsonReply({
+          data: [{ id: "r1", instance_id: "i1", data: { f: { blob_id: "B", fetch_url: script.fetchUrl } } }],
+          has_more: false,
+        });
+      }
+      if (!request.path.startsWith("/v1/blobs/")) {
+        return null;
+      }
+      if (!request.query.has("instance_id")) {
+        const omitted = script.omitted ?? { status: 400, body: JSON.stringify(INVALID_REQUEST) };
+        return { status: omitted.status, headers: { "Content-Type": "application/json" }, body: omitted.body };
+      }
+      return script.named(request.path);
+    },
+    () => ({
+      capabilities: { blobs: true } as TargetAdapter["capabilities"],
+      blobFixture: () =>
+        Promise.resolve({
+          blobId: "B",
+          mimeType: "text/plain",
+          grantRequest: { streams: [{ name: "s", fields: ["f"] }] },
+          rawBytes: BYTES,
+        }),
+      issueGrant: () => Promise.resolve({ accessToken: "client", grantId: "g", streams: [] }),
+    })
+  );
+const served = (path: string) =>
+  path === "/v1/blobs/B" ? { status: 200, body: BYTES } : { status: 200, body: Buffer.from("another blob") };
+
+it("a blob fetch passes when the served fetch_url returns the stored bytes and omitting the instance is refused", async () => {
+  const result = await blobRun({ fetchUrl: "/v1/blobs/B?instance_id=i1", named: served });
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+for (const [label, fetchUrl] of [
+  ["another host", "https://other.example/v1/blobs/B?instance_id=i1"],
+  ["another blob", "/v1/blobs/different?instance_id=i1"],
+] as const) {
+  it(`a blob fetch does not pass when fetch_url names ${label}`, async () => {
+    const result = await blobRun({ fetchUrl, named: served });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+it("a blob fetch does not pass when the instance-bearing read returns other bytes", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: () => ({ status: 200, body: Buffer.from("not the stored bytes") }),
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a blob fetch does not pass on a bare 302 as its positive control", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: () => ({ status: 302, headers: { Location: "https://login.example/" } }),
+  });
+  assert.notEqual(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a blob fetch fails when omitting the instance returns the blob bytes under another member", async () => {
+  const result = await blobRun({
+    fetchUrl: "/v1/blobs/B?instance_id=i1",
+    named: served,
+    omitted: { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, content: BYTES.toString() }) },
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

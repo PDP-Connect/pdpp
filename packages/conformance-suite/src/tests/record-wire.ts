@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
+import type { BlobFixture } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
@@ -84,6 +86,18 @@ function evidenceFault(record: JsonObject): string | undefined {
   return references.some((ref) => !(URI_SCHEME.test(ref) || ids.has(ref)))
     ? "an evidence item refers to a local id absent from the array"
     : undefined;
+}
+
+/** The served bytes equal the stored upload, by retained bytes or by independent digest and length. */
+function blobBytesMatch(body: Uint8Array, fixture: BlobFixture): boolean {
+  if (fixture.rawBytes) {
+    return Buffer.from(body).equals(Buffer.from(fixture.rawBytes));
+  }
+  return (
+    !!fixture.digest &&
+    body.length === fixture.digest.length &&
+    createHash("sha256").update(body).digest("hex") === fixture.digest.sha256
+  );
 }
 
 export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
@@ -366,27 +380,34 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       if (typeof instance !== "string" || !instance || typeof ref.fetch_url !== "string") {
         return fail("The disclosed blob reference lacked fetch_url or its record lacked instance_id.", evidence);
       }
-      const instanceParams = URL.parse(ref.fetch_url, adapter.baseUrl)?.searchParams.getAll("instance_id");
+      const served = URL.parse(ref.fetch_url, adapter.baseUrl);
+      const instanceParams = served?.searchParams.getAll("instance_id");
       if (instanceParams?.length !== 1 || instanceParams[0] !== instance) {
         return fail("The blob reference fetch_url did not carry the record's instance_id exactly once.", evidence);
       }
       const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
-      // Exercise the Core endpoint. Capture any redirect without following it.
-      const withInstance = await requestCoreBytes(adapter.baseUrl, endpoint, {
-        token,
-        query: { instance_id: instance },
-      });
-      evidence.push(withInstance.evidence);
-      if (withInstance.status !== 200 && withInstance.status !== 302) {
-        return fail("The known authorized blob could not be fetched with its instance_id.", evidence);
+      if (served?.origin !== new URL(adapter.baseUrl).origin || served.pathname !== endpoint) {
+        return fail("The blob reference fetch_url does not address this blob on the resource server.", evidence);
       }
+      // The control is the served fetch_url itself. A redirect is captured, not followed.
+      const withInstance = await requestCoreBytes(adapter.baseUrl, `${served.pathname}${served.search}`, { token });
+      evidence.push(withInstance.evidence);
       const without = await requestCore(adapter.baseUrl, endpoint, { token, redirect: "manual" });
       evidence.push(without.evidence);
-      return without.status === 400 &&
-        errorBody(without)?.code === "invalid_request" &&
-        !Object.hasOwn(object(without.json) ?? {}, "data")
-        ? pass(evidence)
-        : fail("Omitting instance_id did not produce 400 invalid_request without data.", evidence);
+      const refused = errorBody(without);
+      const bareRefusal = Object.keys(object(without.json) ?? {}).every((member) => member === "error");
+      if (!(without.status === 400 && refused?.code === "invalid_request" && bareRefusal)) {
+        return fail("Omitting instance_id did not produce 400 invalid_request carrying no blob content.", evidence);
+      }
+      if (withInstance.status === 302) {
+        return unverified(
+          "The served fetch_url answered with a redirect, which the suite does not follow, so no positive control read the blob."
+        );
+      }
+      if (withInstance.status !== 200 || !blobBytesMatch(withInstance.body, fixture)) {
+        return fail("The served fetch_url did not return the stored blob bytes.", evidence);
+      }
+      return pass(evidence);
     },
   },
 ];
