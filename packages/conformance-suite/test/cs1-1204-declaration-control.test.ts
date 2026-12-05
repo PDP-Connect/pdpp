@@ -49,7 +49,10 @@ describe("declaration-trust positive control must be a decision", () => {
       });
     }
     it(`${conformanceCase.caseId}: a 200 control with a structured refusal still passes`, async () => {
-      const result = await runCase(conformanceCase, makeContext(adapterWith({ accepted: true, status: 200 }), [STREAM]));
+      const result = await runCase(
+        conformanceCase,
+        makeContext(adapterWith({ accepted: true, status: 200 }), [STREAM])
+      );
       assert.equal(result.outcome, "pass");
     });
   }
