@@ -97,7 +97,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
   const { roles } = object(document.target);
   const suite = object(document.suite);
   if (suite.dirty !== false || typeof suite.revision !== "string" || !COMMIT.test(suite.revision)) {
-    throw new Error("Supply a report from a clean suite checkout with a known revision.");
+    throw new Error("Supply a shareable report from a clean suite checkout with a known revision.");
   }
   if (
     document.disclosure !== "shareable" ||

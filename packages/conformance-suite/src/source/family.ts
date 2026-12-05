@@ -92,7 +92,13 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
             evidence: evidenceFor(definition.id, "violation"),
           };
         }
-        if (inText !== undefined && verdict === "ok" && !readable) {
+        if (
+          inText !== undefined &&
+          !readable &&
+          isObject(declaration) &&
+          verdict !== "violation" &&
+          verdict !== "inapplicable"
+        ) {
           return {
             outcome: "not-verified",
             missingInput: `The declaration text as published, to check ${definition.id} (a parsed declaration cannot show a key repeated exactly)`,

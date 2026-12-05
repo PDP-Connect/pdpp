@@ -35,18 +35,19 @@ const CREDENTIAL_MEMBERS = new Set([
   "grant",
   "token",
 ]);
-const carriesCredential = (value: unknown, topLevel = true, parentName?: string): boolean => {
+const carriesCredential = (value: unknown, topLevel = true, hasError = false, insideError = false): boolean => {
   if (Array.isArray(value)) {
-    return value.some((entry) => carriesCredential(entry, false, parentName));
+    return value.some((entry) => carriesCredential(entry, false, hasError, insideError));
   }
   if (typeof value !== "object" || value === null) {
     return false;
   }
+  const responseHasError = hasError || (topLevel && Object.hasOwn(value, "error"));
   return Object.entries(value).some(
     ([name, member]) =>
       CREDENTIAL_MEMBERS.has(name) ||
-      (name === "code" && (topLevel || parentName !== "error")) ||
-      carriesCredential(member, false, name)
+      (name === "code" && (topLevel || !(insideError || responseHasError))) ||
+      carriesCredential(member, false, responseHasError, insideError || name === "error")
   );
 };
 const issuesCredential = (reply: { readonly body: unknown }) => carriesCredential(reply.body);

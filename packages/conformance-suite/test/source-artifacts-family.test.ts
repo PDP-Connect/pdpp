@@ -530,7 +530,12 @@ const runWithText = (id: string, declaration: unknown, text?: string) => {
   assert.ok(item);
   return runFamilyCase(item, {
     families: {
-      sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration, ...(text === undefined ? {} : { text }) },
+      sourceArtifacts: {
+        kind: "sourceArtifacts",
+        limits: [],
+        declaration,
+        ...(text === undefined ? {} : { declarationText: text }),
+      },
     },
   });
 };
