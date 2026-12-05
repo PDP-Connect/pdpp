@@ -160,7 +160,9 @@ export interface ClientFixtureFault {
 
 export interface CoreClientFixture extends ClientFixture {
   /** Return an override for a recorded exchange, or leave it to the peer. */
-  readonly configureFault: (fault?: (request: ClientRequest) => ClientFixtureFault | undefined) => void;
+  readonly configureFault: (
+    fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
+  ) => void;
   readonly configureOwner: (approval: ClientFixtureApproval) => void;
   readonly disableLifecycleToken: (token: string) => void;
   readonly endGrant: (grantId: string, disposition: Disposition) => void;
@@ -380,6 +382,19 @@ function isListEnvelope(body: unknown, incremental: boolean): boolean {
   );
 }
 
+function isSyncRecord(value: unknown): value is SyncRecord {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.instance_id !== "string") {
+    return false;
+  }
+  return "deleted" in row
+    ? row.deleted === true && !("data" in row)
+    : typeof row.data === "object" && row.data !== null && !Array.isArray(row.data);
+}
+
 function responseBodyField(body: unknown, field: string): string | undefined {
   if (!body || typeof body !== "object") {
     return undefined;
@@ -546,7 +561,7 @@ async function startFixture(
       writeJson(response, 400, { error: "invalid_request" });
       return;
     }
-    const override = fault?.(structuredClone(captured));
+    const override = await fault?.(structuredClone(captured));
     if (override) {
       for (const [name, value] of Object.entries(override.headers ?? {})) {
         response.setHeader(name, value);
@@ -855,14 +870,12 @@ export async function createPdppClientUnderTest(
   const fixture = await startFixture();
   const defectSet = new Set(defects);
   const client = new SyntheticRsClient(fixture.url, fixture.accessToken, defectSet);
-  const syncStates = new Map<
-    string,
-    {
-      readonly records: Map<string, SyncRecord>;
-      readonly nextChangesSince: string | undefined;
-      readonly nextCursor: string | undefined;
-    }
-  >();
+  interface SyncState {
+    readonly nextChangesSince: string | undefined;
+    readonly nextCursor: string | undefined;
+    readonly records: Map<string, SyncRecord>;
+  }
+  const syncStates = new Map<string, SyncState>();
   let grantSourceKind: string | undefined;
 
   // Suite fixtures exercise terminal and two-page syncs; allow 128 pages before
@@ -898,14 +911,38 @@ export async function createPdppClientUnderTest(
     );
   }
 
-  function recordsAtStart(stream: string, changesSince?: string): Map<string, SyncRecord> {
-    const previous = syncStates.get(stream);
+  function recordsAtStart(previous: SyncState | undefined, changesSince?: string): Map<string, SyncRecord> {
     const reset = changesSince === "beginning" && !defectSet.has("retain-old-baseline");
     return new Map(reset ? undefined : previous?.records);
   }
 
-  async function sync(stream: string, changesSince?: string): Promise<ClientActionResult> {
-    const records = recordsAtStart(stream, changesSince);
+  function decodeSyncPage(body: unknown, incremental: boolean) {
+    if (!isListEnvelope(body, incremental)) {
+      return;
+    }
+    const page = body as { readonly data: readonly SyncRecord[]; readonly has_more: boolean };
+    return page.data.every(isSyncRecord) && !rejectsResponseExtension(page) ? page : undefined;
+  }
+
+  function commitSync(
+    stream: string,
+    baseline: SyncState | undefined,
+    state: SyncState,
+    response: RsResponse
+  ): ClientActionResult {
+    if (syncStates.get(stream) !== baseline) {
+      return { errorCode: "sync_superseded", ok: false, status: response.status };
+    }
+    syncStates.set(stream, state);
+    return actionResult(response);
+  }
+
+  async function sync(
+    stream: string,
+    baseline: SyncState | undefined,
+    changesSince?: string
+  ): Promise<ClientActionResult> {
+    const records = recordsAtStart(baseline, changesSince);
     const query = changesSince === undefined ? {} : { changes_since: changesSince };
     let response = await getPage(stream, query);
     let nextCursor: string | undefined;
@@ -913,13 +950,8 @@ export async function createPdppClientUnderTest(
     let pages = 0;
     while (response.ok) {
       pages += 1;
-      const body = response.body as {
-        readonly data: readonly SyncRecord[];
-        readonly has_more: boolean;
-      };
-      // A page that lacks the Section 8 list envelope is not a completed sync: a stand-in that accepted it
-      // would let a case pass against a server that omits the members Core requires.
-      if (!isListEnvelope(response.body, query.changes_since !== undefined) || rejectsResponseExtension(body)) {
+      const body = decodeSyncPage(response.body, changesSince !== undefined);
+      if (!body) {
         return { errorCode: "protocol_error", ok: false, status: response.status };
       }
       applySyncRecords(records, body.data);
@@ -927,8 +959,7 @@ export async function createPdppClientUnderTest(
       nextCursor = cursor ?? nextCursor;
       if (!body.has_more) {
         const nextChangesSince = responseBodyField(body, "next_changes_since");
-        syncStates.set(stream, { records, nextChangesSince, nextCursor });
-        return actionResult(response);
+        return commitSync(stream, baseline, { records, nextChangesSince, nextCursor }, response);
       }
       if (!cursor || pageCursors.has(cursor) || pages >= MAX_SYNC_PAGES) {
         return { errorCode: "protocol_error", ok: false, status: response.status };
@@ -944,12 +975,13 @@ export async function createPdppClientUnderTest(
   }
 
   async function syncWithRecovery(stream: string, changesSince: string): Promise<ClientActionResult> {
-    const result = await sync(stream, changesSince);
+    const baseline = syncStates.get(stream);
+    const result = await sync(stream, baseline, changesSince);
     if (!result.ok && result.status === 410 && result.errorCode === "cursor_expired") {
       if (defectSet.has("retry-expired-cursor")) {
-        return await sync(stream, changesSince);
+        return await sync(stream, baseline, changesSince);
       }
-      return await sync(stream, defectSet.has("omit-beginning-on-recovery") ? undefined : "beginning");
+      return await sync(stream, baseline, defectSet.has("omit-beginning-on-recovery") ? undefined : "beginning");
     }
     return result;
   }

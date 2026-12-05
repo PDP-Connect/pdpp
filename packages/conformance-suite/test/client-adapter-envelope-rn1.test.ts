@@ -162,3 +162,64 @@ describe("a record read is reported successful only on a JSON object", () => {
     }
   });
 });
+
+it("refuses a malformed row without committing or throwing", { timeout: 15_000 }, async () => {
+  const { result, stored } = await syncWith({
+    object: "list",
+    data: [null],
+    has_more: false,
+    next_changes_since: "cs_invalid",
+  });
+  assert.equal(result.errorCode, "protocol_error");
+  assert.deepEqual(stored, []);
+});
+
+it("a delayed sync cannot replace a newer committed tombstone (Core 2249, 2255)", { timeout: 15_000 }, async () => {
+  const client = await createPdppClientUnderTest();
+  const fixture = client.fixture as unknown as CoreClientFixture;
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const record = { id: "r", instance_id: "i", data: { value: "seeded" } };
+  const tombstone = { id: "r", instance_id: "i", deleted: true };
+  let initial = 0;
+  const response = (items: unknown[], cursor?: string) => ({
+    status: 200,
+    headers: { "PDPP-Version": "0.1" },
+    body: {
+      object: "list",
+      data: items,
+      has_more: Boolean(cursor),
+      ...(cursor ? { next_cursor: cursor } : { next_changes_since: "terminal" }),
+    },
+  });
+  try {
+    assert.equal((await client.authorize(FIXTURE_SELECTION)).ok, true);
+    fixture.configureFault(async (request) => {
+      if (request.path !== `/v1/streams/${STREAM}/records`) {
+        return;
+      }
+      if (initial === 0) {
+        initial += 1;
+        return response([record], "fixture-continuation");
+      }
+      if (request.query.cursor === "fixture-continuation") {
+        waiting.resolve();
+        await release.promise;
+        return response([]);
+      }
+      return response([tombstone]);
+    });
+    const first = client.syncOnce(STREAM);
+    try {
+      await waiting.promise;
+      assert.equal((await client.syncOnce(STREAM)).ok, true);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await first).ok, false);
+    assert.deepEqual(await client.storedCopy?.(STREAM), []);
+  } finally {
+    release.resolve();
+    await fixture.close();
+  }
+});
