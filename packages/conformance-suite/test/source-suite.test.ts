@@ -1134,3 +1134,20 @@ test("Source exact rerun preserves the original and refuses changed local pins b
   assert.equal(await readFile(original, "utf8"), originalBytes);
   assert.equal(fixture.requests.length, observed, "local replay checks must happen before probing a Source");
 });
+
+test("one page that lists the same owner record twice fails instead of reading as incomplete", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records" || url.searchParams.has("cursor")) {
+        return false;
+      }
+      json(response, page([booksRecord(), booksRecord()]));
+      return true;
+    },
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  const [books] = report.records.streams;
+  assert.equal(report.status, "fail");
+  assert.equal(books?.status, "fail");
+  assert.equal(books?.code, "repeated-record-identity-in-page");
+});
