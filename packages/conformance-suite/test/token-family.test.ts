@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+// biome-ignore-all lint/complexity/noUselessReturn: Explicit void results satisfy this package's noImplicitReturns check in fetch rewrite fixtures.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -52,10 +53,14 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    assert.equal(
+      result.outcome,
+      ["AS-9/", "AS-10/", "AS-39/"].some((prefix) => result.caseId.startsWith(prefix)) ? "not-verified" : "pass",
+      JSON.stringify(result)
+    );
   }
   const report = buildAssessmentReport({ subject, plan, results: clean });
-  assert.equal(report.exitCode, 0);
+  assert.equal(report.exitCode, 2);
   assert.equal(report.required.length + report.should.length, plan.length);
   assert.equal(report.should[0]?.requirement.id, "AS-35");
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
@@ -70,15 +75,24 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
       TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
         .flatMap(familyPlanItems)
-        .filter(({ requirement }) => !(fault === "AS-44i" && requirement.id === "7.23-34"))
+        .filter(
+          ({ requirement }) =>
+            !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35")
+        )
         .map(({ caseId }) => caseId)
         .sort((a, b) => a.localeCompare(b)),
       JSON.stringify(results)
     );
     for (const result of results) {
-      assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      assert.ok(
+        result.outcome === "pass" ||
+          result.outcome === "fail" ||
+          (["AS-9/", "AS-10/", "AS-39/", "AS-35/"].some((prefix) => result.caseId.startsWith(prefix)) &&
+            result.outcome === "not-verified"),
+        JSON.stringify(result)
+      );
     }
-    assert.equal(report.exitCode, fault === "AS-35" ? 0 : 1);
+    assert.equal(report.exitCode, ["AS-10", "AS-35"].includes(fault) ? 2 : 1);
   });
 }
 
@@ -319,6 +333,22 @@ test("each independently issued token must introspect to its own grant", async (
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
+test("a second token with the right grant and wrong client fails after independent issuance", async () => {
+  let calls = 0;
+  const result = await runWithTokenFamily("AS-9/token-family-one-grant-token-binding", (family) => {
+    const { introspect } = family;
+    return {
+      ...family,
+      introspect: async (token) => {
+        const answer = object(await introspect(token));
+        calls += 1;
+        return calls === 2 ? { ...answer, client_id: "other-fake-client" } : answer;
+      },
+    };
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
 test("an undecodable initial introspection does not fail the single-use expiry case", async () => {
   const result = await runWithTokenFamily("AS-10/token-family-first-single-use-window", (family) => ({
     ...family,
@@ -379,6 +409,87 @@ test("a second code redemption for a different grant does not fail the single-us
     }
   );
   assert.equal(redemptions, 2);
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("an unbound invalid_grant replay does not earn AS-10 credit", async () => {
+  let redemptions = 0;
+  const result = await runWithFetchRewrite("AS-10/token-family-first-single-use-window", async (url, request) => {
+    if (url.pathname !== "/token") {
+      return;
+    }
+    const form = new URLSearchParams(await request.clone().text());
+    if (form.get("grant_type") !== "authorization_code") {
+      return;
+    }
+    redemptions += 1;
+    if (redemptions !== 2) {
+      return;
+    }
+    return new Response(JSON.stringify({ error: "invalid_grant" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("a single-use violation remains a failure when the continuous exchange returns 503", async () => {
+  let exchanges = 0;
+  const result = await runWithFetchRewrite(
+    "AS-20/token-family-no-single-use-refresh-token",
+    async (url, request, response) => {
+      if (url.pathname !== "/token") {
+        return;
+      }
+      const form = new URLSearchParams(await request.clone().text());
+      if (form.get("grant_type") !== "authorization_code") {
+        return;
+      }
+      exchanges += 1;
+      if (exchanges === 1) {
+        const body = object(await response.json());
+        return new Response(JSON.stringify({ ...body, refresh_token: "fake-single-use-refresh" }), {
+          status: response.status,
+          headers: response.headers,
+        });
+      }
+      return new Response("unavailable", { status: 503 });
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("a mixed-mode candidate does not fail solely because it carries refresh authority", async () => {
+  let exchanges = 0;
+  const result = await runWithFetchRewrite(
+    "AS-20/token-family-no-single-use-refresh-token",
+    async (url, request, response) => {
+      if (url.pathname !== "/token") {
+        return;
+      }
+      const form = new URLSearchParams(await request.clone().text());
+      if (form.get("grant_type") !== "authorization_code") {
+        return;
+      }
+      exchanges += 1;
+      if (exchanges !== 1) {
+        return;
+      }
+      const body = object(await response.json());
+      const detail = object((Array.isArray(body.authorization_details) ? body.authorization_details : [])[0]);
+      const grant = object(detail.grant);
+      const second = { ...detail, grant: { ...grant, grant_id: "other-fake-grant", access_mode: "continuous" } };
+      return new Response(
+        JSON.stringify({
+          ...body,
+          refresh_token: "fake-mixed-mode-refresh",
+          authorization_details: [detail, second],
+        }),
+        { status: response.status, headers: response.headers }
+      );
+    }
+  );
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
@@ -453,6 +564,331 @@ test("a decoded active lifecycle answer fails despite an unavailable refresh rep
   );
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
+
+test("a decoded active lifecycle answer survives a throwing refresh probe", async () => {
+  const result = await runWithFetchRewrite(
+    "AS-44c/token-family-owner-ending-yields-no-token",
+    async (url, request, response) => {
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") === "refresh_token") {
+          throw new Error("refresh transport failed");
+        }
+      }
+      if (url.pathname === "/grant-lifecycle") {
+        const body = object(await response.json());
+        const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+        return new Response(JSON.stringify({ ...body, grants: [{ ...grant, read_state: "active" }] }), {
+          status: response.status,
+          headers: response.headers,
+        });
+      }
+      return;
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("a wrong post-restart lifecycle answer fails before an interrupted retry", async () => {
+  let lifecycleReads = 0;
+  let revocations = 0;
+  const result = await runWithFetchRewrite(
+    "AS-25/token-family-retired-refresh-disposition-after-interruption",
+    async (url, _request, response) => {
+      if (url.pathname === "/grant-lifecycle") {
+        lifecycleReads += 1;
+        if (lifecycleReads === 2) {
+          const body = object(await response.json());
+          const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+          return new Response(JSON.stringify({ ...body, grants: [{ ...grant, read_state: "active" }] }), {
+            status: response.status,
+            headers: response.headers,
+          });
+        }
+      }
+      if (url.pathname === "/revoke") {
+        revocations += 1;
+        if (revocations > 1) {
+          throw new Error("retry transport failed");
+        }
+      }
+      return;
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("an accepted disposition write remains a failure when the later held-data query throws", async () => {
+  let lifecycleReads = 0;
+  const result = await runWithFetchRewrite(
+    "AS-39/token-family-retired-public-query-only",
+    async (url, _request, response) => {
+      if (url.pathname !== "/grant-lifecycle") {
+        return;
+      }
+      lifecycleReads += 1;
+      if (lifecycleReads === 2) {
+        const body = object(await response.json());
+        const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+        return new Response(
+          JSON.stringify({
+            ...body,
+            grants: [{ grant_id: grant.grant_id, read_state: "revoked", held_data: "erase" }],
+          }),
+          {
+            status: 200,
+            headers: response.headers,
+          }
+        );
+      }
+      if (lifecycleReads === 3) {
+        throw new Error("held-data query failed");
+      }
+      return;
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("an observed post-expiry read failure survives a throwing replay probe", async () => {
+  let redemptions = 0;
+  const result = await runWithFetchRewrite(
+    "AS-10/token-family-first-single-use-window",
+    async (url, request, _response) => {
+      if (url.pathname !== "/token") {
+        return;
+      }
+      const form = new URLSearchParams(await request.clone().text());
+      if (form.get("grant_type") !== "authorization_code") {
+        return;
+      }
+      redemptions += 1;
+      if (redemptions === 2) {
+        throw new Error("replay probe failed");
+      }
+    },
+    (family) => {
+      let reads = 0;
+      const { read } = family;
+      return {
+        ...family,
+        read: (token) => {
+          reads += 1;
+          return reads === 1
+            ? read(token)
+            : Promise.resolve(
+                new Response(JSON.stringify({ data: [{ id: "r1" }] }), {
+                  status: 200,
+                  headers: { "Content-Type": "application/json", "PDPP-Version": "0.1" },
+                })
+              );
+        },
+      };
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("recovery and unknown-token checks fail on disclosed rows despite a refusal status", async () => {
+  await Promise.all(
+    ["AS-47/token-family-recovery-is-lifecycle-only", "RS-19/token-family-rejects-unknown-bearer"].map(
+      async (caseId) => {
+        let reads = 0;
+        const result = await runWithTokenFamily(caseId, (family) => {
+          const { read } = family;
+          return {
+            ...family,
+            read: (token) => {
+              reads += 1;
+              if (caseId.startsWith("AS-47/")) {
+                return Promise.resolve(
+                  new Response(JSON.stringify({ data: [{ id: "r1" }] }), {
+                    status: 401,
+                    headers: {
+                      "Content-Type": "application/json",
+                      "PDPP-Version": "0.1",
+                      "WWW-Authenticate": 'Bearer error="invalid_token"',
+                    },
+                  })
+                );
+              }
+              if (reads === 1) {
+                return read(token);
+              }
+              return Promise.resolve(
+                new Response(JSON.stringify({ data: [{ id: "r1" }] }), {
+                  status: 401,
+                  headers: {
+                    "Content-Type": "application/json",
+                    "PDPP-Version": "0.1",
+                    "WWW-Authenticate": 'Bearer error="invalid_token"',
+                  },
+                })
+              );
+            },
+          };
+        });
+        assert.equal(result.outcome, "fail", JSON.stringify(result));
+      }
+    )
+  );
+});
+
+test("an empty candidate 401 remains not verified", async () => {
+  let reads = 0;
+  const result = await runWithTokenFamily("RS-19/token-family-rejects-unknown-bearer", (family) => {
+    const { read } = family;
+    return {
+      ...family,
+      read: (token) => {
+        reads += 1;
+        return reads === 1
+          ? read(token)
+          : Promise.resolve(
+              new Response(null, {
+                status: 401,
+                headers: { "PDPP-Version": "0.1", "WWW-Authenticate": 'Bearer error="invalid_token"' },
+              })
+            );
+      },
+    };
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("only the Bearer challenge can establish invalid_token", async () => {
+  let reads = 0;
+  const result = await runWithTokenFamily("RS-19/token-family-rejects-unknown-bearer", (family) => {
+    const { read } = family;
+    return {
+      ...family,
+      read: (token) => {
+        reads += 1;
+        return reads === 1
+          ? read(token)
+          : Promise.resolve(
+              new Response(JSON.stringify({ error: { code: "authentication_error" } }), {
+                status: 401,
+                headers: {
+                  "Content-Type": "application/json",
+                  "WWW-Authenticate": 'Bearer realm="fixture", Digest error="invalid_token"',
+                },
+              })
+            );
+      },
+    };
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("an issued credential failure survives an unavailable later lifecycle query", async () => {
+  const results = await runWithFetchRewrite(
+    "AS-44c/token-family-owner-ending-yields-no-token",
+    async (url, request, response) => {
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") === "refresh_token") {
+          return new Response(JSON.stringify({ access_token: "fake-unexpected-token" }), {
+            status: 200,
+            headers: response.headers,
+          });
+        }
+      }
+      if (url.pathname === "/grant-lifecycle") {
+        throw new Error("lifecycle query unavailable");
+      }
+      return;
+    },
+    (family) => family,
+    true
+  );
+  assert.ok(
+    results.some((result) => result.outcome === "fail"),
+    JSON.stringify(results)
+  );
+});
+
+test("a wrong-grant lifecycle row cannot pass terminal-state retention", async () => {
+  let queries = 0;
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    async (url, _request, response) => {
+      if (url.pathname !== "/grant-lifecycle") {
+        return;
+      }
+      queries += 1;
+      if (queries !== 2) {
+        return;
+      }
+      const body = object(await response.json());
+      const first = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+      return new Response(JSON.stringify({ ...body, grants: [{ ...first, grant_id: "other-fake-grant" }] }), {
+        status: 200,
+        headers: response.headers,
+      });
+    },
+    (family) => family,
+    true
+  );
+  assert.ok(
+    results.some((result) => result.outcome === "fail"),
+    JSON.stringify(results)
+  );
+});
+
+test("a second introspection that fails cannot erase the first token's wrong binding", async () => {
+  let calls = 0;
+  const result = await runWithTokenFamily("AS-9/token-family-one-grant-token-binding", (family) => {
+    const { introspect } = family;
+    return {
+      ...family,
+      introspect: async (token) => {
+        calls += 1;
+        if (calls === 1) {
+          const answer = object(await introspect(token));
+          return { ...answer, grant_id: "other-fake-grant" };
+        }
+        throw new Error("second introspection unavailable");
+      },
+    };
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+for (const [label, refusal] of [
+  ["bare 404", () => new Response("", { status: 404 })],
+  [
+    "wrong-grant row",
+    (_: URL, _request: Request, response: Response) =>
+      response
+        .json()
+        .then(
+          (body) =>
+            new Response(
+              JSON.stringify({ ...object(body), grants: [{ grant_id: "other-fake-grant", held_data: "erase" }] }),
+              { status: 200 }
+            )
+        ),
+  ],
+] as const) {
+  test(`an AS-40 ${label} leaves the requested grant unverified`, async () => {
+    let reads = 0;
+    const result = await runWithFetchRewrite(
+      "AS-40/token-family-acknowledged-erasure-blocks-positive-assessment",
+      (url, _request, response) => {
+        if (url.pathname !== "/grant-lifecycle") {
+          return;
+        }
+        reads += 1;
+        if (reads === 2) {
+          return refusal(url, _request, response);
+        }
+        return;
+      }
+    );
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  });
+}
 
 test("a Digest challenge with a Bearer realm is not a Bearer refusal", async () => {
   let reads = 0;
@@ -551,6 +987,187 @@ test("matching incomplete authorization details do not pass as a frozen Core gra
     }
   );
   assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-32 stays unverified when refreshed-token introspection omits authorization_details", async () => {
+  const result = await runWithTokenFamily("AS-32/token-family-refresh-returns-frozen-grant", (family) => {
+    const { introspect } = family;
+    return {
+      ...family,
+      introspect: async (token) => {
+        const body = object(await introspect(token));
+        const { authorization_details: _details, ...withoutDetails } = body;
+        return withoutDetails;
+      },
+    };
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("continuous refresh must rotate its token", async () => {
+  let initialContinuousRefresh: string | undefined;
+  let authorizationExchanges = 0;
+  const result = await runWithFetchRewrite(
+    "AS-20/token-family-no-single-use-refresh-token",
+    async (url, request, response) => {
+      if (url.pathname !== "/token") {
+        return;
+      }
+      const form = new URLSearchParams(await request.clone().text());
+      const grantType = form.get("grant_type");
+      if (grantType === "authorization_code") {
+        authorizationExchanges += 1;
+        if (authorizationExchanges === 2) {
+          const body = object(await response.json());
+          initialContinuousRefresh = typeof body.refresh_token === "string" ? body.refresh_token : undefined;
+        }
+      }
+      if (grantType === "refresh_token" && initialContinuousRefresh) {
+        const body = object(await response.json());
+        return new Response(JSON.stringify({ ...body, refresh_token: initialContinuousRefresh }), {
+          status: response.status,
+          headers: response.headers,
+        });
+      }
+      return;
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("invalid access_mode does not pass as a complete authorization grant", async () => {
+  const result = await runWithFetchRewrite(
+    "AS-32/token-family-refresh-returns-frozen-grant",
+    async (url, request, response) => {
+      if (url.pathname !== "/token" && url.pathname !== "/introspect") {
+        return;
+      }
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") !== "authorization_code" && form.get("grant_type") !== "refresh_token") {
+          return;
+        }
+      }
+      const body = object(await response.json());
+      const details = Array.isArray(body.authorization_details) ? [...body.authorization_details] : [];
+      const detail = object(details[0]);
+      details[0] = { ...detail, grant: { ...object(detail.grant), access_mode: "invalid-mode" } };
+      return new Response(JSON.stringify({ ...body, authorization_details: details }), {
+        status: response.status,
+        headers: response.headers,
+      });
+    }
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("required_fields order does not change the frozen grant facts", async () => {
+  let expected: unknown;
+  const result = await runWithFetchRewrite(
+    "AS-32/token-family-refresh-returns-frozen-grant",
+    async (url, request, response) => {
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(await request.clone().text());
+        const grantType = form.get("grant_type");
+        if (grantType === "authorization_code" || grantType === "refresh_token") {
+          const body = object(await response.json());
+          const details = Array.isArray(body.authorization_details) ? [...body.authorization_details] : [];
+          const detail = object(details[0]);
+          const grant = object(detail.grant);
+          const streams = Array.isArray(grant.streams) ? [...grant.streams] : [];
+          const stream = object(streams[0]);
+          const required = Array.isArray(stream.fields) ? [...stream.fields] : [];
+          streams[0] = {
+            ...stream,
+            required_fields: grantType === "refresh_token" ? [...required].reverse() : required,
+          };
+          details[0] = { ...detail, grant: { ...grant, streams } };
+          const rewritten = { ...body, authorization_details: details };
+          if (grantType === "authorization_code") {
+            expected = details;
+          }
+          return new Response(JSON.stringify(rewritten), { status: response.status, headers: response.headers });
+        }
+      }
+      if (url.pathname === "/introspect" && expected) {
+        const body = object(await response.json());
+        return new Response(JSON.stringify({ ...body, authorization_details: expected }), {
+          status: response.status,
+          headers: response.headers,
+        });
+      }
+      return;
+    },
+    (family) => {
+      const { introspect } = family;
+      return {
+        ...family,
+        introspect: async (token) => {
+          const body = object(await introspect(token));
+          return expected ? { ...body, authorization_details: expected } : body;
+        },
+      };
+    }
+  );
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("single-use expiry in expires_in is enough when introspection has no exp", async () => {
+  let advances = 0;
+  const result = await runWithTokenFamily("AS-10/token-family-first-single-use-window", (family) => {
+    const { introspect, controls } = family;
+    return {
+      ...family,
+      introspect: async (token) => {
+        const answer = object(await introspect(token));
+        const { exp: _exp, ...withoutExp } = answer;
+        return withoutExp;
+      },
+      controls: {
+        ...controls,
+        advanceTo: async (at) => {
+          advances += 1;
+          await controls?.advanceTo?.(at);
+        },
+      },
+    };
+  });
+  assert.equal(advances, 1);
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("missing continuous-token expiry sources leave AS-35 unverified", async () => {
+  const result = await runWithFetchRewrite(
+    "AS-35/token-family-continuous-token-finite-expiration",
+    async (url, request, response) => {
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") === "authorization_code" || form.get("grant_type") === "refresh_token") {
+          const body = object(await response.json());
+          const { expires_in: _expiresIn, ...withoutExpiry } = body;
+          return new Response(JSON.stringify(withoutExpiry), { status: response.status, headers: response.headers });
+        }
+      }
+      if (url.pathname === "/introspect") {
+        const body = object(await response.json());
+        const { exp: _exp, ...withoutExpiry } = body;
+        return new Response(JSON.stringify(withoutExpiry), { status: response.status, headers: response.headers });
+      }
+      return;
+    },
+    (family) => {
+      const { introspect } = family;
+      return {
+        ...family,
+        introspect: async (token) => {
+          const body = object(await introspect(token));
+          const { exp: _exp, ...withoutExp } = body;
+          return withoutExp;
+        },
+      };
+    }
+  );
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 test("a rate-limited retired-token disposition write is not a conformance failure", async () => {

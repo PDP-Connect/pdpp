@@ -79,3 +79,16 @@ describe("a not-applicable outcome from the single-outcome runner", () => {
     assert.equal(result.outcome, "not-applicable");
   });
 });
+
+it("does not copy a thrown response-body value into a reported missing input", async () => {
+  const credential = "opaque-fake-value";
+  const testCase: FamilyCase<"authorization"> = {
+    caseId: "synthetic/private-error",
+    family: "authorization",
+    requirements: requirementRecords([A]),
+    run: () => Promise.reject(new Error(`response body echoed ${credential}`)),
+  };
+  const result = await runFamilyCase(testCase, adapter);
+  assert.equal(result.outcome, "not-verified");
+  assert.equal(JSON.stringify(result).includes(credential), false);
+});

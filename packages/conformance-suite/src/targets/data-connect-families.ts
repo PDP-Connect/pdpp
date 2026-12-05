@@ -666,15 +666,28 @@ export class DataConnectFamilies {
     this.relay = null;
   }
 
-  private readonly introspect = async (token: string): Promise<unknown> => {
+  private readonly introspectResponse = async (token: string): Promise<{ status: number; body: unknown }> => {
     const credentials = this.config.introspectionCredentials;
     if (!credentials) {
       throw new MissingFamilyInput("Introspection caller credentials");
     }
     const basic = Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`).toString("base64");
     const response = await this.form(`${this.config.asUrl}/introspect`, { token }, { Authorization: `Basic ${basic}` });
-    return { status: response.status, body: await response.json() };
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    return { status: response.status, body };
   };
+
+  private readonly introspect = async (token: string): Promise<unknown> => {
+    const result = await this.introspectResponse(token);
+    return result.status === 200 ? result.body : { status: result.status, body: result.body };
+  };
+
+  private readonly introspectTokenFamily = (token: string): Promise<unknown> => this.introspectResponse(token);
 
   private async tokensFamily(metadataUrl: string): Promise<TokenLifecycleFamily> {
     const clientId = await this.registerClient("pdpp-conformance-families-tokens");
@@ -693,7 +706,7 @@ export class DataConnectFamilies {
         access_mode: "continuous",
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
-      introspect: this.introspect,
+      introspect: this.introspectTokenFamily,
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {
           headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },

@@ -218,7 +218,11 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
 
   it("skips when the routing record cannot be read", async () => {
     const broken = { observeRouting: () => Promise.reject(new Error("trace unavailable")) };
-    await skipped("as-known", { fixture: broken }, "trace unavailable");
+    await skipped(
+      "as-known",
+      { fixture: broken },
+      "Precondition not arranged: the required setup exchange did not complete."
+    );
   });
 });
 

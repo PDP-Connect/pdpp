@@ -233,12 +233,17 @@ function unjudged(caseId: string, error: unknown): AssertionResult {
     };
   }
   if (error instanceof PreconditionFailed) {
-    return { caseId, outcome: "not-verified", missingInput: error.message, cause: "target" };
+    return {
+      caseId,
+      outcome: "not-verified",
+      missingInput: "The required precondition did not complete.",
+      cause: "target",
+    };
   }
   return {
     caseId,
     outcome: "not-verified",
-    missingInput: `Completed observation for ${caseId}: harness error, ${error instanceof Error ? error.message : String(error)}`,
+    missingInput: `Completed observation for ${caseId}: the harness could not decode or complete this probe.`,
     cause: "suite",
   };
 }
@@ -461,10 +466,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
     if (error instanceof PreconditionFailed) {
       throw error;
     }
-    throw new PreconditionFailed(
-      `${label} failed while arranging the case: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
+    throw new PreconditionFailed(`${label} failed while arranging the case.`, { cause: error });
   }
 }
 
@@ -490,10 +492,7 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
-    throw new PreconditionFailed(
-      `appliesWhen failed while arranging the case: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
+    throw new PreconditionFailed("Applicability could not be determined while arranging the case.", { cause: error });
   }
 }
 
@@ -551,19 +550,23 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
     } else if (error instanceof IncompleteExchange) {
       verdict = {
         outcome: "not-verified",
-        detail: `Precondition not arranged: ${error.message}`,
+        detail: "Precondition not arranged: the required setup exchange did not complete.",
         evidence: [error.evidence],
         cause: "target",
       };
     } else if (error instanceof PreconditionFailed) {
-      verdict = { outcome: "not-verified", detail: `Precondition not arranged: ${error.message}`, cause: "target" };
+      verdict = {
+        outcome: "not-verified",
+        detail: "Precondition not arranged: the required setup exchange did not complete.",
+        cause: "target",
+      };
     } else {
       // Any other thrown error is a harness error. It says nothing about the target, so it is neither
       // a failure nor a pass: Not verified, and the suite's to fix. An explicit `fail()` the case
       // returns is the only way a case blames the target.
       verdict = {
         outcome: "not-verified",
-        detail: `Harness error: ${error instanceof Error ? error.message : String(error)}`,
+        detail: "Harness error: the suite could not decode or complete this probe.",
         cause: "suite",
       };
     }

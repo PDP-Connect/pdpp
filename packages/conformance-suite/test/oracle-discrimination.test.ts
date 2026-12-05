@@ -1288,7 +1288,7 @@ describe("the single-instance owner read needs independent scope and a working e
     });
     const result = await runCase(caseById(caseId), makeContext(adapter, []));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
-    assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
+    assert.equal(result.detail, "Precondition not arranged: the required setup exchange did not complete.");
   });
 
   it("skips without reading with the selector omitted when the explicit control misses", async () => {
