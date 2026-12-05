@@ -4,6 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
   dataOf,
@@ -134,10 +135,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   const { ownerToken } = family;
   if (!ownerToken) {
     // A failure already observed outranks the missing owner token, which only limits the owner-delete check.
-    if (seen.failed) {
-      return seen.outcome();
-    }
-    return { outcome: "not-verified", missingInput: "Owner token for the store" };
+    return seen.unobservable("Owner token for the store");
   }
   const deleted = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
@@ -201,13 +199,21 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     ...authorization,
     query: instanceQuery(family, instances.first),
   });
-  seen.expectResponse(
-    hidden,
-    hidden.status === 404,
+  const hiddenError = errorOf(hidden).code;
+  const hiddenRecord = object(hidden.json);
+  const decoded =
+    typeof hiddenError === "string" || (hidden.status === 200 && object(hiddenRecord.data).id === records.deletable);
+  seen.expectDecision(
+    !isNonDecision(hidden.status) && decoded
+      ? { decision: "decoded", matches: hidden.status === 404 && hiddenError === "not_found" }
+      : { decision: "non-decision", missingInput: "the excluded-record refusal or a decoded disclosure" },
     "A record outside the resources filter read as not found.",
-    `A record outside the resources filter returned ${hidden.status}.`,
-    "A protocol decision for the hidden resource-server reply"
+    `A record outside the resources filter returned ${hidden.status}.`
   );
+  // A later grant refusal must not hide a decoded violation above.
+  if (seen.failed) {
+    return seen.outcome();
+  }
 
   const other = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },

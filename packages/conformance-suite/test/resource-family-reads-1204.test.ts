@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import type { Answer } from "./fixtures/edit-proxy.ts";
-import { behind, beginsSync, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { beginsSync, behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
 
 const RECORD_READ = /\/records\/[^/]+$/u;
 const VALID_RECORDS = ["m1", "d1"];
@@ -73,6 +73,45 @@ test("RS-22c does not take an inert 200 for the control that a valid record is r
     },
     async (family) => {
       const result = await runFamilyCase(byId("RS-22c"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-2a cannot verify an undecoded excluded-record 404", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        RECORD_READ.test(exchange.url.pathname) && answer.status === 404 ? { ...answer, body: "" } : answer,
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-2a keeps a decoded failure even if the subsequent independent control cannot be granted", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        exchange.url.pathname.includes("/records") && answer.status === 403
+          ? json({ ...answer, status: 200 }, { object: "list", data: [], has_more: false })
+          : answer,
+    },
+    async (family) => {
+      let grants = 0;
+      const guarded: ResourcesFamily = {
+        ...family,
+        grant: (selection) => {
+          grants += 1;
+          if (grants > 1) {
+            throw new Error("fixture independently lacks the second approved grant");
+          }
+          return family.grant(selection);
+        },
+      };
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: guarded } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );

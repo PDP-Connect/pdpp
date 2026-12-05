@@ -53,7 +53,22 @@ export class Observation {
     }
   }
 
-  /** Judge a response only when it carries a protocol decision. */
+  /** A control is judged only after its operation-specific decoder returns an actual decision. */
+  expectDecision(
+    value:
+      | { readonly decision: "decoded"; readonly matches: boolean }
+      | { readonly decision: "missing" | "non-decision"; readonly missingInput: string },
+    success: string,
+    failure: string
+  ): void {
+    if (value.decision !== "decoded") {
+      this.unresolved(value.missingInput);
+      return;
+    }
+    this.expect(value.matches, success, failure);
+  }
+
+  /** Judge a response's status; use expectDecision for controls requiring decoded evidence. */
   expectResponse(
     response: PdppResponse,
     matches: boolean,

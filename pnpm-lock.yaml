@@ -349,6 +349,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.9
         version: 2.6.9
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
       ultracite:
         specifier: 8.3.1
         version: 8.3.1(@biomejs/biome@2.6.9)(prettier@3.9.6)

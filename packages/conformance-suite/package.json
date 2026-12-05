@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
+    "typescript": "^7.0.2",
     "ultracite": "8.3.1"
   }
 }
