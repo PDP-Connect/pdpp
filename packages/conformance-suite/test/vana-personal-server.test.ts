@@ -99,6 +99,30 @@ test("declaration admission posts the operator credential and maps the server's 
   assert.equal(calls[0]?.body, JSON.stringify({ declaration_version: "r1" }));
 });
 
+test("only a structured refusal of the document is a declaration refusal; any other answer is missing input", async () => {
+  const answers: readonly [number, unknown][] = [
+    [401, { error: "invalid_token" }],
+    [403, { error: "forbidden" }],
+    [404, { error: "not_found" }],
+    [405, { error: "method_not_allowed" }],
+    [429, { error: "rate_limited" }],
+    [500, { error: "server_error" }],
+    [502, {}],
+    [400, undefined],
+    [400, {}],
+  ];
+  await Promise.all(
+    answers.map(async ([status, body]) => {
+      const { http } = fakeServer(() => json(body ?? {}, status));
+      const registry = vanaFamilies(config, http).authorization?.declarations;
+      assert.ok(registry);
+      await assert.rejects(registry.admit({ declaration_version: "bad" }), MissingFamilyInput, `HTTP ${status}`);
+    })
+  );
+  const { http } = fakeServer(() => json({ error: "declaration_equivocation" }, 409));
+  assert.equal(await vanaFamilies(config, http).authorization?.declarations?.admit({}), "rejected");
+});
+
 test("controls the server lacks stay named missing inputs rather than guesses", async () => {
   const { http } = fakeServer(() => json({}));
   const { authorization } = vanaFamilies(config, http);
