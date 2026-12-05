@@ -546,7 +546,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c"], "omission-and-required-ineligibility", async (family) => {
+  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });

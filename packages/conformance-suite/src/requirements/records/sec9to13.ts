@@ -762,7 +762,17 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2546, condition: "an unmet minimum on a required stream" },
+    text: "Reports an unmet minimum on a required stream as `access_denied` and a malformed `minimum` as `invalid_authorization_details`.",
+  },
+  {
+    id: "AS-30e",
+    coreLine: 2546,
+    leadInLine: 2512,
+    level: "normative-statement",
+    role: "authorization-server",
+    evidenceMethod: "exchange",
+    trigger: { kind: "core-condition", coreLine: 2546, condition: "a malformed `minimum`" },
     text: "Reports an unmet minimum on a required stream as `access_denied` and a malformed `minimum` as `invalid_authorization_details`.",
   },
   {

@@ -55,9 +55,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-29c": "the case never inspects an ID Token sub or a representative's authentication",
     "AS-29d": "the case never has the owner choose to disclose a global subject identifier",
   },
-  "AS-30a/authorization-family-field-and-time-minima": {
-    "AS-30d": "the case observes the unmet-minimum access_denied half only, not a malformed minimum",
-  },
+  "AS-30a/authorization-family-field-and-time-minima": ALL,
   "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {

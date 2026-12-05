@@ -112,6 +112,14 @@ function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSourc
   });
 }
 
+function detailRequestsMinimum(detail: Detail | undefined): boolean {
+  return Array.isArray(detail?.streams) && detail.streams.some((stream) => object(stream)?.minimum !== undefined);
+}
+
+function requestsMinimum(params: URLSearchParams): boolean {
+  return detailRequestsMinimum(object(parseAuthorizationDetails(params.get("authorization_details") ?? "")?.[0]));
+}
+
 /** Deliberately broken variant of one public check, used only in synthetic calibration. */
 function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined): Detail {
   const { streams, ...members } = detail;
@@ -441,7 +449,9 @@ export function createAuthorizationStandIn(
     const declaration = pushedRequest?.declaration ?? currentDeclaration;
     const detail = prepareDetails(params, declaration);
     if (!detail) {
-      return redirect(params, { error: "invalid_authorization_details" });
+      return redirect(params, {
+        error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
+      });
     }
     if (requestUri !== null) {
       pushed.delete(requestUri);
@@ -478,7 +488,7 @@ export function createAuthorizationStandIn(
       return json(400, { error: "unsupported_response_type" });
     }
     if (!prepareDetails(params)) {
-      return json(400, { error: "invalid_authorization_details" });
+      return json(400, { error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details" });
     }
     const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
     pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
@@ -737,7 +747,10 @@ export function createAuthorizationStandIn(
           return redirect(
             params,
             {
-              error: fault === "AS-57a" && privateVariant ? "invalid_authorization_details" : "access_denied",
+              error:
+                (fault === "AS-57a" && privateVariant) || (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
+                  ? "invalid_authorization_details"
+                  : "access_denied",
             },
             header
           );
