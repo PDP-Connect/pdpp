@@ -179,7 +179,9 @@ interface IssuerTarget {
 }
 
 const refreshesAt = (issuer: IssuerFixture) =>
-  issuer.requestLog().filter((r) => (r.body as Record<string, string>).grant_type === "refresh_token");
+  issuer
+    .requestLog()
+    .filter((r) => new URLSearchParams(r.rawBody ?? "").getAll("grant_type").includes("refresh_token"));
 
 async function refreshAtOwnIssuer(app: IssuerBoundClient, { handle, issuer, other }: IssuerTarget) {
   if (!app.refresh) {

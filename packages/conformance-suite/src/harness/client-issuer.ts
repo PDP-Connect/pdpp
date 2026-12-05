@@ -118,6 +118,7 @@ export async function startIssuerFixture(
       headers: requestHeaders(request),
       method,
       path: url.pathname,
+      rawBody: body,
       query: Object.fromEntries(url.searchParams.entries()),
       queryString: url.search,
     };

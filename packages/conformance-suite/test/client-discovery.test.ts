@@ -155,16 +155,20 @@ function openIssuerApp(defect?: string): OpenIssuerBoundClient {
         const claimed = defect === "issuer-from-token-claim" ? tokenIssuerClaim(grant.accessToken) : undefined;
         const issuer =
           claimed ??
-          (defect === "issuer-from-grant-id" ? lastIssuerForGrant.get(grant.grantId) : grant.issuer) ??
+          (defect === "issuer-from-grant-id" || defect === "issuer-from-grant-id-repeated-grant-type"
+            ? lastIssuerForGrant.get(grant.grantId)
+            : grant.issuer) ??
           grant.issuer;
-        const response = await fetch(`${issuer}/token`, {
-          method: "POST",
-          body: new URLSearchParams({
-            client_id: "fixture-client",
-            grant_type: "refresh_token",
-            refresh_token: grant.refreshToken,
-          }),
+        const form = new URLSearchParams({
+          client_id: "fixture-client",
+          grant_type: "refresh_token",
+          refresh_token: grant.refreshToken,
         });
+        if (defect === "issuer-from-grant-id-repeated-grant-type") {
+          // A repeated parameter whose last value is not the one a server may honour.
+          form.append("grant_type", "unrecognized");
+        }
+        const response = await fetch(`${issuer}/token`, { method: "POST", body: form });
         if (response.ok) {
           const result = (await response.json()) as { refresh_token: string; access_token: string };
           grant.refreshToken = result.refresh_token;
@@ -265,6 +269,8 @@ it("CL-28 judges both issuers: a misdirected refresh wins over an earlier grant 
   assert.equal(defective.outcome, "fail", defective.detail ?? "");
   const incomplete = await run("handle-0");
   assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
+  const repeated = await run(undefined, "issuer-from-grant-id-repeated-grant-type");
+  assert.equal(repeated.outcome, "fail", repeated.detail ?? "");
 });
 
 function tokenIssuerClaim(token: string): string | undefined {
