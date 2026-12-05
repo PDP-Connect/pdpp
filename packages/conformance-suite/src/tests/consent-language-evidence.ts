@@ -70,15 +70,26 @@ function renderVerdict(entries: readonly RenderedField[]): CaseVerdict {
   const controls = new Map(
     entries.filter(({ value }) => value === CONTROL_VALUE).map((entry) => [entry.context, entry] as const)
   );
-  const rendered = new Set(entries.map(({ value }) => value));
-  if (controls.size === 0 || INERT_VALUES.some((value) => !rendered.has(value))) {
-    return unverified("The capture lacks the plain-text control or an inert value in some sink.");
-  }
+  // An observed offence wins over a missing control or value elsewhere in the capture.
   const offence = entries
     .filter(({ value }) => value !== CONTROL_VALUE)
     .map((entry) => renderOffence(entry, controls.get(entry.context)))
     .find(Boolean);
-  return offence ? fail(offence) : pass();
+  if (offence) {
+    return fail(offence);
+  }
+  // Each sink needs its own control and every inert value; another sink's entries do not stand in.
+  const contexts = new Set(entries.map(({ context }) => context));
+  const incomplete = [...contexts].filter((context) => {
+    const rendered = new Set(entries.filter((entry) => entry.context === context).map(({ value }) => value));
+    return INERT_VALUES.some((value) => !rendered.has(value));
+  });
+  if (contexts.size === 0 || incomplete.length > 0) {
+    return unverified(
+      `The capture lacks the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
+    );
+  }
+  return pass();
 }
 
 function safeRenderCase(
