@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, requestCore, requestCoreBytes } from "../harness/http.ts";
+import type { BlobFixture } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
@@ -86,6 +88,18 @@ function evidenceFault(record: JsonObject): string | undefined {
     : undefined;
 }
 
+/** The served bytes equal the stored upload, by retained bytes or by independent digest and length. */
+function blobBytesMatch(body: Uint8Array, fixture: BlobFixture): boolean {
+  if (fixture.rawBytes) {
+    return Buffer.from(body).equals(Buffer.from(fixture.rawBytes));
+  }
+  return (
+    !!fixture.digest &&
+    body.length === fixture.digest.length &&
+    createHash("sha256").update(body).digest("hex") === fixture.digest.sha256
+  );
+}
+
 export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
@@ -117,6 +131,14 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const evidence = [listed.evidence, detail.evidence];
       const inList = rows(listed.json)?.find((row) => row.id === record.id && row.instance_id === record.instanceId);
       const detailRow = object(detail.json);
+      const detailMatches =
+        detail.status === 200 && detailRow?.id === record.id && detailRow.instance_id === record.instanceId;
+      if (listed.status === 200 && !inList && object(listed.json)?.has_more === true && detailMatches) {
+        return unverified(
+          "The fixture record is not on the first page of the list read; the case reads one page of at most 100 rows.",
+          evidence
+        );
+      }
       if (
         listed.status !== 200 ||
         detail.status !== 200 ||
@@ -280,6 +302,10 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       if (ownerList.status !== 200 || clientList.status !== 200 || !ownerRows?.length || !clientRows?.length) {
         return fail("Expected populated list responses to both fixture tokens.", evidence);
       }
+      // A client row that leaks emitted_at is observed already; no later missing input can undo it.
+      if (clientRows.some((row) => Object.hasOwn(row, "emitted_at"))) {
+        return fail("A client record exposed emitted_at.", evidence);
+      }
       const [clientRecord] = clientRows;
       const ownerRecord = ownerRows.find((row) => row.id === clientRecord?.id);
       if (
@@ -362,27 +388,34 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       if (typeof instance !== "string" || !instance || typeof ref.fetch_url !== "string") {
         return fail("The disclosed blob reference lacked fetch_url or its record lacked instance_id.", evidence);
       }
-      const instanceParams = URL.parse(ref.fetch_url, adapter.baseUrl)?.searchParams.getAll("instance_id");
+      const served = URL.parse(ref.fetch_url, adapter.baseUrl);
+      const instanceParams = served?.searchParams.getAll("instance_id");
       if (instanceParams?.length !== 1 || instanceParams[0] !== instance) {
         return fail("The blob reference fetch_url did not carry the record's instance_id exactly once.", evidence);
       }
       const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
-      // Exercise the Core endpoint. Capture any redirect without following it.
-      const withInstance = await requestCoreBytes(adapter.baseUrl, endpoint, {
-        token,
-        query: { instance_id: instance },
-      });
-      evidence.push(withInstance.evidence);
-      if (withInstance.status !== 200 && withInstance.status !== 302) {
-        return fail("The known authorized blob could not be fetched with its instance_id.", evidence);
+      if (served?.origin !== new URL(adapter.baseUrl).origin || served.pathname !== endpoint) {
+        return fail("The blob reference fetch_url does not address this blob on the resource server.", evidence);
       }
+      // The control is the served fetch_url itself. A redirect is captured, not followed.
+      const withInstance = await requestCoreBytes(adapter.baseUrl, `${served.pathname}${served.search}`, { token });
+      evidence.push(withInstance.evidence);
       const without = await requestCore(adapter.baseUrl, endpoint, { token, redirect: "manual" });
       evidence.push(without.evidence);
-      return without.status === 400 &&
-        errorBody(without)?.code === "invalid_request" &&
-        !Object.hasOwn(object(without.json) ?? {}, "data")
-        ? pass(evidence)
-        : fail("Omitting instance_id did not produce 400 invalid_request without data.", evidence);
+      const refused = errorBody(without);
+      const bareRefusal = Object.keys(object(without.json) ?? {}).every((member) => member === "error");
+      if (!(without.status === 400 && refused?.code === "invalid_request" && bareRefusal)) {
+        return fail("Omitting instance_id did not produce 400 invalid_request carrying no blob content.", evidence);
+      }
+      if (withInstance.status === 302) {
+        return unverified(
+          "The served fetch_url answered with a redirect, which the suite does not follow, so no positive control read the blob."
+        );
+      }
+      if (withInstance.status !== 200 || !blobBytesMatch(withInstance.body, fixture)) {
+        return fail("The served fetch_url did not return the stored blob bytes.", evidence);
+      }
+      return pass(evidence);
     },
   },
 ];
