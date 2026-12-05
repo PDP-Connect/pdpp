@@ -364,3 +364,25 @@ it("a refused read is not credited if the captured AS context omitted the intend
   );
   assert.equal(mismatched.outcome, "not-verified", mismatched.detail ?? "");
 });
+
+it("AS-29 judges each independent capture before it asks for distinct grant IDs", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.includes("separated-grants-preserve-pairwise")
+  );
+  assert.ok(testCase);
+  const base = fixture();
+  const sameGrant = { ...base, repeatedClient: issuance(grant(CLIENT, "pairwise-a", SOURCE, STREAM, "g1")) };
+  // The repeated consent returned the same grant ID: the distinction cannot be established.
+  const unresolved = await runCase(testCase, makeContext(adapterWith(sameGrant), []));
+  assert.equal(unresolved.outcome, "not-verified", unresolved.detail ?? "");
+  // A different, independently approved capture is plainly broken: that observation stands.
+  const inactive = {
+    ...sameGrant,
+    otherClient: {
+      ...(sameGrant.otherClient as IntrospectedIssuance),
+      introspection: { status: 200, body: { active: false } },
+    },
+  };
+  const observed = await runCase(testCase, makeContext(adapterWith(inactive), []));
+  assert.equal(observed.outcome, "fail", observed.detail ?? "");
+});
