@@ -97,13 +97,23 @@ export class PreconditionFailed extends Error {
 /** Longest body excerpt quoted in a failed-step message. */
 const STEP_BODY_EXCERPT = 200;
 
+/** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
+const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
+const CREDENTIAL_VALUE =
+  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential)[\w-]*"?\s*[:=]\s*)(?:"[^"]*"|[^\s"',;&}]+)/giu;
+
+/** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
+export function redactCredentials(text: string): string {
+  return text.replace(BEARER_VALUE, "Bearer [redacted]").replace(CREDENTIAL_VALUE, '$<name>"[redacted]"');
+}
+
 /**
  * Describe a response that refused a setup step: `<step>: <status> <body excerpt>`.
  * Callers throw `PreconditionFailed` with this text; it never carries request
- * credentials, only what the target answered.
+ * credentials, and what the target answered has credential-shaped values removed.
  */
 export async function describeRefusedStep(step: string, response: Response): Promise<string> {
-  const text = (await response.text().catch(() => "")).replace(/\s+/gu, " ").trim();
+  const text = redactCredentials((await response.text().catch(() => "")).replace(/\s+/gu, " ").trim());
   const excerpt = text.length > STEP_BODY_EXCERPT ? `${text.slice(0, STEP_BODY_EXCERPT)}...` : text;
   return `${step} was refused: HTTP ${response.status}${excerpt ? ` ${excerpt}` : ""}`;
 }
