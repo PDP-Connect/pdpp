@@ -94,6 +94,21 @@ test("a seed whose ingest rejects a record is not an accepted seed", async () =>
   );
 });
 
+test("a restore whose records the server already holds unchanged is prepared", async () => {
+  // The Personal Server answers { accepted, unchanged, rejected, results }; re-ingesting identical data counts as unchanged.
+  const { family } = await prepare({
+    ingest: (count) => Response.json({ accepted: 0, unchanged: count, rejected: [], results: [] }),
+  });
+  assert.equal(family.fixture.cast.instances.first, HANDLE);
+});
+
+test("a seed whose accepted and unchanged records together fall short of those sent is not an accepted seed", async () => {
+  await assert.rejects(
+    () => prepare({ ingest: (count) => Response.json({ accepted: 0, unchanged: Math.max(0, count - 1), rejected: [] }) }),
+    MissingFamilyInput
+  );
+});
+
 test("a seed that the server accepts record for record is prepared", async () => {
   const { family } = await prepare({});
   assert.equal(family.fixture.cast.instances.first, HANDLE);

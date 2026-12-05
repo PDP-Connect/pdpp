@@ -203,11 +203,15 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       body: JSON.stringify(envelopes),
     });
     const body = object(await response.json().catch(() => undefined));
-    // The seed counts only on a decoded acceptance that covers exactly the records sent and rejects none.
+    // The seed counts only on a decoded reply that rejects none and covers exactly the records sent. A record the
+    // store already holds with identical data is reported as unchanged, not accepted, and is still seeded.
     const rejected = Array.isArray(body.rejected) ? body.rejected.length : undefined;
-    if (!response.ok || rejected !== 0 || body.accepted !== envelopes.length) {
+    const unchanged = body.unchanged === undefined ? 0 : body.unchanged;
+    const covered =
+      typeof body.accepted === "number" && typeof unchanged === "number" ? body.accepted + unchanged : undefined;
+    if (!response.ok || rejected !== 0 || covered !== envelopes.length) {
       throw new MissingFamilyInput(
-        `A store write the server accepts: ${stream} ingest answered ${response.status} without accepting exactly the ${envelopes.length} records sent`
+        `A store write the server accepts: ${stream} ingest answered ${response.status} without accepting or already holding exactly the ${envelopes.length} records sent`
       );
     }
   };
