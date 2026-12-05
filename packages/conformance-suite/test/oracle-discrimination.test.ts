@@ -2046,7 +2046,15 @@ describe("staged field refusal and sync visibility", () => {
     | "reads-schema"
     | "reads-record"
     | "compares-first"
-    | "no-trace";
+    | "no-trace"
+    | "records-outside-data"
+    | "details-in-error"
+    | "result-member"
+    | "volatile-headers-and-key-order"
+    | "denial-header-depends-on-schema"
+    | "no-trace-names-granted"
+    | "bad-readback-names-granted"
+    | "blind-control-reads-schema";
   async function fieldCase(caseId: string, fault: FieldFault) {
     const allowed = "pdpp_fixture_allowed";
     const denied = ["pdpp_fixture_first", "pdpp_fixture_second"] as const;
@@ -2066,9 +2074,10 @@ describe("staged field refusal and sync visibility", () => {
         } else {
           stagedSchema.delete(denied[0]);
         }
-        return Promise.resolve([...stagedSchema]);
+        return Promise.resolve(fault === "bad-readback-names-granted" && present ? [allowed] : [...stagedSchema]);
       },
-      ...(fault !== "no-trace" && { readTrace: (id: string) => Promise.resolve(trace.get(id) ?? null) }),
+      ...(fault !== "no-trace" &&
+        fault !== "no-trace-names-granted" && { readTrace: (id: string) => Promise.resolve(trace.get(id) ?? null) }),
     };
     return await runWireFixture(
       caseId,
@@ -2080,7 +2089,7 @@ describe("staged field refusal and sync visibility", () => {
         trace.set(requestId, steps);
         const fields = url.searchParams.get("fields")?.split(",") ?? [];
         const isDeniedRead = fields.length > 1;
-        if (isDeniedRead && fault === "reads-schema") {
+        if (isDeniedRead && (fault === "reads-schema" || fault === "blind-control-reads-schema")) {
           steps.push("source-schema");
         }
         if (fault === "compares-first") {
@@ -2089,21 +2098,44 @@ describe("staged field refusal and sync visibility", () => {
           steps.push("field-comparison");
         }
         if (!isDeniedRead || fault === "serves-mixed") {
-          steps.push("record-data");
+          if (fault !== "blind-control-reads-schema") {
+            steps.push("record-data");
+          }
           reply(200, { object: "list", data: [fixtureRow({ [allowed]: "visible" })] }, { "request-id": requestId });
           return;
         }
         if (fault === "reads-record") {
           steps.push("record-data");
         }
-        const names = fault === "names-granted" ? [...denied, allowed] : denied;
+        const names =
+          fault === "names-granted" || fault === "no-trace-names-granted" || fault === "bad-readback-names-granted"
+            ? [...denied, allowed]
+            : denied;
         const message = `Fields are outside the grant: ${names.join(", ")}.`;
         const suffix = fault === "depends-on-schema" && stagedSchema.has(denied[0]) ? " The declaration knows it." : "";
-        reply(
-          403,
-          { error: { code: "field_not_granted", param: "fields", message: message + suffix, request_id: requestId } },
-          { "request-id": requestId }
-        );
+        const error = { code: "field_not_granted", param: "fields", message: message + suffix, request_id: requestId };
+        const leaked = { id: recordId, [denied[0]]: "denied value", [allowed]: "visible" };
+        const extras: Partial<Record<FieldFault, Record<string, unknown>>> = {
+          "records-outside-data": { records: [leaked] },
+          "result-member": { result: { object: "list", payload: [leaked] } },
+        };
+        const extra = extras[fault] ?? {};
+        const body =
+          fault === "volatile-headers-and-key-order" && requestNumber % 2 === 0
+            ? { error: { request_id: requestId, message, param: "fields", code: "field_not_granted" } }
+            : {
+                error: { ...error, ...(fault === "details-in-error" && { details: { [denied[0]]: "denied value" } }) },
+                ...extra,
+              };
+        const volatile =
+          fault === "volatile-headers-and-key-order"
+            ? { "x-request-id": requestId, traceparent: `00-${requestId}-01`, "cf-ray": `ray-${requestNumber}` }
+            : {};
+        const schemaHeader =
+          fault === "denial-header-depends-on-schema" && stagedSchema.has(denied[0])
+            ? { "cache-control": "no-store" }
+            : {};
+        reply(403, body, { "request-id": requestId, ...volatile, ...schemaHeader });
       },
       { fieldRefusalFixture: () => Promise.resolve(fixture) }
     );
@@ -2117,8 +2149,18 @@ describe("staged field refusal and sync visibility", () => {
       [mixed, "none", "pass"],
       [mixed, "serves-mixed", "fail"],
       [mixed, "names-granted", "fail"],
+      [mixed, "records-outside-data", "fail"],
+      [mixed, "details-in-error", "fail"],
+      [mixed, "result-member", "fail"],
       [equivalent, "none", "pass"],
       [equivalent, "depends-on-schema", "fail"],
+      [equivalent, "volatile-headers-and-key-order", "pass"],
+      [equivalent, "denial-header-depends-on-schema", "fail"],
+      [equivalent, "records-outside-data", "fail"],
+      [traced, "result-member", "fail"],
+      [traced, "no-trace-names-granted", "fail"],
+      [traced, "blind-control-reads-schema", "fail"],
+      [equivalent, "bad-readback-names-granted", "fail"],
       [traced, "none", "pass"],
       [traced, "reads-schema", "fail"],
       [traced, "reads-record", "fail"],
