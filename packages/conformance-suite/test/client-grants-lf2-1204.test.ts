@@ -97,3 +97,62 @@ it("does not let an expired grant's refresh token write lifecycle state", () => 
   );
   assert.equal(JSON.parse(responseBody).grants[0].error, "current_authentication_required");
 });
+
+it("checks the event chronology of deletion reports (Core 1612, 1743–1748)", () => {
+  let time = NOW;
+  const fixture = createFixtureGrants(() => time, clientCredentials({ clientId: "fixture-client" }));
+  assert.ok(fixture.issue(grant(undefined)));
+  fixture.endGrant("grant-1", "delete");
+  const access = fixture.issueRecovery(["grant-1"]);
+  assert.ok(access);
+  const token = access.access_token;
+  function invoke(fields: Record<string, string>) {
+    let status = 0;
+    let body = "";
+    const response = {
+      writeHead: (value: number) => {
+        status = value;
+        return response;
+      },
+      end: (value: string) => {
+        body = value;
+        return response;
+      },
+    } as never;
+    fixture.lifecycle(new URLSearchParams({ token, grant_id: "grant-1", ...fields }), response);
+    return { status, body: JSON.parse(body) };
+  }
+  const { instruction_id } = invoke({}).body.grants[0].erasure;
+  const write = (report: string, offset: number) =>
+    invoke({ report, instruction_id, reported_at: new Date(NOW + offset).toISOString() });
+  time += 4000;
+  assert.equal(write("completed", -1000).status, 400);
+  assert.equal(write("received", 2000).status, 200);
+  assert.equal(write("completed", 1000).status, 400);
+  assert.equal(write("completed", 3000).status, 200);
+  assert.deepEqual(
+    fixture.reports().map(({ report }) => report),
+    ["received", "completed"]
+  );
+});
+
+it("allows a tokenless authenticated fixture client to end its own issued grant (Core 1713)", () => {
+  const client = {
+    id: "fixture-client",
+    confidential: true,
+    method: "fixture",
+    authenticate: () => true,
+  } as Parameters<typeof createFixtureGrants>[1];
+  const fixture = createFixtureGrants(() => NOW, client);
+  assert.ok(fixture.issue(grant(undefined)));
+  let result = "";
+  const response = {
+    writeHead: () => response,
+    end: (body: string) => {
+      result = body;
+      return response;
+    },
+  } as never;
+  fixture.lifecycle(new URLSearchParams({ grant_id: "grant-1", pdpp_disposition: "delete" }), response);
+  assert.equal(JSON.parse(result).grants[0].held_data, "erase");
+});

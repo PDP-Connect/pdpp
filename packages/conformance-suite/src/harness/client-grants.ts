@@ -393,13 +393,35 @@ export function createFixtureGrants(
 
   function boundGrant(id: string, credential: Credential | undefined): GrantState | undefined {
     if (!credential) {
-      return grants.get(id);
+      const state = grants.get(id);
+      return state?.grant.client.client_id === client.id ? state : undefined;
     }
     if (credential.kind === "recovery") {
       return credential.grants.find(({ grant }) => grant.grant_id === id);
     }
     const state = credential.kind === "refresh" ? credential.family.state : credential.state;
     return state.grant.grant_id === id ? state : undefined;
+  }
+
+  function invalidReportOrder(form: URLSearchParams, state: GrantState | undefined): boolean {
+    const kind = form.get("report");
+    const erasure = state?.erasure;
+    const at = form.get("reported_at");
+    if (!(kind && at && erasure) || erasure.instruction_id !== form.get("instruction_id")) {
+      return false;
+    }
+    const existing = reports.filter((row) => row.instruction_id === erasure.instruction_id);
+    if (kind !== "retained" && existing.some((row) => row.report === kind)) {
+      return false; // The first receipt or completion is immutable; valid retries acknowledge it.
+    }
+    if (kind === "received") {
+      // An authenticated owner choice may have been the receipt before the AS recorded the instruction.
+      return existing.some((row) => (compareConsentTimes(at, row.reported_at, "date-time") ?? 1) > 0);
+    }
+    const receipt = existing.find((row) => row.report === "received");
+    return [erasure.accepted_at, ...(receipt ? [receipt.reported_at] : [])].some(
+      (bound) => (compareConsentTimes(at, bound, "date-time") ?? -1) < 0
+    );
   }
 
   function lifecycleAnswers(form: URLSearchParams, now: number) {
@@ -416,9 +438,11 @@ export function createFixtureGrants(
     }
     const staleAssessment = query && credential?.kind === "refresh" && faultEnabled("AS-40");
     const mayWrite = client.confidential || isCurrent;
-    return form
-      .getAll("grant_id")
-      .map((id) => lifecycleAnswer(id, form, lifecycleGrant(id, credential), mayWrite, now, staleAssessment));
+    const grantsAsked = form.getAll("grant_id").map((id) => ({ id, state: lifecycleGrant(id, credential) }));
+    if (mayWrite && grantsAsked.some(({ state }) => invalidReportOrder(form, state))) {
+      return "invalid_request" as const;
+    }
+    return grantsAsked.map(({ id, state }) => lifecycleAnswer(id, form, state, mayWrite, now, staleAssessment));
   }
 
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
@@ -432,6 +456,10 @@ export function createFixtureGrants(
       return;
     }
     const answers = lifecycleAnswers(form, now);
+    if (answers === "invalid_request") {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
     if (!answers) {
       oauthJson(response, 401, { error: "invalid_token" });
       return;
