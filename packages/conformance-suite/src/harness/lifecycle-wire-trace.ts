@@ -977,10 +977,19 @@ function instructionPreservation(
       row.disposition === revocation.disposition &&
       row.reportedAt === revocation.reportedAt
   );
-  const same = (a: { instructionId: string; recordedAt: EpochMs }, b: { instructionId: string; recordedAt: EpochMs }) =>
-    a.instructionId === b.instructionId && a.recordedAt === b.recordedAt;
-  return rows.every((row) => snapshot.some((kept) => same(kept, row))) &&
-    snapshot.every((kept) => rows.some((row) => same(kept, row)))
+  // Keyed by grant: each grant keeps exactly its own retained identifier and clock. Matching the tuples
+  // as unkeyed sets would let two grants exchange them, and a repeated or absent record changes cardinality.
+  const grantIds = new Set([...snapshot.map((kept) => kept.grantId), ...rows.map((row) => row.grantId)]);
+  return [...grantIds].every((id) => {
+    const kept = snapshot.filter((entry) => entry.grantId === id);
+    const recorded = rows.filter((entry) => entry.grantId === id);
+    return (
+      kept.length === 1 &&
+      recorded.length === 1 &&
+      kept[0]?.instructionId === recorded[0]?.instructionId &&
+      kept[0]?.recordedAt === recorded[0]?.recordedAt
+    );
+  })
     ? "preserved"
     : "replaced";
 }

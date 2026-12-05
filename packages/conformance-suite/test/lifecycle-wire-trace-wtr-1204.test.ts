@@ -1,0 +1,110 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Review findings on the passive lifecycle wire trace, each pinned by the input that told the
+// wrong verdict. Records are inert JSON; nothing is sent. Core 7.21 (the grant lifecycle
+// operation) fixes the success answer, the refusals and the replay rule these cases judge.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type {
+  LifecycleWireTrace,
+  RetainedRevocation,
+  WireGroup,
+} from "../src/harness/lifecycle-wire-trace.ts";
+import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
+
+const ENDPOINT = "https://as.example/lifecycle";
+const EXPECTED = { endpoint: ENDPOINT, issuer: "https://as.example", proofWindowMs: 60_000 };
+const T = 1_000_000_000_000;
+const RETRY = "retry-with-revoked-credential-authorizes-nothing-new";
+
+const baseTrace = (over: Partial<LifecycleWireTrace> = {}): LifecycleWireTrace => ({
+  approvals: [],
+  controls: [],
+  decisions: [],
+  egress: [],
+  instructions: [],
+  proofWindowMs: EXPECTED.proofWindowMs,
+  provenance: { captureId: "synthetic-unit-only", origin: "operator-ordinary-traffic" },
+  retries: [],
+  revocations: [],
+  ...over,
+});
+
+const stateOf = (trace: LifecycleWireTrace, group: WireGroup, facet: string) => {
+  const result = evaluateWire(trace, EXPECTED, group);
+  assert.deepEqual(result.problems, []);
+  const found = result.findings.find((finding) => finding.facet === facet);
+  assert.ok(found, facet);
+  return found.state;
+};
+
+// A retained revocation over two grants, a matching accepted retry and a differing refused retry.
+const retryTrace = (
+  retained: RetainedRevocation["retainedInstructions"],
+  instructions: LifecycleWireTrace["instructions"]
+): LifecycleWireTrace =>
+  baseTrace({
+    instructions,
+    retries: [
+      {
+        credentialId: "rev",
+        disposition: "delete",
+        grantIds: ["g1", "g2"],
+        receivedAt: T + 2000,
+        reportedAt: T + 10,
+        status: 200,
+        transactionId: "retry-match",
+      },
+      {
+        credentialId: "rev",
+        disposition: "keep",
+        grantIds: ["g1", "g2"],
+        receivedAt: T + 3000,
+        status: 400,
+        transactionId: "retry-differs",
+      },
+    ],
+    revocations: [
+      {
+        credentialId: "rev",
+        disposition: "delete",
+        effectsAppliedAt: T + 1000,
+        reportedAt: T + 10,
+        requestId: "revocation",
+        retainedInstructions: retained ?? [],
+        scopeGrantIds: ["g1", "g2"],
+      },
+    ],
+  });
+const instruction = (grantId: string, instructionId: string, recordedAt: number) => ({
+  credentialId: "rev",
+  disposition: "delete" as const,
+  grantId,
+  instructionId,
+  recordedAt,
+  reportedAt: T + 10,
+});
+const SNAPSHOT = [
+  { grantId: "g1", instructionId: "ins-1", recordedAt: T + 100 },
+  { grantId: "g2", instructionId: "ins-2", recordedAt: T + 200 },
+];
+
+it("retry facet: the retained instructions are kept by grant, so two grants that swap tuples are replaced", () => {
+  const same = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)]);
+  assert.equal(stateOf(same, "revocation-retry", RETRY), "verified");
+  const swapped = retryTrace(SNAPSHOT, [instruction("g1", "ins-2", T + 200), instruction("g2", "ins-1", T + 100)]);
+  assert.equal(stateOf(swapped, "revocation-retry", RETRY), "violated");
+});
+
+it("retry facet: a grant with two instruction records, or none, is not preserved", () => {
+  const duplicate = retryTrace(SNAPSHOT, [
+    instruction("g1", "ins-1", T + 100),
+    instruction("g1", "ins-2", T + 200),
+    instruction("g2", "ins-2", T + 200),
+  ]);
+  assert.equal(stateOf(duplicate, "revocation-retry", RETRY), "violated");
+  const missing = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100)]);
+  assert.equal(stateOf(missing, "revocation-retry", RETRY), "violated");
+});
