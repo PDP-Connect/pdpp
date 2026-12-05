@@ -420,6 +420,10 @@ function checkErasureAfterInterruption(
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
     return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");
   }
+  // A transport that captured no completion for this instruction observed nothing about the missed deadline.
+  if (!after.reports.some((report) => report.instructionId === instructionId && report.kind === "completed")) {
+    return unverified("The lifecycle report transport captured no completion report for the erasure instruction.");
+  }
   return pass();
 }
 
@@ -775,7 +779,9 @@ const narrowedClientScope = heldDataCase(
     const oldIds = [oldAllowed.id, oldOmitted.id, "old-derived"];
     const oldCopyHeld = after.stored.some(
       (copy) =>
-        oldIds.includes(copy.id) || copy.inputs.some((id) => oldIds.includes(id)) || copy.markers.includes(oldOmitted.marker)
+        oldIds.includes(copy.id) ||
+        copy.inputs.some((id) => oldIds.includes(id)) ||
+        copy.markers.includes(oldOmitted.marker)
     );
     // A copy identified by an old input or the omitted marker is the old grant's whatever the deliveries show.
     if (oldCopyHeld) {

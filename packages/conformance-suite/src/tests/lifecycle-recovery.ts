@@ -142,7 +142,8 @@ const reviewBinding = lifecycleCase(
     const binding = { clientId: live.clientId, grantIds: sorted(ids) };
     const changed = [approval.approved, approval.retained].some(
       (observed) =>
-        observed !== undefined && !isDeepStrictEqual({ clientId: observed.clientId, grantIds: sorted(observed.grantIds) }, binding)
+        observed !== undefined &&
+        !isDeepStrictEqual({ clientId: observed.clientId, grantIds: sorted(observed.grantIds) }, binding)
     );
     if (changed) {
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
@@ -206,13 +207,16 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     const reads = [spentRead, endedRead, tokenRead];
     // An observed reopening or inventory change is a failure whatever else could not be observed. Only a
     // successful read (protected data) or an active introspection (a working token) confirms a reopening;
-    // a redirect, a missing response or a service error decides nothing.
+    // a redirect, a missing response or a service error decides nothing. A lifecycle answer that is missing or
+    // undecodable is unknown state; only a decoded answer that contradicts the ended or spent grant's state fails.
+    const endedAnswer = entry(await query(ended, {}, token), ended);
+    const spentAnswer = entry(await query(spent, {}, token), spent);
+    const contradicts = (answer: typeof endedAnswer, readState: string, endedAt?: number) =>
+      Object.keys(answer).length > 0 && !matches(answer, readState, "permitted", endedAt);
     if (
-      !(
-        isDeepStrictEqual(sorted(before), sorted(after)) &&
-        matches(entry(await query(ended, {}, token), ended), "revoked", "permitted", T0 + HOUR) &&
-        matches(entry(await query(spent, {}, token), spent), "window_closed", "permitted")
-      ) ||
+      !isDeepStrictEqual(sorted(before), sorted(after)) ||
+      contradicts(endedAnswer, "revoked", T0 + HOUR) ||
+      contradicts(spentAnswer, "window_closed") ||
       reads.some((status) => status >= 200 && status < 300) ||
       introspected.active === true
     ) {
@@ -221,6 +225,11 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
     if ((await fixture.read(live.accessToken)) !== 200) {
       return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
+    }
+    if (Object.keys(endedAnswer).length === 0 || Object.keys(spentAnswer).length === 0) {
+      return unverified(
+        "The lifecycle answer for the ended or spent grant after recovery was missing or undecodable, so its state is unknown."
+      );
     }
     return reads.every((status) => status === 401 || status === 403) && introspected.active === false
       ? pass()
