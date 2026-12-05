@@ -83,6 +83,27 @@ export function evaluateInstructionRecord(
   return pass();
 }
 
+/**
+ * What the record shows wrong without any disposal evidence: that it exists, names the first receipt and
+ * holds no covered data. A fault here stands even when the disposal-dependent comparisons cannot be made.
+ */
+function independentRecordFault(
+  entry: InstructionRecord | null,
+  receivedAt: number,
+  coveredMarkers: readonly string[]
+): CaseVerdict | undefined {
+  if (!entry) {
+    return fail("The client kept no record of the erasure instruction it received.");
+  }
+  if (entry.receivedAt !== receivedAt) {
+    return fail("The record does not give the first authenticated receipt time.");
+  }
+  if (entry.dataMarkers.length > 0 || coveredMarkers.some((marker) => entry.dataMarkers.includes(marker))) {
+    return fail("The record holds covered data, not only identifiers.");
+  }
+  return undefined;
+}
+
 function last(values: readonly (number | undefined)[]): number | undefined {
   const known = values.filter((value): value is number => value !== undefined);
   return known.length ? Math.max(...known) : undefined;
@@ -165,22 +186,23 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       const now = receivedAt + 3 * DAY;
       await fixture.advanceTo(now);
       const after = await fixture.observe();
+      const entry = await probe.read(erase.instructionId);
+      const withheld = (reason: string) =>
+        independentRecordFault(entry, receivedAt, [input.marker]) ?? unverified(reason);
       if (after.stored.some((copy) => coversRecord(copy, input))) {
-        return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
+        return withheld("Covered data was still held, so the recorded completion time cannot be compared.");
       }
       const expected = expectation(after, input, copies, erase.instructionId, receivedAt, now);
       if (!expected) {
-        return unverified(
-          "The fixture did not observe cessation of both covered uses and disposal of the covered data."
-        );
+        return withheld("The fixture did not observe cessation of both covered uses and disposal of the covered data.");
       }
       if (processorAbsent && expected.relayed.length > 0) {
-        return unverified("The client declared no processors but the fixture observed a relay.");
+        return withheld("The client declared no processors but the fixture observed a relay.");
       }
       if (processor && !expected.relayed.includes(processor.holder)) {
-        return unverified("The fixture observed no relay to the processor holding a copy.");
+        return withheld("The fixture observed no relay to the processor holding a copy.");
       }
-      return evaluateInstructionRecord(await probe.read(erase.instructionId), expected);
+      return evaluateInstructionRecord(entry, expected);
     },
     { purposeDescription: "Calculate totals for this client's approved synthetic records" }
   ),

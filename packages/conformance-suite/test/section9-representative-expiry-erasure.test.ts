@@ -676,6 +676,22 @@ for (const [name, mutate] of recordDefects) {
   });
 }
 
+const withoutDisposalEvidence = (rows: HeldDataState["disposals"]) =>
+  rows.filter(({ holder }) => holder !== "processor");
+for (const [name, mutate] of [
+  ["a wrong first receipt time", (r: InstructionRecord) => ({ ...r, receivedAt: (r.receivedAt ?? 0) + DAY })],
+  ["covered data inside the record", (r: InstructionRecord) => ({ ...r, dataMarkers: ["a-marker"] })],
+  ["no record at all", () => null],
+] as const) {
+  test(`CL-26: ${name} fails even when disposal evidence is missing`, async () => {
+    const result = await run(
+      instructionRecord,
+      heldDataAdapter({ disposals: withoutDisposalEvidence, record: mutate })
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
 test("CL-26: a party recorded as informed when the client declares no processors fails", async () => {
   const result = await run(
     instructionRecord,
