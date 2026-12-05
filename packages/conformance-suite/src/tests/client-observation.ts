@@ -3,8 +3,8 @@
 //
 // Request-log readers shared by client cases.
 
-import type { ClientUnderTest } from "../harness/client-adapter.ts";
-import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import type { ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 
 const STREAM = "fixture_stream";
 
@@ -12,16 +12,31 @@ export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
 }
 
+/**
+ * The request's parameters in every form the fixture records them: the query (kept on a POST too),
+ * a form-encoded body, or a JSON object body whose members are strings or the structure itself.
+ */
+function requestParams(request: ClientRequest): URLSearchParams {
+  const params = new URLSearchParams(request.queryString ?? request.query);
+  const { body } = request;
+  if (typeof body === "string") {
+    for (const [name, value] of new URLSearchParams(body)) {
+      params.append(name, value);
+    }
+  } else if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+    for (const [name, value] of Object.entries(body)) {
+      params.append(name, typeof value === "string" ? value : JSON.stringify(value));
+    }
+  }
+  return params;
+}
+
 export function selectionAttempts(client: ClientUnderTest, start: number) {
   return requestAfter(client, start).flatMap((request) => {
-    if (request.path !== "/authorize" && request.path !== "/par") {
+    if (request.path !== FIXTURE_AS_PATHS.authorization && request.path !== FIXTURE_AS_PATHS.par) {
       return [];
     }
-    const params =
-      request.method === "GET"
-        ? new URLSearchParams(request.queryString ?? request.query)
-        : new URLSearchParams(typeof request.body === "string" ? request.body : "");
-    const detail = requestedDetail(params);
+    const detail = requestedDetail(requestParams(request));
     const source = detail?.source as { id?: string } | undefined;
     return detail?.type === FIXTURE_SELECTION.type &&
       source?.id === FIXTURE_SELECTION.source.id &&
