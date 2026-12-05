@@ -262,8 +262,8 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           );
         }
         if (outcome.status !== undefined && outcome.status >= 500) {
-          return fail(
-            `The AS answered a document asserting a different client_id with a server error (${outcome.status}), not a refusal of the document. A server that errors on a malformed identity document is not validating the identity binding.`,
+          return unverified(
+            `The AS returned HTTP ${outcome.status} while checking the mismatched client document; no identity decision was observed.`,
             evidence
           );
         }

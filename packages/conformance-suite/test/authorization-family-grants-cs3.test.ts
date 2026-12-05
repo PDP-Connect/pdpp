@@ -175,7 +175,14 @@ function withCallbackMembers(response: Response, members: Readonly<Record<string
   for (const [name, value] of Object.entries(members)) {
     location.searchParams.set(name, value);
   }
-  return new Response(null, { status: 302, headers: { location: response.headers.get("location")?.startsWith("http") ? location.href : `${location.pathname}${location.search}` } });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: response.headers.get("location")?.startsWith("http")
+        ? location.href
+        : `${location.pathname}${location.search}`,
+    },
+  });
 }
 
 // P1-4 (AS-24): a decline that also issued a code is not a refusal.
@@ -224,7 +231,9 @@ test("AS-46: a reissued grant with a single field outside the old grant is not n
       if (redeemed < 2) {
         return response;
       }
-      const body = (await response.json()) as { authorization_details?: { grant?: { streams?: { fields?: string[] }[] } }[] };
+      const body = (await response.json()) as {
+        authorization_details?: { grant?: { streams?: { fields?: string[] }[] } }[];
+      };
       const row = body.authorization_details?.[0]?.grant?.streams?.[0];
       assert.ok(row);
       row.fields = ["unrequested_private_field"];
@@ -289,5 +298,63 @@ test("AS-4: a wildcard expansion with a field the declaration never named fails,
     }
     return review;
   });
-  assert.equal(await outcome("AS-4", regranting((streams) => add(streams), base)), "fail");
+  assert.equal(
+    await outcome(
+      "AS-4",
+      regranting((streams) => add(streams), base)
+    ),
+    "fail"
+  );
+});
+
+test("AS-3 accepts a decoded 401 invalid_client refusal without grant members", async () => {
+  const base = standIn();
+  let intercepted = false;
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      if (isToken(request)) {
+        const form = await request.clone().formData();
+        if (form.get("code_verifier") === "") {
+          intercepted = true;
+          return Response.json({ error: "invalid_client" }, { status: 401 });
+        }
+      }
+      return base.request(request);
+    },
+  };
+  assert.equal(await outcome("AS-3a", family), "pass");
+  assert.equal(intercepted, true);
+});
+
+test("AS-4 reports a decoded invalid_grant refusal of an approved code as failure", async () => {
+  let exchanges = 0;
+  const family = rewriting((request, response) => {
+    if (isToken(request)) {
+      exchanges += 1;
+      if (exchanges === 1) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+    }
+    return response;
+  });
+  assert.equal(await outcome("AS-4", family), "fail");
+});
+
+test("AS-15 reports an unavailable stale approval as not-verified", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) =>
+      revision === review.revision ? review.finish(decision, revision) : new Response(null, { status: 503 }),
+  }));
+  assert.equal(await outcome("AS-15a", family), "not-verified");
+});
+
+test("AS-15 leaves a stale-approval redirect without a decoded callback unresolved", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) =>
+      revision === review.revision ? review.finish(decision, revision) : new Response(null, { status: 302 }),
+  }));
+  assert.equal(await outcome("AS-15a", family), "not-verified");
 });

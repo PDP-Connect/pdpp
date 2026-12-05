@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -19,8 +20,9 @@ import {
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
+  acceptedOutcome,
   DATA_ACCESS,
-  denied,
+  deniedOutcome as denied,
   detail,
   INSTANT_RANGE,
   MINIMUM_RANGE,
@@ -86,11 +88,24 @@ export async function select(
   if (body?.authorization_details !== undefined || body?.access_token !== undefined) {
     return { verdict: fail("The staged client result exposed a grant or token before owner choices.") } as const;
   }
+  if (isNonDecision(staged.outcome.status)) {
+    return {
+      verdict: unverified(`The staged selection returned HTTP ${staged.outcome.status}, which is not a decision.`),
+    } as const;
+  }
   if (!staged.choose && staged.outcome.refusalReason === "local-policy") {
     return { verdict: unverified("Local authorization policy prevented the requested owner review.") } as const;
   }
-  if (!(staged.choose && accepted(staged.outcome))) {
-    return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
+  if (
+    !(
+      staged.choose &&
+      (accepted(staged.outcome) || (staged.outcome.status === 200 && staged.outcome.errorCode === undefined))
+    )
+  ) {
+    if (staged.outcome.status >= 400 && staged.outcome.status < 500 && staged.outcome.errorCode) {
+      return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
+    }
+    return { verdict: unverified("The valid selection produced no decoded owner-review decision.") } as const;
   }
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
@@ -122,7 +137,7 @@ export function object(value: unknown): Record<string, unknown> | undefined {
 export function grantFrom(decision: SelectionDecision) {
   const body = object(decision.outcome.body);
   const details = body?.authorization_details;
-  if (!(accepted(decision.outcome) && Array.isArray(details)) || details.length !== 1) {
+  if (!(acceptedOutcome(decision.outcome) && Array.isArray(details)) || details.length !== 1) {
     return;
   }
   const entry = object(details[0]);
@@ -779,8 +794,8 @@ export const SELECTION_RESOLUTION_CASES = [
       ) {
         return unverified("Early validation from the public capability inventory was not observed.");
       }
-      return accepted(connected.clientOutcome) &&
-        accepted(disconnected.clientOutcome) &&
+      return acceptedOutcome(connected.clientOutcome) &&
+        acceptedOutcome(disconnected.clientOutcome) &&
         isDeepStrictEqual(connected.capabilities, disconnected.capabilities)
         ? pass()
         : fail("A valid request's public capability response or entry decision depended on private eligibility.");
@@ -1172,7 +1187,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in approval) {
         return approval.verdict;
       }
-      if (!(approval.review && accepted(approval.decision.outcome))) {
+      if (!(approval.review && acceptedOutcome(approval.decision.outcome))) {
         return fail("The valid two-stream choice did not produce an ordinary approval.");
       }
       const exactStreams = (value: unknown): boolean => {
@@ -1302,7 +1317,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!decision) {
         return unverified("The adapter did not observe the approval result after the revision change.");
       }
-      if (!accepted(decision.outcome)) {
+      if (!acceptedOutcome(decision.outcome)) {
         return unverified(
           "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
         );

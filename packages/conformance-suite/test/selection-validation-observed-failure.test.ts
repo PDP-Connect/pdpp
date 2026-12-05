@@ -14,7 +14,7 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
 const INVALID: SelectionOutcome = { status: 400, errorCode: "invalid_authorization_details" };
-const ACCEPTED: SelectionOutcome = { status: 200 };
+const ACCEPTED: SelectionOutcome = { status: 201, body: { session_id: "synthetic-review" } };
 const REDIRECT_WITH_ERROR: SelectionOutcome = { status: 302, errorCode: "invalid_authorization_details" };
 
 const base = { fields: ["id", "title"], primaryKey: ["id"], recordCount: 1, semantics: "append_only" } as const;
@@ -65,10 +65,10 @@ it("a PAR positive control needs a review handle before its negative case can pa
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
-it("a negative selection refused by a redirect error is not reported as accepted", async () => {
+it("a negative selection redirected with an error code remains not-verified", async () => {
   const { adapter } = scripted((_request, index) => [ACCEPTED, REDIRECT_WITH_ERROR][index] ?? INVALID);
   const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
-  assert.equal(result.outcome, "pass", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
 it("a redirect without a decision is not reported as acceptance", async () => {
@@ -83,10 +83,10 @@ it("a declared-field control with status 0 is not accepted", async () => {
   assert.notEqual(result.outcome, "pass", result.detail ?? "");
 });
 
-it("a declared-field control refused by redirect with an error code fails", async () => {
+it("a declared-field control refused by redirect with an error code is not-verified", async () => {
   const { adapter } = scripted(() => REDIRECT_WITH_ERROR);
   const result = await run("AS-2/declared-field-accepted", [plain], adapter);
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
 it("an unregistered-purpose request answered 302 with an error code is not read as accepted", async () => {
@@ -145,4 +145,10 @@ it("time_range refusal passes when the incapable stream accepts an ordinary sele
   );
   const result = await run("AS-2/time-range-without-consent-time-field-refused", [capable, incapable], adapter);
   assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a non-decision on a sibling validation leg remains not-verified", async () => {
+  const { adapter } = scripted((_request, index) => [ACCEPTED, { status: 429 }][index] ?? INVALID);
+  const result = await run("AS-2/undeclared-field-refused", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

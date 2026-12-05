@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const found = (id: string) => {
   const testCase = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === id);
@@ -177,4 +181,131 @@ test("AS-36d fails an observed surplus permission even when the token or the int
   };
   const results = await verdicts(family);
   assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
+});
+
+test("7.4-4 compares issued identifiers with an independent owner-election witness", async () => {
+  const stand = createAuthorizationStandIn();
+  const family: AuthorizationFamily = {
+    ...stand,
+    controls: {
+      ...stand.controls,
+      identifierForElection: async () => "did:example:independently-elected",
+    },
+  };
+  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("7.4-4 remains not-verified when the owner-election identifier witness is missing", async () => {
+  const stand = createAuthorizationStandIn();
+  const { identifierForElection: _witness, ...controls } = stand.controls;
+  const family = { ...stand, controls } as AuthorizationFamily;
+  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-14 allows a supported registered permission while refusing Core-reserved values", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: stand } });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const family: AuthorizationFamily = {
+    ...stand,
+    request: async (request) => {
+      const queryDetails = new URL(request.url).searchParams.get("authorization_details") ?? "";
+      const form = request.method === "POST" ? await request.clone().formData() : undefined;
+      const details = `${queryDetails} ${form?.get("authorization_details") ?? ""}`;
+      if (details.includes("pdpp.dev/processing/ai_training")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      return stand.request(request);
+    },
+  };
+  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: family } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-14 leaves a rate-limited reserved permission not-verified after a decoded ordinary control", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  adapter.submitSelection = async (request) =>
+    request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
+      ? { status: 429 }
+      : { status: 201, body: { request_uri: "urn:fixture:review" } };
+  const testCase = AUTHORIZATION_SERVER_CASES.find(
+    ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
+  );
+  assert.ok(testCase);
+  const stream: SeededStream = {
+    name: "fixture-stream",
+    fields: ["id"],
+    primaryKey: ["id"],
+    recordCount: 1,
+    semantics: "append_only",
+  };
+  const result = await runCase(testCase, makeContext(adapter, [stream]));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+test("AS-18 leaves an unavailable unauthenticated introspection reply not-verified", async (context) => {
+  let port = 0;
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith("/.well-known/oauth-authorization-server")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ introspection_endpoint: `http://127.0.0.1:${port}/introspect` }));
+      return;
+    }
+    if (request.url === "/introspect" && request.headers.authorization?.startsWith("Basic ")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ active: true }));
+      return;
+    }
+    response.writeHead(503);
+    response.end("temporarily unavailable");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("The introspection fixture did not bind a TCP port.");
+  }
+  ({ port } = address);
+  context.after(
+    async () =>
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+  );
+  const base = new ReferenceTargetAdapter();
+  const overrides = {
+    authorizationServerUrl: `http://127.0.0.1:${port}`,
+    introspectionCredentials: { clientId: "fixture-rs", clientSecret: "fixture-secret" },
+    capabilities: { ...base.capabilities, separatedDeployment: true },
+    applicability: {
+      topology: {
+        state: "separated" as const,
+        evidence: [{ kind: "verified-metadata" as const, source: "fixture", observation: "AS and RS are separated" }],
+      },
+    },
+    issueGrant: async () => ({ accessToken: "synthetic-access-token" }),
+  };
+  const adapter = new Proxy(base, {
+    get(target, property) {
+      return property in overrides
+        ? overrides[property as keyof typeof overrides]
+        : Reflect.get(target, property, target);
+    },
+  }) as TargetAdapter;
+  const testCase = AUTHORIZATION_SERVER_CASES.find(
+    ({ caseId }) => caseId === "AS-18/introspection-requires-authentication"
+  );
+  assert.ok(testCase);
+  const stream: SeededStream = {
+    name: "fixture-stream",
+    fields: ["id"],
+    primaryKey: ["id"],
+    recordCount: 1,
+    semantics: "append_only",
+  };
+  const result = await runCase(testCase, makeContext(adapter, [stream]));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

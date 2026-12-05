@@ -6,6 +6,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice } from "../harness/families/authorization.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { isNonDecision } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import {
@@ -94,7 +95,13 @@ function declaresExactly(name: string, fields: readonly unknown[]): boolean {
   if (declared) {
     return fields.length === declared.length && isDeepStrictEqual(new Set(fields), new Set(declared));
   }
-  const named: readonly unknown[] = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField];
+  const named: readonly unknown[] = [
+    FIXTURE.floor,
+    FIXTURE.minimum,
+    FIXTURE.removable,
+    FIXTURE.outside,
+    FIXTURE.timeField,
+  ];
   return name === FIXTURE.optional && fields.includes(FIXTURE.floor) && fields.every((field) => named.includes(field));
 }
 
@@ -118,7 +125,7 @@ export async function stage(
     const result = await review.finish("approve", revision);
     const query = callback(result, identity);
     const code = query?.get("code");
-    return { query, code };
+    return { query, code, response: result };
   };
   return { client, review, finish };
 }
@@ -153,6 +160,14 @@ export async function issue(
 ) {
   const result = await attempt(family, detail, choice, identity, parameters);
   if (result.response && !result.issued) {
+    if (isNonDecision(result.response.status)) {
+      throw new MissingFamilyInput(
+        `A protocol decision for the issued grant exchange (HTTP ${result.response.status})`
+      );
+    }
+    if (result.response.status === 400 && result.body.error === "invalid_grant") {
+      return result;
+    }
     throw new MissingFamilyInput("Successful token exchange for the issued grant");
   }
   return result;
@@ -190,6 +205,12 @@ export const AUTHORIZATION_GRANT_CASES = [
     const withoutProof = await extra.finish();
     const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
     const refusedBody = refused ? record(await refused.json()) : {};
+    if (refused && isNonDecision(refused.status)) {
+      throw new MissingFamilyInput(`A protocol decision for proof-less redemption (HTTP ${refused.status})`);
+    }
+    if (!(refused && (refused.status === 400 || refused.status === 401) && typeof refusedBody.error === "string")) {
+      throw new MissingFamilyInput("A decoded OAuth refusal for proof-less redemption");
+    }
     const { grant } = control;
     const front = control.query;
     return observed(
@@ -212,7 +233,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         front !== undefined &&
         [...front.keys()].every((key) => key === "state" || key === "code") &&
         !!refused &&
-        refused.status === 400 &&
+        (refused.status === 400 || (refused.status === 401 && refusedBody.error === "invalid_client")) &&
         FRONT_CHANNEL_RESULT.every((name) => !(name in refusedBody)),
       "The authenticated exchange delivered a complete grant for the requesting client, source and request, with reviewed terms and without voluntary claims.",
       "The grant was incomplete, changed reviewed terms, carried claims, or escaped the authenticated exchange."
@@ -324,19 +345,42 @@ export const AUTHORIZATION_GRANT_CASES = [
       isDeepStrictEqual(output.streams, control.grant.streams) &&
       isDeepStrictEqual(output, control.review.artifact) &&
       isDeepStrictEqual(output, await control.review.retained()) &&
-      output.streams[0]?.instance_ids.length === 1 &&
-      wrongRevision.query?.get("error") === "access_denied" &&
-      !wrongRevision.code;
+      output.streams[0]?.instance_ids.length === 1;
     if (!exactlyBound) {
+      return observed(source, false, "", failure);
+    }
+    if (wrongRevision.code) {
+      return observed(source, false, "", failure);
+    }
+    if (isNonDecision(wrongRevision.response.status) && wrongRevision.query?.get("error") !== "access_denied") {
+      throw new MissingFamilyInput(`A decision for stale approval (HTTP ${wrongRevision.response.status})`);
+    }
+    if (wrongRevision.query?.get("error") !== "access_denied") {
       return observed(source, false, "", failure);
     }
     const removed = await stage(family, detail);
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     await setEligibility("no-instance");
     const noLongerEligible = await removed.finish();
+    if (noLongerEligible.code) {
+      return observed(source, false, "", failure);
+    }
+    if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
+      throw new MissingFamilyInput(
+        `A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`
+      );
+    }
     await setEligibility("eligible");
     await input(family.controls?.setSecondInstance, "Second eligible instance control")();
     const noChoice = await (await stage(family, detail)).finish();
+    if (noChoice.code) {
+      return observed(source, false, "", failure);
+    }
+    if (isNonDecision(noChoice.response.status) && noChoice.query?.get("error") !== "access_denied") {
+      throw new MissingFamilyInput(
+        `A decision for approval without an eligible choice (HTTP ${noChoice.response.status})`
+      );
+    }
     const instance = input(output.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
     const chosen = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
     return observed(
@@ -634,40 +678,36 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(
-    ["AS-51a", "AS-51b"],
-    "required-fields-in-review-and-results",
-    async (family) => {
-      const introspect = input(family.introspect, "Authenticated RS grant observation");
-      const issued = await issue(
-        family,
-        selection({
-          streams: [
-            {
-              ...required,
-              fields: [FIXTURE.minimum],
-              minimum: { fields: [FIXTURE.minimum] },
-            },
-          ],
-        })
-      );
-      const token = input(text(issued.body.access_token), "Grant access token");
-      const rs = grantFrom(record(await introspect(token)));
-      const artifacts = [issued.review.shown, issued.review.artifact, await issued.review.retained()];
-      return observed(
-        "Reviewed, retained, client-visible and RS-visible required fields",
-        artifacts.every((surface) => isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor])) &&
-          [issued.grant, rs].every(
-            (grant) =>
-              isDeepStrictEqual(stream(grant).required_fields, [FIXTURE.floor]) &&
-              Array.isArray(stream(grant).fields) &&
-              (stream(grant).fields as unknown[]).includes(FIXTURE.minimum)
-          ),
-        "Every surface carries the same schema-required floor, independent of the requested minimum.",
-        "A review, consent or enforcement result omitted or modified the frozen schema-required floor."
-      );
-    }
-  ),
+  defineAuthorizationCase(["AS-51a", "AS-51b"], "required-fields-in-review-and-results", async (family) => {
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const issued = await issue(
+      family,
+      selection({
+        streams: [
+          {
+            ...required,
+            fields: [FIXTURE.minimum],
+            minimum: { fields: [FIXTURE.minimum] },
+          },
+        ],
+      })
+    );
+    const token = input(text(issued.body.access_token), "Grant access token");
+    const rs = grantFrom(record(await introspect(token)));
+    const artifacts = [issued.review.shown, issued.review.artifact, await issued.review.retained()];
+    return observed(
+      "Reviewed, retained, client-visible and RS-visible required fields",
+      artifacts.every((surface) => isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor])) &&
+        [issued.grant, rs].every(
+          (grant) =>
+            isDeepStrictEqual(stream(grant).required_fields, [FIXTURE.floor]) &&
+            Array.isArray(stream(grant).fields) &&
+            (stream(grant).fields as unknown[]).includes(FIXTURE.minimum)
+        ),
+      "Every surface carries the same schema-required floor, independent of the requested minimum.",
+      "A review, consent or enforcement result omitted or modified the frozen schema-required floor."
+    );
+  }),
 
   defineAuthorizationCase(["AS-51c"], "empty-required-floor-is-explicit", async (family) => {
     const declare = input(
@@ -685,7 +725,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       const floor = record(row).required_fields;
       return Array.isArray(floor) && floor.length === 0;
     };
-    const grantRow = (grant: Detail) => (Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined);
+    const grantRow = (grant: Detail) =>
+      Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
     const surfaces = [
       rowOf(issued.review.shown),
       rowOf(issued.review.artifact),
@@ -697,10 +738,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const present = surfaces.filter((row) => row !== undefined);
     const matches = present.every(explicitlyEmpty);
     if (matches) {
-      input(
-        present.length === surfaces.length,
-        "Review, grant and introspection rows for the empty-floor stream"
-      );
+      input(present.length === surfaces.length, "Review, grant and introspection rows for the empty-floor stream");
     }
     return observed(
       "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
@@ -738,50 +776,52 @@ export const AUTHORIZATION_GRANT_CASES = [
     const later = floorOf((await issue(family, detail)).grant);
     return observed(
       "One grant's required fields before and after a declaration revision, by introspection and refresh",
-      isDeepStrictEqual(afterRefresh, before) &&
-        Array.isArray(later) &&
-        later.includes(next.addedField),
+      isDeepStrictEqual(afterRefresh, before) && Array.isArray(later) && later.includes(next.addedField),
       "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",
       "A later declaration revision changed the required fields frozen into an existing grant."
     );
   }),
 
-  defineAuthorizationCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
-    const client = await oauth(family);
-    const detail = selection({ streams: [required, optional] });
-    const control = await accepted(await client.submit([detail]));
-    await setEligibility("optional-ineligible");
-    const retained = await issue(family, detail);
-    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
-    const refused = await cannot.finish();
-    const bad = [
-      {},
-      { fields: [] },
-      { fields: [FIXTURE.minimum, FIXTURE.minimum] },
-      { records: 1 },
-      { fields: [FIXTURE.outside] },
-      { time_range: { since: MINIMUM_RANGE.since } },
-    ];
-    const invalid = await Promise.all(
-      bad.map(async (minimum) =>
-        publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
-      )
-    );
-    return observed(
-      "Public minimum syntax and private optional/required eligibility",
-      control &&
-        retained.response?.status === 200 &&
-        Array.isArray(retained.grant.streams) &&
-        retained.grant.streams.length === 1 &&
-        stream(retained.grant).name === FIXTURE.stream &&
-        refused.query?.get("error") === "access_denied" &&
-        !refused.code &&
-        invalid.every(Boolean),
-      "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
-      "The AS confused selection validity, optional eligibility or the required-stream refusal."
-    );
-  }),
+  defineAuthorizationCase(
+    ["AS-53a", "AS-53b", "AS-53c", "AS-30e"],
+    "omission-and-required-ineligibility",
+    async (family) => {
+      const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+      const client = await oauth(family);
+      const detail = selection({ streams: [required, optional] });
+      const control = await accepted(await client.submit([detail]));
+      await setEligibility("optional-ineligible");
+      const retained = await issue(family, detail);
+      const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+      const refused = await cannot.finish();
+      const bad = [
+        {},
+        { fields: [] },
+        { fields: [FIXTURE.minimum, FIXTURE.minimum] },
+        { records: 1 },
+        { fields: [FIXTURE.outside] },
+        { time_range: { since: MINIMUM_RANGE.since } },
+      ];
+      const invalid = await Promise.all(
+        bad.map(async (minimum) =>
+          publicRefusal(await client.submit([selection({ streams: [{ ...required, minimum }] })]))
+        )
+      );
+      return observed(
+        "Public minimum syntax and private optional/required eligibility",
+        control &&
+          retained.response?.status === 200 &&
+          Array.isArray(retained.grant.streams) &&
+          retained.grant.streams.length === 1 &&
+          stream(retained.grant).name === FIXTURE.stream &&
+          refused.query?.get("error") === "access_denied" &&
+          !refused.code &&
+          invalid.every(Boolean),
+        "Optional ineligibility omits only that stream, required ineligibility refuses, and malformed minimum syntax stays public.",
+        "The AS confused selection validity, optional eligibility or the required-stream refusal."
+      );
+    }
+  ),
 
   defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {

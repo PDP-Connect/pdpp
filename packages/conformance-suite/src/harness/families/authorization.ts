@@ -57,6 +57,8 @@ export interface AuthorizationControls extends FamilyControls {
    * field a client can select. A target without this control leaves the empty-floor records (AS-51c) Not verified.
    */
   readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
+  /** Independently supplied identifier selected by the owner for this client, when observable. */
+  readonly identifierForElection?: (clientId: string) => Promise<string | null>;
   /** Replace the synthetic persisted state and report whether its reader accepted it. */
   readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
   /** Changes synthetic eligibility without publishing public capabilities. */

@@ -24,7 +24,7 @@ import { DATA_ACCESS, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../sr
 
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
-const OK: SelectionOutcome = { status: 200 };
+const OK: SelectionOutcome = { status: 201, body: { session_id: "synthetic-review" } };
 const INVALID: SelectionOutcome = { status: 400, errorCode: "invalid_authorization_details" };
 const LABEL: DeclarationLabel = { member: "streams.fixture_items.display.label", text: "Catalogue", language: null };
 const EARLIER: DeclarationLabel = {

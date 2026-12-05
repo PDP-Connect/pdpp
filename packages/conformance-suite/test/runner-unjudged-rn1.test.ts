@@ -79,3 +79,27 @@ describe("a not-applicable outcome from the single-outcome runner", () => {
     assert.equal(result.outcome, "not-applicable");
   });
 });
+
+it("keeps a decoded review mismatch in a family case as a conformance failure", async () => {
+  const { ObservedConformanceFailure } = await import("../src/harness/observed-conformance-failure.ts");
+  const [record] = requirementRecords(["RS-1"]);
+  assert.ok(record);
+  const testCase: FamilyCase<"resources"> = {
+    caseId: "synthetic/decoded-review-mismatch",
+    family: "resources",
+    requirements: [record],
+    run: () => {
+      throw new ObservedConformanceFailure("The decoded review widened the requested fields.", [
+        {
+          request: { method: "GET", url: "owner review", headers: {} },
+          response: { status: 200, headers: {}, body: '{"fields":["extra"]}' },
+        },
+      ]);
+    },
+  };
+  const result = await runFamilyCase(testCase, { families: { resources: {} as never } });
+  assert.equal(result.outcome, "fail");
+  assert.equal(result.detail, "The decoded review widened the requested fields.");
+  assert.equal(result.evidence?.[0]?.source, "owner review");
+  assert.equal(result.evidence?.[0]?.observation, "The decoded review widened the requested fields.");
+});
