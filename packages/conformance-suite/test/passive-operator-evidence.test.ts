@@ -163,6 +163,19 @@ it("verifies the AS and the RS separately on complete records and credits no oth
   assert.ok(states(rs)["status-resolution"] === "verified");
 });
 
+it("does not use a control read made before the control token was issued", () => {
+  const evidence = edit((draft) => {
+    const { as } = mustAsRs(draft);
+    as.issued.revoked.expiresAt = POST + 1000;
+    as.issued.control.issuedAt = POST + 600;
+    as.issued.control.expiresAt = POST + 1000;
+  });
+  const baseline = evaluateRsSignedTokenStatus(signed());
+  assert.ok(only(baseline, "verified").includes("status-resolution"));
+  const result = evaluateRsSignedTokenStatus(evidence);
+  assert.ok(only(result, "unobserved").includes("control-read"), JSON.stringify(result.findings));
+});
+
 it("keeps AS attribution apart from RS attribution", () => {
   const { rs: _rs, ...rsMissing } = signed();
   assert.deepEqual(only(evaluateAsSignedTokenStatus(rsMissing), "unobserved"), []);
@@ -624,6 +637,23 @@ it("judges an overlapping upstream operation when its log entry is bound to the 
     Object.assign(entry, { requestId: d.allowedRead.requestId, labels: ["items:body"] });
   });
   assert.ok(only(evaluateLiveUpstreamScope(evidence), "violated").includes("overlapping-upstream-requests"));
+});
+
+it("attributes each request-id-bound upstream call during overlapping decoded reads", () => {
+  const evidence = live((d) => {
+    Object.assign(d.wideRead, { sentAt: R0 + 25, completedAt: R0 + 75 });
+    Object.assign(d.allowedRead, { sentAt: R0 + 30, completedAt: R0 + 80 });
+    Object.assign(d.log, {
+      entries: [
+        { seq: 1, at: R0 + 40, grantId: "up-grant-1", requestId: d.wideRead.requestId, labels: ["items:title"] },
+        { seq: 2, at: R0 + 50, grantId: "up-grant-1", requestId: d.allowedRead.requestId, labels: ["items:title"] },
+      ],
+    });
+  });
+  const evaluation = evaluateLiveUpstreamScope(evidence);
+  assert.deepEqual(only(evaluation, "violated"), []);
+  assert.ok(only(evaluation, "verified").includes("wideRead-live"));
+  assert.ok(only(evaluation, "verified").includes("allowedRead-live"));
 });
 
 it("does not verify the seeded scope when the upstream grant lists a duplicate label in place of a granted one", () => {

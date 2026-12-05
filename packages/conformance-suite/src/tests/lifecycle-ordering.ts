@@ -284,26 +284,37 @@ const historyRetention = lifecycleCase(
     await fixture.advanceTo(T0 + 60 * DAY);
     await fixture.compactLifecycleHistory();
     const afterReply = await query(target);
-    const controlReply = await query(control);
-    if (isNonDecision(afterReply.status) || isNonDecision(controlReply.status)) {
-      return unverified(
-        `Post-compaction lifecycle query returned no answer (${afterReply.status}, ${controlReply.status}).`
-      );
+    if (isNonDecision(afterReply.status)) {
+      return unverified(`Post-compaction lifecycle query returned no answer (${afterReply.status}).`);
     }
     const afterEntry = entry(afterReply, target);
-    const controlEntry = entry(controlReply, control);
     const hasAnswer = (answer: ReturnType<typeof entry>) =>
       typeof answer.assessed_at === "string" &&
       ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
       ["permitted", "erase"].includes(String(answer.held_data));
-    if (afterReply.status !== 200 || controlReply.status !== 200) {
-      const decodedDenial = [afterReply, controlReply].some((reply) => typeof object(reply.json).error === "string");
-      return decodedDenial
+    if (afterReply.status !== 200) {
+      return typeof object(afterReply.json).error === "string"
         ? fail("Compaction recovery was denied by a decoded lifecycle refusal.")
         : unverified("Post-compaction lifecycle reply had no decoded decision.");
     }
-    if (!(hasAnswer(afterEntry) && hasAnswer(controlEntry))) {
+    if (hasAnswer(afterEntry) && notEnded(afterEntry)) {
+      return fail("Compaction recovery reported an ended grant as readable.");
+    }
+    if (!hasAnswer(afterEntry)) {
       return unverified("Post-compaction lifecycle reply had no decoded grant answer.");
+    }
+    const controlReply = await query(control);
+    if (isNonDecision(controlReply.status)) {
+      return unverified(`Post-compaction control query returned no answer (${controlReply.status}).`);
+    }
+    const controlEntry = entry(controlReply, control);
+    if (controlReply.status !== 200) {
+      return typeof object(controlReply.json).error === "string"
+        ? fail("Compaction recovery was denied by a decoded lifecycle refusal.")
+        : unverified("Post-compaction control reply had no decoded decision.");
+    }
+    if (!hasAnswer(controlEntry)) {
+      return unverified("Post-compaction control reply had no decoded grant answer.");
     }
     const after = entry(afterReply, target);
     const view = await fixture.ownerReview("erasure", [target.grantId]);

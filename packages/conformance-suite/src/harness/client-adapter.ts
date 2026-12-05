@@ -34,6 +34,8 @@ import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+const MAX_REQUEST_LOG_ENTRIES = 4096;
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 
 /** Controlled RFC 9728 discovery for the resource this fixture serves. */
@@ -386,12 +388,23 @@ function responseBodyField(body: unknown, field: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-async function readBody(
-  request: IncomingMessage
-): Promise<{ readonly value: unknown; readonly captured: unknown; readonly rawBody?: string }> {
+async function readBody(request: IncomingMessage): Promise<{
+  readonly value: unknown;
+  readonly captured: unknown;
+  readonly rawBody?: string;
+  readonly tooLarge?: true;
+}> {
   const chunks: Buffer[] = [];
+  let bytes = 0;
   for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > MAX_REQUEST_BODY_BYTES) {
+      chunks.length = 0;
+      request.pause();
+      return { value: undefined, captured: undefined, tooLarge: true };
+    }
+    chunks.push(buffer);
   }
   if (chunks.length === 0) {
     return { value: undefined, captured: undefined };
@@ -503,11 +516,19 @@ async function startFixture(
     response.setHeader("Connection", "close");
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
+    if (requests.length >= MAX_REQUEST_LOG_ENTRIES) {
+      writeJson(response, 503, { error: "fixture_request_limit" });
+      return;
+    }
     const exchange = await readBody(request).then(
       (parsedBody) => parsedBody,
       () => undefined
     );
     if (!exchange || response.destroyed) {
+      return;
+    }
+    if (exchange.tooLarge) {
+      writeJson(response, 413, { error: "request_too_large" });
       return;
     }
     const body = exchange.value;

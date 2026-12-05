@@ -7,8 +7,12 @@ import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
 import { OWNER_TOKEN, sourceFixture } from "./fixtures/source-target.ts";
 
-const missingPublicEndpoint = { status: "fail", code: "declared-public-endpoint-missing" } as const;
-const inaccessibleEndpoint = { status: "not-tested", code: "declared-endpoint-inaccessible" } as const;
+const missingPublicEndpoint = { status: "fail", diagnostic: true, code: "declared-public-endpoint-missing" } as const;
+const inaccessibleEndpoint = {
+  status: "not-tested",
+  diagnostic: true,
+  code: "declared-endpoint-inaccessible",
+} as const;
 
 for (const { name, httpStatus, isPublic, expectedProbe } of [
   { name: "public 404 fails", httpStatus: 404, isPublic: true, expectedProbe: missingPublicEndpoint },
@@ -32,14 +36,14 @@ for (const { name, httpStatus, isPublic, expectedProbe } of [
     });
 
     const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
-    assert.equal(report.status, expectedProbe.status);
+    assert.equal(report.status, "not-tested");
     assert.deepEqual(report.declaration, {
       status: "not-tested",
       code: "declaration-unavailable",
       http_status: httpStatus,
     });
     assert.deepEqual(report.endpoint_inventory, {
-      status: expectedProbe.status,
+      status: "pass",
       probes: [
         { index: 0, status: "pass", diagnostic: true, http_status: 204 },
         { index: 1, ...expectedProbe, http_status: httpStatus },

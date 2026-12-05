@@ -10,7 +10,7 @@ import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
-import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { json, lifecycleTarget, rewriteGrants, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
 
 const find = (cases: readonly ConformanceCase[], suffix: string) => {
   const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -156,4 +156,34 @@ it("keeps an unavailable post-compaction lifecycle query unverified", async () =
     compacted && request.url.endsWith("/lifecycle") ? outage() : forward()
   );
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("keeps a decoded active lifecycle contradiction when the later control query is unavailable", async () => {
+  const scenario = find(LIFECYCLE_ORDERING_CASES, "compaction-preserves-unresolved-erasure-and-recovery-bindings");
+  let compacted = false;
+  let targetObserved = false;
+  const target = lifecycleTarget((fixture) => {
+    const { compactLifecycleHistory: compact } = fixture;
+    assert.ok(compact);
+    return {
+      async compactLifecycleHistory() {
+        await compact();
+        compacted = true;
+      },
+    };
+  });
+  const result = await runWithWireEdit(scenario, target, async (request, forward) => {
+    if (!(compacted && request.url.endsWith("/lifecycle"))) {
+      return null;
+    }
+    if (!targetObserved) {
+      targetObserved = true;
+      return rewriteGrants(await forward(), (grant) => {
+        grant.read_state = "active";
+        grant.held_data = "permitted";
+      });
+    }
+    return json(429, { error: "temporarily_unavailable" });
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });

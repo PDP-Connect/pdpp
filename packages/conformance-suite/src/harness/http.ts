@@ -120,10 +120,6 @@ function redactBody(text: string): string {
   }
 
   const scrubbedText = scrubValue(text);
-  if (scrubbedText !== text) {
-    return scrubbedText;
-  }
-
   const parameters = new URLSearchParams(text);
   let changed = false;
   for (const [key, value] of parameters) {
@@ -139,9 +135,9 @@ function redactBody(text: string): string {
     }
   }
   if (changed) {
-    return parameters.toString();
+    return scrubValue(parameters.toString());
   }
-  return scrubValue(text);
+  return scrubbedText;
 }
 
 export interface PdppResponse {

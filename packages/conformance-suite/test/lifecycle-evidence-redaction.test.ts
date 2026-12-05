@@ -21,6 +21,27 @@ test("redacts free-text credentials inside JSON while retaining protocol error c
   assert.ok(output.includes(INVALID_REQUEST));
 });
 
+test("redacts free-text and named form credentials in the same response", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("password=first-sentinel&token=other-sentinel")) as typeof fetch;
+  try {
+    const response = await request("https://example.invalid", "/");
+    assert.equal(response.evidence.response.body.includes("first-sentinel"), false);
+    assert.equal(response.evidence.response.body.includes("other-sentinel"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("redacts code and bearer JSON members while preserving an OAuth error code", () => {
+  const output = redactCredentials(
+    '{"code":"sentinel-code","bearer":"sentinel-bearer","error":{"code":"invalid_request"}}'
+  );
+  assert.equal(output.includes("sentinel-code"), false);
+  assert.equal(output.includes("sentinel-bearer"), false);
+  assert.ok(output.includes("invalid_request"));
+});
+
 test("redacts diagnostic values after JSON credential-key redaction", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = (async () =>
@@ -107,6 +128,15 @@ const expected = {
   issuer: "https://example.invalid",
   proofWindowMs: 60_000,
 };
+
+test("reports deeply nested lifecycle evidence as a problem instead of overflowing", () => {
+  let nested: unknown = "sentinel";
+  for (let index = 0; index < 600; index += 1) {
+    nested = [nested];
+  }
+  const result = evaluateWire({ ...minimalTrace(), note: nested }, expected, "revocation-retry");
+  assert.ok(result.problems.some((problem) => problem.includes("maximum nesting depth")));
+});
 
 test("an extra member holding a Bearer value is refused, though unknown members are otherwise ignored", () => {
   assert.deepEqual(evaluateWire(minimalTrace(), expected, "revocation-retry").problems, []);
