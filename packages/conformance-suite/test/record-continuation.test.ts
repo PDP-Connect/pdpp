@@ -48,6 +48,7 @@ type Defect =
   | "serve-deleted-later"
   | "cursor-missing-later"
   | "cursor-missing-later-no-flag"
+  | "delete-ignored"
   | "first-row-unseeded"
   | "first-row-tombstone"
   | "ignore-required"
@@ -302,7 +303,9 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (typeof key !== "string" || key !== data.id || !records.has(key)) {
         return Promise.resolve("rejected");
       }
-      records.delete(key);
+      if (defect !== "delete-ignored") {
+        records.delete(key);
+      }
       return Promise.resolve("accepted");
     }
     const previous = typeof key === "string" ? records.get(key) : undefined;
@@ -510,6 +513,14 @@ describe("record continuation cases", () => {
       // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
       const result = await runCaseWith(DELETION("mutable_state"), defect, "mutable_state");
       assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+    }
+  });
+
+  it("fails an accepted deletion whose record is still read directly and served on a later page", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
+      const result = await runCaseWith(DELETION(semantics), "delete-ignored", semantics);
+      assert.equal(result.outcome, "fail", `${semantics}: ${result.detail ?? result.outcome}`);
     }
   });
 

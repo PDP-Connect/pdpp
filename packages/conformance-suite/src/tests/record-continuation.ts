@@ -566,9 +566,7 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   }
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
-  if (gone.status !== 404) {
-    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
-  }
+  // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
   const pages = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
   if (typeof pages === "string") {
     return fail(pages, evidence);
@@ -578,6 +576,9 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
     return fail("A record deleted after page one was served on a later page of the same session.", evidence);
   }
   const ids = [served, ...later.map((row) => String(row.id))];
+  if (gone.status !== 404) {
+    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
+  }
   const byName = (left: string, right: string) => left.localeCompare(right);
   return isDeepStrictEqual(ids.toSorted(byName), [served, survivor].toSorted(byName)) &&
     later.every((row) => row.deleted !== true)
