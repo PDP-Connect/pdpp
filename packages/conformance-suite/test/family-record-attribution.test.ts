@@ -117,20 +117,35 @@ describe("a case that cites several records", () => {
     );
   });
 
-  it("gives AS-30d no whole-record pass from one half: each case that cites it leaves it unjudged", () => {
-    // AS-30d states two refusals: an unmet minimum is access_denied, a malformed minimum is
-    // invalid_authorization_details. The AS-30a case observes the first, the AS-53 case the second.
-    // A verdict that judged AS-30d from either case would pass the half it never sent.
-    const citing = registeredFamilyCaseList().filter(({ requirements }) =>
-      requirements.some(({ id }) => id === "AS-30d")
-    );
-    assert.ok(citing.length > 0);
-    const judging = citing.filter(
-      ({ verdict, unjudged }) => verdict === "every-record" && unjudged?.["AS-30d"] === undefined
-    );
+  it("splits AS-30d's two duties into two records that each carry the whole sentence", () => {
+    // Core line 2546 holds two refusals in one sentence: an unmet minimum is access_denied, a malformed
+    // minimum is invalid_authorization_details. One record per duty, each with its own trigger.
+    const [unmet, malformed] = requirementRecords(["AS-30d", "AS-30e"]);
+    assert.ok(unmet && malformed);
+    assert.equal(unmet.text, malformed.text);
+    assert.equal(unmet.coreLine, malformed.coreLine);
     assert.deepEqual(
-      judging.map(({ caseId }) => caseId),
-      []
+      [unmet, malformed].map((record) => record.trigger.kind === "core-condition" && record.trigger.condition),
+      ["an unmet minimum on a required stream", "a malformed `minimum`"]
     );
+  });
+
+  it("judges each AS-30 refusal record from exactly the case that observes its half", () => {
+    const judgedBy = (id: string) =>
+      registeredFamilyCaseList()
+        .filter(
+          ({ requirements, verdict, unjudged }) =>
+            requirements.some((record) => record.id === id) && verdict === "every-record" && unjudged?.[id] === undefined
+        )
+        .map(({ caseId }) => caseId);
+    assert.deepEqual(judgedBy("AS-30d"), ["AS-30a/authorization-family-field-and-time-minima"]);
+    assert.deepEqual(judgedBy("AS-30e"), ["AS-53a/authorization-family-omission-and-required-ineligibility"]);
+    // No case cites a refusal record it leaves unjudged: citing it means observing its half.
+    const citing = (id: string) =>
+      registeredFamilyCaseList()
+        .filter(({ requirements }) => requirements.some((record) => record.id === id))
+        .map(({ caseId }) => caseId);
+    assert.deepEqual(citing("AS-30d"), judgedBy("AS-30d"));
+    assert.deepEqual(citing("AS-30e"), judgedBy("AS-30e"));
   });
 });

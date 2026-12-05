@@ -191,3 +191,23 @@ for (const [label, swap] of Object.entries(swaps)) {
     assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   });
 }
+
+// AS-30d and AS-30e are the two halves of one Core sentence: an unmet minimum is access_denied, a malformed
+// minimum is invalid_authorization_details. A stand-in that swaps one half must fail the record of that
+// half and leave the other half's record passing.
+const MINIMA_CASE = "AS-30a/authorization-family-field-and-time-minima";
+const MALFORMED_CASE = "AS-53a/authorization-family-omission-and-required-ineligibility";
+for (const [fault, failing, passing] of [
+  ["AS-30d", MINIMA_CASE, MALFORMED_CASE],
+  ["AS-30e", MALFORMED_CASE, MINIMA_CASE],
+] as const) {
+  test(`${fault} swaps one half of the minimum refusals: ${failing} fails and ${passing} still passes`, async () => {
+    const byId = (id: string) => {
+      const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId === id);
+      assert.ok(found, id);
+      return found;
+    };
+    assert.equal((await run(byId(failing), fault as AuthorizationFault)).outcome, "fail");
+    assert.equal((await run(byId(passing), fault as AuthorizationFault)).outcome, "pass");
+  });
+}
