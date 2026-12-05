@@ -3,6 +3,7 @@
 //
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
+import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
@@ -12,6 +13,7 @@ import {
   fetchUrlOf,
   grantOf,
   idsOf,
+  input,
   instanceQuery,
   Observation,
   object,
@@ -93,16 +95,28 @@ const invalidExcluded = defineCase(
 const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
   const { instances, records, streams: names, titles } = family.fixture.cast;
   const seen = new Observation("Reads over a grant that lists two instances");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-  ]);
+  const listed = [instances.first, instances.second];
+  const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
   seen.expect(
     list.status === 200 &&
       dataOf(list).length > 0 &&
-      dataOf(list).every((row) => typeof row.instance_id === "string" && row.instance_id.length > 0),
-    "Every record carried its instance_id.",
-    "A listed record carried no instance_id."
+      dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
+    "Every record carried one of the handles its grant lists.",
+    `A listed record carried ${dataOf(list)
+      .map((row) => JSON.stringify(row.instance_id))
+      .join(", ")}, not one of the grant's handles (${listed.join(", ")}).`
+  );
+  const handleOf = (instance: string) =>
+    dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
+  seen.expect(
+    object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
+      object(handleOf(instances.second)?.data).title === titles.sharedSecond,
+    "The same key in two instances carried the handle of the instance that holds it.",
+    `The shared record's rows did not pair each title with its own instance handle (${dataOf(list)
+      .filter((row) => row.id === records.shared)
+      .map((row) => `${String(row.instance_id)}=${String(object(row.data).title)}`)
+      .join(", ")}).`
   );
   const missing = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
   seen.expect(
@@ -130,8 +144,44 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
     "An instance the grant does not cover read as not found.",
     `An uncovered instance returned ${uncovered.status}, not 404.`
   );
+  await observeSyncHandles(family, seen, token);
   return seen.outcome();
 });
+
+/** A sync session over the same grant: every row and the tombstone of a record removed mid-session carry the grant's handle. */
+async function observeSyncHandles(family: ResourcesFamily, seen: Observation, token: string) {
+  const { instances, records, streams: names } = family.fixture.cast;
+  const write = input(family.controls?.write, "A control that changes the store's records");
+  const path = `/streams/${names.primary}/records`;
+  const listed = [instances.first, instances.second];
+  const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
+  const resume = object(first.json).next_changes_since;
+  if (typeof resume !== "string") {
+    seen.expect(
+      false,
+      "",
+      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
+    );
+    return;
+  }
+  seen.expect(
+    first.status === 200 &&
+      dataOf(first).length > 0 &&
+      dataOf(first).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
+    "Every record in a sync session carried one of the grant's handles.",
+    `A record in a sync session carried ${dataOf(first)
+      .map((row) => JSON.stringify(row.instance_id))
+      .join(", ")}, not one of the grant's handles.`
+  );
+  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+  const second = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
+  const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
+  seen.expect(
+    gone?.instance_id === instances.first,
+    "A tombstone carried the handle of the instance the record was removed from.",
+    `The tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`
+  );
+}
 
 const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "RS-23a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;

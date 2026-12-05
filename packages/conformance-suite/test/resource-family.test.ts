@@ -12,6 +12,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
+import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -429,5 +430,75 @@ test("RS-1 fetches the blob of the seeded record, not the first row that carries
   } finally {
     await front.close();
     await peer.close();
+  }
+});
+
+// ---- RS-23a: every served record and tombstone carries the grant's handle, not just some handle.
+
+type Rewrite = (row: Record<string, unknown>) => Record<string, unknown>;
+
+/** The stand-in behind a front that rewrites each JSON list row it serves. */
+async function withRows(
+  rewrite: Rewrite,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => {
+      try {
+        const parsed = JSON.parse(body) as { data?: unknown };
+        return Array.isArray(parsed.data)
+          ? JSON.stringify({ ...parsed, data: parsed.data.map((row) => rewrite(row as Record<string, unknown>)) })
+          : body;
+      } catch {
+        return body;
+      }
+    },
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("RS-23a fails a record served with a handle the grant does not list", async () => {
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: "someone-elses-handle" }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a record served under the other listed instance's handle", async () => {
+  const { first, second } = DEFAULT_NAMES.instances;
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: row.instance_id === first ? second : first }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a tombstone served with another handle, and a tombstone with none", async () => {
+  for (const handle of ["someone-elses-handle", undefined]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withRows(
+      (row) => {
+        if (row.deleted !== true) {
+          return row;
+        }
+        const { instance_id: _handle, ...rest } = row;
+        return handle === undefined ? rest : { ...rest, instance_id: handle };
+      },
+      async (family) => {
+        const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+        assert.equal(result.outcome, "fail", `${String(handle)}: ${JSON.stringify(result)}`);
+      }
+    );
   }
 });
