@@ -656,6 +656,9 @@ const usesProof = (family: Family) => (tx: Transaction) => {
 const validControl = (family: Family) => (tx: Transaction) =>
   tx.defects.length === 0 && (family !== "form" || tx.decision.claims.form !== undefined);
 
+/** A credential disabled at receipt is refused for that reason, before any proof defect is looked at. */
+const live = (tx: Transaction) => tx.control.disabledAt === undefined || tx.control.disabledAt > tx.decision.receivedAt;
+
 const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => tx.decision.transactionId).join(", ");
 
 /**
@@ -677,8 +680,6 @@ function asFacet(
   const refusals = pool.filter(
     (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
   );
-  // A credential disabled at receipt is refused for that reason, before any proof defect is looked at.
-  const live = (tx: Transaction) => tx.control.disabledAt === undefined || tx.control.disabledAt > tx.decision.receivedAt;
   const control = (tx: Transaction) =>
     live(tx) &&
     pool.some(
@@ -765,9 +766,34 @@ function replayFacet(
   if (accepting.length) {
     return violated(facet, `The AS accepted a reused jti: ${ids(accepting)}.`);
   }
-  return reused.some((tx) => refused(tx.decision.status))
-    ? verified(facet, "The AS refused a jti reused while the first proof was still valid.")
-    : unobserved(facet, "No reuse of an accepted jti inside its validity window was recorded.");
+  // As asFacet requires: a credential disabled at receipt is refused for that reason, whatever its jti.
+  // The refusal proves replay detection only beside a live, answered, defect-free first use of the same credential.
+  const refusedReuse = reused.filter((tx) => refused(tx.decision.status));
+  const paired = refusedReuse.filter(
+    (tx) =>
+      live(tx) &&
+      transactions
+        .filter(usesProof(family))
+        .some(
+          (first) =>
+            first !== tx &&
+            !reused.includes(first) &&
+            answered(first.decision.status) &&
+            first.defects.length === 0 &&
+            live(first) &&
+            first.control.id === tx.control.id &&
+            first.decision.clientId === tx.decision.clientId
+        )
+  );
+  if (paired.length) {
+    return verified(facet, "The AS refused a jti reused while the first proof was still valid.");
+  }
+  return unobserved(
+    facet,
+    refusedReuse.length
+      ? "A refusal of a reused jti has no live, answered first use of the same credential, or the credential was disabled when it was received."
+      : "No reuse of an accepted jti inside its validity window was recorded."
+  );
 }
 
 function dpopFindings(transactions: readonly Transaction[], group: "dpop-binding" | "dpop-checks", wMs: number) {

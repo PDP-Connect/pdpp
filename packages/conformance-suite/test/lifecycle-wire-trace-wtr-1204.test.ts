@@ -237,3 +237,24 @@ it("positive control: a matching retry answered with an empty 2xx does not verif
   assert.equal(stateOf(withMatch(204), "revocation-retry", RETRY), "unobserved");
   assert.equal(stateOf(withMatch(200), "revocation-retry", RETRY), "verified");
 });
+
+const proof = (jti: string, iat: number) => ({
+  alg: "ES256",
+  htm: "POST",
+  htu: ENDPOINT,
+  iat,
+  jti,
+  jwkThumbprint: "jkt",
+  typ: "dpop+jwt",
+});
+
+it("replay facet: a jti refusal for a credential already disabled is not a replay refusal", () => {
+  const bound = (disabledAt?: number) =>
+    control({ boundKeyThumbprint: "jkt", kind: "refresh", ...(disabledAt === undefined ? {} : { disabledAt }) });
+  const first = row("first", T, 200, { dpop: proof("j1", T), form: form() });
+  const reuse = row("reuse", T + 2000, 401, { dpop: proof("j1", T + 2000), form: form() }, { error: "invalid_token" });
+  const live = traceOf([first, reuse], [bound()]);
+  assert.equal(stateOf(live, "dpop-checks", "as-refuses:dpop-jti-replay"), "verified");
+  const disabled = traceOf([first, reuse], [bound(T + 1000)]);
+  assert.equal(stateOf(disabled, "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
+});
