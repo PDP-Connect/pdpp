@@ -44,6 +44,8 @@ export interface LifecycleForm {
   readonly contentType: string;
   readonly disposition?: string;
   readonly grantIdCount: number;
+  /** The non-secret grant identifiers the request named. Recovery is judged only for a grant the request names. */
+  readonly grantIds?: readonly string[];
   readonly instructionIdPresent: boolean;
   readonly malformed?: boolean;
   readonly report?: string;
@@ -902,7 +904,15 @@ function disabledTokenFinding(trace: LifecycleWireTrace, transactions: readonly 
   return unobserved(disabledFacet, "No credential disabled before first use was later presented.");
 }
 
-function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
+/** What the client itself sent: an ordinary request the client captured, not an AS-side refusal audit. */
+const clientSent = (tx: Transaction) => tx.captured && tx.decision.origin === "ordinary-request";
+
+/**
+ * One common grant ties the story together: the disabled credential's scope, the approval, the recovery
+ * authority and the accepted request all name it. Without that, "recovered" can describe a different grant
+ * from the one that was lost. `clientSide` also requires the client's own capture of both requests.
+ */
+function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[], clientSide: boolean) {
   const disabled = disabledCredentials(trace);
   const facet = "recovery-yields-lifecycle-access-only";
   const controls = new Map(trace.controls.map((control) => [control.id, control]));
@@ -915,30 +925,33 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
       `Recovery conferred read authority, a refresh token or a data grant: ${overreach.map((a) => a.approvalId).join(", ")}.`
     );
   }
+  const seen = (tx: Transaction) => !clientSide || clientSent(tx);
   let observed = false;
   for (const approval of trace.approvals) {
     const recovery = controls.get(approval.recoveryCredentialId);
     if (recovery?.kind !== "recovery" || recovery.clientId !== approval.clientId) {
       continue;
     }
-    const refusedLost = disabled.some((control) => {
-      const disabledAt = control.disabledAt ?? Number.POSITIVE_INFINITY;
-      return (
-        control.clientId === approval.clientId &&
-        control.grantIds.some((id) => approval.approvedGrantIds.includes(id)) &&
-        disabledAt <= approval.issuedAt &&
-        transactions.some(
-          (tx) =>
-            tx.decision.credentialId === control.id &&
-            tx.decision.status === 401 &&
-            tx.decision.error === "invalid_token" &&
-            tx.defects.length === 0 &&
-            tx.decision.receivedAt >= disabledAt &&
-            tx.decision.receivedAt <= approval.issuedAt
-        )
-      );
-    });
-    if (!refusedLost) {
+    const lostGrants = new Set(
+      disabled.flatMap((control) => {
+        const disabledAt = control.disabledAt ?? Number.POSITIVE_INFINITY;
+        const refusedLost =
+          control.clientId === approval.clientId &&
+          disabledAt <= approval.issuedAt &&
+          transactions.some(
+            (tx) =>
+              tx.decision.credentialId === control.id &&
+              seen(tx) &&
+              tx.decision.status === 401 &&
+              tx.decision.error === "invalid_token" &&
+              tx.defects.length === 0 &&
+              tx.decision.receivedAt >= disabledAt &&
+              tx.decision.receivedAt <= approval.issuedAt
+          );
+        return refusedLost ? control.grantIds.filter((id) => approval.approvedGrantIds.includes(id)) : [];
+      })
+    );
+    if (lostGrants.size === 0) {
       continue;
     }
     if (recovery.grantIds.some((id) => !approval.approvedGrantIds.includes(id))) {
@@ -947,25 +960,29 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
         `Recovery approval ${approval.approvalId} issued a credential covering an unapproved grant.`
       );
     }
-    observed ||=
-      recovery.grantIds.length > 0 &&
-      transactions.some(
-        (tx) =>
-          tx.decision.credentialId === recovery.id &&
-          answered(tx.decision.status) &&
-          tx.defects.length === 0 &&
-          tx.decision.receivedAt >= approval.issuedAt
-      );
+    observed ||= recovery.grantIds.some(
+      (id) =>
+        lostGrants.has(id) &&
+        transactions.some(
+          (tx) =>
+            tx.decision.credentialId === recovery.id &&
+            seen(tx) &&
+            answered(tx.decision.status) &&
+            tx.defects.length === 0 &&
+            tx.decision.receivedAt >= approval.issuedAt &&
+            tx.decision.claims.form?.grantIds?.includes(id) === true
+        )
+    );
   }
   if (observed) {
     return verified(
       facet,
-      "After its token was disabled, the client recovered lifecycle access with no data grant or read authority."
+      "After its token was disabled, the client recovered lifecycle access to the same grant with no data grant or read authority."
     );
   }
   return unobserved(
     facet,
-    "No recovery approval followed a refused disabled credential and was then used for a lifecycle request."
+    "No recovery approval for the grant whose credential was disabled and refused was then used, for that grant, in a lifecycle request."
   );
 }
 
@@ -1293,6 +1310,7 @@ const requestShape = {
         {
           authMethod: textShape,
           grantIdCount: numberShape,
+          grantIds: stringsShape,
           disposition: textShape,
           malformed: booleanShape,
           report: textShape,
@@ -1463,8 +1481,9 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
     case "client-dpop-claims":
       return { problems, findings: clientFindings(transactions, group) };
     case "client-recovery":
+      return { problems, findings: [recoveredFacet(trace, transactions, true)] };
     case "recovery":
-      return { problems, findings: [recoveredFacet(trace, transactions)] };
+      return { problems, findings: [recoveredFacet(trace, transactions, false)] };
     case "client-recovery-request":
       return { problems, findings: [recoveryRequestFacet(trace)] };
     case "disabled-token":

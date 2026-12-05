@@ -206,7 +206,7 @@ it("positive control: an empty 2xx on a recovery credential does not show recove
   ];
   const refusal = row("refused", T + 300, 401, {}, { credentialId: "c-lost", error: "invalid_token", origin: "refusal-audit" });
   const used = (status: number) => {
-    const after = row("after", T + 700, status, {}, { credentialId: "c-recovery" });
+    const after = row("after", T + 700, status, { form: form({ grantIds: ["g1"] }) }, { credentialId: "c-recovery" });
     return baseTrace({
       approvals: [
         {
@@ -257,6 +257,68 @@ it("replay facet: a jti refusal for a credential already disabled is not a repla
   assert.equal(stateOf(live, "dpop-checks", "as-refuses:dpop-jti-replay"), "verified");
   const disabled = traceOf([first, reuse], [bound(T + 1000)]);
   assert.equal(stateOf(disabled, "dpop-checks", "as-refuses:dpop-jti-replay"), "unobserved");
+});
+
+// Recovery must be one story about one grant: the credential that was disabled, the approval, the recovery
+// authority and the accepted request all name it. Grant ids are non-secret and ride in the paired trace.
+const RECOVERY_FACET = "recovery-yields-lifecycle-access-only";
+const recoveryScenario = (opts: {
+  readonly approved?: readonly string[];
+  readonly disabledScope?: readonly string[];
+  readonly recoveryScope?: readonly string[];
+  readonly requestNames?: readonly string[] | undefined;
+  readonly refusalOrigin?: AsDecision["origin"];
+}) => {
+  const controls = [
+    control({ disabledAt: T + 100, grantIds: [...(opts.disabledScope ?? ["A"])], id: "c-lost" }),
+    control({ grantIds: [...(opts.recoveryScope ?? ["A"])], id: "c-recovery", issuedAt: T + 600, kind: "recovery", tokenSha256: "00" }),
+  ];
+  const refusal = row("refused", T + 300, 401, {}, {
+    credentialId: "c-lost",
+    error: "invalid_token",
+    origin: opts.refusalOrigin ?? "ordinary-request",
+  });
+  const names = "requestNames" in opts ? opts.requestNames : ["A"];
+  const after = row("after", T + 700, 200, names ? { form: form({ grantIds: [...names] }) } : {}, {
+    credentialId: "c-recovery",
+  });
+  return baseTrace({
+    approvals: [
+      {
+        approvalId: "approval",
+        approvedGrantIds: [...(opts.approved ?? ["A"])],
+        clientId: "client",
+        dataGrantIdsCreated: [],
+        issuedAt: T + 600,
+        readAuthority: false,
+        recoveryCredentialId: "c-recovery",
+        refreshTokenIssued: false,
+      },
+    ],
+    controls,
+    decisions: [refusal.decision, after.decision],
+    egress: [...(opts.refusalOrigin === "refusal-audit" ? [] : [refusal.sent]), after.sent],
+  });
+};
+
+it("recovery facet: the disabled, approved, recovered and requested grant must be one common grant", () => {
+  assert.equal(stateOf(recoveryScenario({}), "recovery", RECOVERY_FACET), "verified");
+  // Grant A's credential was disabled; the client approved [A, B]; recovery and the accepted request are for B only.
+  const differentGrant = recoveryScenario({ approved: ["A", "B"], recoveryScope: ["B"], requestNames: ["B"] });
+  assert.equal(stateOf(differentGrant, "recovery", RECOVERY_FACET), "unobserved");
+  assert.equal(stateOf(differentGrant, "client-recovery", RECOVERY_FACET), "unobserved");
+  // The recovery covers A but the accepted request names only B.
+  const requestElsewhere = recoveryScenario({ approved: ["A", "B"], recoveryScope: ["A", "B"], requestNames: ["B"] });
+  assert.equal(stateOf(requestElsewhere, "recovery", RECOVERY_FACET), "unobserved");
+  // A request that names no grant cannot be bound to the disabled one.
+  assert.equal(stateOf(recoveryScenario({ requestNames: undefined }), "recovery", RECOVERY_FACET), "unobserved");
+});
+
+it("recovery facet: a refusal-audit record cannot stand in for the client's ordinary request", () => {
+  const audited = recoveryScenario({ refusalOrigin: "refusal-audit" });
+  assert.equal(stateOf(audited, "recovery", RECOVERY_FACET), "verified");
+  assert.equal(stateOf(audited, "client-recovery", RECOVERY_FACET), "unobserved");
+  assert.equal(stateOf(recoveryScenario({}), "client-recovery", RECOVERY_FACET), "verified");
 });
 
 it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS check, not any 4xx", () => {
