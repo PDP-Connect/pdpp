@@ -303,16 +303,18 @@ async function checkDependencyHistory(
   const expired = await list({ changes_since: old, limit: "2" });
   const control = await list({ changes_since: fresh, limit: "2" });
   evidence.push(expired.evidence, control.evidence);
-  if (isNonDecision(expired.status) || isNonDecision(control.status)) {
-    const response = isNonDecision(expired.status) ? expired : control;
-    return unverified(`HTTP ${response.status} did not decide the dependency-history check.`, evidence);
+  if (isNonDecision(expired.status)) {
+    return unverified(`HTTP ${expired.status} did not decide the dependency-history check.`, evidence);
   }
-  return expired.status === 410 && errorBody(expired)?.code === "cursor_expired" && terminal(control)
+  if (expired.status !== 410 || errorBody(expired)?.code !== "cursor_expired") {
+    return fail("Removing the reference dependency history did not expire the original checkpoint.", evidence);
+  }
+  if (isNonDecision(control.status)) {
+    return unverified(`HTTP ${control.status} did not decide the fresh-checkpoint control.`, evidence);
+  }
+  return terminal(control)
     ? pass(evidence)
-    : fail(
-        "Removing the reference dependency history did not expire the original checkpoint while preserving the fresh one.",
-        evidence
-      );
+    : fail("The fresh checkpoint did not remain usable after dependency-history removal.", evidence);
 }
 
 export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
