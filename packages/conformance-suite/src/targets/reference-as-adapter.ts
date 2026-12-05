@@ -113,6 +113,7 @@ async function stepJson<T>(name: string, send: () => Promise<Response>): Promise
 function postForm(url: string, body: Record<string, string>): Promise<Response> {
   return fetch(url, {
     method: "POST",
+    redirect: "manual",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
   });
@@ -335,7 +336,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         ? { retention: { max_duration: wanted.retention.maxDuration, on_expiry: wanted.retention.onExpiry } }
         : {}),
       ...(wanted.clientClaims ? { client_claims: wanted.clientClaims } : {}),
-      streams: wanted.streams.map((s, index) => ({
+      streams: wanted.streams.map((s) => ({
         name: s.name,
         // Only pin fields when the case asked to narrow the projection;
         // otherwise let the AS resolve the full declared set, which is what
@@ -344,7 +345,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         ...selectionTerms(s),
         // The AS resolves the window against the stream's consent_time_field
         // (Core Section 5); the request carries only the bounds.
-        ...(index === 0 && wanted.timeConstraint
+        ...(wanted.timeConstraint
           ? {
               time_range: {
                 ...(wanted.timeConstraint.from ? { since: wanted.timeConstraint.from } : {}),
@@ -402,6 +403,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     try {
       response = await fetch(`${this.config.asUrl}/oauth/par`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -521,9 +523,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
       subject_id: subjectId,
     });
     const body = parseJson(await response.text());
-    if (!(response.ok && body)) {
+    if (response.status >= 400 && response.status < 500 && body) {
       const errorCode = errorCodeOf(body);
       return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+    }
+    if (!(response.ok && body)) {
+      throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
     }
     const revision = body.approval_review_revision;
     return { body, revision: typeof revision === "string" ? revision : undefined };
@@ -570,22 +575,33 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const code = location ? new URL(location, this.config.asUrl).searchParams.get("code") : null;
     if (response.status !== 302 || !code) {
       const errorCode = errorCodeOf(parseJson(await response.text()));
-      return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      if (response.status >= 400 && response.status < 500 && errorCode !== undefined) {
+        return { status: response.status, errorCode };
+      }
+      throw new PreconditionFailed(`consent approval answered ${response.status} without an authorization code`);
     }
     const redeemed = await this.redeemCode(staged, code);
     if (redeemed.status !== 200) {
       const errorCode = errorCodeOf(redeemed.body);
-      return { status: redeemed.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      if (redeemed.status >= 400 && redeemed.status < 500 && errorCode !== undefined) {
+        return { status: redeemed.status, errorCode };
+      }
+      throw new PreconditionFailed(
+        `authorization-code redemption answered ${redeemed.status} without a decoded decision`
+      );
+    }
+    if (redeemed.body === null) {
+      throw new PreconditionFailed("authorization-code redemption answered 200 without a decoded response");
     }
     const tokenResponseBody = redeemed.body;
-    const accessToken = redeemed.body?.access_token;
-    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
+    const accessToken = redeemed.body.access_token;
+    const details = Array.isArray(redeemed.body.authorization_details) ? redeemed.body.authorization_details : [];
     const [detail] = details as { type?: unknown; grant?: { grant_id?: unknown } }[];
     const resolvedGrant = detail?.type === DATA_ACCESS_TYPE ? detail.grant : undefined;
     // The legacy endpoint's separate grant_id remains usable for arranging
     // unrelated cases. The conformance cases still inspect the actual body.
     const nestedId = resolvedGrant?.grant_id;
-    const grantId = typeof nestedId === "string" && nestedId.length > 0 ? nestedId : redeemed.body?.grant_id;
+    const grantId = typeof nestedId === "string" && nestedId.length > 0 ? nestedId : redeemed.body.grant_id;
     if (typeof accessToken !== "string" || !accessToken || typeof grantId !== "string" || !grantId) {
       return { code, grant: null, tokenResponseBody };
     }
@@ -621,7 +637,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
     this.reviewedByHandle.set(started.requestUri, Array.isArray(resolvedStreams) ? resolvedStreams : []);
 
     let lastCode: string | null = null;
+    let approvalConsumed = false;
     const approveWithTokenResponse = async (revision?: string) => {
+      if (approvalConsumed) {
+        return { grant: null };
+      }
+      approvalConsumed = true;
       const outcome = await this.approveAndRedeem(started, revision);
       if ("status" in outcome) {
         return { grant: null };
@@ -725,16 +746,28 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (!(approval.token && approval.grant_id)) {
       throw new PreconditionFailed("consent approval returned no token/grant_id");
     }
+    if (approval.grant === undefined) {
+      throw new PreconditionFailed("consent approval returned no resolved grant evidence");
+    }
 
     // Report the fields the AS actually resolved, not the ones requested. A case
     // checking for projection leakage must compare against what was granted, or
     // it would measure its own request and never detect over-granting.
-    const format = this.config.streams.find(({ name }) => name === stream.name)?.consentTimeFieldFormat;
     if (
       wanted.timeConstraint &&
-      format &&
-      approval.grant !== undefined &&
-      !frozenWindowMatches(approval.grant, approval.grant_id, stream.name, format, wanted.timeConstraint)
+      wanted.streams.some(({ name }) => {
+        const format = this.config.streams.find((configured) => configured.name === name)?.consentTimeFieldFormat;
+        return (
+          format === undefined ||
+          !frozenWindowMatches(
+            approval.grant,
+            approval.grant_id as string,
+            name,
+            format,
+            wanted.timeConstraint as NonNullable<GrantRequest["timeConstraint"]>
+          )
+        );
+      })
     ) {
       throw new PreconditionFailed(
         "Consent approval resolved the grant without the requested time_constraint field, type and bounds."
@@ -743,12 +776,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
     return {
       grantId: approval.grant_id,
       accessToken: approval.token,
-      streams:
-        approval.grant === undefined
-          ? wanted.streams.map(({ name, fields }) => ({ name, fields }))
-          : (returnedGrantStreams(approval.grant, approval.grant_id) ?? []),
+      streams: returnedGrantStreams(approval.grant, approval.grant_id) ?? [],
       // Passed through only when the approval response carried a grant body.
-      ...(approval.grant === undefined ? {} : { rawGrant: approval.grant }),
+      rawGrant: approval.grant,
       ...(isPlainRequest(wanted) ? await this.tokenEndpointObservation(wanted) : {}),
     };
   }
@@ -1089,7 +1119,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (declaration.source.kind !== "connector") {
       return null;
     }
-    const connectorKey = declaration.source.id.split("/").filter(Boolean).at(-1) ?? "conformance";
+    const connectorKey = `conformance-${createHash("sha256").update(declaration.source.id).digest("hex").slice(0, 16)}`;
     const manifest = {
       protocol_version: "0.1.0",
       connector_id: connectorKey,
@@ -1129,11 +1159,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
     // Read back what the AS holds after the call, refused or not: a refused
     // equivocation must leave the earlier content in place (clause 5.8-4).
     const retained = await this.retainedDeclaration(connectorKey);
-    // A 2xx is an acceptance only when the AS said so in a decoded body or its own readback holds the declared streams.
-    const decoded = parseJson(text) !== null;
-    const held = new Set((retained ?? []).map(({ name }) => name));
-    const readBack = declaration.streams.length > 0 && declaration.streams.every(({ name }) => held.has(name));
-    const accepted = response.ok && (decoded || readBack);
+    // The reference endpoint's positive registration envelope names the
+    // registered connector. Its operator readback only lists stream names and
+    // cannot prove that this submitted document was retained.
+    const body = parseJson(text);
+    const positive = body?.connector_id === connectorKey && body?.connector_key === connectorKey;
+    const accepted = response.status === 201 && positive && errorCode === undefined;
     return {
       accepted,
       status: response.status,
@@ -1197,6 +1228,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     await step(`revoke grant ${grantId}`, () =>
       fetch(`${this.config.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
         method: "POST",
+        redirect: "manual",
         headers: { Authorization: `Bearer ${ownerToken}` },
       })
     );

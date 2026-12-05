@@ -12,7 +12,6 @@
 // product. A control the product cannot supply is left out of the family, so the case that needs
 // it reads Not verified and names it. See docs/targets/data-connect.md.
 
-import { createHash } from "node:crypto";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureSource, ClientFixtureStream } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
@@ -448,6 +447,8 @@ export class DataConnectFamilies {
     this.caseNumber += 1;
     this.resourceFixture = null;
     this.lastArrangementError = null;
+    this.currentSourceId = "";
+    this.currentBlobId = "";
     // The last case's aliases and owner scope must not route this case's requests while its source builds.
     this.relay?.reset();
   }
@@ -553,9 +554,9 @@ export class DataConnectFamilies {
     }
     return {
       blob_id: blobId,
-      mime_type: text(uploaded.mime_type) ?? "text/plain",
-      size_bytes: typeof uploaded.size_bytes === "number" ? uploaded.size_bytes : BLOB_TEXT.length,
-      sha256: text(uploaded.sha256) ?? createHash("sha256").update(BLOB_TEXT).digest("hex"),
+      ...(text(uploaded.mime_type) === undefined ? {} : { mime_type: text(uploaded.mime_type) }),
+      ...(typeof uploaded.size_bytes === "number" ? { size_bytes: uploaded.size_bytes } : {}),
+      ...(text(uploaded.sha256) === undefined ? {} : { sha256: text(uploaded.sha256) }),
     };
   }
 

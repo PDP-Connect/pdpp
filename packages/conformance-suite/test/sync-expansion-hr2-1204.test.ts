@@ -19,6 +19,7 @@ const SUCCESS = {
   has_more: false,
   next_changes_since: "checkpoint-alias",
 };
+const MISMATCHED_PARAMETER = /instead of the added expand\[\]/u;
 
 const exchange = (kind: "client" | "owner", query: string, status: number, json: unknown) => ({
   request: {
@@ -63,6 +64,17 @@ it("does not credit a refusal when the sync control is missing", () => {
   t.client.sync.response.body = "";
   const result = states(t);
   assert.ok(!result.some((entry) => entry.startsWith("client expand") && entry.endsWith(":verified")), result.join());
+});
+
+it("fails a sync expansion trial whose decoded refusal names a different parameter", () => {
+  const t = transcript();
+  t.client.withExpand = exchange("client", `${SYNC}&expand%5B%5D=children`, 400, {
+    ...INVALID_REQUEST,
+    error: { ...INVALID_REQUEST.error, param: "limit" },
+  });
+  const finding = evaluateSyncExpansion(t, QUERY).findings.find(({ facet }) => facet === "client expand[]");
+  assert.equal(finding?.state, "violated");
+  assert.match(finding?.detail ?? "", MISMATCHED_PARAMETER);
 });
 
 it("does not fail a trial at another endpoint when the sync control is missing", () => {

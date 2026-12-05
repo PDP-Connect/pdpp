@@ -1,0 +1,89 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { DEFAULT_FIXTURES } from "../src/targets/reference-adapter.ts";
+import { CLIENT_ID, ReferenceServer } from "../src/targets/reference-server.ts";
+
+const server = new ReferenceServer(DEFAULT_FIXTURES);
+after(() => server.stop());
+
+test("reference server preserves prior changed fields and rejects identity writes", () => {
+  assert.equal(server.writeField("conversations", "conv_1", "title", "new title"), true);
+  assert.equal(server.writeField("conversations", "conv_1", "tags", ["new"]), true);
+  assert.equal(server.writeField("conversations", "conv_1", "id", "other"), false);
+  assert.equal(server.writeField("conversations", "conv_1", "_instance", "other"), false);
+  const changedFields = Reflect.get(server, "changedFields") as Map<string, { version: number; fields: Set<string> }[]>;
+  const changes = changedFields.get("conversations\ninstance_seeded\nconv_1");
+  assert.deepEqual(
+    changes?.slice(-2).map(({ fields }) => [...fields]),
+    [["title"], ["tags"]]
+  );
+});
+
+test("reference writes provisioned records and keeps duplicate-key tombstones per instance", () => {
+  const isolated = new ReferenceServer(DEFAULT_FIXTURES);
+  const multi = isolated.provisionMultiInstanceStream("fx6_multi");
+  assert.equal(isolated.writeField(multi.stream, "a_000", "label", "changed"), true);
+
+  const duplicateKeys = new ReferenceServer([
+    {
+      name: "duplicates",
+      fields: ["id", "value"],
+      primaryKey: ["id"],
+      semantics: "mutable_state",
+      multiInstance: true,
+      records: [
+        { id: "same", value: "first", _instance: "instance_a" },
+        { id: "same", value: "second", _instance: "instance_b" },
+      ],
+    },
+  ]);
+  assert.equal(duplicateKeys.deleteRecord("duplicates", "same", "instance_a"), true);
+  assert.equal(duplicateKeys.deleteRecord("duplicates", "same", "instance_b"), true);
+  const tombstones = Reflect.get(duplicateKeys, "tombstones") as Map<string, unknown>;
+  assert.equal(tombstones.size, 2);
+});
+
+test("reference owner metadata reports the widened current view", async () => {
+  await server.start();
+  const fields = server.widenView("conversations", "summary", "source_created_at");
+  assert.deepEqual(fields, ["id", "title", "source_created_at"]);
+  const response = await fetch(`${server.baseUrl}/v1/streams/conversations`, {
+    headers: { Authorization: "Bearer owner-seeded" },
+  });
+  const body = (await response.json()) as { views: { id: string; fields: string[] }[] };
+  assert.deepEqual(body.views.find((view) => view.id === "summary")?.fields, fields);
+});
+
+test("reference server rejects malformed paths, zero limits and non-read methods", async () => {
+  const malformed = await fetch(`${server.baseUrl}/v1/streams/%zz/records`, {
+    headers: { Authorization: "Bearer owner-seeded" },
+  });
+  assert.equal(malformed.status, 400);
+
+  const zeroLimit = await fetch(`${server.baseUrl}/v1/streams/conversations/records?limit=0`, {
+    headers: { Authorization: "Bearer owner-seeded" },
+  });
+  assert.equal(zeroLimit.status, 400);
+
+  const wrongMethod = await fetch(`${server.baseUrl}/v1/streams`, {
+    method: "POST",
+    headers: { Authorization: "Bearer owner-seeded" },
+  });
+  assert.equal(wrongMethod.status, 405);
+});
+
+test("reference token readback requires the registered client's authentication", async () => {
+  const grant = server.issueGrant([{ name: "conversations", fields: ["id"] }]);
+  assert.ok(grant);
+  const withoutClientAuth = await fetch(`${server.tokenEndpoint}?grant_id=${grant.grantId}`);
+  assert.equal(withoutClientAuth.status, 401);
+  const authenticated = await fetch(`${server.tokenEndpoint}?grant_id=${grant.grantId}`, {
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${CLIENT_ID}:s3cr3t-must-not-be-published`).toString("base64")}`,
+    },
+  });
+  assert.equal(authenticated.status, 200);
+});

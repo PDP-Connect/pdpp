@@ -210,6 +210,50 @@ test("a case whose arrangement fails never has its reads forwarded under the pre
   }
 });
 
+test("the resource fixture preserves blob metadata that the product actually returned", async () => {
+  const product = fakeProduct();
+  const upload = product.send;
+  product.send = (async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === "/v1/blobs") {
+      await request.text();
+      product.calls.push({ body: "", method: "POST", url: request.url });
+      return reply({ blob_id: "blob_1" });
+    }
+    return upload(input, init);
+  }) as typeof fetch;
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    await families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
+    const ingest = product.calls.find((call) => call.url.includes("/v1/ingest/") && call.body.includes('"blob_ref"'));
+    assert.ok(ingest, JSON.stringify(product.calls));
+    const line = ingest.body
+      .split("\n")
+      .map((value) => JSON.parse(value))
+      .find((value) => value.data?.blob_ref !== undefined);
+    assert.deepEqual(line?.data.blob_ref, { blob_id: "blob_1" });
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a new resource case clears the previous source and blob aliases", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const resources = families.resources;
+    await resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }]);
+    assert.notEqual(resources?.fixture.sourceId, "");
+    const nextCase = families.resources;
+    assert.equal(nextCase?.fixture.sourceId, "");
+    assert.deepEqual(nextCase?.fixture.blobs, []);
+  } finally {
+    await supply.stop();
+  }
+});
+
 test("a refused arrangement step is a precondition failure that names the step and status", async () => {
   const product = fakeProduct({ refuse: "/connectors" });
   const supply = new DataConnectFamilies(config(product.send));
@@ -384,4 +428,58 @@ test("a loaded target supplies the families after setup and stops them at teardo
   await target.teardown();
   assert.deepEqual(calls, ["setup", "teardown"]);
   await assert.rejects(() => fetch(`${origin}/streams`));
+});
+
+test("wrapping and setting up the same target twice keeps one owned family lifecycle", async () => {
+  const product = fakeProduct();
+  let setupCalls = 0;
+  let teardownCalls = 0;
+  const inner = {
+    setup: async () => {
+      setupCalls += 1;
+      return { streams: [] };
+    },
+    teardown: async () => {
+      teardownCalls += 1;
+    },
+  };
+  const target = withDataConnectFamilies(inner as never, config(product.send) as never, product.send);
+  assert.equal(withDataConnectFamilies(target as never, config(product.send) as never, product.send), target);
+  await target.setup();
+  const firstFamilies = target.families;
+  await target.setup();
+  assert.equal(target.families, firstFamilies);
+  assert.equal(setupCalls, 1);
+  await target.teardown();
+  assert.equal(target.families, undefined);
+  assert.equal(teardownCalls, 1);
+  await target.teardown();
+  assert.equal(teardownCalls, 1);
+});
+
+test("a family startup failure stops partial resources and tears down the adapter", async () => {
+  const product = fakeProduct();
+  const calls: string[] = [];
+  const failRegistration: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === "/oauth/register") {
+      throw new Error("registration unavailable");
+    }
+    return product.send(input, init);
+  };
+  const inner = {
+    setup: async () => {
+      calls.push("setup");
+      return { streams: [] };
+    },
+    teardown: async () => {
+      calls.push("teardown");
+    },
+  };
+  const target = withDataConnectFamilies(inner as never, config(failRegistration) as never, failRegistration);
+  await assert.rejects(() => target.setup(), /registration unavailable/u);
+  assert.deepEqual(calls, ["setup", "teardown"]);
+  assert.equal(target.families, undefined);
+  await target.teardown();
+  assert.deepEqual(calls, ["setup", "teardown"]);
 });

@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
-import { openResultReaderWith } from "../src/harness/standins/client-readers.ts";
+import { openRecordReaderWith, openResultReaderWith } from "../src/harness/standins/client-readers.ts";
 
 const GRANT = {
   version: "0.1.0",
@@ -27,13 +27,21 @@ const GRANT = {
 };
 const VALID = { type: "https://pdpp.dev/data-access", grant: GRANT };
 
-async function withToken(details: unknown[], run: (url: string) => Promise<void>) {
+async function withToken(
+  details: unknown[],
+  run: (url: string) => Promise<void>,
+  options: { readonly refreshStatus?: number; readonly readStatus?: number; readonly emptyReadBody?: boolean } = {}
+) {
+  let tokenRequests = 0;
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/token") {
+      tokenRequests += 1;
+      res.statusCode = tokenRequests > 1 ? (options.refreshStatus ?? 200) : 200;
       res.end(JSON.stringify({ access_token: "t", refresh_token: "r", authorization_details: details }));
     } else {
-      res.end(JSON.stringify({ data: [] }));
+      res.statusCode = options.readStatus ?? 200;
+      res.end(options.emptyReadBody ? "" : JSON.stringify({ data: [] }));
     }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -44,6 +52,32 @@ async function withToken(details: unknown[], run: (url: string) => Promise<void>
     server.close();
   }
 }
+
+it("does not accept a refresh response with a 5xx status even when it carries a token", async () => {
+  await withToken(
+    [VALID],
+    async (fixtureUrl) => {
+      const reader = await openResultReaderWith(new Set())({ fixtureUrl } as never);
+      assert.ok(reader.refresh);
+      assert.equal((await reader.refresh()).ok, false);
+      assert.equal((await reader.readPage("top_artists")).ok, true, "the original grant remains usable");
+    },
+    { refreshStatus: 500 }
+  );
+});
+
+it("returns an empty 503 as a refused read instead of throwing while decoding it", async () => {
+  await withToken(
+    [VALID],
+    async (fixtureUrl) => {
+      const reader = await openRecordReaderWith(new Set())({ fixtureUrl } as never);
+      const result = await reader.readPage("top_artists");
+      assert.equal(result.ok, false);
+      assert.equal(result.status, 503);
+    },
+    { readStatus: 503, emptyReadBody: true }
+  );
+});
 
 for (const bad of [null, "text", 7, {}, { type: "https://pdpp.dev/data-access" }]) {
   it(`keeps the valid grant beside a malformed member ${JSON.stringify(bad)} at issuance and refresh`, async () => {
