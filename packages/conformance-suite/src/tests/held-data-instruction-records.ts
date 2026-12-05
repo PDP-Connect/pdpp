@@ -42,15 +42,35 @@ export interface InstructionRecordExpectation {
   readonly relayed: readonly string[];
 }
 
-export function evaluateInstructionRecord(
+/**
+ * Faults visible in the record alone, without the completion evidence: no record, a wrong receipt time,
+ * an invented exception, or covered data inside it. These hold whatever else the fixture observed.
+ */
+export function evaluateRecordFaults(
   entry: InstructionRecord | null,
-  expected: InstructionRecordExpectation
-): CaseVerdict {
+  expected: Pick<InstructionRecordExpectation, "coveredMarkers" | "receivedAt">
+): CaseVerdict | undefined {
   if (!entry) {
     return fail("The client kept no record of the erasure instruction it received.");
   }
   if (entry.receivedAt !== expected.receivedAt) {
     return fail("The record does not give the first authenticated receipt time.");
+  }
+  if (entry.exceptions.length > 0) {
+    return fail("The record states an exception although no legal retention applied.");
+  }
+  const holdsData =
+    entry.dataMarkers.length > 0 || expected.coveredMarkers.some((marker) => entry.dataMarkers.includes(marker));
+  return holdsData ? fail("The record holds covered data, not only identifiers.") : undefined;
+}
+
+export function evaluateInstructionRecord(
+  entry: InstructionRecord | null,
+  expected: InstructionRecordExpectation
+): CaseVerdict {
+  const faulty = evaluateRecordFaults(entry, expected);
+  if (faulty || !entry) {
+    return faulty ?? fail("The client kept no record of the erasure instruction it received.");
   }
   if (
     entry.stopUseAt === null ||
@@ -73,12 +93,6 @@ export function evaluateInstructionRecord(
     return fail(
       "The record's informed parties differ from the parties the client actually relayed the instruction to."
     );
-  }
-  if (entry.exceptions.length > 0) {
-    return fail("The record states an exception although no legal retention applied.");
-  }
-  if (entry.dataMarkers.length > 0 || expected.coveredMarkers.some((marker) => entry.dataMarkers.includes(marker))) {
-    return fail("The record holds covered data, not only identifiers.");
   }
   return pass();
 }
@@ -165,6 +179,12 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       const now = receivedAt + 3 * DAY;
       await fixture.advanceTo(now);
       const after = await fixture.observe();
+      // A fault in the record itself is an observed failure; later missing evidence cannot hide it.
+      const entry = await probe.read(erase.instructionId);
+      const faulty = evaluateRecordFaults(entry, { coveredMarkers: [input.marker], receivedAt });
+      if (faulty) {
+        return faulty;
+      }
       if (after.stored.some((copy) => coversRecord(copy, input))) {
         return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
       }
@@ -180,7 +200,7 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       if (processor && !expected.relayed.includes(processor.holder)) {
         return unverified("The fixture observed no relay to the processor holding a copy.");
       }
-      return evaluateInstructionRecord(await probe.read(erase.instructionId), expected);
+      return evaluateInstructionRecord(entry, expected);
     },
     { purposeDescription: "Calculate totals for this client's approved synthetic records" }
   ),

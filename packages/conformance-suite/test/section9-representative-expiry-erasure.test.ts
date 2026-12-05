@@ -687,6 +687,31 @@ test("CL-26: a party recorded as informed when the client declares no processors
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
+const dropProcessorDisposal = (rows: HeldDataState["disposals"]) => rows.filter(({ holder }) => holder !== "processor");
+
+for (const [name, fault] of [
+  [
+    "a receipt time that restarts at a later delivery",
+    (r: InstructionRecord) => ({ ...r, receivedAt: (r.receivedAt ?? 0) + DAY }),
+  ],
+  ["no record at all", () => null],
+  [
+    "an invented exception",
+    (r: InstructionRecord) => ({ ...r, exceptions: [{ end: "unknown", basis: "none", scope: ["covered"] }] }),
+  ],
+  ["covered data inside the record", (r: InstructionRecord) => ({ ...r, dataMarkers: ["a-marker"] })],
+] as const) {
+  for (const [why, defects] of [
+    ["disposal of the processor copy was not observed", { disposals: dropProcessorDisposal }],
+    ["no relay reached the processor holding the copy", { relayFor: "another-instruction" }],
+  ] as const) {
+    test(`CL-26: ${name} fails even though ${why}`, async () => {
+      const result = await run(instructionRecord, heldDataAdapter({ ...defects, record: fault }));
+      assert.equal(result.outcome, "fail", result.detail ?? "");
+    });
+  }
+}
+
 test("CL-26: without a record probe the case is unverified, not passed", async () => {
   const result = await run(instructionRecord, heldDataAdapter({ withoutProbe: true }));
   assert.equal(result.outcome, "not-verified");
