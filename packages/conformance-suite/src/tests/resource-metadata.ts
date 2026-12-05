@@ -366,7 +366,9 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
         return unverified("Requires a declared client freshness granularity.", evidence);
       }
-      return (advertisedGranularity(metadata) ?? 0) >= 3600
+      // The minimum is Core's own: judged on the declared integer, whatever magnitude a window could hold.
+      const declared = metadata.pdpp_freshness_granularity_seconds;
+      return typeof declared === "number" && Number.isInteger(declared) && declared >= 3600
         ? pass(evidence)
         : fail("Client freshness granularity must be an integer of at least 3600 seconds.", evidence);
     }
