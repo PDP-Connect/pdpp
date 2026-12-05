@@ -36,6 +36,18 @@
 # a result about a tree that exists only on the runner's disk, and the report
 # must say so.
 #
+# Threat model (every check below is measured against this, so a new edge case
+# is either inside it and fixed, or outside it and said so):
+#   - One local operator runs this script. The operator owns the state directory
+#     and the shell. It does not defend against a hostile local user.
+#   - It must never report on a build other than the one it names, never lose
+#     track of a server it started, never expose the dev token beyond the
+#     operator, and never write outside its state directory.
+#   - The server under test is untrusted DATA: nothing it returns is executed or
+#     written to target.env unescaped (every value goes through printf %q).
+#   - Limit: PDPP_VANA_PORT other than 8420 only works when the target config
+#     reads its base URL from the PDPP_VANA_BASE_URL that target.env exports.
+#
 # Lifecycle safety, two rules, both learned the hard way:
 #
 # 1. `stop` kills ONLY the PID recorded in the state directory. It never
@@ -1039,10 +1051,10 @@ PY
   [ "$accepted" = "1" ] || die "ingest into $BLOB_STREAM accepted $accepted of 1 records"
 
   {
-    printf 'export PDPP_VANA_BLOB_ID=%s\n' "$in_grant"
-    printf 'export PDPP_VANA_OUT_OF_GRANT_BLOB_ID=%s\n' "$out_of_grant"
-    printf 'export PDPP_VANA_BLOB_SHA256=%s\n' "$digest"
-    printf 'export PDPP_VANA_BLOB_SIZE=%s\n' "$size"
+    printf 'export PDPP_VANA_BLOB_ID=%q\n' "$in_grant"
+    printf 'export PDPP_VANA_OUT_OF_GRANT_BLOB_ID=%q\n' "$out_of_grant"
+    printf 'export PDPP_VANA_BLOB_SHA256=%q\n' "$digest"
+    printf 'export PDPP_VANA_BLOB_SIZE=%q\n' "$size"
   } >> "$ENV_FILE"
 
   log "seeded $BLOB_STREAM=1 blob=$in_grant out-of-grant blob=$out_of_grant"
