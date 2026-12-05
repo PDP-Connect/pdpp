@@ -119,10 +119,13 @@ async function validateVariation(
   if (!rejected) {
     return unverified(`No target observation for ${label}.`);
   }
+  if (rejected.choose) {
+    return fail(`${label} reached owner review before rejection.`);
+  }
   if (isNonDecision(rejected.outcome.status)) {
     return unverified(`${label} returned HTTP ${rejected.outcome.status}, which is not a decision.`);
   }
-  if (rejected.choose || !denied(rejected.outcome, "invalid_authorization_details")) {
+  if (!denied(rejected.outcome, "invalid_authorization_details")) {
     return fail(`${label} did not receive invalid_authorization_details before owner review.`);
   }
   return undefined;

@@ -358,3 +358,39 @@ test("AS-15 leaves a stale-approval redirect without a decoded callback unresolv
   }));
   assert.equal(await outcome("AS-15a", family), "not-verified");
 });
+
+test("AS-3: a decoded proof-less token issuance fails before refusal classification", async () => {
+  let exchanges = 0;
+  const family = rewriting((request, response) => {
+    if (!isToken(request)) {
+      return response;
+    }
+    exchanges += 1;
+    if (exchanges === 2) {
+      return Response.json({ access_token: "fake-proofless-token", token_type: "Bearer" });
+    }
+    return response;
+  });
+  assert.equal(await outcome("AS-3a", family), "fail");
+});
+
+test("AS-15: a wrong decoded eligibility decision survives a later transient probe", async () => {
+  let finishes = 0;
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      finishes += 1;
+      if (finishes === 4) {
+        return new Response(null, { status: 429 });
+      }
+      const response = await review.finish(decision, revision);
+      if (finishes !== 3) {
+        return response;
+      }
+      const location = new URL(response.headers.get("location") ?? "https://client.conformance.invalid/callback");
+      location.searchParams.set("error", "invalid_request");
+      return new Response(null, { status: 302, headers: { location: location.href } });
+    },
+  }));
+  assert.equal(await outcome("AS-15a", family), "fail");
+});
