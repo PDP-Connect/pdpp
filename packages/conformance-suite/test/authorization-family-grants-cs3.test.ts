@@ -376,21 +376,41 @@ test("AS-3: a decoded proof-less token issuance fails before refusal classificat
 
 test("AS-15: a wrong decoded eligibility decision survives a later transient probe", async () => {
   let finishes = 0;
-  const family = reviewing((review) => ({
-    ...review,
-    finish: async (decision, revision) => {
-      finishes += 1;
-      if (finishes === 4) {
-        return new Response(null, { status: 429 });
-      }
-      const response = await review.finish(decision, revision);
-      if (finishes !== 3) {
-        return response;
-      }
-      const location = new URL(response.headers.get("location") ?? "https://client.conformance.invalid/callback");
-      location.searchParams.set("error", "invalid_request");
-      return new Response(null, { status: 302, headers: { location: location.href } });
+  const base = standIn();
+  const setEligibility = base.controls?.setEligibility;
+  assert.ok(setEligibility);
+  let lostEligibility = false;
+  const controlled: AuthorizationFamily = {
+    ...base,
+    controls: {
+      ...base.controls,
+      setEligibility: async (value) => {
+        if (value === "eligible" && lostEligibility) {
+          throw new Error("fixture reset unavailable");
+        }
+        await setEligibility(value);
+        lostEligibility = value === "no-instance";
+      },
     },
-  }));
+  };
+  const family = reviewing(
+    (review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        finishes += 1;
+        if (finishes === 4) {
+          return new Response(null, { status: 429 });
+        }
+        const response = await review.finish(decision, revision);
+        if (finishes !== 3) {
+          return response;
+        }
+        const location = new URL(response.headers.get("location") ?? "https://client.conformance.invalid/callback");
+        location.searchParams.set("error", "invalid_request");
+        return new Response(null, { status: 302, headers: { location: location.href } });
+      },
+    }),
+    controlled
+  );
   assert.equal(await outcome("AS-15a", family), "fail");
 });

@@ -379,6 +379,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       return observed(source, false, "", failure);
     }
     if (noLongerEligible.query?.has("error") && noLongerEligible.query.get("error") !== "access_denied") {
+      await setEligibility("eligible").catch(() => undefined);
       return observed(source, false, "", failure);
     }
     if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
