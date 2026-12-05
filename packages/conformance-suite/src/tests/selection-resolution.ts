@@ -942,28 +942,31 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The final grant did not enforce the owner's field and time narrowing.");
       }
       const journal = result.decision.issuance;
-      if (!journal?.some((e) => e.phase === "approved" && isDeepStrictEqual(e.grant, final))) {
-        return unverified("Requires the complete issuance journal for this transaction including its final grant.");
-      }
-      for (const event of journal) {
+      // A temporary wider grant in whatever journal was captured is an observed failure; an event
+      // that cannot be read, or a journal without the final grant, only limits what is verified.
+      let incomplete: string | undefined;
+      for (const event of journal ?? []) {
         if (event.phase !== "choices-unresolved") {
           continue;
         }
         const streams = object(event.grant)?.streams;
         if (!Array.isArray(streams)) {
-          return unverified("The temporary grant scope could not be inspected.");
+          incomplete ??= "The temporary grant scope could not be inspected.";
+          continue;
         }
         for (const stream of streams) {
           const fields = object(stream)?.fields;
           if (!Array.isArray(fields)) {
-            return unverified("The temporary grant fields could not be inspected.");
-          }
-          if (object(stream)?.name === FIXTURE.stream && fields.includes(FIXTURE.removable)) {
+            incomplete ??= "The temporary grant fields could not be inspected.";
+          } else if (object(stream)?.name === FIXTURE.stream && fields.includes(FIXTURE.removable)) {
             return fail("A temporary grant included the removed field before owner choices resolved.");
           }
         }
       }
-      return pass();
+      if (!journal?.some((e) => e.phase === "approved" && isDeepStrictEqual(e.grant, final))) {
+        return unverified("Requires the complete issuance journal for this transaction including its final grant.");
+      }
+      return incomplete ? unverified(incomplete) : pass();
     }
   ),
   selectionCase(
