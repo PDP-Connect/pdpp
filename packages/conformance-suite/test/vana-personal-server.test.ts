@@ -294,3 +294,9 @@ test("an introspection the server refused is a missing input, not an observed to
     })
   );
 });
+
+test("the declaration file's text travels with it, so a repeated language key is not lost to parsing", () => {
+  const text = '{"streams":[]}';
+  const { sourceArtifacts } = vanaFamilies({ ...config, declaration: JSON.parse(text), declarationText: text });
+  assert.equal(sourceArtifacts?.declarationText, text);
+});

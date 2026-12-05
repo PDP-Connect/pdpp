@@ -51,6 +51,7 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
   if (!stream) {
     throw new Error("The target configuration declares no stream.");
   }
+  const declarationText = path ? readFileSync(path, "utf8") : undefined;
   const adapter = new VanaPsAdapter(config);
   const { families, prepare } = vanaFamiliesWithSetup({
     baseUrl: config.baseUrl,
@@ -61,7 +62,7 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     sourceId: config.sourceId,
     stream: { name: stream.name, fields: stream.fields },
     ...(config.operatorToken ? { operatorToken: config.operatorToken } : {}),
-    ...(path ? { declaration: JSON.parse(readFileSync(path, "utf8")) as unknown } : {}),
+    ...(declarationText === undefined ? {} : { declaration: JSON.parse(declarationText) as unknown, declarationText }),
   });
   const setup = adapter.setup.bind(adapter);
   // The resources family seeds its fixture through the server's routes once, before any case runs.

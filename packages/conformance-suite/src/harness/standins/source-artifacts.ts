@@ -136,5 +136,8 @@ export function createSourceArtifactStandIn(): SourceArtifactStandIn {
       }
       return declaration;
     },
+    get declarationText() {
+      return JSON.stringify(this.declaration);
+    },
   };
 }
