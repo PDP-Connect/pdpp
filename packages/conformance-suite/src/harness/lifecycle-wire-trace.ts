@@ -275,6 +275,8 @@ const JWT_SHAPE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/u;
 const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
 // A `name=value` pair at the start of the text or after a separator: a bare form body, a query or a fragment.
 const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
+const NAME_VALUE_CREDENTIAL =
+  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credential)\s*:\s*["']?[^\s,"'}]+/iu;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
@@ -344,6 +346,9 @@ const CREDENTIAL_NAME_COMPONENTS = new Set([
   "bearer",
   "credential",
   "dpop",
+  "cookie",
+  "key",
+  "private",
   "password",
   "secret",
   "token",
@@ -365,6 +370,7 @@ const DESCRIPTOR_COMPONENTS = new Set([
   "sha",
   "sha256",
   "status",
+  "thumbprint",
   "type",
   "uri",
   "url",
@@ -409,6 +415,19 @@ function carriesCredential(text: string): boolean {
     ) {
       return true;
     }
+  }
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      if (findCredentialMaterial(JSON.parse(trimmed)) !== null) {
+        return true;
+      }
+    } catch {
+      // Continue with the name-value scan for partial serialized evidence.
+    }
+  }
+  if (NAME_VALUE_CREDENTIAL.test(text)) {
+    return true;
   }
   return false;
 }
@@ -521,7 +540,8 @@ function formDefects(form: LifecycleForm | undefined, clientType: CredentialCont
   }
   const defects: FormDefect[] = [];
   const { report, disposition } = form;
-  if (form.contentType !== FORM_TYPE || form.malformed || invalidGrantCount(form, clientType)) {
+  const mediaType = form.contentType.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== FORM_TYPE || form.malformed || invalidGrantCount(form, clientType)) {
     defects.push("form-malformed");
   }
   const missing =

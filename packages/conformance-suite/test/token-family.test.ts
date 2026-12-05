@@ -346,3 +346,24 @@ test("AS-10 is Not verified, not failed, when the second issuance attempt gets n
   const result = await runSingleUseWithRedemptions(() => new Response("unavailable", { status: 503 }));
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
+
+test("AS-10 does not fail a server when the post-expiry read is a 503", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === SINGLE_USE_CASE);
+  assert.ok(testCase);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  try {
+    const originalRead = peer.tokenLifecycle.read;
+    let reads = 0;
+    const uncertainRead = {
+      ...peer.tokenLifecycle,
+      read: async (token: string) => {
+        reads += 1;
+        return reads === 1 ? await originalRead(token) : new Response("unavailable", { status: 503 });
+      },
+    };
+    const result = await runFamilyCase(testCase, { families: { tokens: uncertainRead } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  } finally {
+    await peer.close();
+  }
+});

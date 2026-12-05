@@ -75,6 +75,8 @@ export interface ClientActionResult {
   readonly errorCode?: unknown;
   readonly errorType?: unknown;
   readonly ok: boolean;
+  /** Record identities decoded from a successful page, when the adapter observes them. */
+  readonly recordIds?: readonly string[];
   readonly sourceKindRead?: string;
   readonly status: number;
 }

@@ -126,13 +126,22 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 body: JSON.stringify(document),
               });
               if (response.ok) {
-                return "accepted";
+                const acknowledgement = (await response.json().catch(() => undefined)) as
+                  | { accepted?: unknown; status?: unknown }
+                  | undefined;
+                if (acknowledgement?.accepted === true || acknowledgement?.status === "accepted") {
+                  return "accepted";
+                }
+                throw new MissingFamilyInput(
+                  `A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered ${response.status} without one)`
+                );
               }
               // Only a structured 4xx that is not about the caller, route or load judges the document.
               const refusal = (await response.json().catch(() => undefined)) as { error?: unknown } | null | undefined;
               if (
                 response.status >= 400 &&
                 response.status < 500 &&
+                ![401, 403, 404, 405, 429].includes(response.status) &&
                 typeof refusal?.error === "string" &&
                 DOCUMENT_REFUSAL.test(refusal.error)
               ) {

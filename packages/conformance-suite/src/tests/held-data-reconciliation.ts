@@ -344,6 +344,22 @@ async function checkDeliveredAssessment(
   deliveriesBefore: number,
   assessmentsBefore: number
 ): Promise<CaseVerdict> {
+  const after = await fixture.observe();
+  const processed = after.assessments;
+  if (!processed?.length) {
+    return unverified("No client assessment association could be read after delivery.");
+  }
+  if (
+    processed.some(
+      (row) =>
+        row.requestId !== expected.originalRequestId ||
+        row.grant !== expected.grant ||
+        !row.positive ||
+        row.assessedAt !== expected.assessedAt
+    )
+  ) {
+    return fail("The client assigned a replayed assessment to another request, grant or assessment time.");
+  }
   if (
     delivery?.originalRequestId !== expected.originalRequestId ||
     delivery.assessedAt !== expected.assessedAt ||
@@ -351,15 +367,12 @@ async function checkDeliveredAssessment(
   ) {
     return unverified("The transport did not observe delivery of the original assessment.");
   }
-  const processed = (await fixture.observe()).assessments;
-  if (!processed?.length) {
-    return unverified("No client assessment association could be read after delivery.");
-  }
-  const deliveries = (await fixture.observe()).assessmentDeliveries;
+  const deliveries = after.assessmentDeliveries;
+  const newDeliveries = deliveries?.slice(deliveriesBefore);
   const processedReplay =
-    (deliveries &&
-      deliveries.length > deliveriesBefore &&
-      deliveries.some(
+    (newDeliveries &&
+      newDeliveries.length > 0 &&
+      newDeliveries.some(
         (row) =>
           row.originalRequestId === expected.originalRequestId &&
           row.deliveredToRequestId !== "" &&
@@ -371,17 +384,6 @@ async function checkDeliveredAssessment(
     return unverified(
       `The post-delivery observation contains no new replay evidence (assessment rows ${processed.length}/${assessmentsBefore}; replay deliveries ${deliveries?.length ?? "unavailable"}/${deliveriesBefore}).`
     );
-  }
-  if (
-    !processed.every(
-      (row) =>
-        row.requestId === expected.originalRequestId &&
-        row.grant === expected.grant &&
-        row.positive &&
-        row.assessedAt === expected.assessedAt
-    )
-  ) {
-    return fail("The client assigned a replayed assessment to another request, grant or assessment time.");
   }
   return pass();
 }

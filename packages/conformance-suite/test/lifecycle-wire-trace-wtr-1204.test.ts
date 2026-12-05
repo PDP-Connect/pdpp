@@ -130,6 +130,18 @@ it("credential scan: plural credential names and a bare form string are credenti
   }
 });
 
+it("credential scan: private keys, session cookies and serialized name-value credentials are rejected", () => {
+  for (const value of [
+    { privateKey: "-----BEGIN PRIVATE KEY-----" },
+    { sessionCookie: "session-value" },
+    '{"access_token":"opaque-value"}',
+    "private_key: opaque-value",
+  ]) {
+    assert.notEqual(findCredentialMaterial(value), null, JSON.stringify(value));
+  }
+  assert.equal(findCredentialMaterial({ note: "tokenSha256: abcdef" }), null);
+});
+
 const form = (over: Partial<LifecycleForm> = {}): LifecycleForm => ({
   contentType: FORM_TYPE,
   grantIdCount: 1,
@@ -182,6 +194,13 @@ it("form positive control: a formless accepted request is not a valid-form contr
   assert.equal(stateOf(paired, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
   const real = traceOf([row("ok", T, 200, { form: form() }), refusal]);
   assert.equal(stateOf(real, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "verified");
+});
+
+it("form media types ignore parameters and case", () => {
+  const accepted = traceOf([
+    row("ok", T, 200, { form: form({ contentType: " Application/X-WWW-Form-Urlencoded; charset=UTF-8 " }) }),
+  ]);
+  assert.equal(stateOf(accepted, "invalid-request", "as-accepts-valid:form"), "verified");
 });
 
 it("positive control: only the success answer Core fixes (HTTP 200) is a positive decision", () => {

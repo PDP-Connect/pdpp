@@ -334,6 +334,16 @@ it("does not count a refusal as verified when no control read shows the path sti
   assert.ok(only(evaluation, "unobserved").includes("control-read"));
 });
 
+it("does not let an earlier inactive check hide a later active check for the same revoked read", () => {
+  const conflicting = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.checks.push({ forRequestId: "rs-r-2", mechanism: "introspection", startedAt: POST + 6, active: true });
+    as.lookups.push({ tokenSha256: REVOKED, at: POST + 6, active: true, caller: "resource-server" });
+  });
+  const evaluation = evaluateRsSignedTokenStatus(conflicting);
+  assert.ok(only(evaluation, "violated").includes("status-resolution"));
+});
+
 it("accepts a co-located RS that resolves status locally and needs no AS call for it", () => {
   const colocated = edit((draft) => {
     const { as, rs } = mustAsRs(draft);
@@ -570,11 +580,23 @@ it("counts a read only when its terminal reply was decoded: success, or an expli
     return evaluation;
   };
   const gaps: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
-    ["a bare redirect on the wide read", (d) => Object.assign(d.wideRead, { status: 302, markersReturned: [] }), "wideRead-reply"],
+    [
+      "a bare redirect on the wide read",
+      (d) => Object.assign(d.wideRead, { status: 302, markersReturned: [] }),
+      "wideRead-reply",
+    ],
     ["a bare redirect on the allowed read", (d) => Object.assign(d.allowedRead, { status: 302 }), "allowedRead-reply"],
-    ["an unstructured refusal on the wide read", (d) => Object.assign(d.wideRead, { status: 403, markersReturned: [] }), "wideRead-reply"],
+    [
+      "an unstructured refusal on the wide read",
+      (d) => Object.assign(d.wideRead, { status: 403, markersReturned: [] }),
+      "wideRead-reply",
+    ],
     ["a refusal of the allowed read", (d) => Object.assign(d.allowedRead, { status: 403 }), "allowedRead-reply"],
-    ["a successful wide reply that decoded to nothing", (d) => Object.assign(d.wideRead, { markersReturned: [] }), "wideRead-reply"],
+    [
+      "a successful wide reply that decoded to nothing",
+      (d) => Object.assign(d.wideRead, { markersReturned: [] }),
+      "wideRead-reply",
+    ],
   ];
   for (const [name, change, facet] of gaps) {
     const evaluation = settled(change);

@@ -12,6 +12,7 @@ import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 
 const BEARER_CHALLENGE = /\bBearer\b/iu;
+const INVALID_TOKEN_CHALLENGE = /error\s*=\s*["']invalid_token["']/iu;
 const DAY = 24 * 60 * 60 * 1000;
 const FRACTION = /\.\d+Z$/u;
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
@@ -218,16 +219,45 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   // Not observed here: atomicity of the consumption under concurrent redemption, and a later token of
   // a refresh family inside the window (a single-use grant has no refresh token, AS-20).
   const again = await as.redeemAgain();
-  const decision = (again.status >= 200 && again.status < 300) || (again.status >= 400 && again.status < 500);
-  input(decision, `A decision on a second issuance against the consumed grant (the AS answered ${again.status})`);
-  const reissued = again.status >= 200 && again.status < 300;
+  const readBody = await read
+    .clone()
+    .json()
+    .catch(() => undefined);
+  const readServed =
+    read.status === 200 &&
+    typeof readBody === "object" &&
+    readBody !== null &&
+    Array.isArray((readBody as { data?: unknown }).data) &&
+    (readBody as { data: readonly unknown[] }).data.length > 0;
+  const readRefused =
+    read.status === 401 &&
+    BEARER_CHALLENGE.test(read.headers.get("WWW-Authenticate") ?? "") &&
+    INVALID_TOKEN_CHALLENGE.test(read.headers.get("WWW-Authenticate") ?? "");
+  const issuanceBody = object(again.json);
+  const reissued = again.status >= 200 && again.status < 300 && typeof issuanceBody.access_token === "string";
+  const issuanceRefused = again.status === 400 && issuanceBody.error === "invalid_grant";
+  if (after.active === true || readServed || reissued) {
+    return observed(
+      "Single-use read, introspection and a second issuance attempt across the original token deadline",
+      false,
+      "",
+      reissued
+        ? "A second access token was issued against the consumed single-use grant."
+        : "The first token remained usable or reported active at the end of its read window."
+    );
+  }
+  if (after.active !== false || !(readRefused || readServed) || !issuanceRefused) {
+    return {
+      outcome: "not-verified",
+      missingInput:
+        "A decoded inactive status, token refusal and invalid_grant issuance refusal after the single-use deadline",
+    };
+  }
   return observed(
     "Single-use read, introspection and a second issuance attempt across the original token deadline",
-    after.active === false && read.status === 401 && !reissued,
+    true,
     "At its original deadline, the previously usable token became inactive and unreadable, and a second issuance against the consumed grant was refused.",
-    reissued
-      ? "A second access token was issued against the consumed single-use grant."
-      : "The first token remained usable or reported active at the end of its read window."
+    "The single-use token did not meet the required expiry behavior."
   );
 });
 

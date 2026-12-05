@@ -61,7 +61,8 @@ type Defect =
   | "package-merges-fields"
   | "package-refresh-omits-child"
   | "recovery-adds-data-grant"
-  | "client-defaults-invalid-retention";
+  | "client-defaults-invalid-retention"
+  | "introspection-404-generic-error";
 
 /** Normal reference adapter over a loopback OAuth server. The target's responses
  * can change independently of the adapter that carries them to each oracle.
@@ -94,6 +95,10 @@ async function wireTarget(defect?: Defect) {
         json(200, { introspection_endpoint: `http://127.0.0.1:${serverPort()}/introspect` });
         return;
       case "/introspect":
+        if (defect === "introspection-404-generic-error") {
+          json(404, { error: null });
+          return;
+        }
         json(200, {
           active: true,
           ...resultFor("introspected", defect === "refresh-rewrites-grant" ? rewritten : original),
@@ -364,6 +369,15 @@ for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
     }
   });
 }
+
+it("does not call a generic 404 introspection response a token refusal", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("refresh-result-preserves-immutable-grant")
+  );
+  assert.ok(testCase);
+  const result = await runAgainstWire(testCase, "introspection-404-generic-error");
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
 
 const RETENTION_FORMAT_DUE = RETENTION_FORMAT_CASES.find(({ caseId }) =>
   caseId.endsWith("/invalid-retention-duration-is-already-due")

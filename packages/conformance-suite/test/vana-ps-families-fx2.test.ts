@@ -1,0 +1,33 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { MissingFamilyInput } from "../src/harness/runner.ts";
+import { vanaFamilies } from "../src/targets/vana-ps-families.ts";
+
+const config = {
+  baseUrl: "https://ps.example",
+  clientId: "client",
+  operatorToken: "operator-token",
+  ownerBootstrapToken: "bootstrap",
+  purposeCode: "https://pdpp.dev/purpose/test",
+  redirectUri: "https://client.example/callback",
+  sourceId: "https://source.example",
+  stream: { name: "items", fields: ["id"] },
+};
+
+function admit(response: Response) {
+  const families = vanaFamilies(config, (() => Promise.resolve(response)) as typeof fetch);
+  const declarations = families.authorization?.declarations;
+  assert.ok(declarations);
+  return declarations.admit({ version: "1" });
+}
+
+it("does not treat an empty 2xx or a non-decision status mentioning validation as a declaration decision", async () => {
+  await assert.rejects(() => admit(new Response(null, { status: 204 })), MissingFamilyInput);
+  await assert.rejects(() => admit(Response.json({ error: "validation_failed" }, { status: 401 })), MissingFamilyInput);
+  await assert.rejects(() => admit(Response.json({ error: "validation_failed" }, { status: 404 })), MissingFamilyInput);
+  assert.equal(await admit(Response.json({ error: "validation_failed" }, { status: 400 })), "rejected");
+  assert.equal(await admit(Response.json({ accepted: true }, { status: 201 })), "accepted");
+});

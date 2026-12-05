@@ -87,12 +87,13 @@ export function servedList(response: PdppResponse, seededRecords: number): boole
 export async function pollResourceServerRefusal(
   baseUrl: string,
   recordsPath: string,
-  token: string
+  token: string,
+  sharedDeadline?: number
 ): Promise<
   { readonly refused: PdppResponse } | { readonly stillServed: PdppResponse } | { readonly undecided: PdppResponse }
 > {
   const startedAt = Date.now();
-  const deadline = startedAt + REVOCATION_TIMING.ceilingMs;
+  const deadline = sharedDeadline ?? startedAt + REVOCATION_TIMING.ceilingMs;
   let decision:
     | { readonly refused: PdppResponse }
     | { readonly stillServed: PdppResponse }

@@ -498,27 +498,35 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // The RS half may lag by the introspection-cache ceiling (Section 8,
       // Revocation); poll on the shared clock rather than demanding a refusal on
       // the first read.
-      const polled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, second.accessToken);
-      if ("undecided" in polled) {
-        return unverified(
-          `Every read until the propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so family revocation is not demonstrated.`
-        );
-      }
-      const firstPolled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, first.accessToken);
+      const sharedDeadline = Date.now() + REVOCATION_TIMING.ceilingMs;
+      const [polled, firstPolled] = await Promise.all([
+        pollResourceServerRefusal(adapter.baseUrl, recordsPath, second.accessToken, sharedDeadline),
+        pollResourceServerRefusal(adapter.baseUrl, recordsPath, first.accessToken, sharedDeadline),
+      ]);
       if ("stillServed" in firstPolled) {
         return fail("After refresh-token reuse, the pre-rotation access token still served records.", [
           firstPolled.stillServed.evidence,
         ]);
+      }
+      if ("stillServed" in polled) {
+        return fail(
+          `After refresh-token reuse was detected, an access token from the same family still served records ${REVOCATION_TIMING.ceilingMs}ms later. Core requires every family-linked access token to be revoked and introspection to report them inactive: refusing only new refreshes leaves the compromised session live until the token happens to expire.`,
+          [polled.stillServed.evidence]
+        );
       }
       if ("undecided" in firstPolled) {
         return unverified(
           `The pre-rotation access token could not be judged after replay (${firstPolled.undecided.status}).`
         );
       }
-      if ("stillServed" in polled) {
-        return fail(
-          `After refresh-token reuse was detected, an access token from the same family still served records ${REVOCATION_TIMING.ceilingMs}ms later. Core requires every family-linked access token to be revoked and introspection to report them inactive: refusing only new refreshes leaves the compromised session live until the token happens to expire.`,
-          [polled.stillServed.evidence]
+      if ("undecided" in polled) {
+        return unverified(
+          `Every successor-token read until the propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so family revocation is not demonstrated.`
+        );
+      }
+      if (firstPolled.refused.status !== 401 && firstPolled.refused.status !== 403) {
+        return unverified(
+          `After the replay the pre-rotation token read answered ${firstPolled.refused.status}, neither a success nor a token refusal.`
         );
       }
       const afterReuse = polled.refused;

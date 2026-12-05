@@ -119,6 +119,22 @@ test("RS-23e does not pass a record read answered 500 that carries a fetch_url",
   assert.equal(outcome, "fail");
 });
 
+test("RS-23e uses the record's named fixture blob when an instance holds multiple blobs", async () => {
+  await behind({}, async (family) => {
+    const [known] = family.fixture.blobs;
+    assert.ok(known);
+    const withAnotherBlob = {
+      ...family,
+      fixture: {
+        ...family.fixture,
+        blobs: [...family.fixture.blobs, { ...known, id: `${known.id}-also-in-instance` }],
+      },
+    };
+    const result = await runFamilyCase(byId("RS-23e"), { families: { resources: withAnotherBlob } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  });
+});
+
 test("the unedited stand-in still passes the cases above", async () => {
   for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.

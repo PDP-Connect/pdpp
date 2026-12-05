@@ -12,6 +12,8 @@ import { capabilityAbsent, lifecycleCase, object } from "./lifecycle-case.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
+const BEARER_CHALLENGE = /\bBearer\b/iu;
+const INVALID_TOKEN_CHALLENGE = /error\s*=\s*["']invalid_token["']/iu;
 
 function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefined {
   const details = object(body).authorization_details;
@@ -81,11 +83,17 @@ const refresh: ConformanceCase = {
     }
     const observed = await introspectByAnyRoute(adapter, refreshed.accessToken);
     if (observed?.status !== 200) {
+      const { error } = object(observed?.json);
+      const code = typeof error === "string" ? error : object(error).code;
+      const challenge = observed?.headers.get("WWW-Authenticate") ?? "";
+      const decidedRefusal =
+        observed?.status === 401 && BEARER_CHALLENGE.test(challenge) && INVALID_TOKEN_CHALLENGE.test(challenge);
       if (
         observed &&
+        ![404, 405, 429].includes(observed.status) &&
         observed.status >= 400 &&
         observed.status < 500 &&
-        typeof object(observed.json).error === "object"
+        (decidedRefusal || code === "invalid_token" || code === "invalid_grant")
       ) {
         return fail(
           `The newly issued refreshed access token was refused by authenticated introspection (${observed.status}).`

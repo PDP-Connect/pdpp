@@ -61,8 +61,20 @@ const codesIn = (value: unknown): string[] => {
     ...codesIn(member),
   ]);
 };
-const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: ReadonlySet<string>) =>
-  carriesCredential(reply.body, issuedCodes);
+const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: ReadonlySet<string>) => {
+  if (typeof reply.body === "string") {
+    try {
+      const location = new URL(reply.body);
+      if (location.searchParams.has("code")) {
+        return true;
+      }
+    } catch {
+      // A non-URL response body is not an authorization redirect.
+    }
+  }
+  const body = object(reply.body);
+  return (typeof body.code === "string" && body.code.length > 0) || carriesCredential(reply.body, issuedCodes);
+};
 
 function classify(reply: { readonly status: number; readonly body: unknown }): "refused" | "wrong" | "undecided" {
   const { error } = object(reply.body);

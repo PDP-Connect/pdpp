@@ -98,6 +98,15 @@ test("AS-14 does not treat a diagnostic metadata code as an issued authorization
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
+test("AS-14 fails when a structured denial also issues a response-level authorization code", async () => {
+  const result = await judge((permissions) =>
+    permissions === unknown
+      ? { status: 400, body: { error: "invalid_authorization_details", code: "newly-issued-code" } }
+      : undefined
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
 test("AS-14 reports an issued grant even when the ordinary control did not return a token", async () => {
   const result = await judge((permissions, has) => {
     if (!has) {

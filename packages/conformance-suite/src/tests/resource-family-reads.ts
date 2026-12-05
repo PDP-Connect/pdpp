@@ -214,12 +214,14 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`
   );
   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
-  const expectedBlobs = family.fixture.blobs.filter(({ instanceId }) => instanceId === instances.first);
-  const [expectedBlob] = expectedBlobs;
-  if (expectedBlobs.length !== 1 || !expectedBlob) {
-    throw new MissingFamilyInput("Exactly one independently arranged blob fixture for the first instance");
-  }
   const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+  const expectedBlob = family.fixture.blobs.find(({ id }) => id === blobId);
+  if (!expectedBlob) {
+    if (seen.outcome().outcome === "fail") {
+      return seen.outcome();
+    }
+    throw new MissingFamilyInput("The independently named blob fixture referenced by the seeded record");
+  }
   const known = expectedBlob.bytes;
   const control = await seen.raw(family, fetchUrl, { token });
   seen.expect(

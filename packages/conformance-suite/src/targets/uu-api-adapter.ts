@@ -203,7 +203,16 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
           const records =
             typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
           const decoded = Array.isArray(records);
-          return { ok: decoded, status: response.status };
+          const recordIds = decoded
+            ? records.flatMap((record) => {
+                if (typeof record !== "object" || record === null) {
+                  return [];
+                }
+                const { id } = record as { id?: unknown };
+                return typeof id === "string" ? [id] : [];
+              })
+            : undefined;
+          return { ok: decoded, status: response.status, ...(recordIds === undefined ? {} : { recordIds }) };
         }
         return { errorCode: errorCodeOf(body), ok: false, status: response.status };
       };

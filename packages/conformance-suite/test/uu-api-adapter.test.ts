@@ -86,7 +86,7 @@ test("a record read goes through UU API's connection route with the app key, poi
   const client = await family.openClient();
   try {
     const result = await client.readPage("fixture_stream", "cursor-1");
-    assert.deepEqual(result, { ok: true, status: 200 });
+    assert.deepEqual(result, { ok: true, status: 200, recordIds: [] });
     const [seen] = uu.seen;
     assert.equal(seen?.authorization, "Bearer uu_test_sk_abc");
     assert.equal(seen?.url, "/app/api/v1/connections/conn_1/records/fixture_stream?cursor=cursor-1");
@@ -109,6 +109,18 @@ test("a record read goes through UU API's connection route with the app key, poi
     assert.equal(lifecycle.status, 200);
     assert.equal(answered.grants?.[0]?.grant_id, seed?.grantId);
     assert.equal(answered.grants?.[0]?.read_state, "active");
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("record pages expose observed identities so the seeded-read case can require its known row", async () => {
+  const { family, uu } = await open(() => ({ status: 200, body: { records: [{ id: "unrelated" }], has_more: false } }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream");
+    assert.deepEqual(result.recordIds, ["unrelated"]);
   } finally {
     await client.fixture.close();
     await uu.close();

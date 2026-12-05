@@ -351,12 +351,37 @@ function judgedReads({ as, rs }: Records) {
 }
 
 function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records): string | undefined {
-  const check = rs.checks.find(({ forRequestId }) => forRequestId === read.requestId);
-  if (!check) {
+  const checks = rs.checks.filter(({ forRequestId }) => forRequestId === read.requestId);
+  if (checks.length === 0) {
     return "no status resolution is recorded for the read";
   }
-  if (check.active !== expectActive || check.startedAt < read.at - CROSS_LOG_TOLERANCE_MS) {
+  if (!expectActive) {
+    const activeChecks = checks.filter(({ active }) => active);
+    const corroboratedActive = activeChecks.some((activeCheck) =>
+      as.lookups.some(
+        (answer) =>
+          answer.tokenSha256 === read.tokenSha256 &&
+          answer.active &&
+          Math.abs(answer.at - activeCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
+      )
+    );
+    if (corroboratedActive) {
+      return "the RS and AS recorded an active status for the revoked token after its positive-result deadline";
+    }
+    if (activeChecks.length > 0) {
+      return "the RS recorded an active status that conflicts with the AS's inactive answer";
+    }
+  }
+  if (
+    checks.some(
+      (candidate) => candidate.active !== expectActive || candidate.startedAt < read.at - CROSS_LOG_TOLERANCE_MS
+    )
+  ) {
     return "the recorded resolution disagrees with the read or predates it";
+  }
+  const [firstCheck] = checks;
+  if (!firstCheck) {
+    return "no status resolution is recorded for the read";
   }
   if (rs.topology === "separated") {
     const corroborated = as.lookups.some(
@@ -364,9 +389,9 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
         answer.caller === "resource-server" &&
         answer.tokenSha256 === read.tokenSha256 &&
         answer.active === expectActive &&
-        Math.abs(answer.at - check.startedAt) <= CROSS_LOG_TOLERANCE_MS
+        Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
     );
-    if (check.mechanism !== "introspection" || !corroborated) {
+    if (firstCheck.mechanism !== "introspection" || !corroborated) {
       return "a separated RS must show an introspection call that the AS's own log also records";
     }
   }
@@ -440,14 +465,18 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
       ctl && resolutionFor(ctl, true, records),
     ]);
     const reason = reasons.find(Boolean);
-    checks.push(
-      reason
-        ? unobserved("status-resolution", `A refusal is not tied to an active-status check: ${reason}.`)
-        : verified(
-            "status-resolution",
-            "The RS resolved status for each revoked read and its control through a recorded mechanism."
-          )
-    );
+    if (reason?.startsWith("the RS and AS recorded an active status")) {
+      checks.push(violated("status-resolution", `${reason}.`));
+    } else if (reason) {
+      checks.push(unobserved("status-resolution", `A refusal is not tied to an active-status check: ${reason}.`));
+    } else {
+      checks.push(
+        verified(
+          "status-resolution",
+          "The RS resolved status for each revoked read and its control through a recorded mechanism."
+        )
+      );
+    }
   }
   return { problems: [], findings: settle(controls, checks) };
 }
