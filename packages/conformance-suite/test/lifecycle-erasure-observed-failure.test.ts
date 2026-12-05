@@ -101,6 +101,50 @@ it("a delete notice that matches on one surface and is missing on the other stay
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
+it("compaction restore does not pass when every read after the restore is a 503 outage", async () => {
+  const result = await outcome(
+    COMPACTION,
+    target((fixture) => {
+      const { read } = fixture;
+      assert.ok(read);
+      let calls = 0;
+      return {
+        async read(token, surface) {
+          calls += 1;
+          // The first read is the live control before the snapshot; everything after is an outage.
+          return calls === 1 ? read(token, surface) : 503;
+        },
+      };
+    })
+  );
+  assert.notEqual(result.outcome, "pass", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("compaction restore is not verified when no live read works after the durable reopen", async () => {
+  const result = await outcome(
+    COMPACTION,
+    target((fixture) => {
+      const { read } = fixture;
+      const restart = fixture.restartFromDurableHistory;
+      assert.ok(read && restart);
+      let restarted = false;
+      return {
+        async restartFromDurableHistory() {
+          await restart();
+          restarted = true;
+        },
+        async read(token, surface) {
+          const status = await read(token, surface);
+          // After the reopen the read path refuses every token, so a refusal proves nothing about revocation.
+          return restarted ? 401 : status;
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
 it("the proof fixture still passes all three erasure evidence cases", async () => {
   for (const suffix of [NOTICES, COMPACTION, TERMINAL]) {
     // biome-ignore lint/performance/noAwaitInLoops: one fixture per case.

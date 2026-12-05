@@ -1004,6 +1004,8 @@ export function createLifecycleDeployment(
         async restartFromDurableHistory() {
           generation += 1;
           servingInstance = `reopened-${generation}`;
+          // The reopened process serves the durable history as current; a restore no longer holds it back.
+          sequence = acknowledged;
           history = new Map(
             [...durable].map(([id, grant]) => {
               if (

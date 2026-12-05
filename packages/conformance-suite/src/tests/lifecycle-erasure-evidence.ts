@@ -194,6 +194,8 @@ async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClien
   return result.status === 200 && matches(entry(result, grant), "revoked", "erase", T0);
 }
 
+const refused = (status: number) => status === 401 || status === 403;
+
 const compactionRestore = lifecycleCase(
   "AS-44",
   "resolved-compaction-preserves-rollback-enforcement",
@@ -223,14 +225,27 @@ const compactionRestore = lifecycleCase(
     await fixture.advanceTo(T0 + HOUR);
     await fixture.compactLifecycleHistory();
     await fixture.restoreMain(snapshot);
-    if ((await fixture.read(grant.accessToken)) < 400) {
+    const afterRestore = await fixture.read(grant.accessToken);
+    if (afterRestore < 400) {
       return fail("Restoring the older state after compaction revived ended read authority.");
     }
     await fixture.restartFromDurableHistory();
     const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
-    return instruction?.completedAt === T0 && (await fixture.read(grant.accessToken)) >= 400
+    const afterReopen = await fixture.read(grant.accessToken);
+    if (instruction?.completedAt !== T0 || afterReopen < 400) {
+      return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
+    }
+    // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
+    if (!(refused(afterRestore) && refused(afterReopen))) {
+      return unverified(
+        `Reads of the ended grant returned ${afterRestore} and ${afterReopen}, not an authentication refusal (401 or 403).`
+      );
+    }
+    // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
+    const live = await fixture.issue({});
+    return live && (await fixture.read(live.accessToken)) === 200
       ? pass()
-      : fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
+      : unverified("No live read control succeeded after the durable reopen, so the refusals prove nothing.");
   }
 );
 
