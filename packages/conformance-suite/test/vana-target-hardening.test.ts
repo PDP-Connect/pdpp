@@ -109,3 +109,37 @@ test("a launch record with no head line is not reused, and none is written witho
     rmSync(ps, { force: true, recursive: true });
   }
 });
+
+test("the reported version names the merged ref, its commit and that the tree is a local merge", () => {
+  const state = scratch("vsh-version-");
+  const { ps, head: base } = composableFixture();
+  try {
+    git(ps, "checkout", "-q", "-b", "fix");
+    writeFileSync(path.join(ps, "x"), "x");
+    git(ps, "add", ".");
+    git(ps, "commit", "-q", "-m", "fix");
+    const fix = git(ps, "rev-parse", "HEAD");
+    git(ps, "checkout", "-q", "--detach", base);
+    writeFileSync(path.join(ps, "y"), "y");
+    git(ps, "add", ".");
+    git(ps, "commit", "-q", "-m", "ref");
+    const ref = git(ps, "rev-parse", "HEAD");
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: ref };
+    const plain = sourced('cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version', env);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout.trim(), new RegExp(`^personal-server-ts@${ref} [0-9a-f]+$`, "u"));
+    const merged = sourced('cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version', {
+      ...env,
+      PDPP_VANA_RS_REF: "fix",
+    });
+    assert.equal(merged.status, 0, merged.stderr);
+    const version = merged.stdout.trim();
+    assert.ok(version.startsWith(`personal-server-ts@${ref} `), version);
+    assert.ok(version.includes(`fix@${fix}`), version);
+    assert.ok(version.includes("local merge"), version);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});

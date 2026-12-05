@@ -883,6 +883,19 @@ write_target_env() {
   )
 }
 
+# The version string the report carries: the base ref as typed, the short sha
+# of the tree that was built, and -- when PDPP_VANA_RS_REF merged a second ref
+# in -- that ref, the commit it resolved to, and a plain statement that the tree
+# is a local merge that exists only on the runner's disk.
+compose_target_version() {
+  local version
+  version="personal-server-ts@$VANA_REF $(git -C "$RUN_DIR" rev-parse --short HEAD)"
+  if [ -n "$EXTRA_REF" ]; then
+    version="$version +merged $EXTRA_REF@$RESOLVED_RS_SHA (local merge)"
+  fi
+  printf '%s' "$version"
+}
+
 cmd_up() {
   require_checkout
   claim_state_dir
@@ -927,7 +940,7 @@ cmd_up() {
   # i.e. the report's provenance depended on the destructive behaviour removed
   # above. Now the two are independent and this names the tree actually booted.
   local target_version
-  target_version="personal-server-ts@$VANA_REF $(git -C "$RUN_DIR" rev-parse --short HEAD)"
+  target_version="$(compose_target_version)"
 
   write_target_env "$dev_token" "$target_version"
 
