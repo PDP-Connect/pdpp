@@ -57,12 +57,15 @@ export interface ClientFixtureAuthorizationMetadata {
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
 export interface ClientRequest {
+  /** Form fields with the last value of each repeated key. Judge repeated keys from `rawBody`. */
   readonly body?: unknown;
   readonly headers: Readonly<Record<string, string>>;
   readonly method: string;
   readonly path: string;
   /** URI issued in the response to this captured PAR submission. */
   readonly pushedRequestUri?: string;
+  /** Request body as received, retaining repeated form keys in order. */
+  readonly rawBody?: string;
   readonly query: Readonly<Record<string, string>>;
   /** Query as received, retaining repeated parameters. */
   readonly queryString?: string;

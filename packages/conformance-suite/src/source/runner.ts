@@ -76,9 +76,9 @@ function checkRecord(
   ) {
     return { status: "fail", code: "invalid-record-envelope" };
   }
-  if (typeof value.emitted_at !== "string" || !value.emitted_at) {
-    return { status: "not-tested", code: "owner-record-scope-unconfirmed" };
-  }
+  // An unconfirmed scope is only the answer when nothing else in the record is wrong: a failure observed in
+  // the same record wins over it.
+  const scopeUnconfirmed = typeof value.emitted_at !== "string" || !value.emitted_at;
   const { data } = value;
   if (consentTime && Object.hasOwn(data, consentTime.field)) {
     const time = data[consentTime.field];
@@ -94,12 +94,15 @@ function checkRecord(
     return { status: "fail", code: "invalid-record-primary-key" };
   }
   try {
-    return validate(data) === true
-      ? { status: "pass", identity: JSON.stringify([value.instance_id, value.id]) }
-      : { status: "fail", code: "record-data-schema-mismatch" };
+    if (validate(data) !== true) {
+      return { status: "fail", code: "record-data-schema-mismatch" };
+    }
   } catch {
     return { status: "not-tested", code: "record-validator-error" };
   }
+  return scopeUnconfirmed
+    ? { status: "not-tested", code: "owner-record-scope-unconfirmed" }
+    : { status: "pass", identity: JSON.stringify([value.instance_id, value.id]) };
 }
 
 function recordListUrl(base: URL, name: string): URL | undefined {
@@ -122,11 +125,14 @@ async function readRecordPage(url: URL, ownerToken: string) {
   if (read.kind === "unavailable") {
     return { status: "not-tested", code: read.code } as const;
   }
+  // An observed contract fault wins over an unavailable read: the response was decoded far enough to judge it.
+  if (read.contractIssue) {
+    return read.status === 200
+      ? ({ status: "fail", code: read.contractIssue } as const)
+      : ({ status: "fail", code: read.contractIssue, http_status: read.status } as const);
+  }
   if (read.status !== 200) {
     return { status: "not-tested", code: "owner-read-unavailable", http_status: read.status } as const;
-  }
-  if (read.contractIssue) {
-    return { status: "fail", code: read.contractIssue } as const;
   }
   const body = parseJson(read.body);
   const list = isObject(body) ? validateListEnvelope<unknown>(body) : undefined;
@@ -140,6 +146,43 @@ function enumerationOutcome(uniqueRecords: number, servedRecords: number): Check
     return { status: "not-tested", code: "repeated-record-identity" };
   }
   return uniqueRecords > 0 ? { status: "pass" } : { status: "not-tested", code: "no-served-records" };
+}
+
+interface PageFinding {
+  code: string;
+  record: number;
+  status: "fail" | "not-tested";
+}
+
+/**
+ * Judge every record of one already-read page. A failure anywhere on the page wins; an unconfirmed record
+ * (not-tested) is reported only when no record on the page failed.
+ */
+function checkPage(
+  records: readonly unknown[],
+  checked: CheckedStream,
+  identities: Set<string>
+): PageFinding | undefined {
+  // One page is one snapshot, so the same record twice in it is a malformed list, not a moving walk.
+  const pageIdentities = new Set<string>();
+  let unresolved: PageFinding | undefined;
+  for (const [index, value] of records.entries()) {
+    const result = checkRecord(value, checked);
+    const record = index + 1;
+    if (result.status === "fail") {
+      return { status: "fail", code: result.code, record };
+    }
+    if (result.status !== "pass") {
+      unresolved ??= { status: "not-tested", code: result.code, record };
+      continue;
+    }
+    if (pageIdentities.has(result.identity)) {
+      return { status: "fail", code: "repeated-record-identity-in-page", record };
+    }
+    pageIdentities.add(result.identity);
+    identities.add(result.identity);
+  }
+  return unresolved;
 }
 
 async function checkStream(
@@ -173,30 +216,10 @@ async function checkStream(
     const { list } = read;
 
     evidence.pages_checked += 1;
-    const pageIdentities = new Set<string>();
-    for (const [record, value] of list.data.entries()) {
-      const result = checkRecord(value, checked);
-      if (result.status !== "pass") {
-        return {
-          ...evidence,
-          ...result,
-          page: evidence.pages_checked,
-          record: record + 1,
-        };
-      }
-      // One page is one snapshot, so the same record twice in it is a malformed list, not a moving walk.
-      if (pageIdentities.has(result.identity)) {
-        return {
-          ...evidence,
-          status: "fail",
-          code: "repeated-record-identity-in-page",
-          page: evidence.pages_checked,
-          record: record + 1,
-        };
-      }
-      pageIdentities.add(result.identity);
-      identities.add(result.identity);
-      evidence.records_checked = identities.size;
+    const judged = checkPage(list.data, checked, identities);
+    evidence.records_checked = identities.size;
+    if (judged) {
+      return { ...evidence, ...judged, page: evidence.pages_checked };
     }
     servedRecords += list.data.length;
     const cursor = list.nextCursor;

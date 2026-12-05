@@ -225,6 +225,25 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.equal(topologyDecision("co-located-deployment", target(false)).outcome, "applies");
   });
 
+  it("a separated manifest cannot remove the co-located duty from a target that claims no separation", () => {
+    const separated: ApplicabilityDeclarations = {
+      topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+    };
+    const decision = topologyDecision("co-located-deployment", target(false, separated));
+    assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
+    const witnessed = topologyDecision(
+      "co-located-deployment",
+      target(false, separated, () => Promise.resolve(null))
+    );
+    assert.equal(witnessed.outcome, "not-applicable");
+  });
+
+  it("a co-located manifest beside a separated flag records the contradiction on the co-located duty", () => {
+    const manifest: ApplicabilityDeclarations = { topology: { state: "co-located", evidence: [MANIFEST] } };
+    const decision = topologyDecision("co-located-deployment", target(true, manifest));
+    assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));
+  });
+
   it("the runner reports AS-18 Not verified without a manifest and Not applicable with one", async () => {
     const as18 = ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication");
     assert.ok(as18);

@@ -36,6 +36,7 @@ import { PreconditionFailed } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
+import { IncompleteExchange } from "./incomplete-exchange.ts";
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -517,6 +518,13 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
         detail: error.message,
         evidence: [error.evidence],
         blockedBy: error.blockedBy,
+        cause: "target",
+      };
+    } else if (error instanceof IncompleteExchange) {
+      verdict = {
+        outcome: "not-verified",
+        detail: `Precondition not arranged: ${error.message}`,
+        evidence: [error.evidence],
         cause: "target",
       };
     } else if (error instanceof PreconditionFailed) {
