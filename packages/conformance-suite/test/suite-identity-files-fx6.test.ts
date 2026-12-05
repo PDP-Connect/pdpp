@@ -37,6 +37,18 @@ test("suite identity rejects a symlink at an input path or walked root", async (
   }
 });
 
+test("suite identity rejects a symlink in an intermediate input path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "suite-identity-parent-fx11-"));
+  try {
+    await mkdir(join(root, "real"));
+    await writeFile(join(root, "real", "fixture.json"), "{}");
+    await symlink("real", join(root, "linked-parent"));
+    assert.throws(() => collectSuiteFiles(root, ["linked-parent/fixture.json"]), SYMLINK);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("suite identity does not walk through a symlink directory root", async () => {
   const root = await mkdtemp(join(tmpdir(), "suite-identity-walked-root-fx8-"));
   try {

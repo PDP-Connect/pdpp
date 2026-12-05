@@ -149,6 +149,7 @@ test("review non-decisions are precondition failures, while a decoded refusal is
     new Response("", { status: 200 }),
     Response.json({}, { status: 400 }),
     Response.redirect("https://as.example/elsewhere", 302),
+    Response.json({ error: { code: "rate_limited" } }, { status: 429 }),
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh global fetch response.
     await withFetch(
@@ -210,7 +211,10 @@ test("approve 5xx, empty success and code-less redirect are precondition failure
           return parRedirect();
         }
         if (call.url.endsWith("/consent/review")) {
-          return Response.json({ approval_review_revision: "r1" });
+          return Response.json({
+            approval_review: { version: "reference.approval-review.v1" },
+            approval_review_revision: "r1",
+          });
         }
         if (call.url.endsWith("/consent/approve")) {
           return approval;
@@ -240,7 +244,10 @@ test("authorization-code redemption non-decisions are precondition failures", as
           return parRedirect();
         }
         if (call.url.endsWith("/consent/review")) {
-          return Response.json({ approval_review_revision: "r1" });
+          return Response.json({
+            approval_review: { version: "reference.approval-review.v1" },
+            approval_review_revision: "r1",
+          });
         }
         if (call.url.endsWith("/consent/approve")) {
           return Response.redirect("https://as.example/callback?code=code", 302);
@@ -271,7 +278,10 @@ test("missing resolved grant evidence is not echoed as the requested grant", asy
         return Response.json({ request_uri: "urn:request" }, { status: 201 });
       }
       if (call.url.endsWith("/consent/review")) {
-        return Response.json({ approval_review_revision: "r1" });
+        return Response.json({
+          approval_review: { version: "reference.approval-review.v1" },
+          approval_review_revision: "r1",
+        });
       }
       if (call.url.endsWith("/consent/approve")) {
         return Response.json({ token: "token", grant_id: "grant" });
@@ -298,7 +308,10 @@ test("every requested stream carries the time range and adapter requests do not 
         return Response.json({ request_uri: "urn:request" }, { status: 201 });
       }
       if (call.url.endsWith("/consent/review")) {
-        return Response.json({ approval_review_revision: "r1" });
+        return Response.json({
+          approval_review: { version: "reference.approval-review.v1" },
+          approval_review_revision: "r1",
+        });
       }
       return Response.json({ token: "token", grant_id: "grant" });
     },
@@ -334,7 +347,10 @@ test("staged approval handle cannot approve twice", async () => {
         return parRedirect();
       }
       if (call.url.endsWith("/consent/review")) {
-        return Response.json({ approval_review_revision: "r1" });
+        return Response.json({
+          approval_review: { version: "reference.approval-review.v1" },
+          approval_review_revision: "r1",
+        });
       }
       if (call.url.endsWith("/consent/approve")) {
         approvals += 1;

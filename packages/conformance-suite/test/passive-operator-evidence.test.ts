@@ -455,11 +455,17 @@ it("passes a live read whose upstream requests and reply stay inside the upstrea
   assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
 });
 
-it("does not attribute upstream requests when the allowed and wide read windows overlap", () => {
-  const evidence = live((d) => Object.assign(d.allowedRead, { sentAt: R0 + 25, completedAt: R0 + 75 }));
+it("checks provable out-of-grant requests across overlapping read windows without attributing reads", () => {
+  const evidence = live((d) => {
+    Object.assign(d.allowedRead, { sentAt: R0 + 25, completedAt: R0 + 75 });
+    const [entry] = d.log.entries;
+    assert.ok(entry);
+    Object.assign(entry, { labels: ["items:body"] });
+  });
   const evaluation = evaluateLiveUpstreamScope(evidence);
   assert.deepEqual(evaluation.problems, []);
-  assert.ok(only(evaluation, "unobserved").includes("complete-log"));
+  assert.ok(only(evaluation, "verified").includes("complete-log"));
+  assert.ok(only(evaluation, "violated").includes("overlapping-upstream-requests"));
   assert.ok(!only(evaluation, "verified").includes("wideRead-upstream-requests"));
   assert.ok(!only(evaluation, "verified").includes("allowedRead-upstream-requests"));
 });

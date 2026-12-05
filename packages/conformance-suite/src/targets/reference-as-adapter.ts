@@ -523,13 +523,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
       subject_id: subjectId,
     });
     const body = parseJson(await response.text());
-    if (response.status >= 400 && response.status < 500 && body) {
+    if (response.status >= 400 && response.status < 500 && response.status !== 429 && body) {
       const errorCode = errorCodeOf(body);
       if (errorCode !== undefined) {
         return { status: response.status, errorCode };
       }
     }
-    if (!(response.ok && body)) {
+    const artifact = body?.approval_review;
+    const hasReviewArtifact =
+      typeof artifact === "object" &&
+      artifact !== null &&
+      typeof (artifact as Record<string, unknown>).version === "string";
+    if (!(response.ok && body && typeof body.approval_review_revision === "string" && hasReviewArtifact)) {
       throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
     }
     const revision = body.approval_review_revision;

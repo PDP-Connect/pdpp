@@ -3,11 +3,38 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { redactCredentials } from "../src/harness/adapter.ts";
+import { request } from "../src/harness/http.ts";
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
+
+const INVALID_REQUEST = "invalid_request";
 
 test("rejects raw credential fields in nested archived evidence", () => {
   for (const key of ["Authorization", "client_assertion", "client-assertion", "credential", "apiKey"]) {
     assert.equal(findCredentialMaterial({ nested: { [key]: "inert-value" } }), `trace.nested.${key}`);
+  }
+});
+
+test("redacts free-text credentials inside JSON while retaining protocol error codes", () => {
+  const output = redactCredentials('{"error":{"code":"invalid_request"},"message":"access_token=secret-value"}');
+  assert.equal(output.includes("secret-value"), false);
+  assert.ok(output.includes(INVALID_REQUEST));
+});
+
+test("redacts diagnostic values after JSON credential-key redaction", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    Response.json({
+      access_token: "opaque",
+      message: "access_token=secret-value",
+      error: { code: "invalid_request" },
+    })) as typeof fetch;
+  try {
+    const response = await request("https://example.invalid", "/");
+    assert.equal(response.evidence.response.body.includes("secret-value"), false);
+    assert.ok(response.evidence.response.body.includes(INVALID_REQUEST));
+  } finally {
+    globalThis.fetch = original;
   }
 });
 

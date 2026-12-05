@@ -164,6 +164,22 @@ test("compound record keys stay canonical across seed, write, and sync paths", a
   }
 });
 
+test("compound-key records in different instances can be written independently", () => {
+  const isolated = new ReferenceServer([
+    {
+      name: "items",
+      fields: ["tenant", "id", "value"],
+      primaryKey: ["tenant", "id"],
+      semantics: "mutable_state",
+      records: [
+        { tenant: "acme", id: "7", value: "first", _instance: "one" },
+        { tenant: "acme", id: "7", value: "second", _instance: "two" },
+      ],
+    },
+  ]);
+  assert.equal(isolated.writeField("items", '["acme","7"]', "value", "updated"), false);
+});
+
 test("reference writes provisioned records and keeps duplicate-key tombstones per instance", () => {
   const isolated = new ReferenceServer(DEFAULT_FIXTURES);
   const multi = isolated.provisionMultiInstanceStream("fx6_multi");
