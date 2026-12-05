@@ -105,7 +105,8 @@ function sameRecord(left: RecordIdentity, right: RecordIdentity) {
   return left.id === right.id && left.stream === right.stream && left.instance === right.instance;
 }
 
-function identifies(parent: RecordIdentity, url: URL, streamsUrl: URL): boolean {
+/** The record a detail URL names, when it is a detail route under the configured streams endpoint. */
+function namedRecord(url: URL, streamsUrl: URL): { id: string; instance?: string; stream: string } | null {
   const path = DETAIL_PATH.exec(url.pathname)?.groups;
   const instances = url.searchParams.getAll("instance_id");
   if (
@@ -114,17 +115,27 @@ function identifies(parent: RecordIdentity, url: URL, streamsUrl: URL): boolean 
     instances.length > 1 ||
     [...url.searchParams.keys()].some((key) => key !== "instance_id")
   ) {
-    return false;
+    return null;
   }
   try {
-    return (
-      decodeURIComponent(path.stream ?? "") === parent.stream &&
-      decodeURIComponent(path.id ?? "") === parent.id &&
-      (instances.length === 0 || instances[0] === parent.instance)
-    );
+    return {
+      stream: decodeURIComponent(path.stream ?? ""),
+      id: decodeURIComponent(path.id ?? ""),
+      ...(instances.length === 0 ? {} : { instance: instances[0] }),
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function identifies(parent: RecordIdentity, url: URL, streamsUrl: URL): boolean {
+  const named = namedRecord(url, streamsUrl);
+  return (
+    named !== null &&
+    named.stream === parent.stream &&
+    named.id === parent.id &&
+    (named.instance === undefined || named.instance === parent.instance)
+  );
 }
 
 function related(parent: RecordIdentity, relation: string): RecordIdentity[] {
@@ -159,9 +170,66 @@ function ownerListChild(
   return child?.instance === parent.instance ? child : undefined;
 }
 
+/** The request URL of an expanded capture with its single `expand[]` removed, and that relation. */
+function expandedRequest(exchange: RecordedDetailExpansionExchange | undefined, kind: CredentialKind) {
+  const expanded = capture(exchange, kind);
+  const relations = expanded?.url.searchParams.getAll(EXPAND);
+  const relation = relations?.[0];
+  if (!expanded || relations?.length !== 1 || !relation?.trim()) {
+    return;
+  }
+  const bare = new URL(expanded.url);
+  bare.searchParams.delete(EXPAND);
+  return { expanded, relation, bare };
+}
+
+/**
+ * A decoded 2xx detail that is not the record its own request named. This stands on the expanded capture alone, so
+ * an unreadable ordinary control or a missing related record cannot hide it.
+ */
+function observedFault(kind: CredentialKind, transcript: DetailExpansionTranscript, streamsUrl: URL, facet: string) {
+  const request = expandedRequest(transcript[kind]?.expanded, kind);
+  const row = record(request?.expanded.body);
+  if (!(request && row) || request.expanded.status < 200 || request.expanded.status > 299) {
+    return;
+  }
+  if (kind === "client") {
+    return identifies(row, request.bare, streamsUrl)
+      ? violated(facet, `The recorded client detail returned record data with HTTP ${request.expanded.status}.`)
+      : undefined;
+  }
+  // A request outside the configured endpoint names no record here, so it is not judged.
+  return namedRecord(request.bare, streamsUrl) === null || identifies(row, request.bare, streamsUrl)
+    ? undefined
+    : violated(facet, "The owner detail returned a record other than the one the request named.");
+}
+
+function judgeClientRefusal(expanded: NonNullable<ReturnType<typeof capture>>, facet: string): Finding {
+  const error = object(expanded.body?.error);
+  if (
+    expanded.status === 400 &&
+    error?.param !== undefined &&
+    error.param !== null &&
+    !["expand", "expand[]", "expand[0]"].includes(String(error.param))
+  ) {
+    return unobserved(facet, "The refusal identifies a different request parameter.");
+  }
+  return expanded.status === 400 &&
+    error?.code === "invalid_request" &&
+    error.type === "invalid_request_error" &&
+    !Object.hasOwn(expanded.body ?? {}, "data") &&
+    !Object.hasOwn(expanded.body ?? {}, "expanded")
+    ? verified(facet, "The recorded client detail returned HTTP 400 invalid_request.")
+    : violated(facet, `Expected HTTP 400 invalid_request without record data. Recorded HTTP ${expanded.status}.`);
+}
+
 function compareDetail(transcript: DetailExpansionTranscript, kind: CredentialKind, streamsUrl: URL): Finding {
   const facet = `${kind} detail expand[]`;
   const comparison = transcript[kind];
+  const observed = observedFault(kind, transcript, streamsUrl, facet);
+  if (observed) {
+    return observed;
+  }
   const plain = capture(comparison?.plain, kind);
   const parent = record(plain?.body);
   if (plain?.status !== 200 || !parent || !identifies(parent, plain.url, streamsUrl) || parent.expanded) {
@@ -181,36 +249,22 @@ function compareDetail(transcript: DetailExpansionTranscript, kind: CredentialKi
     return unobserved(facet, `HTTP ${expanded.status} did not establish an authenticated expansion decision.`);
   }
   if (kind === "client") {
-    const error = object(expanded.body?.error);
-    if (
-      expanded.status === 400 &&
-      error?.param !== undefined &&
-      error.param !== null &&
-      !["expand", "expand[]", "expand[0]"].includes(String(error.param))
-    ) {
-      return unobserved(facet, "The refusal identifies a different request parameter.");
-    }
-    return expanded.status === 400 &&
-      error?.code === "invalid_request" &&
-      error.type === "invalid_request_error" &&
-      !Object.hasOwn(expanded.body ?? {}, "data") &&
-      !Object.hasOwn(expanded.body ?? {}, "expanded")
-      ? verified(facet, "The recorded client detail returned HTTP 400 invalid_request.")
-      : violated(facet, `Expected HTTP 400 invalid_request without record data. Recorded HTTP ${expanded.status}.`);
+    return judgeClientRefusal(expanded, facet);
   }
 
+  const row = record(expanded.body);
+  // The parent's identity is judged on its own, before and apart from the related record.
+  if (expanded.status === 200 && row && !sameRecord(row, parent)) {
+    return violated(facet, "The owner detail returned a record other than the ordinary detail's parent.");
+  }
   const child = ownerListChild(transcript.owner?.expandedList, plain.alias, plain.url, parent, relation);
   if (!child) {
     return unobserved(
       facet,
-      "No ordinary owner list established support for this relation and a single related record."
+      "No ordinary owner list with exactly one related record for this parent and relation was supplied. The fixture is missing, so nothing is concluded about the relation."
     );
   }
-  const row = record(expanded.body);
-  return expanded.status === 200 &&
-    row &&
-    sameRecord(row, parent) &&
-    related(row, relation).some((r) => sameRecord(r, child))
+  return expanded.status === 200 && row && related(row, relation).some((r) => sameRecord(r, child))
     ? verified(facet, "The owner detail returned the same parent and related record as the ordinary list.")
     : violated(
         facet,

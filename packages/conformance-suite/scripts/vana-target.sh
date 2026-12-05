@@ -889,7 +889,7 @@ wait_until_ready() {
   local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ]; do
     if grep -q '"ready":true' "$LOG_FILE" 2>/dev/null &&
-      curl -fsS -o /dev/null --max-time 3 \
+      curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
         "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "ready after ~${SECONDS}s on :$PORT"
       return 0
@@ -1015,19 +1015,23 @@ launch_server() {
   )
 }
 
-# End the server this run recorded, after it failed to become ready. The record
-# is ours, written moments ago in this same run, so when its identity cannot be
-# checked the recorded PID is still the child just spawned and is killed directly.
+# End the server this run recorded, after it failed to become ready. It ends the
+# process only when the recorded identity confirms it is still the process this
+# run started. When the identity is missing or does not match, the PID may now
+# belong to something else, so nothing is signalled and the records stay for
+# `stop` and the operator to inspect.
 teardown_recorded_server() {
   local pid
   [ -f "$PID_FILE" ] && [ ! -L "$PID_FILE" ] || return 0
   pid="$(cat -- "$PID_FILE")"
   if [[ "$pid" =~ ^[0-9]+$ ]]; then
-    if [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ]; then
-      stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")" || kill -KILL "$pid" 2>/dev/null || true
-    else
-      kill -KILL "$pid" 2>/dev/null || true
+    if [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] &&
+      stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")"; then
+      rm -f -- "$PID_FILE" "$PID_IDENTITY"
+      return 0
     fi
+    log "could not confirm that PID $pid is still the server this run started; leaving it and its records ($PID_FILE) untouched."
+    return 1
   fi
   rm -f -- "$PID_FILE" "$PID_IDENTITY"
 }
@@ -1057,7 +1061,7 @@ cmd_up() {
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
   if ! wait_until_ready; then
-    teardown_recorded_server
+    teardown_recorded_server || true
     die "server did not become ready."
   fi
 
@@ -1120,7 +1124,7 @@ cmd_seed() {
   BASE_URL="$PDPP_VANA_BASE_URL"
 
   local owner_token
-  owner_token=$(curl -fsS -X POST "$BASE_URL/pdpp/v1/owner/token" \
+  owner_token=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/owner/token" \
     -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" |
     python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])') ||
     die "could not mint an owner token"
@@ -1132,7 +1136,7 @@ import hashlib, base64
 v = "pdpp-conformance-verifier-0000000000000000000000000000"
 print(base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode())')
 
-  session_id=$(curl -fsS -X POST "$BASE_URL/pdpp/v1/authorize" \
+  session_id=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/authorize" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$(python3 - "$CLIENT_ID" "$REDIRECT_URI" "$challenge" "$SOURCE_ID" "$GRANTED_STREAM" <<'PY'
 import json, sys
@@ -1156,7 +1160,7 @@ PY
     )" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session_id"])') ||
     die "authorize failed"
 
-  instance=$(curl -fsS "$BASE_URL/pdpp/v1/authorize/$session_id/review" \
+  instance=$(curl -fsS --connect-timeout 5 --max-time 30 "$BASE_URL/pdpp/v1/authorize/$session_id/review" \
     -H "authorization: Bearer $owner_token" |
     python3 -c '
 import json, sys
@@ -1213,7 +1217,7 @@ print(json.dumps([{
 }]))
 PY
   )
-  accepted=$(curl -fsS -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $BLOB_STREAM failed"
@@ -1232,7 +1236,7 @@ PY
 upload_blob() {
   local owner_token="$1" content="$2"
   printf '%s' "$content" |
-    curl -fsS -X POST "$BASE_URL/v1/blobs/ingest" \
+    curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/blobs/ingest" \
       -H "authorization: Bearer $owner_token" \
       -H "content-type: $BLOB_MIME" \
       --data-binary @- |
@@ -1270,7 +1274,7 @@ for i in range(1, count + 1):
 print(json.dumps(records))
 PY
   )
-  accepted=$(curl -fsS -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $stream failed"
@@ -1286,7 +1290,7 @@ cmd_status() {
   local pid
   pid=$(cat "$PID_FILE")
   if recorded_process_alive; then
-    if curl -fsS -o /dev/null --max-time 3 \
+    if curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
       "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "PID $pid alive and answering on :$PORT"
       return 0

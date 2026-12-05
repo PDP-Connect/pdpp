@@ -80,7 +80,8 @@ function fakeServer() {
       }
       const ingest = TEST_ROUTE_INGEST.exec(path);
       if (ingest?.groups) {
-        for (const envelope of JSON.parse(body) as { instance: string; key: string; op?: string; data?: object }[]) {
+        const envelopes = JSON.parse(body) as { instance: string; key: string; op?: string; data?: object }[];
+        for (const envelope of envelopes) {
           const key = `${ingest.groups.stream}/${envelope.instance}/${envelope.key}`;
           if (envelope.op === "delete") {
             store.delete(key);
@@ -88,7 +89,7 @@ function fakeServer() {
             store.set(key, envelope.data as Record<string, unknown>);
           }
         }
-        return Response.json({ accepted: 1, rejected: [] });
+        return Response.json({ accepted: envelopes.length, rejected: [] });
       }
       const record = TEST_ROUTE_RECORD.exec(path);
       if (record?.groups) {

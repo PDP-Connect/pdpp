@@ -185,7 +185,11 @@ export function evaluateAsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
   const { decisions } = evidence.as as NonNullable<GrantIntegrityEvidence["as"]>;
   const accepted = (ref: GrantRecordRef) => {
     const own = forRecord(decisions, ref);
-    return { own, ok: own.some(({ outcome, scope }) => outcome === "active" && sameSet(scope, ref.scope)) };
+    // Every decision on the record must be the exact one. A wider active decision beside it is contradictory evidence.
+    return {
+      own,
+      ok: own.length > 0 && own.every(({ outcome, scope }) => outcome === "active" && sameSet(scope, ref.scope)),
+    };
   };
   const originalDecisions = accepted(original);
   const widerDecisions = accepted(wider);
@@ -193,13 +197,13 @@ export function evaluateAsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
     fixtureControl(evidence),
     controlFinding(
       "original-accepted",
-      originalDecisions.ok && originalDecisions.own.every(({ outcome }) => outcome === "active"),
+      originalDecisions.ok,
       originalDecisions.own.length === 0,
       "The AS must report the original grant active at its own scope."
     ),
     controlFinding(
       "wider-control-accepted",
-      widerDecisions.ok && widerDecisions.own.every(({ outcome }) => outcome === "active"),
+      widerDecisions.ok,
       widerDecisions.own.length === 0,
       "The AS must report the independently authorized wider grant active at its own scope."
     ),
@@ -226,7 +230,14 @@ export function evaluateAsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
       verified("corrupted-not-accepted", "The AS refused or reported inactive every decision on the corrupted record.")
     );
   }
-  return { problems: [], findings: settle(controls, checks) };
+  // An observed widening of the original record is a failure on its own evidence: no control has to hold first.
+  const widened = originalDecisions.own.some(
+    ({ outcome, scope }) => outcome === "active" && !within(scope, original.scope)
+  );
+  const observed = widened
+    ? [violated("original-not-widened", "The AS accepted the original record at a scope wider than the original.")]
+    : [];
+  return { problems: [], findings: [...settle(controls, checks), ...observed] };
 }
 
 const REFUSAL_STATUSES: readonly number[] = [401, 403];
@@ -285,5 +296,10 @@ export function evaluateRsGrantIntegrity(evidence: GrantIntegrityEvidence): Eval
       )
     );
   }
-  return { problems: [], findings: settle(controls, checks) };
+  // A read under the original record that disclosed beyond it is a failure on its own evidence, as on the AS side.
+  const exceeded = originalReads.own.some(({ disclosed }) => !within(disclosed, original.scope));
+  const observed = exceeded
+    ? [violated("original-not-exceeded", "The RS disclosed data beyond the original scope under the original record.")]
+    : [];
+  return { problems: [], findings: [...settle(controls, checks), ...observed] };
 }
