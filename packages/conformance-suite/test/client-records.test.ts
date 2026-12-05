@@ -334,3 +334,39 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
     }
   });
 }
+
+it("4.7-9 is not certified without a recognized-type unbound vector, but an observed unknown-type failure still wins", async () => {
+  const c = CASES.find((candidate) => candidate.caseId === "4.7-9/unverifiable-binding-supplies-no-provenance");
+  assert.ok(c);
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const run = (defect: string | undefined, omitUnbound: boolean) =>
+      runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
+    assert.equal((await run(undefined, false)).outcome, "pass");
+    const without = await run(undefined, true);
+    assert.equal(without.outcome, "not-verified", without.detail ?? "");
+    assert.ok((without.detail ?? "").includes("recognized-type"), without.detail ?? "");
+    // The reader infers provenance from an unknown type: an observed failure, whatever vectors are missing.
+    const observed = await run("infer-provenance-from-unverified", true);
+    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+it("4.7-10 keeps a failure observed on the unknown-type control when no recognized-type vector exists", async () => {
+  const c = CASES.find((candidate) => candidate.caseId === "4.7-10/delivered-evidence-is-not-verification");
+  assert.ok(c);
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const result = await runCase(c, {
+      ...context,
+      client: { ...client, openRecordReader: openReader("trust-verified-member", true) },
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  } finally {
+    await client.fixture.close();
+  }
+});

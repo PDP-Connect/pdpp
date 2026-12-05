@@ -201,11 +201,8 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
             "The application did not expose provenance conclusions for the absent and verified controls."
           );
         }
-        const variants = [unknownType, ...(unbound ? [unbound] : [])];
-        if (unbound && !sameBindingContext(known, unbound)) {
-          return unverified("The supplied unbound vector changes more than the binding.");
-        }
-        for (const item of variants) {
+        // The unknown-type item is observed first: a failure seen there stands whatever vectors are missing.
+        for (const item of [unknownType, ...(unbound && sameBindingContext(known, unbound) ? [unbound] : [])]) {
           // biome-ignore lint/performance/noAwaitInLoops: one unverifiable item per ordinary read.
           const observed = await readRow(session, { ...ROW, evidence: [item] });
           if (!observed.read || observed.result.provenanceEvidenceIds === undefined) {
@@ -214,6 +211,14 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           if (observed.result.provenanceEvidenceIds.length > 0) {
             return fail("The application inferred where the record came from from evidence it could not verify.");
           }
+        }
+        if (!unbound) {
+          return unverified(
+            "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that infers provenance from a recognized type with a bad binding is not exercised."
+          );
+        }
+        if (!sameBindingContext(known, unbound)) {
+          return unverified("The supplied unbound vector changes more than the binding.");
         }
         return pass();
       }),
@@ -226,16 +231,10 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     run: ({ client }) =>
       withEvidence(client, async (session, { known, unbound, unknownType }) => {
-        if (!unbound) {
-          return unverified(
-            "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
-          );
-        }
-        if (!sameBindingContext(known, unbound)) {
-          return unverified("The supplied unbound vector changes more than the binding.");
-        }
-        // The unknown-type item stays as a separate control beside the recognized-type vector.
-        for (const item of [unknownType, unbound]) {
+        // The unknown-type item stays as a separate control beside the recognized-type vector; a failure
+        // observed on it stands even when the recognized-type vector is missing.
+        const items = [unknownType, ...(unbound && sameBindingContext(known, unbound) ? [unbound] : [])];
+        for (const item of items) {
           // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
           const observed = await readRow(session, {
             ...ROW,
@@ -247,6 +246,14 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           if (observed.result.verifiedEvidenceIds.length > 0) {
             return fail("The application treated delivery of an item, with a self-asserted member, as verification.");
           }
+        }
+        if (!unbound) {
+          return unverified(
+            "The fixture supplied no recognized-type item with an invalid or unbound proof, so a reader that trusts the self-asserted member for a recognized type is not exercised."
+          );
+        }
+        if (!sameBindingContext(known, unbound)) {
+          return unverified("The supplied unbound vector changes more than the binding.");
         }
         return pass();
       }),
