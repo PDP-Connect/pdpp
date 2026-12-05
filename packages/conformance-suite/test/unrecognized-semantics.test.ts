@@ -35,7 +35,14 @@ interface Stored {
 }
 
 /** One loopback RS whose three streams treat writes by `treatments`. */
-async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, options: { semantics?: string } = {}) {
+async function run(
+  treatments: Readonly<Partial<Record<string, Treatment>>>,
+  options: {
+    semantics?: string;
+    /** Changes what the unrecognized stream's producer path reports, after it has acted. */
+    report?: (outcome: Outcome, call: number) => Outcome;
+  } = {}
+) {
   const store = new Map<string, Map<string, Stored>>();
   const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
@@ -97,13 +104,26 @@ async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, opt
       stream,
       write: write(stream, treatment),
     });
+    const reported = (fixture: RecordOperatorFixture): RecordOperatorFixture => {
+      let calls = 0;
+      const { report } = options;
+      return report
+        ? {
+            ...fixture,
+            write: async (input) => {
+              calls += 1;
+              return report(await fixture.write(input), calls);
+            },
+          }
+        : fixture;
+    };
     const adapter = {
       baseUrl: `http://127.0.0.1:${address.port}`,
       recordOperatorFixture: (semantics: "append_only" | "mutable_state") =>
         Promise.resolve(fixtureFor(`control_${semantics}`, treatments[semantics] ?? semantics)),
       unrecognizedSemanticsFixture: () =>
         Promise.resolve({
-          ...fixtureFor("future", treatments.unrecognized ?? "refuse"),
+          ...reported(fixtureFor("future", treatments.unrecognized ?? "refuse")),
           semantics: options.semantics ?? UNRECOGNIZED,
         }),
     } as unknown as TargetAdapter;
@@ -167,5 +187,37 @@ describe("4.2-4 unrecognized stream semantics", () => {
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(result.outcome, "not-verified");
     assert.ok((result.detail ?? "").includes("unrecognizedSemanticsFixture"), result.detail ?? "");
+  });
+});
+
+describe("4.2-4 reports a known behavior it observed when a control is wrong", () => {
+  it("fails a rewrite that replaces on the unrecognized stream although the append-only control replaced too", async () => {
+    // A server that treats every stream as mutable_state: the append-only control never shows its conflict.
+    const result = await run({ append_only: "mutable_state", unrecognized: "mutable_state" });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok((result.detail ?? "").includes("like mutable_state"), result.detail ?? "");
+  });
+
+  it("fails a conflict on the unrecognized stream although the mutable control did not replace", async () => {
+    const result = await run({ mutable_state: "ignore-rewrite", unrecognized: "append_only" });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok((result.detail ?? "").includes("append-only conflict"), result.detail ?? "");
+  });
+
+  it("stays not verified when a control is wrong and the unrecognized stream shows neither behavior", async () => {
+    for (const unrecognized of ["refuse", "refuse-rewrite-only", "ignore-rewrite"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      const result = await run({ append_only: "mutable_state", unrecognized });
+      assert.equal(result.outcome, "not-verified", `${unrecognized}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("does not credit a rewrite refusal after an insert the producer path did not accept", async () => {
+    // The record exists, yet the producer path reported the insert as rejected: the path is not shown to work.
+    const result = await run(
+      { unrecognized: "refuse-rewrite-only" },
+      { report: (outcome, call) => (call === 1 ? "rejected" : outcome) }
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });

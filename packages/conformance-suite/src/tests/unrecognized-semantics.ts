@@ -62,18 +62,23 @@ async function control(context: CaseContext, semantics: "append_only" | "mutable
   return arranged ? rewriteProbe(context, arranged.fixture, semantics) : undefined;
 }
 
-function judgeUnrecognized(probe: Probe, evidence: readonly Evidence[]): CaseVerdict {
-  const { insert, rewrite, stored } = probe;
-  if (rewrite === "conflict") {
+/** A known behavior on the unrecognized stream is a failure whatever the controls showed. */
+function knownBehavior(probe: Probe, evidence: readonly Evidence[]): CaseVerdict | undefined {
+  if (probe.rewrite === "conflict") {
     return fail("A differing rewrite on the unrecognized stream reported the append-only conflict outcome.", evidence);
   }
-  if (stored === "replaced") {
-    return fail(
-      "A differing rewrite on the unrecognized stream replaced the stored record like mutable_state.",
-      evidence
-    );
-  }
-  if ((insert === "rejected" && stored === "absent") || (rewrite === "rejected" && stored === "original")) {
+  return probe.stored === "replaced"
+    ? fail("A differing rewrite on the unrecognized stream replaced the stored record like mutable_state.", evidence)
+    : undefined;
+}
+
+function judgeRefusal(probe: Probe, evidence: readonly Evidence[]): CaseVerdict {
+  const { insert, rewrite, stored } = probe;
+  // A rewrite refusal counts only for a record the producer path itself accepted; otherwise the path is unproven.
+  if (
+    (insert === "rejected" && stored === "absent") ||
+    (insert === "accepted" && rewrite === "rejected" && stored === "original")
+  ) {
     return pass(evidence);
   }
   return unverified(
@@ -104,6 +109,16 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
       }
       const appendOnly = await control(context, "append_only");
       const mutable = await control(context, "mutable_state");
+      // The unrecognized stream is probed whatever the controls showed: either known behavior on it is a failure.
+      // The controls decide only whether a refusal or any other outcome is credited.
+      const probe = await rewriteProbe(context, unrecognized, "unrecognized-semantics");
+      const evidence = [appendOnly?.evidence, mutable?.evidence, probe.evidence].filter(
+        (entry): entry is Evidence => entry !== undefined
+      );
+      const observed = knownBehavior(probe, evidence);
+      if (observed) {
+        return observed;
+      }
       if (!(appendOnly && mutable)) {
         return unverified("Requires fresh empty append_only and mutable_state recordOperatorFixture controls.");
       }
@@ -116,8 +131,7 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
           "The known-semantics controls did not show the append-only conflict and the mutable replacement through the fixture path, so a probe on the unrecognized stream cannot tell them apart."
         );
       }
-      const probe = await rewriteProbe(context, unrecognized, "unrecognized-semantics");
-      return judgeUnrecognized(probe, [appendOnly.evidence, mutable.evidence, probe.evidence]);
+      return judgeRefusal(probe, evidence);
     },
   },
 ];
