@@ -199,19 +199,32 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       query: instanceQuery(family, instances.first),
     });
     clean("not-found error", absent);
-    // Privacy is judged only on surfaces the store served: a refusal or an empty body shows nothing to disclose.
+    // Privacy is judged only on surfaces the store served and the suite decoded: a refusal, an empty body or an
+    // envelope for another record or stream shows nothing to disclose, so none of them is a clean observation.
     if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
       throw new MissingFamilyInput(
         `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
       );
     }
-    for (const [label, response] of [
-      ["stream metadata", metadata],
-      ["record detail", detail],
-    ] as const) {
-      if (response.status !== 200) {
-        throw new MissingFamilyInput(`A served ${label} of ${names.primary} (it returned ${response.status})`);
-      }
+    if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
+      throw new MissingFamilyInput(
+        `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`
+      );
+    }
+    if (metadata.status !== 200 || object(metadata.json).name !== names.primary) {
+      throw new MissingFamilyInput(
+        `A decoded stream metadata envelope for ${names.primary} (it returned ${metadata.status})`
+      );
+    }
+    if (detail.status !== 200 || object(object(detail.json).data).id !== records.shared) {
+      throw new MissingFamilyInput(
+        `A decoded record envelope for ${records.shared} (the record detail returned ${detail.status})`
+      );
+    }
+    if (absent.status !== 404 || Object.keys(object(object(absent.json).error)).length === 0) {
+      throw new MissingFamilyInput(
+        `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
+      );
     }
   });
 });
