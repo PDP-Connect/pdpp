@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,6 +19,9 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const PORT_LINE = /^port=8421$/mu;
+const NOT_OWNED = /not own/iu;
+const OWNER_TOKEN_LINE = /PDPP_VANA_OWNER_TOKEN=tok/u;
+const SYMLINK = /symlink/iu;
 const SCRATCH = path.join(homedir(), ".tmp");
 
 function scratch(prefix: string): string {
@@ -162,5 +176,141 @@ test("a relative state directory and checkout path are made absolute once, at st
     ]);
   } finally {
     rmSync(parent, { force: true, recursive: true });
+  }
+});
+
+function modeOf(file: string): string {
+  return statSync(file).mode.toString(8).slice(-3);
+}
+
+/** A directory the script would have claimed itself: the marker holds its device:inode. */
+function ownedState(prefix: string): string {
+  const state = scratch(prefix);
+  const id = spawnSync("stat", ["-c", "%d:%i", state], { encoding: "utf8" }).stdout;
+  writeFileSync(path.join(state, ".pdpp-state-owner"), id);
+  return state;
+}
+
+/** A checkout `compose` rejects at once (no git repository), so a refused `up` and a started one differ. */
+function inertPs(): string {
+  const ps = scratch("vsh-inert-ps-");
+  mkdirSync(path.join(ps, "packages/server"), { recursive: true });
+  return ps;
+}
+
+function runUp(env: Record<string, string>) {
+  return spawnSync("bash", [SCRIPT, "up"], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, PDPP_VANA_PORT: "1", ...env },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+}
+
+test("up refuses a non-empty state directory it does not own and writes nothing into it", () => {
+  const state = scratch("vsh-foreign-");
+  const ps = inertPs();
+  try {
+    writeFileSync(path.join(state, "keep"), "mine");
+    const r = runUp({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, NOT_OWNED);
+    assert.deepEqual(readdirSync(state), ["keep"]);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("up refuses a state directory that is a symlink and writes nothing through it", () => {
+  const outside = scratch("vsh-outside-");
+  const holder = scratch("vsh-holder-");
+  const ps = inertPs();
+  try {
+    const link = path.join(holder, "state");
+    symlinkSync(outside, link);
+    const r = runUp({ PDPP_VANA_STATE_DIR: link, PDPP_VANA_PS: ps });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, SYMLINK);
+    assert.deepEqual(readdirSync(outside), []);
+  } finally {
+    rmSync(outside, { force: true, recursive: true });
+    rmSync(holder, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("up refuses an owned state directory holding a symlink where it writes a file", () => {
+  const state = ownedState("vsh-link-up-");
+  const outside = scratch("vsh-outside-");
+  const ps = inertPs();
+  try {
+    writeFileSync(path.join(outside, "victim"), "keep");
+    symlinkSync(path.join(outside, "victim"), path.join(state, "target.env"));
+    const r = runUp({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, SYMLINK);
+    assert.equal(readFileSync(path.join(outside, "victim"), "utf8"), "keep");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(outside, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("target.env is never written through a symlink and is owner-only even over an older 644 file", () => {
+  const state = scratch("vsh-envlink-");
+  const outside = scratch("vsh-outside-");
+  try {
+    const victim = path.join(outside, "victim");
+    writeFileSync(victim, "keep");
+    symlinkSync(victim, path.join(state, "target.env"));
+    const linked = sourced("write_target_env tok ver", { PDPP_VANA_STATE_DIR: state }, state);
+    assert.notEqual(linked.status, 0);
+    assert.equal(readFileSync(victim, "utf8"), "keep");
+
+    rmSync(path.join(state, "target.env"));
+    writeFileSync(path.join(state, "target.env"), "old");
+    chmodSync(path.join(state, "target.env"), 0o644);
+    const plain = sourced("write_target_env tok ver", { PDPP_VANA_STATE_DIR: state }, state);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(modeOf(path.join(state, "target.env")), "600");
+    assert.match(readFileSync(path.join(state, "target.env"), "utf8"), OWNER_TOKEN_LINE);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(outside, { force: true, recursive: true });
+  }
+});
+
+test("the server log, declarations and tree marker refuse a symlink instead of writing through it", () => {
+  const state = scratch("vsh-writes-");
+  const outside = scratch("vsh-outside-");
+  try {
+    const victim = path.join(outside, "victim");
+    writeFileSync(victim, "keep");
+    chmodSync(victim, 0o644);
+    symlinkSync(victim, path.join(state, "server.log"));
+    const log = sourced("prepare_server_log", { PDPP_VANA_STATE_DIR: state }, state);
+    assert.notEqual(log.status, 0);
+    assert.equal(modeOf(victim), "644");
+    assert.equal(readFileSync(victim, "utf8"), "keep");
+
+    const outDir = path.join(outside, "decl");
+    mkdirSync(outDir);
+    symlinkSync(outDir, path.join(state, "declarations"));
+    const boot = sourced(
+      'mkdir -p "$RUN_DIR"\nwrite_boot_file',
+      { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
+      state,
+    );
+    assert.notEqual(boot.status, 0);
+    assert.deepEqual(readdirSync(outDir), []);
+
+    symlinkSync(victim, path.join(state, ".pdpp-tree-owner"));
+    const marker = sourced('printf x | write_private "$TREE_IDENTITY"', { PDPP_VANA_STATE_DIR: state }, state);
+    assert.notEqual(marker.status, 0);
+    assert.equal(readFileSync(victim, "utf8"), "keep");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(outside, { force: true, recursive: true });
   }
 });

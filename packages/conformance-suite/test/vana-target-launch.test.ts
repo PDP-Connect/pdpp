@@ -21,6 +21,14 @@ function scratch(prefix: string): string {
   return mkdtempSync(path.join(SCRATCH, prefix));
 }
 
+/** A state directory this script would have claimed: its marker holds its own device:inode. */
+function ownedScratch(prefix: string): string {
+  const dir = scratch(prefix);
+  const id = spawnSync("stat", ["-c", "%d:%i", dir], { encoding: "utf8" }).stdout;
+  writeFileSync(path.join(dir, ".pdpp-state-owner"), id);
+  return dir;
+}
+
 function identityOf(pid: number): string {
   const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -93,7 +101,7 @@ function up(env: Record<string, string>) {
 }
 
 test("up refuses to reuse a live owned process that runs a different ref", async () => {
-  const state = scratch("vsh-launch-state-");
+  const state = ownedScratch("vsh-launch-state-");
   const { ps, base: a, moved: b } = composableFixture();
   try {
     await withSleeper((pid) => {
@@ -120,7 +128,7 @@ test("up refuses to reuse a live owned process that runs a different ref", async
 });
 
 test("up refuses to reuse a live owned process with no recorded launch manifest", async () => {
-  const state = scratch("vsh-launch-state-");
+  const state = ownedScratch("vsh-launch-state-");
   const { ps, a } = fixturePs();
   try {
     await withSleeper((pid) => {

@@ -161,18 +161,55 @@ if [ -n "${PDPP_VANA_PS:-}" ]; then
   export PDPP_VANA_PS
 fi
 # Claim a state directory this script is about to write into, so `stop` may
-# remove it. A directory is ours only if it did not exist or was empty: a
-# caller-supplied directory that already holds other files is never deleted.
+# remove it. A directory is ours only if this script created it (it carries the
+# marker with its own device:inode) or it did not exist or was empty. Anything
+# else -- a symlink, or a directory that already holds files and no marker -- is
+# refused: `up` writes the pid, log, token and tree there, and would otherwise
+# overwrite same-named files the caller put in it.
 claim_state_dir() {
-  [ ! -L "$STATE_DIR" ] || return 0
+  [ ! -L "$STATE_DIR" ] || die "state directory $STATE_DIR is a symlink; refusing to write through it."
+  if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then
+    die "state directory $STATE_DIR is not a directory."
+  fi
   if [ -d "$STATE_DIR" ] && [ -f "$STATE_DIR/.pdpp-state-owner" ]; then
+    owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" ||
+      die "state directory $STATE_DIR has an owner marker that is not its own; refusing to use it."
     return 0
   fi
   if [ -e "$STATE_DIR" ] && [ -n "$(ls -A -- "$STATE_DIR")" ]; then
-    return 0
+    die "state directory $STATE_DIR is not empty and this script does not own it. Choose an empty PDPP_VANA_STATE_DIR."
   fi
   (umask 077 && mkdir -p -- "$(dirname -- "$STATE_DIR")" "$STATE_DIR")
-  stat -c '%d:%i' -- "$STATE_DIR" > "$STATE_DIR/.pdpp-state-owner"
+  stat -c '%d:%i' -- "$STATE_DIR" | write_private "$STATE_DIR/.pdpp-state-owner" ||
+    die "could not record ownership of $STATE_DIR."
+}
+
+# Every file this script writes into the state directory. A symlink planted at
+# any of them would carry a write (the dev token, the log, a pid) outside it.
+STATE_FILES=(server.pid server.identity server.identity.tmp server.launch .pdpp-tree-owner
+  .pdpp-state-owner server.log target.env declarations)
+refuse_state_symlinks() {
+  local name
+  for name in "${STATE_FILES[@]}"; do
+    [ ! -L "$STATE_DIR/$name" ] || die "$STATE_DIR/$name is a symlink; refusing to write through it."
+  done
+}
+
+# Write stdin to $1 as a new owner-only file in the same directory, then rename
+# it into place: the destination is replaced, never followed, so a pre-existing
+# file keeps neither its mode nor its link. A symlink at the destination is refused.
+write_private() {
+  local dest="$1" tmp
+  if [ -L "$dest" ]; then
+    log "ERROR: $dest is a symlink; refusing to write through it."
+    return 1
+  fi
+  tmp="$(umask 077 && mktemp -- "$(dirname -- "$dest")/.write.XXXXXX")" || return 1
+  if cat > "$tmp" && mv -f -- "$tmp" "$dest"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
 }
 
 PID_FILE="$STATE_DIR/server.pid"
@@ -298,6 +335,10 @@ die() {
 # writes it, so a group- or world-readable caller-supplied state directory does
 # not expose it.
 prepare_server_log() {
+  if [ -L "$LOG_FILE" ]; then
+    log "ERROR: $LOG_FILE is a symlink; refusing to write through it."
+    return 1
+  fi
   (umask 077 && : >> "$LOG_FILE") && chmod 600 -- "$LOG_FILE"
 }
 
@@ -358,6 +399,7 @@ cmd_compose() {
   # bare rm deletes the files and leaves the registration in the caller's
   # .git/worktrees, and the next `worktree add` then fails on a path git still
   # believes is in use. `compose` must be re-runnable against the same state dir.
+  [ ! -L "$TREE_IDENTITY" ] || die "$TREE_IDENTITY is a symlink; refusing to write through it."
   remove_run_worktree || die "cannot replace an unowned or unremovable conformance worktree"
   mkdir -p "$(dirname "$RUN_DIR")"
 
@@ -367,7 +409,8 @@ cmd_compose() {
   log "checking out $VANA_REF into a private worktree"
   "${git[@]}" worktree add --detach "$RUN_DIR" "$RESOLVED_REF_SHA" >/dev/null 2>&1 ||
     die "could not create a worktree for $VANA_REF under $RUN_DIR"
-  stat -c '%d:%i' -- "$RUN_DIR" > "$TREE_IDENTITY"
+  stat -c '%d:%i' -- "$RUN_DIR" | write_private "$TREE_IDENTITY" ||
+    die "could not record ownership of the worktree $RUN_DIR."
 
   local -a run_git=(git -C "$RUN_DIR")
 
@@ -451,11 +494,12 @@ write_boot_file() {
   # The resources family's source: five streams the resource cases read, declared from the
   # suite's own cast (src/targets/vana-ps-resources.ts) so the declaration and the cases cannot
   # drift. Its scope rows are derived from the same file inside the boot file.
+  [ ! -L "$STATE_DIR/declarations" ] || die "$STATE_DIR/declarations is a symlink; refusing to write through it."
   mkdir -p "$STATE_DIR/declarations"
   (cd "$SUITE_DIR" && node --import tsx -e '
     import("./src/targets/vana-ps-resources.ts").then((m) =>
       process.stdout.write(JSON.stringify(m.vanaResourcesDeclaration())));
-  ') > "$STATE_DIR/declarations/conformance-notes.json" ||
+  ') | write_private "$STATE_DIR/declarations/conformance-notes.json" ||
     die "could not write the resources declaration"
 
   # The state directory is caller-supplied, so it enters the TypeScript source as
@@ -878,18 +922,15 @@ launch_manifest_matches() {
 # never be executed.
 write_target_env() {
   local dev_token="$1" target_version="$2"
-  (
-    umask 077
-    {
-      printf 'export PDPP_VANA_OWNER_TOKEN=%q\n' "$dev_token"
-      printf 'export PDPP_VANA_TARGET_VERSION=%q\n' "$target_version"
-      # The operator credential, exported rather than committed for the same
-      # reason as the owner token: a target config carries the NAME of the
-      # variable, never the value.
-      printf 'export PDPP_VANA_OPERATOR_TOKEN=%q\n' "$OPERATOR_TOKEN"
-      printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
-    } > "$ENV_FILE"
-  )
+  {
+    printf 'export PDPP_VANA_OWNER_TOKEN=%q\n' "$dev_token"
+    printf 'export PDPP_VANA_TARGET_VERSION=%q\n' "$target_version"
+    # The operator credential, exported rather than committed for the same
+    # reason as the owner token: a target config carries the NAME of the
+    # variable, never the value.
+    printf 'export PDPP_VANA_OPERATOR_TOKEN=%q\n' "$OPERATOR_TOKEN"
+    printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
+  } | write_private "$ENV_FILE"
 }
 
 # The version string the report carries: the base ref as typed, the short sha
@@ -908,7 +949,7 @@ compose_target_version() {
 cmd_up() {
   require_checkout
   claim_state_dir
-  mkdir -p "$STATE_DIR"
+  refuse_state_symlinks
 
   if recorded_process_alive; then
     launch_manifest_matches || die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR that does not match the requested build (a different build or ref, or no launch record). Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
@@ -928,10 +969,10 @@ cmd_up() {
   (
     cd "$RUN_DIR"
     setsid nohup node --import tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
-    local pid=$!
-    printf '%s\n' "$pid" > "$PID_FILE"
-    process_identity "$pid" > "$PID_IDENTITY.tmp" && [ -s "$PID_IDENTITY.tmp" ] &&
-      mv -f -- "$PID_IDENTITY.tmp" "$PID_IDENTITY"
+    local pid=$! identity
+    printf '%s\n' "$pid" | write_private "$PID_FILE" || exit 1
+    identity="$(process_identity "$pid")" && [ -n "$identity" ] &&
+      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"
   ) || die "could not record the server identity."
   log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
 
@@ -969,6 +1010,7 @@ cmd_env() {
 # string would work until the server changed how it derives them, then fail as a
 # confusing ingest rejection.
 cmd_seed() {
+  [ ! -L "$ENV_FILE" ] || die "$ENV_FILE is a symlink; refusing to use it."
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   # shellcheck disable=SC1090
   . "$ENV_FILE"
