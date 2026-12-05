@@ -191,20 +191,30 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       return fail("The valid recovery request did not yield a credential.");
     }
     const after = await probe.inventory(OWNER, live.clientId);
+    const [spentRead, endedRead, tokenRead] = [
+      await fixture.read(spent.accessToken),
+      await fixture.read(ended.accessToken),
+      await fixture.read(token),
+    ];
+    // An observed reopening or inventory change is a failure whatever else could not be observed.
     if (
       !(
         isDeepStrictEqual(sorted(before), sorted(after)) &&
         matches(entry(await query(ended, {}, token), ended), "revoked", "permitted", T0 + HOUR) &&
         matches(entry(await query(spent, {}, token), spent), "window_closed", "permitted")
       ) ||
-      (await fixture.read(spent.accessToken)) < 400 ||
-      (await fixture.read(ended.accessToken)) < 400 ||
-      (await fixture.read(token)) < 400 ||
+      [spentRead, endedRead, tokenRead].some((status) => status < 400) ||
       object(await fixture.introspect(token)).active !== false
     ) {
       return fail("Lifecycle recovery created a data grant or reopened authority to read.");
     }
-    return pass();
+    // The denials only isolate recovery if the same read surface still works and answers with a refusal.
+    if ((await fixture.read(live.accessToken)) !== 200) {
+      return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
+    }
+    return [spentRead, endedRead, tokenRead].every((status) => status === 401 || status === 403)
+      ? pass()
+      : unverified("A read after recovery failed with a service error instead of an authorization refusal.");
   }
 );
 

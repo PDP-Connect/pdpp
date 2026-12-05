@@ -68,6 +68,8 @@ export type LifecycleDefect =
   | "omit-recovery-discovery"
   | "leak-recovery-grant"
   | "recovery-retains-different-grants"
+  | "recovery-read-outage"
+  | "recovery-denial-server-error"
   | "recovery-creates-data-grant"
   | "lose-advance-election-on-restore"
   | "reaccept-advance-election"
@@ -348,6 +350,16 @@ export function createLifecycleDeployment(
           return "expired";
         }
         return grant.accessMode === "single_use" && grant.tokenExpiresAt <= now ? "window_closed" : "active";
+      };
+      // A service failure on the read surface once recovery has run; not an authorization refusal.
+      const readFailureAfterRecovery = (token: string): number | undefined => {
+        if (recovered.size === 0) {
+          return;
+        }
+        if (defect === "recovery-read-outage") {
+          return 503;
+        }
+        return defect === "recovery-denial-server-error" && !active(token) ? 500 : undefined;
       };
       const active = (token: string) => {
         const grant = grantWithToken(token);
@@ -1066,6 +1078,10 @@ export function createLifecycleDeployment(
           return operations.issue({ client: old.clientId, fields });
         },
         async read(token) {
+          const failure = readFailureAfterRecovery(token);
+          if (failure) {
+            return failure;
+          }
           const grant = grantWithToken(token);
           if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
             return 401;

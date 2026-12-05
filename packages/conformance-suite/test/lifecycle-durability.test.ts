@@ -365,3 +365,21 @@ for (const { suffix, arrange, detail, hook, condition } of incompleteObservation
     assert.ok(result.detail?.startsWith("UNVERIFIED") && result.detail.includes(detail), result.detail ?? "");
   });
 }
+
+it("recovery isolation needs a healthy same-surface read and contract-specific denials", async () => {
+  const scenario = LIFECYCLE_RECOVERY_EVIDENCE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/recovery-does-not-create-or-reopen-data-grant")
+  );
+  assert.ok(scenario);
+  const clean = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  // A failing read subsystem or a service error is not evidence that recovery left authority closed.
+  for (const defect of ["recovery-read-outage", "recovery-denial-server-error"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each defect needs its own fixture transaction.
+    const result = await runCase(scenario, makeContext(createTarget(defect), []));
+    assert.equal(result.outcome, "not-verified", `${defect}: ${result.detail ?? ""}`);
+  }
+  // An observed reopened credential still fails.
+  const reopened = await runCase(scenario, makeContext(createTarget("recovery-token-reads"), []));
+  assert.equal(reopened.outcome, "fail", reopened.detail ?? "");
+});
