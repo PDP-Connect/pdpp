@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { GrantRequest, StagedApproval } from "../src/harness/adapter.ts";
+import type { GrantRequest, IssuedGrant, StagedApproval } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
@@ -87,5 +87,49 @@ describe("AS-15 final approval artifact: empty facts and a dropped until bound a
     assert.ok(adapter.requests[0]?.timeConstraint?.to, "the request must carry an until bound");
     assert.equal(result.outcome, "fail", result.detail ?? "");
     assert.match(result.detail ?? "", UNTIL);
+  });
+});
+
+describe("AS-3 client claims stay outside the resolved grant", () => {
+  const CLAIMS_CASE = "AS-3/client-claims-stay-outside-the-resolved-grant";
+  class Leaky extends ReferenceTargetAdapter {
+    readonly leak: Record<string, unknown>;
+    constructor(leak: Record<string, unknown>) {
+      super();
+      this.leak = leak;
+    }
+    override async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
+      const issued = await super.issueGrant(request);
+      return (
+        issued && {
+          ...issued,
+          rawGrant: { ...((issued.rawGrant as object | undefined) ?? { grant_id: "g" }), ...this.leak },
+        }
+      );
+    }
+  }
+  async function runClaims(leak: Record<string, unknown>) {
+    const adapter = new Leaky(leak);
+    const { streams } = await adapter.setup();
+    try {
+      const found = CONSENT_ARTIFACT_CASES.find((candidate) => candidate.caseId === CLAIMS_CASE);
+      assert.ok(found);
+      return await runCase(found, makeContext(adapter, streams));
+    } finally {
+      await adapter.teardown();
+    }
+  }
+
+  it("fails a client_claims member whose commitments are truncated, so the exact sentences are absent", async () => {
+    const result = await runClaims({ client_claims: { commitments: ["Data used only for this study"] } });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+  it("fails a nested client_claims member carrying a paraphrase", async () => {
+    const result = await runClaims({ metadata: { client_claims: ["only for this study"] } });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+  it("passes a grant with no client_claims member and none of the sentences", async () => {
+    const result = await runClaims({});
+    assert.equal(result.outcome, "pass", result.detail ?? "");
   });
 });

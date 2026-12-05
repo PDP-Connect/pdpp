@@ -694,6 +694,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       // name. The commitments are distinctive sentences, so a match is the
       // client's text and not a coincidence.
       const leaked = COMMITMENTS.filter((c) => containsText(issued.rawGrant, c));
+      // A `client_claims` member anywhere in the grant is the leak too, even
+      // when its text is truncated or paraphrased so no exact sentence matches.
+      if (leaked.length === 0 && findKey(issued.rawGrant, "client_claims") !== null) {
+        return fail(
+          "The resolved grant carries a `client_claims` member. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement, whatever their text.",
+          evidence
+        );
+      }
       if (leaked.length > 0) {
         return fail(
           `The resolved grant carries the client's claims: ${leaked.map((c) => JSON.stringify(c)).join(", ")}. Core Section 7.2: client_claims MUST remain outside the resolved grant and RS enforcement. They are unverifiable, self-asserted statements; inside the grant they become something a resource server may enforce or a downstream component may read as authorization, which is exactly the confusion the trust boundary exists to prevent.`,
