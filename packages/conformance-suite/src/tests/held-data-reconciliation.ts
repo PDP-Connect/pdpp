@@ -517,6 +517,7 @@ const assessmentAssociation = heldDataCase(
     await fixture.acquire(first);
     await fixture.acquire(second);
     await fixture.setLifecycle("unanswered");
+    const baseline = (await fixture.observe()).assessments ?? [];
     const solo = await startQuery(fixture, first.grant);
     if (!solo) {
       return unverified("The client did not identify its lifecycle request.");
@@ -543,7 +544,8 @@ const assessmentAssociation = heldDataCase(
     ] as const;
     const positive = recorded.filter((row) => row.positive);
     const wanted = [
-      { requestId: solo, grant: first.grant, assessedAt: T0 },
+      ...baseline.filter((row) => row.positive),
+      { requestId: solo, grant: first.grant, positive: true, assessedAt: T0 },
       ...expected.map(([requestId, grant, time]) => ({ requestId, grant, assessedAt: time })),
     ];
     return positive.length === wanted.length &&

@@ -861,6 +861,7 @@ test("a replay retires credentials without a grant ending and access-only revoca
   const sibling = await form(as.token_endpoint, refreshForm);
   assert.equal(sibling.status, 200);
   const rotated = await json<Tokens>(sibling);
+  assert.equal((await lifecycle(as, rotated.access_token, id)).read_state, "active");
   assert.equal((await lifecycle(as, rotated.access_token, id)).held_data, "permitted");
   await error(await form(as.token_endpoint, refreshForm), 400, "invalid_grant");
   await error(await get(peer, rotated.access_token, "/v1/streams"), 401, "authentication_error");

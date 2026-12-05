@@ -602,7 +602,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
     { name: "refused approval", body: undefined },
   ];
   for (const { name, body, failure, precondition, usable } of tokenScenarios) {
-    it(`reports ${name} from the reference AS with no reviewed streams`, async (t) => {
+    it(`reports ${name} from the reference AS with one reviewed stream`, async (t) => {
       const url = "https://as.fixture.invalid";
       const fetchMock = t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
         const request = new URL(input);
@@ -618,7 +618,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
                 version: "reference.approval-review.v1",
                 client: { client_id: "fixture-client" },
                 subject: { id: "fixture-owner" },
-                resolved_streams: [],
+                resolved_streams: [{ name: stream.name }],
               },
               approval_review_revision: "fixture-revision",
             });

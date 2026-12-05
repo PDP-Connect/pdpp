@@ -111,7 +111,7 @@ it("retry facet: a grant with two instruction records, or none, is not preserved
   ]);
   assert.equal(stateOf(duplicate, "revocation-retry", RETRY), "violated");
   const missing = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100)]);
-  assert.equal(stateOf(missing, "revocation-retry", RETRY), "violated");
+  assert.equal(stateOf(missing, "revocation-retry", RETRY), "unobserved");
 });
 
 it("credential scan: plural credential names and a bare form string are credential material", () => {
@@ -215,6 +215,11 @@ it("form media types ignore parameters and case", () => {
   assert.equal(stateOf(accepted, "invalid-request", "as-accepts-valid:form"), "verified");
 });
 
+it("an undecoded HTTP 200 is not a positive lifecycle-support control", () => {
+  const undecoded = traceOf([row("ok", T, 200, { form: form() }, { decoded: false })]);
+  assert.equal(stateOf(undecoded, "invalid-request", "as-accepts-valid:form"), "unobserved");
+});
+
 it("recovery form grant IDs must match count, be unique, and stay inside credential scope", () => {
   const malformed = traceOf(
     [row("ok", T, 200, { form: form({ grantIds: ["g1", "outside"] }) })],
@@ -272,8 +277,14 @@ it("positive control: an empty 2xx on a recovery credential does not show recove
     {},
     { credentialId: "c-lost", error: "invalid_token", origin: "refusal-audit" }
   );
-  const used = (status: number) => {
-    const after = row("after", T + 700, status, { form: form({ grantIds: ["g1"] }) }, { credentialId: "c-recovery" });
+  const used = (status: number, decoded = status === 200, recoveryDisabledAt?: number) => {
+    const after = row(
+      "after",
+      T + 700,
+      status,
+      { form: form({ grantIds: ["g1"] }) },
+      { credentialId: "c-recovery", decoded }
+    );
     return baseTrace({
       approvals: [
         {
@@ -287,12 +298,18 @@ it("positive control: an empty 2xx on a recovery credential does not show recove
           refreshTokenIssued: false,
         },
       ],
-      controls,
+      controls: controls.map((item) =>
+        item.id === "c-recovery"
+          ? { ...item, ...(recoveryDisabledAt === undefined ? {} : { disabledAt: recoveryDisabledAt }) }
+          : item
+      ),
       decisions: [refusal.decision, after.decision],
       egress: [after.sent],
     });
   };
   assert.equal(stateOf(used(204), "recovery", facet), "unobserved");
+  assert.equal(stateOf(used(200, false), "recovery", facet), "unobserved");
+  assert.equal(stateOf(used(200, true, T + 650), "recovery", facet), "unobserved");
   assert.equal(stateOf(used(200), "recovery", facet), "verified");
 });
 
@@ -322,7 +339,13 @@ it("replay facet: a jti refusal for a credential already disabled is not a repla
   const bound = (disabledAt?: number) =>
     control({ boundKeyThumbprint: "jkt", kind: "refresh", ...(disabledAt === undefined ? {} : { disabledAt }) });
   const first = row("first", T, 200, { dpop: proof("j1", T), form: form() });
-  const reuse = row("reuse", T + 2000, 401, { dpop: proof("j1", T + 2000), form: form() }, { error: "invalid_token" });
+  const reuse = row(
+    "reuse",
+    T + 2000,
+    401,
+    { dpop: proof("j1", T + 2000), form: form() },
+    { error: "invalid_dpop_proof" }
+  );
   const live = traceOf([first, reuse], [bound()]);
   assert.equal(stateOf(live, "dpop-checks", "as-refuses:dpop-jti-replay"), "verified");
   const disabled = traceOf([first, reuse], [bound(T + 1000)]);

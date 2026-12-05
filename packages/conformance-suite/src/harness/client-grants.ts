@@ -490,7 +490,7 @@ export function createFixtureGrants(
         end(state, now, intent, receipt);
       }
     } else {
-      if (credential.kind === "access" && (!credential.family || intent === "delete")) {
+      if (credential.kind === "access" && !credential.family) {
         end(credential.state, now, intent, receipt);
       }
       credential.revoked = true;

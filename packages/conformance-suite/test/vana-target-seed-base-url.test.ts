@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import type { Server } from "node:http";
+import { createServer } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 
 interface Listener {
-  server: Server;
   port: number;
   seen: string[];
+  server: Server;
 }
 
 async function listen(): Promise<Listener> {
@@ -31,10 +31,17 @@ async function listen(): Promise<Listener> {
 
 function runSeed(env: Record<string, string>): Promise<{ status: number | null; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn("bash", [SCRIPT, "seed"], {
-      env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, ...env },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
+    const child = spawn(
+      "bash",
+      [
+        "-c",
+        `source "${SCRIPT}"\nrequire_checkout() { :; }\nlock_state_dir() { :; }\nclaim_state_dir() { :; }\nrefuse_state_symlinks() { :; }\nowns_dir() { return 0; }\nrecorded_process_alive() { return 0; }\nlaunch_manifest_matches() { return 0; }\ncmd_seed`,
+      ],
+      {
+        env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, ...env },
+        stdio: ["ignore", "ignore", "pipe"],
+      }
+    );
     let stderr = "";
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -51,7 +58,7 @@ test("seed sends the recorded owner token to the base URL target.env recorded, n
   try {
     writeFileSync(
       path.join(state, "target.env"),
-      `export PDPP_VANA_BASE_URL=http://127.0.0.1:${recorded.port}\nexport PDPP_VANA_OWNER_TOKEN=recorded-secret\n`,
+      `export PDPP_VANA_BASE_URL=http://127.0.0.1:${recorded.port}\nexport PDPP_VANA_OWNER_TOKEN=recorded-secret\n`
     );
     // `up` ran on the recorded port; this `seed` names a different one (or none).
     await runSeed({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PORT: String(other.port) });

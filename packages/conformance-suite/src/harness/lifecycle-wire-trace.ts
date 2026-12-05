@@ -919,7 +919,14 @@ function asAcceptsValid(family: Family, transactions: readonly Transaction[], wi
   const reused = new Set<Transaction>(family === "form" ? [] : reuses(transactions, family, windowMs));
   const control = transactions
     .filter(usesProof(family))
-    .some((tx) => validControl(family)(tx) && !reused.has(tx) && answered(tx.decision.status));
+    .some(
+      (tx) =>
+        validControl(family)(tx) &&
+        !reused.has(tx) &&
+        live(tx) &&
+        answered(tx.decision.status) &&
+        tx.decision.decoded === true
+    );
   return control
     ? verified(facet, "The AS accepted a request with conforming claims.")
     : unobserved(facet, "No accepted request with conforming claims was recorded.");
@@ -1063,7 +1070,9 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
           (tx) =>
             tx.decision.credentialId === recovery.id &&
             seen(tx) &&
+            live(tx) &&
             answered(tx.decision.status) &&
+            tx.decision.decoded === true &&
             tx.defects.length === 0 &&
             tx.decision.receivedAt >= approval.issuedAt &&
             tx.decision.claims.form?.grantIds?.includes(id) === true
